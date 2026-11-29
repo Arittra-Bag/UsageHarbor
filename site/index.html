@@ -46,7 +46,7 @@
             <p class="kicker eyebrow"><span class="dot"></span>LOCAL RELAY · PROMPT-FREE LEDGER · MIT</p>
             <h1>Every OpenAI call your tools make, <span class="mark">metered on your machine.</span></h1>
             <p class="hero-intro">
-              Usage Harbor is a desktop relay for OpenAI-compatible clients. Point OpenCode, a script or an SDK at
+              Usage Harbor is a desktop relay for OpenAI-compatible clients. Point Codex, OpenCode, a script or an SDK at
               <code>127.0.0.1:8766</code>, and every request lands in a local SQLite ledger by client, model and token
               count. Your API key stays in the OS keychain. Your prompts are never written down.
             </p>
@@ -150,7 +150,7 @@
             <li class="hop">
               <div class="hop-head"><span>A · CLIENT</span><span aria-hidden="true">──▶</span></div>
               <h3>Your tool</h3>
-              <p>OpenCode, the OpenAI Python or Node SDK, or any client with a configurable base URL and bearer token.</p>
+              <p>Codex, OpenCode, the OpenAI Python or Node SDK, or any client with a configurable base URL and bearer token.</p>
               <pre>Authorization: Bearer uh_••••</pre>
             </li>
             <li class="hop hop-relay">
@@ -256,6 +256,7 @@
             <div class="tabs" role="tablist" aria-label="Client setup examples">
               <button type="button" role="tab" id="tab-sh" aria-controls="panel-sh" aria-selected="true">bash / zsh</button>
               <button type="button" role="tab" id="tab-ps" aria-controls="panel-ps" aria-selected="false" tabindex="-1">PowerShell</button>
+              <button type="button" role="tab" id="tab-cx" aria-controls="panel-cx" aria-selected="false" tabindex="-1">Codex</button>
               <button type="button" role="tab" id="tab-oc" aria-controls="panel-oc" aria-selected="false" tabindex="-1">OpenCode</button>
               <button class="copy" type="button" aria-label="Copy snippet" data-copy-panel>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg>
@@ -273,13 +274,24 @@ $env:OPENAI_API_KEY = "uh_your-local-client-token"
 
 <span class="c-dim"># then run your tool as usual</span>
 node agent.mjs</pre>
+<pre role="tabpanel" id="panel-cx" aria-labelledby="tab-cx" tabindex="0" hidden><span class="c-dim"># ~/.codex/config.toml · token from USAGE_HARBOR_TOKEN</span>
+model_provider = "usage-harbor"
+
+[model_providers.usage-harbor]
+name = "Usage Harbor"
+base_url = "<span class="c-acc">http://127.0.0.1:8766/v1</span>"
+env_key = "USAGE_HARBOR_TOKEN"
+wire_api = "responses"
+supports_websockets = false</pre>
 <pre role="tabpanel" id="panel-oc" aria-labelledby="tab-oc" tabindex="0" hidden><span class="c-dim">// opencode config · token from USAGE_HARBOR_TOKEN</span>
 "usage-harbor": {
   "name": "Usage Harbor",
   "package": "@opencode/ai/providers/openai",
   "env": ["USAGE_HARBOR_TOKEN"],
   "settings": {
-    "baseURL": "<span class="c-acc">http://127.0.0.1:8766/v1</span>"
+    "baseURL": "<span class="c-acc">http://127.0.0.1:8766/v1</span>",
+    "transport": "http",
+    "encoding": "none"
   }
 }</pre>
             <p class="terminal-foot">Your project key lives in Usage Harbor only. Clients get the local token.</p>

@@ -51,6 +51,22 @@ OpenCode v2 can use a named OpenAI provider with a local credential sourced from
 }
 ```
 
+Codex reads custom providers from the user-level `~/.codex/config.toml`. It ignores provider settings in a project-local `.codex/config.toml`. Set `USAGE_HARBOR_TOKEN` in the shell that starts Codex, then add or merge this provider. Keep `supports_websockets = false`, because the relay accepts HTTP and server-sent events only. [Codex configuration reference](https://developers.openai.com/codex/config-reference)
+
+```toml
+model = "gpt-6-luna"
+model_provider = "usage-harbor"
+
+[model_providers.usage-harbor]
+name = "Usage Harbor"
+base_url = "http://127.0.0.1:8766/v1"
+env_key = "USAGE_HARBOR_TOKEN"
+wire_api = "responses"
+supports_websockets = false
+```
+
+Codex CLI 0.171.0 and OpenCode 2.4.2 were checked against the relay with a stubbed upstream. Each run sent `POST /v1/responses` over HTTP and produced a ledger row with token counts.
+
 Select a model available to your OpenAI project. This relay supports HTTP model discovery, Responses creation, Chat Completions and Embeddings, including server-sent events. Streaming Chat Completions needs `stream_options.include_usage` for token counts. Requests with missing counts show unknown usage. Clients with a locked endpoint, hosted execution, subscription sign-in, or WebSocket transport can fall outside this capture.
 
 ## Understand the numbers
