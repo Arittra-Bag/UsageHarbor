@@ -130,7 +130,8 @@ function renderInsights(insights) {
     const name = document.createElement("span");
     name.textContent = row.model;
     const value = document.createElement("span");
-    value.textContent = money(row.cost) + (row.change == null ? "" : ` (${row.change > 0 ? "+" : ""}${percent.format(row.change)})`);
+    value.textContent = money(row.cost);
+    if (row.change != null) value.textContent += ` (${row.change > 0 ? "+" : ""}${percent.format(row.change)})`;
     if (row.change < 0) value.className = "down";
     item.append(name, value);
     return item;
