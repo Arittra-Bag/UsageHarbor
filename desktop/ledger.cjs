@@ -16,7 +16,13 @@ function openLedger(filename) {
       endpoint TEXT NOT NULL, model TEXT, status INTEGER NOT NULL, milliseconds INTEGER NOT NULL,
       input INTEGER, cached INTEGER, output INTEGER, reasoning INTEGER);
     CREATE TABLE IF NOT EXISTS saved (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+    CREATE TABLE IF NOT EXISTS prices (model TEXT PRIMARY KEY, input REAL NOT NULL,
+      cached REAL, output REAL NOT NULL);
   `);
+  // USD per 1M tokens. Cached tokens are part of input, and reasoning tokens are part of output.
+  const COST = `CASE WHEN p.model IS NULL OR c.input IS NULL OR c.output IS NULL THEN NULL ELSE
+    ((c.input - coalesce(c.cached, 0)) * p.input + coalesce(c.cached, 0) * coalesce(p.cached, p.input)
+    + c.output * p.output) / 1000000.0 END`;
   const record = db.prepare(`
     INSERT INTO calls (at,client,endpoint,model,status,milliseconds,input,cached,output,reasoning)
     VALUES (?,?,?,?,?,?,?,?,?,?)
@@ -48,15 +54,22 @@ function openLedger(filename) {
     },
     report(now = new Date()) {
       const since = new Date(now.getTime() - 7 * 86400000).toISOString();
-      const totals = db.prepare(`SELECT count(*) AS requests, sum(input) AS input,
-        sum(cached) AS cached, sum(output) AS output, sum(reasoning) AS reasoning,
-        count(input) AS metered FROM calls WHERE at >= ? AND endpoint != '/v1/models'
-        AND endpoint NOT LIKE '/v1/models/%'`).get(since);
+      const totals = db.prepare(`SELECT count(*) AS requests, sum(c.input) AS input,
+        sum(c.cached) AS cached, sum(c.output) AS output, sum(c.reasoning) AS reasoning,
+        count(c.input) AS metered, sum(${COST}) AS cost, count(c.input) - count(${COST}) AS unpriced
+        FROM calls c LEFT JOIN prices p ON p.model = c.model WHERE c.at >= ? AND c.endpoint != '/v1/models'
+        AND c.endpoint NOT LIKE '/v1/models/%'`).get(since);
       return {
         totals,
-        clients: db.prepare("SELECT id,name FROM clients ORDER BY name").all(),
-        calls: db.prepare(`SELECT at,client,endpoint,model,status,milliseconds,input,cached,output,reasoning
-          FROM calls ORDER BY id DESC LIMIT 100`).all(),
+        clients: db.prepare(`SELECT k.id, k.name, count(c.id) AS requests, sum(${COST}) AS cost
+          FROM clients k LEFT JOIN calls c ON c.client = k.name AND c.at >= ?
+          LEFT JOIN prices p ON p.model = c.model GROUP BY k.id ORDER BY k.name`).all(since),
+        calls: db.prepare(`SELECT c.at,c.client,c.endpoint,c.model,c.status,c.milliseconds,c.input,c.cached,
+          c.output,c.reasoning,${COST} AS cost FROM calls c LEFT JOIN prices p ON p.model = c.model
+          ORDER BY c.id DESC LIMIT 100`).all(),
+        prices: db.prepare(`SELECT m.model, p.input, p.cached, p.output FROM
+          (SELECT DISTINCT model FROM calls WHERE model IS NOT NULL AND input IS NOT NULL UNION SELECT model FROM prices) m
+          LEFT JOIN prices p ON p.model = m.model ORDER BY m.model`).all(),
         official: JSON.parse(db.prepare("SELECT value FROM saved WHERE name = 'report'").get()?.value ?? "null"),
       };
     },
@@ -64,6 +77,18 @@ function openLedger(filename) {
       db.prepare("INSERT OR REPLACE INTO saved(name,value) VALUES('report',?)").run(JSON.stringify(report));
     },
     clearReport() { db.prepare("DELETE FROM saved WHERE name = 'report'").run(); },
+    savePrice(model, input, cached, output) {
+      if (typeof model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_:.-]{0,127}$/.test(model)) throw new Error("Unknown model.");
+      if (input === null && output === null && cached === null) {
+        db.prepare("DELETE FROM prices WHERE model = ?").run(model);
+        return;
+      }
+      const valid = value => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10000;
+      if (!valid(input) || !valid(output) || (cached !== null && !valid(cached))) {
+        throw new Error("Enter prices between 0 and 10,000 USD per 1M tokens. Cached input is optional.");
+      }
+      db.prepare("INSERT OR REPLACE INTO prices(model,input,cached,output) VALUES(?,?,?,?)").run(model, input, cached, output);
+    },
     close() { db.close(); },
   };
 }

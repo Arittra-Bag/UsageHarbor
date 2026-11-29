@@ -43,4 +43,10 @@ dialog::backdrop { background: #172b22aa; }
 dialog form { border-top: 1px solid var(--line); padding: 12px 0 0; }
 dialog label[for="project-id"] { display: block; margin-bottom: 6px; }
 #project-id { width: 100%; }
+.prices { border-top: 1px solid var(--line); margin-top: 16px; padding-top: 12px; }
+.prices h3 { margin: 0; font-size: 15px; }
+.prices td { padding: 6px 4px; }
+.prices input { width: 88px; }
+.prices form { border: 0; padding: 0; }
+.hidden { position: absolute; width: 1px; height: 1px; overflow: hidden; clip-path: inset(50%); }
 @media (max-width: 470px) { main { padding: 24px 12px; } .intro { align-items: start; flex-direction: column; } }

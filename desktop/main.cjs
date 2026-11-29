@@ -77,6 +77,7 @@ async function initialize() {
   });
   handler("add-client", name => ledger.addClient(name));
   handler("remove-client", id => ledger.removeClient(id));
+  handler("save-price", (model, input, cached, output) => { ledger.savePrice(model, input, cached, output); notify(); });
   handler("read-report", project => {
     if (!reportRequest) {
       reportRequest = readOpenAIReport({ key: vault.get("admin"), project }).then(report => {

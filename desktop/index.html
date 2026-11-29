@@ -17,6 +17,7 @@
       <article><h2>Requests observed</h2><b id="requests">—</b><p id="metered">Past 7 days</p></article>
       <article><h2>Input tokens</h2><b id="input">—</b><p id="cached">Cached input —</p></article>
       <article><h2>Output tokens</h2><b id="output">—</b><p id="reasoning">Reasoning —</p></article>
+      <article><h2>Estimated cost</h2><b id="estimate">—</b><p id="estimate-note">Add model prices in Settings</p></article>
       <article class="cost"><h2>OpenAI reported spend</h2><b id="spend">—</b><p id="source">Optional organization report</p><p id="official-usage"></p></article>
     </section>
     <section class="panel"><div class="section-title"><h2>Connected clients</h2></div>
@@ -27,7 +28,7 @@
     </section>
     <section class="panel">
       <div class="section-title"><h2>Recent requests</h2><span>Last 100</span></div>
-      <div class="table-scroll"><table><thead><tr><th>Time</th><th>Client</th><th>Model / endpoint</th><th>HTTP</th><th>Input</th><th>Output</th><th>Duration</th></tr></thead><tbody id="calls"></tbody></table></div>
+      <div class="table-scroll"><table><thead><tr><th>Time</th><th>Client</th><th>Model / endpoint</th><th>HTTP</th><th>Input</th><th>Output</th><th>Cost</th><th>Duration</th></tr></thead><tbody id="calls"></tbody></table></div>
     </section>
   </main>
   <dialog id="settings">
@@ -47,6 +48,12 @@
     </form>
     <label for="project-id">Report project ID</label>
     <input id="project-id" placeholder="Blank for organization-wide costs" spellcheck="false">
+    <section class="prices" aria-labelledby="prices-title">
+      <h3 id="prices-title">Model prices</h3>
+      <p>USD per 1M tokens, from your OpenAI pricing page. Leave cached blank to use the input price. Clear a row to remove it. Costs are estimates.</p>
+      <div class="table-scroll"><table><thead><tr><th>Model</th><th>Input</th><th>Cached input</th><th>Output</th><th><span class="hidden">Save</span></th></tr></thead><tbody id="prices"></tbody></table></div>
+      <p id="prices-status" role="status"></p>
+    </section>
   </dialog>
 </body>
 </html>

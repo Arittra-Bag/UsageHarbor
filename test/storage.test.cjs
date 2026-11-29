@@ -54,3 +54,35 @@ test("vault never stores unencrypted keys and rejects Linux's fallback", t => {
   assert.throws(() => unavailable.save("project", key), /credential store/);
   assert.throws(() => unavailable.get("project"), /credential store/);
 });
+
+test("ledger estimates cost from saved model prices", t => {
+  const temp = mkdtempSync(join(tmpdir(), "harbor-price-"));
+  t.after(() => rmSync(temp, { force: true, recursive: true }));
+  const ledger = openLedger(join(temp, "usage.sqlite"));
+  t.after(() => ledger.close());
+  ledger.addClient("codex");
+  ledger.addClient("idle");
+  const at = "2026-11-29T12:00:00.000Z";
+  const call = (model, input, cached, output) => ledger.record({ at, client: "codex", endpoint: "/v1/responses", model,
+    status: 200, milliseconds: 5, input, cached, output, reasoning: null });
+  call("priced", 1_000_000, 400_000, 100_000);
+  call("fallback", 1_000_000, 500_000, 0);
+  call("unpriced", 10, 0, 10);
+  call("priced", null, null, null);
+  ledger.savePrice("priced", 2, 0.5, 8);
+  ledger.savePrice("fallback", 1, null, 4);
+  const report = ledger.report(new Date(at));
+  // 600k uncached x $2 + 400k cached x $0.50 + 100k output x $8, all per 1M tokens.
+  assert.equal(report.calls.find(row => row.model === "priced" && row.input).cost, 1.2 + 0.2 + 0.8);
+  assert.equal(report.calls.find(row => row.model === "fallback").cost, 1);
+  assert.equal(report.calls.find(row => row.model === "unpriced").cost, null);
+  assert.equal(report.totals.cost, 3.2);
+  assert.equal(report.totals.unpriced, 1);
+  assert.deepEqual(report.clients.map(client => [client.name, client.requests, client.cost]), [["codex", 4, 3.2], ["idle", 0, null]]);
+  assert.deepEqual(report.prices.map(price => price.model), ["fallback", "priced", "unpriced"]);
+  assert.throws(() => ledger.savePrice("priced", -1, null, 1), /between 0 and 10,000/);
+  assert.throws(() => ledger.savePrice("priced", 1, null, Number.NaN), /between 0 and 10,000/);
+  assert.throws(() => ledger.savePrice("bad model", 1, null, 1), /Unknown model/);
+  ledger.savePrice("priced", null, null, null);
+  assert.equal(ledger.report(new Date(at)).totals.cost, 1);
+});

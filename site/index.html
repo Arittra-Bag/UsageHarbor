@@ -110,22 +110,22 @@
                   </div>
                   <div class="mini">
                     <p class="mini-title">By client</p>
-                    <div class="client"><div class="client-row"><span>opencode</span><span>842</span></div><div class="meter"><i style="width: 100%"></i></div></div>
-                    <div class="client"><div class="client-row"><span>eval-script</span><span>361</span></div><div class="meter"><i style="width: 43%"></i></div></div>
-                    <div class="client"><div class="client-row"><span>notebook</span><span>81</span></div><div class="meter"><i style="width: 10%"></i></div></div>
+                    <div class="client"><div class="client-row"><span>opencode</span><span>842 · $2.71</span></div><div class="meter"><i style="width: 100%"></i></div></div>
+                    <div class="client"><div class="client-row"><span>eval-script</span><span>361 · $1.14</span></div><div class="meter"><i style="width: 43%"></i></div></div>
+                    <div class="client"><div class="client-row"><span>notebook</span><span>81 · $0.02</span></div><div class="meter"><i style="width: 10%"></i></div></div>
                   </div>
                 </div>
                 <div class="calls">
                   <div class="calls-head"><span class="mini-title">Recent requests</span><span class="m-sub">last 100</span></div>
                   <div class="scroll-x" tabindex="0" role="region" aria-label="Recent requests example">
                     <table>
-                      <thead><tr><th>Time</th><th>Client</th><th>Model / endpoint</th><th>HTTP</th><th class="num">In</th><th class="num">Out</th><th class="num">Dur</th></tr></thead>
+                      <thead><tr><th>Time</th><th>Client</th><th>Model / endpoint</th><th>HTTP</th><th class="num">In</th><th class="num">Out</th><th class="num">Cost</th><th class="num">Dur</th></tr></thead>
                       <tbody>
-                        <tr><td class="dim">14:02:11</td><td>opencode</td><td>gpt-6-luna <span class="dim">/responses</span></td><td><span class="status">200</span></td><td class="num">12,408</td><td class="num">1,932</td><td class="num dim">3.1s</td></tr>
-                        <tr><td class="dim">14:01:47</td><td>eval-script</td><td>gpt-6.2-sol <span class="dim">/chat</span></td><td><span class="status">200</span></td><td class="num">3,210</td><td class="num">488</td><td class="num dim">1.4s</td></tr>
-                        <tr><td class="dim">13:58:02</td><td>opencode</td><td>gpt-6-luna <span class="dim">/responses</span></td><td><span class="status">200</span></td><td class="num">18,955</td><td class="num">2,407</td><td class="num dim">4.8s</td></tr>
-                        <tr><td class="dim">13:55:40</td><td>notebook</td><td>embedding <span class="dim">/embeddings</span></td><td><span class="status">200</span></td><td class="num">2,048</td><td class="num">—</td><td class="num dim">0.3s</td></tr>
-                        <tr><td class="dim">13:51:19</td><td>eval-script</td><td>gpt-6.2-astra <span class="dim">/chat</span></td><td><span class="status status-err">429</span></td><td class="num">—</td><td class="num">—</td><td class="num dim">0.2s</td></tr>
+                        <tr><td class="dim">14:02:11</td><td>opencode</td><td>gpt-6-luna <span class="dim">/responses</span></td><td><span class="status">200</span></td><td class="num">12,408</td><td class="num">1,932</td><td class="num">$0.041</td><td class="num dim">3.1s</td></tr>
+                        <tr><td class="dim">14:01:47</td><td>eval-script</td><td>gpt-6.2-sol <span class="dim">/chat</span></td><td><span class="status">200</span></td><td class="num">3,210</td><td class="num">488</td><td class="num">$0.012</td><td class="num dim">1.4s</td></tr>
+                        <tr><td class="dim">13:58:02</td><td>opencode</td><td>gpt-6-luna <span class="dim">/responses</span></td><td><span class="status">200</span></td><td class="num">18,955</td><td class="num">2,407</td><td class="num">$0.058</td><td class="num dim">4.8s</td></tr>
+                        <tr><td class="dim">13:55:40</td><td>notebook</td><td>embedding <span class="dim">/embeddings</span></td><td><span class="status">200</span></td><td class="num">2,048</td><td class="num">—</td><td class="num">&lt;$0.001</td><td class="num dim">0.3s</td></tr>
+                        <tr><td class="dim">13:51:19</td><td>eval-script</td><td>gpt-6.2-astra <span class="dim">/chat</span></td><td><span class="status status-err">429</span></td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num dim">0.2s</td></tr>
                       </tbody>
                     </table>
                   </div>
@@ -186,6 +186,7 @@
             <ul class="facts">
               <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg><span>Project key held by Electron safeStorage: Keychain, DPAPI, or libsecret. It refuses to save on Linux's plaintext fallback.</span></li>
               <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16" /><path d="M4 12h16" /><path d="M4 17h10" /></svg><span>Client tokens are shown once, then stored only as SHA-256 digests.</span></li>
+              <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M14.5 9.5c-.5-1-1.5-1.5-2.5-1.5-1.4 0-2.5.8-2.5 2s1.1 1.7 2.5 2 2.5.8 2.5 2-1.1 2-2.5 2c-1 0-2-.5-2.5-1.5M12 6v2M12 16v2" /></svg><span>Cost estimates use model prices you enter in the installed app. They are worked out when you read the ledger, so a price change re-prices past calls.</span></li>
               <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><span>Relay binds to IPv4 loopback. Keep port 8766 off networks and tunnels.</span></li>
             </ul>
           </div>
@@ -236,7 +237,7 @@
           </div>
           <div class="limit">
             <h3>Billing stays canonical</h3>
-            <p>No spending cutoff, no live credit balance. OpenAI Billing is the source of truth.</p>
+            <p>No spending cutoff, no live credit balance. Cost estimates use your prices. OpenAI Billing is the source of truth.</p>
           </div>
         </div>
       </section>
@@ -247,7 +248,7 @@
             <p class="kicker">04 / SETUP</p>
             <h2 class="h2">Three steps. Two environment variables.</h2>
             <ol class="numbered">
-              <li><span class="num-badge">1</span><span><b>Save a project key.</b> Settings → paste an OpenAI project API key. It goes straight to the OS credential store.</span></li>
+              <li><span class="num-badge">1</span><span><b>Save a project key.</b> Settings → paste an OpenAI project API key. It goes straight to the OS credential store. Add model prices there for cost estimates.</span></li>
               <li><span class="num-badge">2</span><span><b>Name a client.</b> Connected clients → create a token for "opencode" or "eval-script". Copy it; it is shown once.</span></li>
               <li><span class="num-badge go">3</span><span><b>Point the client at the relay.</b> Base URL plus local token, and run your usual command.</span></li>
             </ol>

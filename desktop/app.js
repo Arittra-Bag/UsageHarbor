@@ -6,6 +6,8 @@ const number = new Intl.NumberFormat();
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const stamp = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" });
 const count = value => value == null ? "—" : number.format(value);
+const precise = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
+const money = value => value == null ? "—" : (value > 0 && value < 0.01 ? precise : dollars).format(value);
 let projectChanged = false;
 let refreshing = false;
 
@@ -23,6 +25,8 @@ async function render() {
   text("cached", "Cached input " + count(totals.cached));
   text("output", count(totals.output));
   text("reasoning", "Reasoning " + count(totals.reasoning));
+  text("estimate", totals.metered ? money(totals.cost ?? 0) : "—");
+  text("estimate-note", totals.unpriced ? `Unpriced calls: ${count(totals.unpriced)} · Settings` : "From your model prices · Past 7 days");
   text("spend", official ? dollars.format(official.costs.reduce((sum, day) => sum + day.micros, 0) / 1000000) : "—");
   text("source", official ? (official.project ? "Project" : "Organization") + " · " + stamp.format(new Date(official.checkedAt)) : "Optional organization report");
   text("official-usage", official ? `${count(official.usage.requests)} reported requests · ${count(official.usage.input)} input · ${count(official.usage.output)} output` : "");
@@ -36,7 +40,7 @@ async function render() {
   get("calls").replaceChildren(...state.calls.map(row => {
     const item = document.createElement("tr");
     for (const value of [stamp.format(new Date(row.at)), row.client || "—",
-      row.model || row.endpoint, row.status, count(row.input), count(row.output), number.format(row.milliseconds) + " ms"]) {
+      row.model || row.endpoint, row.status, count(row.input), count(row.output), money(row.cost), number.format(row.milliseconds) + " ms"]) {
       const cell = document.createElement("td");
       cell.textContent = value;
       item.append(cell);
@@ -46,7 +50,7 @@ async function render() {
   if (!state.calls.length) {
     const row = get("calls").insertRow();
     const cell = row.insertCell();
-    cell.colSpan = 7;
+    cell.colSpan = 8;
     cell.textContent = "Create a client token and configure a client to see usage here.";
   }
   get("clients").replaceChildren(...state.clients.map(client => {
@@ -61,10 +65,56 @@ async function render() {
         await render();
       } catch (error) { showError("status", error); }
     });
-    item.append(client.name, button);
+    const usage = document.createElement("span");
+    usage.textContent = `${count(client.requests)} requests · ${money(client.cost)} · 7 days`;
+    item.append(client.name, usage, button);
     return item;
   }));
+  if (!get("settings").open) renderPrices(state.prices);
   return state;
+}
+
+function renderPrices(prices) {
+  get("prices").replaceChildren(...prices.map(price => {
+    const row = document.createElement("tr");
+    const form = "price-" + price.model;
+    const name = document.createElement("td");
+    name.textContent = price.model;
+    row.append(name);
+    for (const field of ["input", "cached", "output"]) {
+      const cell = document.createElement("td");
+      const input = document.createElement("input");
+      Object.assign(input, { type: "number", min: "0", max: "10000", step: "any", name: field, value: price[field] ?? "" });
+      input.setAttribute("form", form);
+      input.setAttribute("aria-label", `${price.model} ${field === "cached" ? "cached input" : field} price`);
+      cell.append(input);
+      row.append(cell);
+    }
+    const save = document.createElement("td");
+    const formElement = document.createElement("form");
+    formElement.id = form;
+    const button = document.createElement("button");
+    button.textContent = "Save";
+    button.setAttribute("aria-label", "Save " + price.model + " prices");
+    formElement.append(button);
+    formElement.addEventListener("submit", async event => {
+      event.preventDefault();
+      const value = field => { const raw = formElement.elements[field].value; return raw === "" ? null : Number(raw); };
+      try {
+        await harbor.savePrice(price.model, value("input"), value("cached"), value("output"));
+        text("prices-status", "Saved " + price.model + ".");
+        await render();
+      } catch (error) { showError("prices-status", error); }
+    });
+    save.append(formElement);
+    row.append(save);
+    return row;
+  }));
+  if (!prices.length) {
+    const cell = get("prices").insertRow().insertCell();
+    cell.colSpan = 5;
+    cell.textContent = "Models appear here after their first call with usage.";
+  }
 }
 
 function hideToken() {
@@ -83,7 +133,10 @@ function copy(id) {
 get("copy-endpoint").addEventListener("click", () => copy("endpoint"));
 get("copy-token").addEventListener("click", () => copy("token"));
 get("hide-token").addEventListener("click", hideToken);
-get("settings-open").addEventListener("click", () => get("settings").showModal());
+get("settings-open").addEventListener("click", async () => {
+  try { renderPrices((await harbor.state()).prices); } catch (error) { showError("status", error); }
+  get("settings").showModal();
+});
 get("done").addEventListener("click", () => get("settings").close());
 get("settings").addEventListener("close", () => {
   for (const slot of ["project", "admin"]) get(slot + "-key").value = "";
