@@ -32,6 +32,10 @@ dmg:
       path: /Applications
 win:
   target: nsis
+  icon: build/UsageHarbor.ico
+nsis:
+  installerIcon: build/UsageHarbor.ico
+  uninstallerIcon: build/UsageHarbor.ico
 linux:
   target: deb
   category: Utility

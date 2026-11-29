@@ -27,6 +27,7 @@ function notify() {
 function windowOpen() {
   window = new BrowserWindow({
     width: 1140, height: 810, minWidth: 410, minHeight: 530, backgroundColor: "#f3f4f1",
+    ...(process.platform === "linux" && { icon: join(__dirname, "usage-harbor.png") }),
     webPreferences: {
       preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true,
       nodeIntegration: false,

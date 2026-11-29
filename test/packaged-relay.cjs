@@ -3,7 +3,7 @@
 const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
-const { spawn } = require("node:child_process");
+const { execFileSync, spawn } = require("node:child_process");
 const { mkdirSync, mkdtempSync, rmSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 const { tmpdir } = require("node:os");
@@ -30,6 +30,23 @@ function verifyProfile(profile, mode) {
   } finally {
     db.close();
   }
+}
+
+function hasLinuxWindowIcon() {
+  const windows = execFileSync("xwininfo", ["-root", "-tree"], { encoding: "utf8" });
+  const id = windows.match(/(0x[0-9a-f]+) "Usage Harbor":/i)?.[1];
+  if (!id) return false;
+  const property = execFileSync("xprop", ["-id", id, "-notype", "-f", "_NET_WM_ICON", "32c", "_NET_WM_ICON"], { encoding: "utf8" });
+  const pixels = property.split("=")[1]?.match(/\d+/g)?.map(Number) ?? [];
+  for (let offset = 0; offset + 2 < pixels.length;) {
+    const width = pixels[offset++];
+    const height = pixels[offset++];
+    if (width === 128 && height === 128
+        && pixels[offset + 36 * 128 + 90] === 0xfff2541b
+        && pixels[offset + 25 * 128 + 64] === 0xff0e1726) return true;
+    offset += width * height;
+  }
+  return false;
 }
 
 function groupAlive(pid) {
@@ -62,8 +79,10 @@ async function main() {
   // The relay checks storage availability after token authentication.
   if (process.platform === "darwin") args.push("--use-mock-keychain");
   if (process.platform === "linux") args.push("--password-store=basic");
-  const cmd = process.platform === "linux" ? "xvfb-run" : executable;
-  const child = spawn(cmd, process.platform === "linux" ? ["-a", executable, ...args] : args,
+  const verifyWindowIcon = process.platform === "linux" && process.env.HARBOR_VERIFY_WINDOW_ICON === "1";
+  const needsDisplay = process.platform === "linux" && !verifyWindowIcon;
+  const cmd = needsDisplay ? "xvfb-run" : executable;
+  const child = spawn(cmd, needsDisplay ? ["-a", executable, ...args] : args,
     { stdio: "ignore", windowsHide: true, detached: process.platform === "linux" });
   let launchError;
   child.on("error", error => { launchError = error; });
@@ -79,12 +98,19 @@ async function main() {
           assert.equal(await probe({ Authorization: "Bearer " + fixtureToken }), 503,
             "The retained client token should authenticate without a configured upstream key.");
         }
+        if (verifyWindowIcon && !hasLinuxWindowIcon()) {
+          await sleep(200);
+          continue;
+        }
+        if (verifyWindowIcon) console.log("Verified the Usage Harbor icon on the running Ubuntu window.");
         ready = true;
         break;
       }
       await sleep(200);
     }
-    assert.ok(ready, "The installed desktop app did not start its local relay.");
+    assert.ok(ready, verifyWindowIcon
+      ? "The installed Ubuntu app did not start with the Usage Harbor window icon."
+      : "The installed desktop app did not start its local relay.");
   } finally {
     if (process.platform === "linux" && child.pid && groupAlive(child.pid)) {
       await stopGroup(child.pid);
