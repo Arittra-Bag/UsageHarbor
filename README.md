@@ -97,4 +97,4 @@ The installer workflow runs on native runners for each platform and architecture
 
 ## Related work
 
-[Meterline](https://github.com/apolonuss/meterline) and [LLM Meter](https://github.com/ChenMiaoi/llm-meter) also meter local LLM API traffic. [LiteLLM](https://github.com/BerriAI/litellm) and [Helicone](https://github.com/Helicone/helicone) provide broader gateway and observability options. Usage Harbor focuses on native desktop installation, per-client tokens and a prompt-free metadata ledger.
+[Meterline](https://github.com/apolonuss/meterline) and [LLM Meter](https://github.com/ChenMiaoi/llm-meter) also meter local LLM API traffic. [Token Monitor](https://github.com/Javis603/token-monitor) reads the local logs of AI coding tools instead, so it needs no setup but sees only tools that write usage logs. Usage Harbor meters scripts, SDKs and any client you route through it. [LiteLLM](https://github.com/BerriAI/litellm) and [Helicone](https://github.com/Helicone/helicone) provide broader gateway and observability options. Usage Harbor focuses on native desktop installation, per-client tokens and a prompt-free metadata ledger.
