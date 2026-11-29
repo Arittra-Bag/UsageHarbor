@@ -1,0 +1,22 @@
+appId: com.usageharbor.desktop
+productName: Usage Harbor
+asar: true
+files:
+  - desktop/**/*.cjs
+  - desktop/**/*.js
+  - desktop/**/*.html
+  - desktop/**/*.css
+  - desktop/**/*.{png,svg,ico,icns,woff,woff2}
+  - '!desktop/**/{test,tests,__tests__,fixtures}/**'
+  - '!desktop/**/.*'
+  - '!desktop/**/*.test.*'
+  - '!desktop/**/*.spec.*'
+  - '!desktop/**/{credentials,settings,secrets}.*'
+  - package.json
+mac:
+  target: dmg
+win:
+  target: nsis
+linux:
+  target: deb
+  category: Utility

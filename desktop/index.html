@@ -1,0 +1,52 @@
+<!doctype html>
+<html lang="en">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
+  <title>Usage Harbor</title>
+  <link rel="stylesheet" href="app.css">
+  <script src="app.js" defer></script>
+</head>
+<body>
+  <header><strong>Usage Harbor</strong><nav aria-label="Dashboard actions"><button id="settings-open">Settings</button></nav></header>
+  <main>
+    <div class="intro"><div><p class="label">LOCAL OPENAI API METER</p><h1>Usage overview</h1></div><button id="refresh" class="primary">Refresh now</button></div>
+    <p id="status" role="status" aria-live="polite"></p>
+    <section class="metrics" aria-label="Seven-day totals">
+      <article><h2>Requests observed</h2><b id="requests">—</b><p id="metered">Past 7 days</p></article>
+      <article><h2>Input tokens</h2><b id="input">—</b><p id="cached">Cached input —</p></article>
+      <article><h2>Output tokens</h2><b id="output">—</b><p id="reasoning">Reasoning —</p></article>
+      <article class="cost"><h2>OpenAI reported spend</h2><b id="spend">—</b><p id="source">Optional organization report</p><p id="official-usage"></p></article>
+    </section>
+    <section class="panel"><div class="section-title"><h2>Connected clients</h2></div>
+      <div class="endpoint"><label for="endpoint">Local base URL</label><input id="endpoint" readonly><button id="copy-endpoint">Copy</button></div>
+      <form id="client-form" autocomplete="off"><label for="name">Client name</label><input id="name" maxlength="48" required placeholder="OpenCode or a script"><button type="submit" class="primary">Create client token</button></form>
+      <div id="new-token" hidden><label for="token">Local client token · shown once</label><input id="token" readonly><button id="copy-token">Copy token</button><button id="hide-token">Hide</button></div>
+      <ul id="clients"></ul>
+    </section>
+    <section class="panel">
+      <div class="section-title"><h2>Recent requests</h2><span>Last 100</span></div>
+      <div class="table-scroll"><table><thead><tr><th>Time</th><th>Client</th><th>Model / endpoint</th><th>HTTP</th><th>Input</th><th>Output</th><th>Duration</th></tr></thead><tbody id="calls"></tbody></table></div>
+    </section>
+  </main>
+  <dialog id="settings">
+    <div class="section-title"><h2>Settings</h2><button id="done">Done</button></div>
+    <p id="vault"></p>
+    <form id="project-form" autocomplete="off">
+      <label for="project-key">Project API key</label>
+      <p>Used for requests your clients send through this app.</p>
+      <div class="field"><input type="password" id="project-key" required spellcheck="false" autocomplete="off"><button type="submit">Save key</button></div>
+      <p id="project-status" role="status"></p>
+    </form>
+    <form id="admin-form" autocomplete="off">
+      <label for="admin-key">Organization Admin API key</label>
+      <p>Optional. Enables read-only usage and spend reports.</p>
+      <div class="field"><input type="password" id="admin-key" required spellcheck="false" autocomplete="off"><button type="submit">Save key</button></div>
+      <p id="admin-status" role="status"></p>
+    </form>
+    <label for="project-id">Report project ID</label>
+    <input id="project-id" placeholder="Blank for organization-wide costs" spellcheck="false">
+  </dialog>
+</body>
+</html>

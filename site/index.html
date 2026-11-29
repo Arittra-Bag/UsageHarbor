@@ -1,0 +1,334 @@
+<!doctype html>
+<html lang="en">
+  <head>
+    <meta charset="utf-8" />
+    <meta name="viewport" content="width=device-width, initial-scale=1" />
+    <meta name="theme-color" content="#142820" />
+    <meta
+      name="description"
+      content="Usage Harbor is an open-source desktop ledger for OpenAI API usage, built for a clearer view of the calls you route through it."
+    />
+    <title>Usage Harbor — A clearer view of your API usage</title>
+    <link rel="stylesheet" href="styles.css" />
+  </head>
+  <body>
+    <header class="site-header">
+      <a class="brand" href="#top" aria-label="Usage Harbor home"
+        ><span class="brand-mark" aria-hidden="true">✳</span
+        ><span>usage harbor<span class="brand-period">.</span></span></a
+      >
+      <nav aria-label="Main navigation">
+        <a href="#how-it-works">How it works</a>
+        <a href="#privacy">Privacy</a>
+        <a href="#downloads">Downloads</a>
+      </nav>
+      <a class="header-link" href="https://github.com/Arittra-Bag/UsageHarbor"
+        >View on GitHub <span aria-hidden="true">↗</span></a
+      >
+    </header>
+
+    <main id="top">
+      <section class="hero wrap">
+        <div class="hero-copy">
+          <div class="eyebrow">
+            <span class="status-dot"></span> OPEN SOURCE · DESKTOP APP
+          </div>
+          <h1>Know where your<br /><em>usage goes.</em></h1>
+          <p class="hero-intro">
+            A quieter, clearer view of your OpenAI API usage. Keep a local
+            ledger of the calls you route through Usage Harbor, and bring
+            official reports into view.
+          </p>
+          <div class="actions">
+            <a class="button button-light" href="#downloads"
+              >Explore downloads <span aria-hidden="true">↗</span></a
+            >
+            <a
+              class="text-link"
+              href="https://github.com/Arittra-Bag/UsageHarbor"
+              >Explore the source <span aria-hidden="true">↗</span></a
+            >
+          </div>
+          <p class="hero-note">
+            Built for the curious, the careful, and the cost-conscious.
+          </p>
+        </div>
+        <div
+          class="hero-art"
+          aria-label="Illustrative example of a Usage Harbor dashboard"
+        >
+          <div class="art-label">
+            <span>YOUR USAGE, IN PERSPECTIVE</span><span>01 / 03</span>
+          </div>
+          <div class="app-window">
+            <div class="window-top">
+              <div class="window-dots"><i></i><i></i><i></i></div>
+              <span>usage harbor</span
+              ><span class="window-local">● &nbsp; LOCAL</span>
+            </div>
+            <div class="window-body">
+              <div class="app-sidebar">
+                <div class="side-logo">✳</div>
+                <div class="side-item active">▦</div>
+                <div class="side-item">≡</div>
+                <div class="side-item">⌁</div>
+                <div class="side-bottom">⚙</div>
+              </div>
+              <div class="dashboard">
+                <div class="dash-heading">
+                  <div>
+                    <span class="dash-overline">YOUR OVERVIEW</span>
+                    <h2>Good to see you.</h2>
+                    <p>A little clarity goes a long way.</p>
+                  </div>
+                  <span class="dash-date">LAST 7 DAYS ⌄</span>
+                </div>
+                <div class="dash-cards">
+                  <div>
+                    <span>API CALLS</span><strong>1,284</strong
+                    ><small>↗ &nbsp;Across your clients</small>
+                  </div>
+                  <div>
+                    <span>INPUT TOKENS</span><strong>2.4M</strong
+                    ><small>↗ &nbsp;From recorded usage</small>
+                  </div>
+                  <div>
+                    <span>OUTPUT TOKENS</span><strong>648K</strong
+                    ><small>↗ &nbsp;From recorded usage</small>
+                  </div>
+                </div>
+                <div class="chart-card">
+                  <div class="chart-title">
+                    <div>
+                      <strong>Usage over time</strong
+                      ><small>A view of your recent activity</small>
+                    </div>
+                    <span>● &nbsp; API calls</span>
+                  </div>
+                  <div class="chart">
+                    <div class="gridline g1"></div>
+                    <div class="gridline g2"></div>
+                    <div class="gridline g3"></div>
+                    <svg
+                      viewBox="0 0 500 100"
+                      preserveAspectRatio="none"
+                      aria-hidden="true"
+                    >
+                      <path
+                        class="chart-fill"
+                        d="M0 86 C35 80 45 58 78 66 S125 81 160 55 S205 66 240 47 S282 67 320 38 S365 47 400 24 S460 37 500 8 L500 100 L0 100 Z"
+                      />
+                      <path
+                        class="chart-line"
+                        d="M0 86 C35 80 45 58 78 66 S125 81 160 55 S205 66 240 47 S282 67 320 38 S365 47 400 24 S460 37 500 8"
+                      />
+                    </svg>
+                  </div>
+                  <div class="chart-days">
+                    <span>MON</span><span>TUE</span><span>WED</span
+                    ><span>THU</span><span>FRI</span><span>SAT</span
+                    ><span>SUN</span>
+                  </div>
+                </div>
+                <div class="dash-footer">
+                  <span>RECENT ACTIVITY</span><span>VIEW ALL &nbsp; →</span>
+                </div>
+                <div class="activity">
+                  <span class="activity-icon">↗</span
+                  ><span
+                    ><b>Responses API</b
+                    ><small>Local client · just now</small></span
+                  ><span class="activity-model">MODEL</span
+                  ><span class="activity-status">● &nbsp; Complete</span>
+                </div>
+              </div>
+            </div>
+          </div>
+          <div class="art-caption">
+            ILLUSTRATIVE DATA <span>YOUR OWN NUMBERS STAY YOURS.</span>
+          </div>
+        </div>
+      </section>
+
+      <div class="ticker">
+        <div class="wrap ticker-inner">
+          <span>MADE FOR A MORE MINDFUL WORKFLOW</span
+          ><span
+            >LOCAL LEDGER <b>✳</b> OFFICIAL REPORTS <b>✳</b> OPEN SOURCE</span
+          >
+        </div>
+      </div>
+
+      <section class="intro-section light-section" id="how-it-works">
+        <div class="wrap intro-grid">
+          <div>
+            <p class="section-kicker">01 / THE IDEA</p>
+            <h2>
+              A little more visibility.<br /><em>A lot less guesswork.</em>
+            </h2>
+          </div>
+          <div class="intro-text">
+            <p>
+              Usage Harbor sits between a configured client and the OpenAI API,
+              recording useful metadata about the calls that pass through it.
+            </p>
+            <p>
+              See activity by client, model, status, and tokens when usage is
+              available. It’s a practical companion to the official view—not a
+              replacement for it.
+            </p>
+            <a
+              class="dark-link"
+              href="https://github.com/Arittra-Bag/UsageHarbor"
+              >Read the project on GitHub <span aria-hidden="true">↗</span></a
+            >
+          </div>
+        </div>
+        <div class="wrap feature-grid">
+          <article>
+            <span class="feature-no">01</span>
+            <div class="feature-icon">⌁</div>
+            <h3>Connect a client</h3>
+            <p>
+              Point a compatible client with a configurable endpoint and bearer
+              token to your local Usage Harbor relay.
+            </p>
+          </article>
+          <article>
+            <span class="feature-no">02</span>
+            <div class="feature-icon">▤</div>
+            <h3>Keep a local ledger</h3>
+            <p>
+              Calls routed through the relay are recorded as metadata, giving
+              you a useful trail of activity on your machine.
+            </p>
+          </article>
+          <article>
+            <span class="feature-no">03</span>
+            <div class="feature-icon">◫</div>
+            <h3>See the wider picture</h3>
+            <p>
+              Bring in read-only official usage and cost reports with an
+              appropriate OpenAI organization admin key.
+            </p>
+          </article>
+        </div>
+      </section>
+
+      <section class="privacy-section" id="privacy">
+        <div class="wrap privacy-grid">
+          <div>
+            <p class="section-kicker">02 / A THOUGHTFUL APPROACH</p>
+            <h2>Clarity, with<br /><em>boundaries.</em></h2>
+            <p class="privacy-lead">
+              Your tools should help you understand your usage without
+              collecting more than they need.
+            </p>
+          </div>
+          <div class="principles">
+            <article>
+              <span>01</span>
+              <div>
+                <h3>Metadata, not conversations</h3>
+                <p>
+                  Usage Harbor does not store prompts or responses in its
+                  ledger. It records call metadata and token counts when
+                  available.
+                </p>
+              </div>
+            </article>
+            <article>
+              <span>02</span>
+              <div>
+                <h3>Only what you route</h3>
+                <p>
+                  The local ledger covers requests sent through the relay. Other
+                  API activity won’t appear in it.
+                </p>
+              </div>
+            </article>
+            <article>
+              <span>03</span>
+              <div>
+                <h3>Know the limits</h3>
+                <p>
+                  Official reports are read-only. Usage Harbor does not provide
+                  a credit balance API.
+                </p>
+              </div>
+            </article>
+          </div>
+        </div>
+      </section>
+
+      <section class="download-section light-section" id="downloads">
+        <div class="wrap">
+          <div class="download-heading">
+            <div>
+              <p class="section-kicker">03 / GET STARTED</p>
+              <h2>Find your<br /><em>harbor.</em></h2>
+            </div>
+            <div>
+              <p>
+                Choose your platform to visit GitHub Releases. Available builds
+                and installation details will appear there as releases are
+                published.
+              </p>
+              <a
+                class="dark-link"
+                href="https://github.com/Arittra-Bag/UsageHarbor/releases"
+                >View all releases <span aria-hidden="true">↗</span></a
+              >
+            </div>
+          </div>
+          <div class="platforms">
+            <a href="https://github.com/Arittra-Bag/UsageHarbor/releases"
+              ><span class="platform-icon">⌘</span
+              ><span
+                ><strong>macOS</strong
+                ><small>DMG · Apple Silicon &amp; Intel x64</small></span
+              ><span class="arrow">↗</span></a
+            ><a href="https://github.com/Arittra-Bag/UsageHarbor/releases"
+              ><span class="platform-icon">⊞</span
+              ><span
+                ><strong>Windows</strong
+                ><small>Installer · x64 &amp; ARM64</small></span
+              ><span class="arrow">↗</span></a
+            ><a href="https://github.com/Arittra-Bag/UsageHarbor/releases"
+              ><span class="platform-icon">◉</span
+              ><span
+                ><strong>Ubuntu</strong
+                ><small>.deb · x64 &amp; ARM64</small></span
+              ><span class="arrow">↗</span></a
+            >
+          </div>
+          <p class="availability">
+            Build availability may vary by release. Check the release assets for
+            your platform and architecture.
+          </p>
+        </div>
+      </section>
+    </main>
+    <footer>
+      <div class="wrap footer-main">
+        <div>
+          <a class="brand" href="#top"
+            ><span class="brand-mark" aria-hidden="true">✳</span
+            ><span>usage harbor<span class="brand-period">.</span></span></a
+          >
+          <p>A little clarity for the work you do.</p>
+        </div>
+        <div class="footer-links">
+          <a href="https://github.com/Arittra-Bag/UsageHarbor">GitHub ↗</a
+          ><a href="https://github.com/Arittra-Bag/UsageHarbor/releases"
+            >Releases ↗</a
+          ><a href="#top">Back to top ↑</a>
+        </div>
+      </div>
+      <div class="wrap footer-bottom">
+        <span>OPEN SOURCE, FOR A CLEARER VIEW.</span
+        ><span>MADE FOR YOUR DESKTOP.</span>
+      </div>
+    </footer>
+  </body>
+</html>

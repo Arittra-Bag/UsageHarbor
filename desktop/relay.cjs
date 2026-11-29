@@ -1,0 +1,182 @@
+'use strict';
+
+const http = require('node:http');
+const https = require('node:https');
+const { TextDecoder } = require('node:util');
+
+const ROUTES = new Map([
+  ['/v1/models', 'GET'],
+  ['/v1/responses', 'POST'],
+  ['/v1/chat/completions', 'POST'],
+  ['/v1/embeddings', 'POST'],
+]);
+const MAX_REQUEST = 10 * 1024 * 1024;
+const MAX_RESPONSE = 2 * 1024 * 1024;
+const MAX_EVENT = 256 * 1024;
+const HOP_HEADERS = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
+
+function headersWithoutHop(headers) {
+  const result = {};
+  const connection = String(headers.connection || '').toLowerCase().split(',').map((s) => s.trim());
+  for (const [name, value] of Object.entries(headers)) {
+    if (!HOP_HEADERS.has(name.toLowerCase()) && !connection.includes(name.toLowerCase()) && value !== undefined) result[name] = value;
+  }
+  return result;
+}
+
+function numberOrNull(value) {
+  return Number.isSafeInteger(value) && value >= 0 ? value : null;
+}
+
+function readUsage(data, record) {
+  if (!data || typeof data !== 'object') return;
+  const response = data.response && typeof data.response === 'object' ? data.response : data;
+  if (typeof response.model === 'string' && /^[A-Za-z0-9][A-Za-z0-9_:.-]{0,127}$/.test(response.model)) {
+    record.model = response.model;
+  }
+  const usage = response.usage;
+  if (!usage || typeof usage !== 'object') return;
+  record.input = numberOrNull(usage.input_tokens ?? usage.prompt_tokens);
+  record.output = numberOrNull(usage.output_tokens ?? usage.completion_tokens);
+  record.cached = numberOrNull(usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens);
+  record.reasoning = numberOrNull(usage.output_tokens_details?.reasoning_tokens ?? usage.completion_tokens_details?.reasoning_tokens);
+}
+
+function usageObserver(contentType, record) {
+  const decoder = new TextDecoder();
+  const sse = /^text\/event-stream\b/i.test(contentType || '');
+  let buffer = '';
+  let dropped = false;
+  function parseEvent(event) {
+    const lines = event.split(/\r?\n/).filter((line) => line.startsWith('data:'));
+    const data = lines.map((line) => line.slice(5).replace(/^ /, '')).join('\n');
+    if (!data || data === '[DONE]') return;
+    try { readUsage(JSON.parse(data), record); } catch { /* Ignore non-JSON events. */ }
+  }
+  function feedSse(text, final = false) {
+    buffer += text;
+    let match;
+    while ((match = /\r?\n\r?\n/.exec(buffer))) {
+      const event = buffer.slice(0, match.index);
+      buffer = buffer.slice(match.index + match[0].length);
+      if (!dropped && event.length <= MAX_EVENT) parseEvent(event);
+      dropped = false;
+    }
+    if (buffer.length > MAX_EVENT) { buffer = ''; dropped = true; }
+    if (final && !dropped && buffer) parseEvent(buffer);
+  }
+  return {
+    write(chunk) {
+      const text = decoder.decode(chunk, { stream: true });
+      if (sse) feedSse(text);
+      else if (!dropped) {
+        buffer += text;
+        if (buffer.length > MAX_RESPONSE) { buffer = ''; dropped = true; }
+      }
+    },
+    end() {
+      const tail = decoder.decode();
+      if (sse) feedSse(tail, true);
+      else if (!dropped) {
+        buffer += tail;
+        try { readUsage(JSON.parse(buffer), record); } catch { /* Missing or non-JSON usage remains unknown. */ }
+      }
+    },
+  };
+}
+
+function startRelay({ getKey, getClientToken, onRecord, port = 8766, request = https.request }) {
+  if (typeof getKey !== 'function' || typeof getClientToken !== 'function' || typeof onRecord !== 'function') {
+    throw new TypeError('getKey, getClientToken and onRecord are required');
+  }
+  const server = http.createServer((req, res) => {
+    const address = server.address();
+    const host = req.headers.host || '';
+    if (!address || !new RegExp(`^(?:localhost|127\\.0\\.0\\.1)(?::${address.port})?$`, 'i').test(host) || req.headers.origin !== undefined) {
+      res.writeHead(403).end();
+      return;
+    }
+    const expectedMethod = ROUTES.get(req.url);
+    if (!expectedMethod) { res.writeHead(404).end(); return; }
+    if (req.method !== expectedMethod) { res.writeHead(405, { Allow: expectedMethod }).end(); return; }
+    const match = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization || '');
+    let client;
+    try { client = match && getClientToken(match[1], req.url); } catch { client = null; }
+    if (typeof client !== 'string' || !client) { res.writeHead(401).end(); return; }
+    let key;
+    try { key = getKey(); } catch { key = null; }
+    if (typeof key !== 'string' || !key || /[\r\n]/.test(key)) { res.writeHead(503).end(); return; }
+    const started = Date.now();
+    const record = { at: new Date().toISOString(), client, endpoint: req.url, model: null, status: null, milliseconds: null, input: null, cached: null, output: null, reasoning: null };
+    let recorded = false;
+    let upstream;
+    function finish(status) {
+      if (recorded) return;
+      recorded = true;
+      record.status = status;
+      record.milliseconds = Date.now() - started;
+      try { onRecord({ ...record }); } catch (error) { server.emit('recordError', error); }
+    }
+    const chunks = [];
+    let length = 0;
+    req.on('data', (chunk) => {
+      length += chunk.length;
+      if (length > MAX_REQUEST) {
+        if (!res.headersSent) { res.writeHead(413).end(); finish(413); }
+      } else chunks.push(chunk);
+    });
+    req.on('aborted', () => { if (upstream) upstream.destroy(); finish(499); });
+    req.on('error', () => { if (upstream) upstream.destroy(); finish(res.statusCode === 413 ? 413 : 400); });
+    req.on('end', () => {
+      if (length > MAX_REQUEST) return;
+      const body = Buffer.concat(chunks);
+      if (req.method === 'POST') {
+        try {
+          const parsed = JSON.parse(body.toString('utf8'));
+          if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid body');
+        } catch { res.writeHead(400).end(); finish(400); return; }
+      }
+      const headers = {};
+      for (const name of ['content-type', 'accept', 'openai-beta']) {
+        if (req.headers[name] !== undefined) headers[name] = req.headers[name];
+      }
+      headers.authorization = `Bearer ${key}`;
+      headers.host = 'api.openai.com';
+      headers['content-length'] = String(body.length);
+      try {
+        upstream = request({ protocol: 'https:', hostname: 'api.openai.com', port: 443, path: req.url, method: req.method, headers }, (upstreamRes) => {
+          const status = upstreamRes.statusCode || 502;
+          const observer = status < 300 ? usageObserver(upstreamRes.headers['content-type'], record) : null;
+          res.writeHead(status, headersWithoutHop(upstreamRes.headers));
+          upstreamRes.on('data', (chunk) => observer?.write(chunk));
+          upstreamRes.on('end', () => { observer?.end(); finish(status); });
+          upstreamRes.on('error', () => { finish(status); res.destroy(); });
+          upstreamRes.on('aborted', () => { finish(status); res.destroy(); });
+          upstreamRes.pipe(res);
+        });
+        upstream.setTimeout(120000, () => {
+          if (!res.headersSent) res.writeHead(504).end(); else res.destroy();
+          finish(504);
+          upstream.destroy();
+        });
+        upstream.on('error', () => {
+          if (!res.headersSent) res.writeHead(502).end(); else res.destroy();
+          finish(502);
+        });
+        res.on('close', () => {
+          if (!res.writableFinished) { upstream.destroy(); finish(res.headersSent ? res.statusCode : 499); }
+        });
+        upstream.end(body);
+      } catch {
+        if (!res.headersSent) res.writeHead(502).end(); else res.destroy();
+        finish(502);
+      }
+    });
+  });
+  return new Promise((resolve, reject) => {
+    server.once('error', reject);
+    server.listen(port, '127.0.0.1', () => { server.removeListener('error', reject); resolve(server); });
+  });
+}
+
+module.exports = { startRelay };

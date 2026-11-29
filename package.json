@@ -1,0 +1,24 @@
+{
+  "name": "usage-harbor",
+  "productName": "Usage Harbor",
+  "version": "0.1.0",
+  "description": "A local usage ledger for OpenAI API clients",
+  "main": "desktop/main.cjs",
+  "author": {
+    "name": "Arittra Bag",
+    "email": "110278170+Arittra-Bag@users.noreply.github.com"
+  },
+  "license": "MIT",
+  "repository": "github:Arittra-Bag/UsageHarbor",
+  "private": true,
+  "scripts": {
+    "start": "electron .",
+    "test": "node --test test/*.test.cjs",
+    "package": "electron-builder"
+  },
+  "devDependencies": {
+    "electron": "45.5.0",
+    "electron-builder": "26.18.0"
+  },
+  "homepage": "https://github.com/Arittra-Bag/UsageHarbor"
+}
