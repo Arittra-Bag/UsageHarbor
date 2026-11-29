@@ -20,6 +20,17 @@
       <article><h2>Estimated cost</h2><b id="estimate">—</b><p id="estimate-note">Add model prices in Settings</p></article>
       <article class="cost"><h2>OpenAI reported spend</h2><b id="spend">—</b><p id="source">Optional organization report</p><p id="official-usage"></p></article>
     </section>
+    <section class="panel" aria-labelledby="insights-title">
+      <div class="section-title"><h2 id="insights-title">Insights</h2><span>Past 7 days · priced calls</span></div>
+      <div class="insights">
+        <article><h3>Cost by model</h3><ol id="pareto-models" class="pareto"></ol></article>
+        <article><h3>Cost by client</h3><ol id="pareto-clients" class="pareto"></ol></article>
+        <article><h3>Prompt caching</h3><p class="big" id="cache-rate">—</p><p id="cache-note">Share of input tokens served from cache</p></article>
+        <article><h3>Same tokens, other prices</h3><p id="whatif-note">Add prices for two or more models to compare.</p><ul id="whatif" class="whatif"></ul></article>
+        <article><h3>Next 7 days</h3><p class="big" id="forecast">—</p><p id="forecast-note"></p></article>
+      </div>
+      <p class="fine">Top 80% marks the fewest models or clients that make up 80% of priced cost. Other prices reuse recorded token counts, so output length and answer quality on another model are not measured. The 7-day range is an estimate based on recorded, priced usage over 56 full UTC days.</p>
+    </section>
     <section class="panel"><div class="section-title"><h2>Connected clients</h2></div>
       <div class="endpoint"><label for="endpoint">Local base URL</label><input id="endpoint" readonly><button id="copy-endpoint">Copy</button></div>
       <form id="client-form" autocomplete="off"><label for="name">Client name</label><input id="name" maxlength="48" required placeholder="OpenCode or a script"><button type="submit" class="primary">Create client token</button></form>

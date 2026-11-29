@@ -26,7 +26,7 @@ function notify() {
 
 function windowOpen() {
   window = new BrowserWindow({
-    width: 1140, height: 810, minWidth: 410, minHeight: 530, backgroundColor: "#f5f1e9",
+    width: 1140, height: 810, minWidth: 410, minHeight: 530, backgroundColor: "#f3f4f1",
     webPreferences: {
       preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true,
       nodeIntegration: false,

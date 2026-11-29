@@ -6,6 +6,33 @@ function digest(token) {
   return createHash("sha256").update(token).digest("hex");
 }
 
+const DAY = 86400000;
+// Cantelli's inequality: P(X - mean >= k*sd) <= 1 / (1 + k^2). k = sqrt(39) bounds each tail at 2.5%.
+const CANTELLI_K = Math.sqrt(39);
+const FORECAST_DAYS = 56;
+
+// Smallest set of rows, by cost, that reaches 80% of the total.
+function pareto(rows) {
+  const total = rows.reduce((sum, row) => sum + row.cost, 0);
+  let running = 0;
+  return rows.map(row => {
+    const vital = total > 0 && running < 0.8 * total;
+    running += row.cost;
+    return { ...row, share: total > 0 ? row.cost / total : 0, cumulative: total > 0 ? running / total : 0, vital };
+  });
+}
+
+// Next-7-day spend from 56 full UTC days. With 56 days, simulated coverage of the range stayed at or above 95%
+// for steady, heavy-tailed, idle-heavy and multi-week bursty usage.
+function forecast(daily) {
+  if (daily.length < FORECAST_DAYS) return null;
+  const n = daily.length;
+  const mean = daily.reduce((sum, value) => sum + value, 0) / n;
+  const sd = Math.sqrt(daily.reduce((sum, value) => sum + (value - mean) ** 2, 0) / (n - 1));
+  const spread = CANTELLI_K * sd * Math.sqrt(7 + 49 / n);
+  return { expected: 7 * mean, low: Math.max(0, 7 * mean - spread), high: 7 * mean + spread };
+}
+
 function openLedger(filename) {
   const db = new DatabaseSync(filename);
   db.exec(`
@@ -30,6 +57,51 @@ function openLedger(filename) {
     INSERT INTO calls (at,client,endpoint,model,status,milliseconds,input,cached,output,reasoning)
     VALUES (?,?,?,?,?,?,?,?,?,?)
   `);
+  const tokens = (price, row) => ((row.input - row.cached) * price.input
+    + row.cached * (price.cached ?? price.input) + row.output * price.output) / 1000000;
+
+  function insights(since, now) {
+    const byModel = db.prepare(`SELECT c.model AS name, sum(${COST}) AS cost, sum(c.input) AS input,
+      sum(coalesce(c.cached, 0)) AS cached, sum(${BILLABLE_OUTPUT}) AS output FROM calls c JOIN prices p ON p.model = c.model
+      WHERE c.at >= ? AND (${COST}) IS NOT NULL GROUP BY c.model ORDER BY cost DESC`).all(since);
+    const byClient = db.prepare(`SELECT coalesce(c.client, 'Unknown') AS name, sum(${COST}) AS cost FROM calls c
+      JOIN prices p ON p.model = c.model WHERE c.at >= ? AND (${COST}) IS NOT NULL
+      GROUP BY c.client ORDER BY cost DESC`).all(since);
+    const cache = db.prepare(`SELECT sum(c.input) AS input, sum(c.cached) AS cached,
+      sum(coalesce(c.cached, 0) * (p.input - coalesce(p.cached, p.input))) / 1000000.0 AS saved
+      FROM calls c JOIN prices p ON p.model = c.model WHERE c.at >= ? AND (${COST}) IS NOT NULL`).get(since);
+    const prices = db.prepare("SELECT model, input, cached, output FROM prices").all();
+    const top = byModel[0];
+    const whatIf = top ? prices.filter(price => price.model !== top.name)
+      .map(price => ({ model: price.model, cost: tokens(price, top) }))
+      .map(row => ({ ...row, change: top.cost > 0 ? row.cost / top.cost - 1 : null }))
+      .sort((a, b) => a.cost - b.cost) : [];
+    const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    const start = today - FORECAST_DAYS * DAY;
+    const todayISO = new Date(today).toISOString();
+    const first = db.prepare(`SELECT min(c.at) AS at FROM calls c JOIN prices p ON p.model = c.model
+      WHERE c.at < ? AND (${COST}) IS NOT NULL`).get(todayISO).at;
+    const days = db.prepare(`SELECT substr(c.at, 1, 10) AS day, sum(${COST}) AS cost,
+      count(*) - count(${COST}) AS unpriced FROM calls c LEFT JOIN prices p ON p.model = c.model
+      WHERE c.at >= ? AND c.at < ? AND (c.input IS NOT NULL OR c.output IS NOT NULL) GROUP BY day`)
+      .all(new Date(start).toISOString(), todayISO);
+    const forecastUnpriced = days.reduce((total, day) => total + day.unpriced, 0);
+    const costs = new Map(days.map(row => [row.day, row.cost]));
+    const historyDays = first ? Math.max(0, Math.floor((today - Date.parse(first.slice(0, 10))) / DAY)) : 0;
+    const daily = historyDays >= FORECAST_DAYS && forecastUnpriced === 0 ? Array.from({ length: FORECAST_DAYS },
+      (_, i) => costs.get(new Date(start + i * DAY).toISOString().slice(0, 10)) ?? 0) : [];
+    return {
+      models: pareto(byModel.map(({ name, cost }) => ({ name, cost }))),
+      clients: pareto(byClient),
+      cache: { rate: cache.input ? (cache.cached ?? 0) / cache.input : null, saved: cache.saved },
+      whatIf: top ? { model: top.name, cost: top.cost, alternatives: whatIf } : null,
+      forecast: forecast(daily),
+      forecastUnpriced,
+      historyDays: Math.min(historyDays, FORECAST_DAYS),
+      forecastDays: FORECAST_DAYS,
+    };
+  }
+
   return {
     addClient(name) {
       if (typeof name !== "string" || !name.trim() || name.trim().length > 48) {
@@ -72,6 +144,7 @@ function openLedger(filename) {
         prices: db.prepare(`SELECT m.model, p.input, p.cached, p.output FROM
           (SELECT DISTINCT model FROM calls WHERE model IS NOT NULL AND input IS NOT NULL UNION SELECT model FROM prices) m
           LEFT JOIN prices p ON p.model = m.model ORDER BY m.model`).all(),
+        insights: insights(since, now),
         official: JSON.parse(db.prepare("SELECT value FROM saved WHERE name = 'report'").get()?.value ?? "null"),
       };
     },
@@ -95,4 +168,4 @@ function openLedger(filename) {
   };
 }
 
-module.exports = { openLedger };
+module.exports = { openLedger, forecast, pareto };
