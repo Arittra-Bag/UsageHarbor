@@ -29,7 +29,7 @@ async function render() {
   text("cached", "Cached input " + count(totals.cached));
   text("output", count(totals.output));
   text("reasoning", "Reasoning " + count(totals.reasoning));
-  text("estimate", totals.metered ? money(totals.cost ?? 0) : "—");
+  text("estimate", money(totals.cost));
   text("estimate-note", totals.unpriced ? `Unpriced calls: ${count(totals.unpriced)} · Settings` : "From your model prices · Past 7 days");
   text("spend", official ? dollars.format(official.costs.reduce((sum, day) => sum + day.micros, 0) / 1000000) : "—");
   text("source", official ? (official.project ? "Project" : "Organization") + " · " + stamp.format(new Date(official.checkedAt)) : "Optional organization report");

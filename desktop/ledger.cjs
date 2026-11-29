@@ -47,9 +47,12 @@ function openLedger(filename) {
       cached REAL, output REAL NOT NULL);
   `);
   // USD per 1M tokens. Cached tokens are part of input, and reasoning tokens are part of output.
-  const COST = `CASE WHEN p.model IS NULL OR c.input IS NULL OR c.output IS NULL THEN NULL ELSE
+  // Embeddings report input only, including calls already stored with NULL output.
+  const BILLABLE_OUTPUT = `CASE WHEN c.endpoint = '/v1/embeddings' THEN 0 ELSE c.output END`;
+  const COST = `CASE WHEN p.model IS NULL OR c.input IS NULL THEN NULL ELSE
     ((c.input - coalesce(c.cached, 0)) * p.input + coalesce(c.cached, 0) * coalesce(p.cached, p.input)
-    + c.output * p.output) / 1000000.0 END`;
+    + (${BILLABLE_OUTPUT}) * p.output) / 1000000.0 END`;
+  const COUNTED_ENDPOINT = "c.endpoint != '/v1/models' AND c.endpoint NOT LIKE '/v1/models/%'";
   const record = db.prepare(`
     INSERT INTO calls (at,client,endpoint,model,status,milliseconds,input,cached,output,reasoning)
     VALUES (?,?,?,?,?,?,?,?,?,?)
@@ -123,12 +126,11 @@ function openLedger(filename) {
       const totals = db.prepare(`SELECT count(*) AS requests, sum(c.input) AS input,
         sum(c.cached) AS cached, sum(c.output) AS output, sum(c.reasoning) AS reasoning,
         count(c.input) AS metered, sum(${COST}) AS cost, count(c.input) - count(${COST}) AS unpriced
-        FROM calls c LEFT JOIN prices p ON p.model = c.model WHERE c.at >= ? AND c.endpoint != '/v1/models'
-        AND c.endpoint NOT LIKE '/v1/models/%'`).get(since);
+        FROM calls c LEFT JOIN prices p ON p.model = c.model WHERE c.at >= ? AND ${COUNTED_ENDPOINT}`).get(since);
       return {
         totals,
         clients: db.prepare(`SELECT k.id, k.name, count(c.id) AS requests, sum(${COST}) AS cost
-          FROM clients k LEFT JOIN calls c ON c.client = k.name AND c.at >= ?
+          FROM clients k LEFT JOIN calls c ON c.client = k.name AND c.at >= ? AND ${COUNTED_ENDPOINT}
           LEFT JOIN prices p ON p.model = c.model GROUP BY k.id ORDER BY k.name`).all(since),
         calls: db.prepare(`SELECT c.at,c.client,c.endpoint,c.model,c.status,c.milliseconds,c.input,c.cached,
           c.output,c.reasoning,${COST} AS cost FROM calls c LEFT JOIN prices p ON p.model = c.model
