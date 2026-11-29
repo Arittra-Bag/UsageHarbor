@@ -31,12 +31,41 @@ jobs:
           cache: npm
       - run: npm ci
       - run: npm test
-      # These CI artifacts are unsigned. Signing and notarization require a
-      # separate trusted release process with protected credentials.
+      # Ad-hoc Mac signatures catch broken application bundles. Trusted
+      # signing and notarization require protected release credentials.
       - name: Build installer
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
-        run: npm run package -- --${{ matrix.platform }} ${{ matrix.target }} --${{ matrix.arch }} --publish never
+        run: npm run package -- --${{ matrix.platform }} ${{ matrix.target }} --${{ matrix.arch }} --publish never ${{ matrix.os == 'macos' && '-c.mac.identity=- -c.mac.hardenedRuntime=false' || '' }}
+      - name: Verify macOS application and image
+        if: matrix.os == 'macos' && github.event_name != 'pull_request'
+        run: |
+          codesign --verify --deep --strict dist/mac*/"Usage Harbor.app"
+          hdiutil verify dist/*.dmg
+      - name: Smoke-test the installed macOS app
+        if: matrix.os == 'macos' && github.event_name != 'pull_request'
+        run: |
+          mount_point=$(mktemp -d)
+          hdiutil attach dist/*.dmg -readonly -nobrowse -mountpoint "$mount_point"
+          trap 'hdiutil detach "$mount_point"' EXIT
+          ditto "$mount_point/Usage Harbor.app" "$RUNNER_TEMP/Usage Harbor.app"
+          node test/packaged-relay.cjs "$RUNNER_TEMP/Usage Harbor.app/Contents/MacOS/Usage Harbor"
+      - name: Smoke-test the installed Windows app
+        if: matrix.os == 'windows' && github.event_name != 'pull_request'
+        shell: pwsh
+        run: |
+          $installer = (Get-ChildItem -Path dist -Filter "*.exe").FullName
+          $folder = Join-Path $env:RUNNER_TEMP "Usage Harbor"
+          $result = Start-Process -FilePath $installer -ArgumentList "/S /D=$folder" -PassThru -Wait
+          if ($result.ExitCode -ne 0) { throw "Installer exit code $($result.ExitCode)" }
+          node test/packaged-relay.cjs (Join-Path $folder "Usage Harbor.exe")
+      - name: Smoke-test the installed Ubuntu app
+        if: matrix.os == 'ubuntu' && github.event_name != 'pull_request'
+        run: |
+          package=$(realpath dist/*.deb)
+          test "$(dpkg-deb -f "$package" Architecture)" = "${{ matrix.arch == 'x64' && 'amd64' || 'arm64' }}"
+          sudo apt-get install -y "$package"
+          node test/packaged-relay.cjs /usr/bin/usage-harbor
       - uses: actions/upload-artifact@v4
         with:
           name: usage-harbor-${{ matrix.os }}-${{ matrix.arch }}
