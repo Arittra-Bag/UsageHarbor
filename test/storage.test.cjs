@@ -57,9 +57,9 @@ test("vault never stores unencrypted keys and rejects Linux's fallback", t => {
 
 test("ledger estimates cost from saved model prices", t => {
   const temp = mkdtempSync(join(tmpdir(), "harbor-price-"));
-  t.after(() => rmSync(temp, { force: true, recursive: true }));
   const ledger = openLedger(join(temp, "usage.sqlite"));
-  t.after(() => ledger.close());
+  // Close before deleting: Windows cannot remove an open SQLite file, and after hooks run in order.
+  t.after(() => { ledger.close(); rmSync(temp, { force: true, recursive: true }); });
   ledger.addClient("codex");
   ledger.addClient("idle");
   const at = "2026-11-29T12:00:00.000Z";
