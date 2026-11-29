@@ -10,6 +10,24 @@ const { setTimeout: sleep } = require("node:timers/promises");
 const localURL = "http://127.0.0.1:8766/v1/models";
 const probe = () => fetch(localURL, { signal: AbortSignal.timeout(800) }).then(response => response.status);
 
+function groupAlive(pid) {
+  try {
+    process.kill(-pid, 0);
+    return true;
+  } catch {
+    return false;
+  }
+}
+
+// Electron helpers share the process group and can outlive xvfb-run, still writing to the profile.
+async function stopGroup(pid) {
+  process.kill(-pid);
+  for (let i = 0; i < 50 && groupAlive(pid); i++) await sleep(100);
+  if (!groupAlive(pid)) return;
+  process.kill(-pid, "SIGKILL");
+  for (let i = 0; i < 20 && groupAlive(pid); i++) await sleep(100);
+}
+
 async function main() {
   assert.ok(process.argv[2], "Supply the installed desktop executable.");
   const executable = resolve(process.argv[2]);
@@ -35,12 +53,13 @@ async function main() {
     }
     throw new Error("The installed desktop app did not start its local relay.");
   } finally {
-    if (child.pid && child.exitCode === null && child.signalCode === null) {
-      if (process.platform === "linux") process.kill(-child.pid);
-      else child.kill();
+    if (process.platform === "linux" && child.pid && groupAlive(child.pid)) {
+      await stopGroup(child.pid);
+    } else if (child.pid && child.exitCode === null && child.signalCode === null) {
+      child.kill();
       await Promise.race([closed, sleep(3000)]);
     }
-    rmSync(profile, { recursive: true, force: true, maxRetries: 4 });
+    rmSync(profile, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 }
 
