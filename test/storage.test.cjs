@@ -105,9 +105,8 @@ test("forecast matches the Cantelli range and needs 56 days", () => {
 
 test("insights price caching, what-if and forecast gating from the ledger", t => {
   const temp = mkdtempSync(join(tmpdir(), "harbor-insights-"));
-  t.after(() => rmSync(temp, { force: true, recursive: true }));
   const ledger = openLedger(join(temp, "usage.sqlite"));
-  t.after(() => ledger.close());
+  t.after(() => { ledger.close(); rmSync(temp, { force: true, recursive: true }); });
   const now = new Date("2026-11-29T12:00:00.000Z");
   const call = (at, client, model, input, cached, output) => ledger.record({ at, client, endpoint: "/v1/responses",
     model, status: 200, milliseconds: 5, input, cached, output, reasoning: null });
