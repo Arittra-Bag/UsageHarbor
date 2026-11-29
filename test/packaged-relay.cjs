@@ -59,6 +59,9 @@ async function main() {
   const profile = mode ? resolve(savedProfile) : mkdtempSync(join(tmpdir(), "harbor-package-test-"));
   if (mode === "preview") mkdirSync(profile);
   const args = ["--user-data-dir=" + profile];
+  // The relay checks storage availability after token authentication.
+  if (process.platform === "darwin") args.push("--use-mock-keychain");
+  if (process.platform === "linux") args.push("--password-store=basic");
   const cmd = process.platform === "linux" ? "xvfb-run" : executable;
   const child = spawn(cmd, process.platform === "linux" ? ["-a", executable, ...args] : args,
     { stdio: "ignore", windowsHide: true, detached: process.platform === "linux" });
