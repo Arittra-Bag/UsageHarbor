@@ -22,6 +22,20 @@ for (const tab of tabs) {
 }
 
 // Copy buttons: a fixed string, or the visible setup panel's text.
+const copyStatus = document.getElementById("copy-status");
+let statusTimer;
+function announce(message) {
+  copyStatus.textContent = message;
+  clearTimeout(statusTimer);
+  statusTimer = setTimeout(() => { copyStatus.textContent = ""; }, 5000);
+}
+function selectText(element) {
+  const range = document.createRange();
+  range.selectNodeContents(element);
+  const selection = getSelection();
+  selection.removeAllRanges();
+  selection.addRange(range);
+}
 for (const button of document.querySelectorAll(".copy")) {
   button.addEventListener("click", async () => {
     const text = button.hasAttribute("data-copy-panel")
@@ -31,8 +45,11 @@ for (const button of document.querySelectorAll(".copy")) {
       await navigator.clipboard.writeText(text);
       button.dataset.copied = "true";
       setTimeout(() => delete button.dataset.copied, 1500);
-    } catch {
-      // Clipboard can be blocked (insecure context, permissions); the text stays selectable.
+      announce("Copied to clipboard.");
+    } catch (error) {
+      console.warn("Clipboard write failed:", error);
+      selectText(button.closest(".cmd, .terminal").querySelector('pre:not([hidden])'));
+      announce("Copy was blocked by the browser. The text is selected, so press Ctrl+C or Cmd+C to copy it.");
     }
   });
 }
