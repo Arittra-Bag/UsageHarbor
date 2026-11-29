@@ -10,7 +10,7 @@ const { tmpdir } = require("node:os");
 const { setTimeout: sleep } = require("node:timers/promises");
 
 const localURL = "http://127.0.0.1:8766/v1/models";
-const fixtureName = "Preview upgrade fixture";
+const fixtureName = "Previous version upgrade fixture";
 const fixtureToken = "uh_" + "a".repeat(43);
 const probe = (headers) => fetch(localURL, { headers, signal: AbortSignal.timeout(800) })
   .then(response => response.status);
@@ -18,7 +18,7 @@ const probe = (headers) => fetch(localURL, { headers, signal: AbortSignal.timeou
 function verifyProfile(profile, mode) {
   const db = new DatabaseSync(join(profile, "usage.sqlite"), { readOnly: mode === "upgrade" });
   try {
-    if (mode === "preview") {
+    if (mode === "previous") {
       db.prepare("INSERT INTO clients(name,digest) VALUES(?,?)")
         .run(fixtureName, createHash("sha256").update(fixtureToken).digest("hex"));
       db.prepare(`INSERT INTO calls(at,client,endpoint,model,status,milliseconds,input,output)
@@ -55,9 +55,9 @@ async function main() {
   const executable = resolve(process.argv[2]);
   await assert.rejects(probe, "The loopback port should be free before the app starts.");
   const [mode, savedProfile] = process.argv.slice(3);
-  assert.ok(!mode || (["preview", "upgrade"].includes(mode) && savedProfile), "Supply preview or upgrade and a test profile.");
+  assert.ok(!mode || (["previous", "upgrade"].includes(mode) && savedProfile), "Supply previous or upgrade and a test profile.");
   const profile = mode ? resolve(savedProfile) : mkdtempSync(join(tmpdir(), "harbor-package-test-"));
-  if (mode === "preview") mkdirSync(profile);
+  if (mode === "previous") mkdirSync(profile);
   const args = ["--user-data-dir=" + profile];
   // The relay checks storage availability after token authentication.
   if (process.platform === "darwin") args.push("--use-mock-keychain");
@@ -96,7 +96,7 @@ async function main() {
   }
   if (mode) verifyProfile(profile, mode);
   console.log(mode === "upgrade"
-    ? "Installed upgrade retained the preview ledger and local client token."
+    ? "Installed upgrade retained the previous ledger and local client token."
     : "Installed Usage Harbor started and enforced loopback authentication.");
 }
 

@@ -15,6 +15,21 @@ files:
   - package.json
 mac:
   target: dmg
+  icon: build/UsageHarbor.icns
+dmg:
+  title: Install Usage Harbor ${version}
+  icon: build/UsageHarbor.icns
+  background: build/dmg-background.png
+  iconSize: 90
+  iconTextSize: 13
+  contents:
+    - x: 166
+      y: 218
+      type: file
+    - x: 454
+      y: 218
+      type: link
+      path: /Applications
 win:
   target: nsis
 linux:

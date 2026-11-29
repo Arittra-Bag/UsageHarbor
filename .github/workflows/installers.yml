@@ -37,7 +37,7 @@ jobs:
         env:
           CSC_IDENTITY_AUTO_DISCOVERY: 'false'
         run: npm run package -- --${{ matrix.platform }} ${{ matrix.target }} --${{ matrix.arch }} --publish never ${{ matrix.os == 'macos' && '-c.mac.identity=- -c.mac.hardenedRuntime=false' || '' }}
-      - name: Fetch the verified preview installer for upgrade tests
+      - name: Fetch the verified previous installer for upgrade tests
         if: github.event_name != 'pull_request'
         shell: bash
         env:
@@ -53,18 +53,18 @@ jobs:
             windows) platform=Windows ;;
             ubuntu) platform=Ubuntu; [[ "$arch" != x64 ]] || arch=amd64 ;;
           esac
-          filename="UsageHarbor-0.1.0-preview.1-$platform-$arch.$MATRIX_EXTENSION"
-          gh release download v0.1.0-preview.1 --repo "$GITHUB_REPOSITORY" \
-            --pattern "$filename" --pattern SHA256SUMS.txt --dir preview-qa
+          filename="UsageHarbor-1.0.0-$platform-$arch.$MATRIX_EXTENSION"
+          gh release download v1.0.0 --repo "$GITHUB_REPOSITORY" \
+            --pattern "$filename" --pattern SHA256SUMS.txt --dir previous-qa
           node - "$filename" <<'NODE'
           const assert = require("node:assert/strict");
           const { createHash } = require("node:crypto");
           const { readFileSync } = require("node:fs");
           const name = process.argv[2];
-          const sums = readFileSync("preview-qa/SHA256SUMS.txt");
+          const sums = readFileSync("previous-qa/SHA256SUMS.txt");
           const digest = data => createHash("sha256").update(data).digest("hex");
-          assert.equal(digest(sums), "03181f6871e2129fb25cfa3bebf90438be6d4dd4d3be1dd2f4dc42f9d9b4e515");
-          assert.ok(sums.toString().split("\n").includes(digest(readFileSync("preview-qa/" + name)) + "  " + name));
+          assert.equal(digest(sums), "93a447c35aeda36a702201055db65cc2b422928620efcd32add09c74128cc248");
+          assert.ok(sums.toString().split("\n").includes(digest(readFileSync("previous-qa/" + name)) + "  " + name));
           NODE
       - name: Verify macOS application and image
         if: matrix.os == 'macos' && github.event_name != 'pull_request'
@@ -77,14 +77,17 @@ jobs:
           mount_point=$(mktemp -d)
           app="$RUNNER_TEMP/Usage Harbor.app"
           binary="$app/Contents/MacOS/Usage Harbor"
-          profile="$RUNNER_TEMP/preview-profile"
+          profile="$RUNNER_TEMP/previous-profile"
           trap 'hdiutil detach "$mount_point" >/dev/null 2>&1 || true' EXIT
-          hdiutil attach preview-qa/*.dmg -readonly -nobrowse -mountpoint "$mount_point"
+          hdiutil attach previous-qa/*.dmg -readonly -nobrowse -mountpoint "$mount_point"
           ditto "$mount_point/Usage Harbor.app" "$app"
-          node test/packaged-relay.cjs "$binary" preview "$profile"
+          node test/packaged-relay.cjs "$binary" previous "$profile"
           hdiutil detach "$mount_point"
-          mv "$app" "$RUNNER_TEMP/Preview.app"
+          mv "$app" "$RUNNER_TEMP/Previous.app"
           hdiutil attach dist/*.dmg -readonly -nobrowse -mountpoint "$mount_point"
+          test "$(readlink "$mount_point/Applications")" = /Applications
+          test -s "$mount_point/.background.tiff"
+          cmp build/UsageHarbor.icns "$mount_point/Usage Harbor.app/Contents/Resources/icon.icns"
           ditto "$mount_point/Usage Harbor.app" "$app"
           node test/packaged-relay.cjs "$binary"
           node test/packaged-relay.cjs "$binary" upgrade "$profile"
@@ -94,15 +97,15 @@ jobs:
         run: |
           $installer = (Get-ChildItem -Path dist -Filter "*.exe").FullName
           $folder = Join-Path $env:RUNNER_TEMP "Usage Harbor"
-          $preview = (Get-ChildItem -Path preview-qa -Filter "*.exe").FullName
-          $profile = Join-Path $env:RUNNER_TEMP "preview-profile"
+          $previous = (Get-ChildItem -Path previous-qa -Filter "*.exe").FullName
+          $profile = Join-Path $env:RUNNER_TEMP "previous-profile"
           $binary = Join-Path $folder "Usage Harbor.exe"
           function Install-Harbor($file) {
             $result = Start-Process -FilePath $file -ArgumentList "/S /D=$folder" -PassThru -Wait
             if ($result.ExitCode -ne 0) { throw "Installer exit code $($result.ExitCode)" }
           }
-          Install-Harbor $preview
-          node test/packaged-relay.cjs $binary preview $profile
+          Install-Harbor $previous
+          node test/packaged-relay.cjs $binary previous $profile
           if ($LASTEXITCODE -ne 0) { exit $LASTEXITCODE }
           Install-Harbor $installer
           node test/packaged-relay.cjs $binary
@@ -113,9 +116,9 @@ jobs:
         run: |
           package=$(realpath dist/*.deb)
           test "$(dpkg-deb -f "$package" Architecture)" = "${{ matrix.arch == 'x64' && 'amd64' || 'arm64' }}"
-          profile="$RUNNER_TEMP/preview-profile"
-          sudo apt-get install -y "$PWD"/preview-qa/*.deb
-          node test/packaged-relay.cjs /usr/bin/usage-harbor preview "$profile"
+          profile="$RUNNER_TEMP/previous-profile"
+          sudo apt-get install -y "$PWD"/previous-qa/*.deb
+          node test/packaged-relay.cjs /usr/bin/usage-harbor previous "$profile"
           sudo apt-get install -y "$package"
           node test/packaged-relay.cjs /usr/bin/usage-harbor
           node test/packaged-relay.cjs /usr/bin/usage-harbor upgrade "$profile"
