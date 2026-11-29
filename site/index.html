@@ -309,40 +309,29 @@ supports_websockets = false</pre>
               <h2 class="h2">Native installers. No Node, no Python.</h2>
             </div>
             <a class="release-link" href="https://github.com/Arittra-Bag/UsageHarbor/releases">
-              All releases and SHA256SUMS
+              All releases
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7" /><path d="M8 7h9v9" /></svg>
             </a>
           </div>
           <div class="platforms">
-            <a class="platform" href="https://github.com/Arittra-Bag/UsageHarbor/releases">
-              <span class="platform-head"><strong>macOS</strong><span class="tag">.dmg</span></span>
-              <dl>
-                <div><dt>package</dt><dd>disk image</dd></div>
-                <div><dt>arch</dt><dd>Apple Silicon · Intel</dd></div>
-                <div><dt>keys in</dt><dd>Keychain</dd></div>
-              </dl>
-              <span class="platform-cta">Get it on GitHub Releases <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7" /><path d="M8 7h9v9" /></svg></span>
-            </a>
-            <a class="platform" href="https://github.com/Arittra-Bag/UsageHarbor/releases">
-              <span class="platform-head"><strong>Windows</strong><span class="tag">.exe</span></span>
-              <dl>
-                <div><dt>package</dt><dd>NSIS setup</dd></div>
-                <div><dt>arch</dt><dd>Arm64 · x64</dd></div>
-                <div><dt>keys in</dt><dd>DPAPI</dd></div>
-              </dl>
-              <span class="platform-cta">Get it on GitHub Releases <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7" /><path d="M8 7h9v9" /></svg></span>
-            </a>
-            <a class="platform" href="https://github.com/Arittra-Bag/UsageHarbor/releases">
-              <span class="platform-head"><strong>Ubuntu 22.04+</strong><span class="tag">.deb</span></span>
-              <dl>
-                <div><dt>package</dt><dd>Debian package</dd></div>
-                <div><dt>arch</dt><dd>Arm64 · amd64</dd></div>
-                <div><dt>keys in</dt><dd>libsecret / KWallet</dd></div>
-              </dl>
-              <span class="platform-cta">Get it on GitHub Releases <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7" /><path d="M8 7h9v9" /></svg></span>
-            </a>
+            <article class="platform" aria-labelledby="download-macos">
+              <div class="platform-head"><h3 id="download-macos">macOS</h3><span class="tag">.dmg</span></div>
+              <a class="platform-cta" aria-label="Download Apple Silicon (Arm64) for macOS" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v0.1.0-preview.1/UsageHarbor-0.1.0-preview.1-macOS-arm64.dmg">Apple Silicon (Arm64) <span aria-hidden="true">↓</span></a>
+              <a class="platform-cta" aria-label="Download Intel (x64) for macOS" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v0.1.0-preview.1/UsageHarbor-0.1.0-preview.1-macOS-x64.dmg">Intel (x64) <span aria-hidden="true">↓</span></a>
+            </article>
+            <article class="platform" aria-labelledby="download-windows">
+              <div class="platform-head"><h3 id="download-windows">Windows</h3><span class="tag">.exe</span></div>
+              <a class="platform-cta" aria-label="Download Intel or AMD (x64) for Windows" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v0.1.0-preview.1/UsageHarbor-0.1.0-preview.1-Windows-x64.exe">Intel or AMD (x64) <span aria-hidden="true">↓</span></a>
+              <a class="platform-cta" aria-label="Download Arm64 for Windows" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v0.1.0-preview.1/UsageHarbor-0.1.0-preview.1-Windows-arm64.exe">Arm64 <span aria-hidden="true">↓</span></a>
+            </article>
+            <article class="platform" aria-labelledby="download-linux">
+              <div class="platform-head"><h3 id="download-linux">Ubuntu / Debian</h3><span class="tag">.deb</span></div>
+              <a class="platform-cta" aria-label="Download Intel or AMD (amd64) Debian package" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v0.1.0-preview.1/UsageHarbor-0.1.0-preview.1-Ubuntu-amd64.deb">Intel or AMD (amd64) <span aria-hidden="true">↓</span></a>
+              <a class="platform-cta" aria-label="Download Arm64 Debian package" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v0.1.0-preview.1/UsageHarbor-0.1.0-preview.1-Ubuntu-arm64.deb">Arm64 <span aria-hidden="true">↓</span></a>
+              <p class="platform-note">Tested on Ubuntu 22.04. Debian compatibility is unverified.</p>
+            </article>
           </div>
-          <p class="note"><span class="square"></span><span>0.1.0 is a test preview. macOS builds are ad-hoc signed without notarization and Windows builds carry no Authenticode signature, so expect an OS warning. Check files against SHA256SUMS.txt.</span></p>
+          <p class="note"><span class="square"></span><span>These are 0.1.0 preview builds. macOS and Windows may show an OS warning. <a href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v0.1.0-preview.1/SHA256SUMS.txt">Download SHA256SUMS</a> to verify your installer.</span></p>
         </div>
       </section>
     </main>
