@@ -40,6 +40,7 @@ async function main() {
     await page.keyboard.insertText(fixture);
     assert.equal(await input.inputValue(), fixture);
     await page.keyboard.press("Escape");
+    await page.waitForFunction(() => document.getElementById("project-key").value === "");
     assert.equal(await input.inputValue(), "");
     assert.deepEqual(problems, []);
     console.log("PASS Electron desktop launch, blank state, token creation/revocation, masked key entry");
