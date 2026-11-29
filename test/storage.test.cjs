@@ -5,7 +5,7 @@ const { test } = require("node:test");
 const { mkdtempSync, readFileSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
 const { tmpdir } = require("node:os");
-const { openLedger } = require("../desktop/ledger.cjs");
+const { openLedger, forecast, pareto } = require("../desktop/ledger.cjs");
 const { openVault } = require("../desktop/vault.cjs");
 
 test("ledger persists attributed metadata and revokes local tokens", t => {
@@ -85,4 +85,53 @@ test("ledger estimates cost from saved model prices", t => {
   assert.throws(() => ledger.savePrice("bad model", 1, null, 1), /Unknown model/);
   ledger.savePrice("priced", null, null, null);
   assert.equal(ledger.report(new Date(at)).totals.cost, 1);
+});
+
+test("pareto marks the smallest set reaching 80% of cost", () => {
+  const rows = pareto([{ name: "a", cost: 70 }, { name: "b", cost: 15 }, { name: "c", cost: 10 }, { name: "d", cost: 5 }]);
+  assert.deepEqual(rows.map(row => row.vital), [true, true, false, false]);
+  assert.deepEqual(rows.map(row => row.cumulative), [0.7, 0.85, 0.95, 1]);
+  assert.deepEqual(pareto([{ name: "zero", cost: 0 }]).map(row => row.vital), [false]);
+});
+
+test("forecast matches the Cantelli range and needs 56 days", () => {
+  assert.equal(forecast(Array(55).fill(1)), null);
+  // Expected values computed independently in Wolfram Language for Mod[i, 7], i = 0..55.
+  const result = forecast(Array.from({ length: 56 }, (_, i) => i % 7));
+  assert.equal(result.expected, 21);
+  assert.equal(result.low, 0);
+  assert.ok(Math.abs(result.high - 56.367165049468746) < 1e-9);
+});
+
+test("insights price caching, what-if and forecast gating from the ledger", t => {
+  const temp = mkdtempSync(join(tmpdir(), "harbor-insights-"));
+  t.after(() => rmSync(temp, { force: true, recursive: true }));
+  const ledger = openLedger(join(temp, "usage.sqlite"));
+  t.after(() => ledger.close());
+  const now = new Date("2026-11-29T12:00:00.000Z");
+  const call = (at, client, model, input, cached, output) => ledger.record({ at, client, endpoint: "/v1/responses",
+    model, status: 200, milliseconds: 5, input, cached, output, reasoning: null });
+  call("2026-11-29T10:00:00.000Z", "codex", "big", 1_000_000, 500_000, 100_000);
+  call("2026-11-29T11:00:00.000Z", "script", "small", 1_000_000, 0, 0);
+  ledger.savePrice("big", 4, 1, 16);
+  ledger.savePrice("small", 1, null, 2);
+  let insights = ledger.report(now).insights;
+  // big: 0.5M x $4 + 0.5M x $1 + 0.1M x $16 = 4.1. small: 1M x $1 = 1.
+  assert.deepEqual(insights.models.map(row => [row.name, row.cost, row.vital]), [["big", 4.1, true], ["small", 1, false]]);
+  assert.deepEqual(insights.clients.map(row => row.name), ["codex", "script"]);
+  assert.equal(insights.cache.rate, 0.25);
+  assert.equal(insights.cache.saved, 1.5);
+  // Same big tokens at small prices: 0.5M x $1 + 0.5M x $1 + 0.1M x $2 = 1.2.
+  assert.equal(insights.whatIf.model, "big");
+  assert.deepEqual(insights.whatIf.alternatives.map(row => [row.model, Math.round(row.cost * 1e9) / 1e9]), [["small", 1.2]]);
+  assert.equal(insights.forecast, null);
+  assert.equal(insights.historyDays, 0);
+  call("2026-10-01T09:00:00.000Z", "codex", "small", 1_000_000, 0, 0);
+  insights = ledger.report(now).insights;
+  assert.equal(insights.historyDays, 56);
+  assert.equal(insights.forecast.expected, 0);
+  call("2026-10-10T09:00:00.000Z", "codex", "small", 7_000_000, 0, 0);
+  insights = ledger.report(now).insights;
+  // The window is the 56 full UTC days Oct 4 to Nov 28. Oct 1 sets history only, Oct 10 adds $7, today is excluded.
+  assert.ok(Math.abs(insights.forecast.expected - 7 * 7 / 56) < 1e-12);
 });

@@ -71,7 +71,70 @@ async function render() {
     return item;
   }));
   if (!get("settings").open) renderPrices(state.prices);
+  renderInsights(state.insights);
   return state;
+}
+
+const percent = new Intl.NumberFormat("en-US", { style: "percent", maximumFractionDigits: 1 });
+
+function renderParetoList(id, rows, empty) {
+  get(id).replaceChildren(...rows.map(row => {
+    const item = document.createElement("li");
+    if (row.vital) item.className = "vital";
+    const head = document.createElement("span");
+    head.className = "head";
+    const name = document.createElement("span");
+    name.className = "name";
+    name.textContent = row.name;
+    name.title = row.name;
+    head.append(name);
+    if (row.vital) {
+      const tag = document.createElement("span");
+      tag.className = "tag";
+      tag.textContent = "Top 80%";
+      head.append(tag);
+    }
+    const value = document.createElement("span");
+    value.className = "value";
+    value.textContent = `${money(row.cost)} · ${percent.format(row.share)}`;
+    const bar = document.createElement("span");
+    bar.className = "bar";
+    bar.setAttribute("aria-hidden", "true");
+    const fill = document.createElement("i");
+    fill.style.width = (row.share * 100).toFixed(1) + "%";
+    bar.append(fill);
+    item.append(head, value, bar);
+    return item;
+  }));
+  if (!rows.length) {
+    const item = document.createElement("li");
+    item.textContent = empty;
+    get(id).append(item);
+  }
+}
+
+function renderInsights(insights) {
+  renderParetoList("pareto-models", insights.models, "No priced calls yet.");
+  renderParetoList("pareto-clients", insights.clients, "No priced calls yet.");
+  text("cache-rate", insights.cache.rate == null ? "—" : percent.format(insights.cache.rate));
+  text("cache-note", insights.cache.saved ? `Saved ${money(insights.cache.saved)} against full input prices` : "Share of input tokens served from cache");
+  const whatIf = insights.whatIf;
+  const alternatives = whatIf?.alternatives ?? [];
+  text("whatif-note", alternatives.length ? `${whatIf.model} cost ${money(whatIf.cost)}. The same tokens would cost:` : "Add prices for two or more models to compare.");
+  get("whatif").replaceChildren(...alternatives.map(row => {
+    const item = document.createElement("li");
+    const name = document.createElement("span");
+    name.textContent = row.model;
+    const value = document.createElement("span");
+    value.textContent = money(row.cost) + (row.change == null ? "" : ` (${row.change > 0 ? "+" : ""}${percent.format(row.change)})`);
+    if (row.change < 0) value.className = "down";
+    item.append(name, value);
+    return item;
+  }));
+  const forecast = insights.forecast;
+  text("forecast", forecast ? money(forecast.expected) : "—");
+  text("forecast-note", forecast ? `95% range ${money(forecast.low)} to ${money(forecast.high)}`
+    : `Needs ${insights.forecastDays} days of history for a 95% range. Day ${insights.historyDays} of ${insights.forecastDays}.`);
 }
 
 function renderPrices(prices) {
