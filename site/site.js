@@ -48,7 +48,8 @@ for (const button of document.querySelectorAll(".copy")) {
       announce("Copied to clipboard.");
     } catch (error) {
       console.warn("Clipboard write failed:", error);
-      selectText(button.closest(".cmd, .terminal").querySelector('pre:not([hidden])'));
+      const block = button.closest(".cmd, .terminal").querySelector("pre:not([hidden])");
+      selectText(block.querySelector("[data-copy-target]") ?? block);
       announce("Copy was blocked by the browser. The text is selected, so press Ctrl+C or Cmd+C to copy it.");
     }
   });

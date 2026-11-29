@@ -193,6 +193,7 @@ svg { flex: 0 0 auto; }
 .copy:hover { background: var(--ink-2); }
 .copy[data-copied="true"] { color: var(--accent); }
 .c-dim { color: #8f9bad; }
+.prompt { user-select: none; -webkit-user-select: none; }
 .c-acc { color: var(--accent); }
 
 .checks {
