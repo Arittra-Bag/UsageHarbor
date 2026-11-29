@@ -39,16 +39,49 @@ function call(relay, path, { method = 'GET', body, headers = {} } = {}) {
   });
 }
 
-test('restricts hosts, origins, credentials, methods, and exact paths', async (t) => {
+test('restricts hosts, origins, credentials, methods, and paths', async (t) => {
   const { relay, seen } = await fixture(t, (_req, res) => res.end('{}'));
   assert.equal(relay.address().address, '127.0.0.1');
   assert.equal((await call(relay, '/v1/models', { headers: { host: 'attacker.example' } })).status, 403);
   assert.equal((await call(relay, '/v1/models', { headers: { origin: 'http://localhost' } })).status, 403);
   assert.equal((await call(relay, '/v1/models', { headers: { authorization: 'Bearer upstream-secret' } })).status, 401);
-  assert.equal((await call(relay, '/v1/models?x=1')).status, 404);
-  assert.equal((await call(relay, '/v1/models', { method: 'POST' })).status, 405);
+  for (const path of ['/v1', '/v2/models', '/v1//models', '/v1/../v1/models', '/v1/./models', '/v1/files%2F..', '/v1/organization', '/v1/organization/costs']) {
+    assert.equal((await call(relay, path)).status, 404, path);
+  }
+  assert.equal((await call(relay, '/v1/models', { method: 'PUT' })).status, 405);
   assert.equal((await call(relay, '/v1/responses', { method: 'POST', body: 'bad' })).status, 400);
   assert.equal(seen.length, 0);
+});
+
+test('passes other /v1 calls through unmetered with their query', async (t) => {
+  const upstream = [];
+  const { relay, records, seen } = await fixture(t, (req, res) => {
+    const chunks = [];
+    req.on('data', (chunk) => chunks.push(chunk));
+    req.on('end', () => {
+      upstream.push({ method: req.method, url: req.url, auth: req.headers.authorization, type: req.headers['content-type'], body: Buffer.concat(chunks).toString() });
+      res.writeHead(200, { 'content-type': 'application/json' });
+      res.end(JSON.stringify({ id: 'resp_1', model: 'm', usage: { input_tokens: 50, output_tokens: 9 } }));
+    });
+  });
+  const retrieved = await call(relay, '/v1/responses/resp_1?include=reasoning.encrypted_content');
+  assert.equal(retrieved.status, 200);
+  assert.equal(JSON.parse(retrieved.body).usage.input_tokens, 50);
+  const multipart = '--b\r\ncontent-disposition: form-data; name="purpose"\r\n\r\nbatch\r\n--b--\r\n';
+  await call(relay, '/v1/files', { method: 'POST', body: multipart, headers: { 'content-type': 'multipart/form-data; boundary=b' } });
+  await call(relay, '/v1/files/file-1', { method: 'DELETE' });
+  await call(relay, '/v1/models?limit=5');
+  assert.deepEqual(seen.map((options) => options.path), ['/v1/responses/resp_1?include=reasoning.encrypted_content', '/v1/files', '/v1/files/file-1', '/v1/models?limit=5']);
+  assert.ok(upstream.every((entry) => entry.auth === 'Bearer upstream-secret'));
+  assert.equal(upstream[1].body, multipart);
+  assert.equal(upstream[1].type, 'multipart/form-data; boundary=b');
+  assert.equal(upstream[2].method, 'DELETE');
+  assert.deepEqual(records.map((record) => [record.endpoint, record.status, record.input, record.output]), [
+    ['/v1/responses/resp_1', 200, null, null],
+    ['/v1/files', 200, null, null],
+    ['/v1/files/file-1', 200, null, null],
+    ['/v1/models', 200, null, null],
+  ]);
 });
 
 test('injects upstream key and records JSON usage without request content', async (t) => {

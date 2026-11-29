@@ -53,6 +53,10 @@ OpenCode v2 can use a named OpenAI provider with a local credential sourced from
 
 Select a model available to your OpenAI project. This relay supports HTTP model discovery, Responses creation, Chat Completions and Embeddings, including server-sent events. Streaming Chat Completions needs `stream_options.include_usage` for token counts. Requests with missing counts show unknown usage. Clients with a locked endpoint, hosted execution, subscription sign-in, or WebSocket transport can fall outside this capture.
 
+Other `GET`, `POST` and `DELETE` calls under `/v1`, such as retrieving a stored response, files, batches or model details, pass through to OpenAI unmetered. The ledger records their path, status and duration without token counts, so retrieving a response never counts its tokens twice. Query strings are forwarded but not stored. Organization endpoints stay blocked because they need an Admin key. Uploads larger than 10 MB are rejected.
+
+Any local client token can reach every `/v1` endpoint your project key allows. To narrow that, give Usage Harbor a restricted project key with only the permissions your clients need. [Choose key permissions](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
+
 ## Understand the numbers
 
 - Local activity counts requests sent through this relay by client and model. The ledger stores timestamps, model and endpoint, status, duration and token counts. It does not store prompts, completions, tool payloads, response headers, or upstream keys.

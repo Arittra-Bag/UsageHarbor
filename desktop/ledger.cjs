@@ -50,7 +50,8 @@ function openLedger(filename) {
       const since = new Date(now.getTime() - 7 * 86400000).toISOString();
       const totals = db.prepare(`SELECT count(*) AS requests, sum(input) AS input,
         sum(cached) AS cached, sum(output) AS output, sum(reasoning) AS reasoning,
-        count(input) AS metered FROM calls WHERE at >= ? AND endpoint != '/v1/models'`).get(since);
+        count(input) AS metered FROM calls WHERE at >= ? AND endpoint != '/v1/models'
+        AND endpoint NOT LIKE '/v1/models/%'`).get(since);
       return {
         totals,
         clients: db.prepare("SELECT id,name FROM clients ORDER BY name").all(),
