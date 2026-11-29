@@ -45,7 +45,7 @@ test('restricts hosts, origins, credentials, methods, and paths', async (t) => {
   assert.equal((await call(relay, '/v1/models', { headers: { host: 'attacker.example' } })).status, 403);
   assert.equal((await call(relay, '/v1/models', { headers: { origin: 'http://localhost' } })).status, 403);
   assert.equal((await call(relay, '/v1/models', { headers: { authorization: 'Bearer upstream-secret' } })).status, 401);
-  for (const path of ['/v1', '/v2/models', '/v1//models', '/v1/../v1/models', '/v1/./models', '/v1/files%2F..', '/v1/organization', '/v1/organization/costs']) {
+  for (const path of ['/v1', '/v2/models', '/v1//models', '/v1/../v1/models', '/v1/./models', '/v1/files%2F..', '/v1/:x/../models', '/v1/organization', '/v1/organization/costs']) {
     assert.equal((await call(relay, path)).status, 404, path);
   }
   assert.equal((await call(relay, '/v1/models', { method: 'PUT' })).status, 405);
@@ -71,7 +71,8 @@ test('passes other /v1 calls through unmetered with their query', async (t) => {
   await call(relay, '/v1/files', { method: 'POST', body: multipart, headers: { 'content-type': 'multipart/form-data; boundary=b' } });
   await call(relay, '/v1/files/file-1', { method: 'DELETE' });
   await call(relay, '/v1/models?limit=5');
-  assert.deepEqual(seen.map((options) => options.path), ['/v1/responses/resp_1?include=reasoning.encrypted_content', '/v1/files', '/v1/files/file-1', '/v1/models?limit=5']);
+  await call(relay, '/v1/models/ft:gpt-4o-mini:acemeco:suffix:abc123', { method: 'DELETE' });
+  assert.deepEqual(seen.map((options) => options.path), ['/v1/responses/resp_1?include=reasoning.encrypted_content', '/v1/files', '/v1/files/file-1', '/v1/models?limit=5', '/v1/models/ft:gpt-4o-mini:acemeco:suffix:abc123']);
   assert.ok(upstream.every((entry) => entry.auth === 'Bearer upstream-secret'));
   assert.equal(upstream[1].body, multipart);
   assert.equal(upstream[1].type, 'multipart/form-data; boundary=b');
@@ -81,6 +82,7 @@ test('passes other /v1 calls through unmetered with their query', async (t) => {
     ['/v1/files', 200, null, null],
     ['/v1/files/file-1', 200, null, null],
     ['/v1/models', 200, null, null],
+    ['/v1/models/ft:gpt-4o-mini:acemeco:suffix:abc123', 200, null, null],
   ]);
 });
 

@@ -11,8 +11,8 @@ const METERED = new Map([
   ['/v1/embeddings', 'POST'],
 ]);
 const METHODS = new Set(['GET', 'POST', 'DELETE']);
-// Plain /v1 segments only: no percent-encoding, empty, dot or dot-dot segments.
-const API_PATH = /^\/v1(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~-]*)+$/;
+// Plain /v1 segments only: no percent-encoding, empty, dot or dot-dot segments. Colons allow fine-tuned model IDs.
+const API_PATH = /^\/v1(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~:-]*)+$/;
 const MAX_REQUEST = 10 * 1024 * 1024;
 const MAX_RESPONSE = 2 * 1024 * 1024;
 const MAX_EVENT = 256 * 1024;
