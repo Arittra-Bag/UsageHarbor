@@ -26,6 +26,7 @@ async function main() {
     await page.getByLabel("Local base URL").waitFor();
     assert.equal(await page.getByLabel("Local base URL").inputValue(), "http://127.0.0.1:8766/v1");
     assert.equal(await page.locator("#spend").innerText(), "—");
+    assert.equal(await page.locator("#estimate").innerText(), "—");
     assert.match(await page.locator("#estimate-note").innerText(), /Unpriced calls: 1/);
     await page.getByLabel("Client name").fill("Smoke test");
     await page.getByRole("button", { name: "Create client token" }).click();

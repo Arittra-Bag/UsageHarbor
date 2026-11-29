@@ -86,3 +86,30 @@ test("ledger estimates cost from saved model prices", t => {
   ledger.savePrice("priced", null, null, null);
   assert.equal(ledger.report(new Date(at)).totals.cost, 1);
 });
+
+test("ledger prices historical input-only embeddings and keeps other missing usage unknown", () => {
+  const ledger = openLedger(":memory:");
+  try {
+    ledger.addClient("script");
+    const at = "2026-11-29T12:00:00.000Z";
+    const call = (endpoint, input, output) => ledger.record({
+      at, client: "script", endpoint, model: "fixture", status: 200, milliseconds: 5,
+      input, output, cached: null, reasoning: null,
+    });
+    call("/v1/embeddings", 1_000_000, null);
+    call("/v1/responses", 1_000_000, null);
+    call("/v1/models/fixture", null, null);
+    const now = new Date(at);
+    assert.equal(ledger.report(now).totals.cost, null);
+    ledger.savePrice("fixture", 2, null, 8);
+    const { calls, clients, totals } = ledger.report(now);
+    assert.equal(calls.find(row => row.endpoint === "/v1/embeddings").cost, 2);
+    assert.equal(calls.find(row => row.endpoint === "/v1/responses").cost, null);
+    assert.equal(totals.cost, 2);
+    assert.equal(totals.unpriced, 1);
+    assert.equal(clients[0].requests, totals.requests);
+    assert.equal(clients[0].cost, totals.cost);
+  } finally {
+    ledger.close();
+  }
+});
