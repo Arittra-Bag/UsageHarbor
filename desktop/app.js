@@ -7,7 +7,11 @@ const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "U
 const stamp = new Intl.DateTimeFormat(undefined, { dateStyle: "short", timeStyle: "short" });
 const count = value => value == null ? "—" : number.format(value);
 const precise = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
-const money = value => value == null ? "—" : (value > 0 && value < 0.01 ? precise : dollars).format(value);
+function money(value) {
+  if (value == null) return "—";
+  // Sub-cent costs keep four decimals so they do not round to $0.00.
+  return (value > 0 && value < 0.01 ? precise : dollars).format(value);
+}
 let projectChanged = false;
 let refreshing = false;
 
