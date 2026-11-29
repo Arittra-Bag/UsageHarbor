@@ -77,6 +77,7 @@ Any local client token can reach every `/v1` endpoint your project key allows. T
 
 - Local activity counts requests sent through this relay by client and model. The ledger stores timestamps, model and endpoint, status, duration and token counts. It does not store prompts, completions, tool payloads, response headers, or upstream keys.
 - An optional organization Admin key lets **Refresh now** retrieve official usage and spend for the last seven UTC calendar days. You can scope the report to a project. The official totals and local calls cover different populations and periods. The app cannot allocate an invoice charge to each captured request.
+- **Settings → Model prices** lists every model the ledger has seen. Enter USD per 1M input, cached input and output tokens from your OpenAI pricing page to see estimated cost per request, per client and for the last seven days. Cost is computed when the ledger is read, so changing a price re-prices past calls. Models without a price show unknown cost.
 - OpenAI Billing remains the source of truth for available API credit. This app does not automate logged-in billing pages or apply a spending cutoff. Clients configured for the relay make real billable OpenAI requests.
 
 The relay binds to IPv4 loopback. Do not expose port 8766 on a network or through a tunnel. Revoke a client token if shared accidentally. App data is stored under the operating system's application data directory.

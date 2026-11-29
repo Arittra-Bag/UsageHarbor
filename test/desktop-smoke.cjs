@@ -11,6 +11,10 @@ async function main() {
   const { _electron, chromium } = require(playwright);
   const temp = mkdtempSync(path.join(tmpdir(), "harbor-smoke-"));
   const main = path.resolve(__dirname, "../desktop/main.cjs");
+  const seeded = require("../desktop/ledger.cjs").openLedger(path.join(temp, "usage.sqlite"));
+  seeded.record({ at: new Date().toISOString(), client: "fixture", endpoint: "/v1/responses", model: "fixture-model",
+    status: 200, milliseconds: 9, input: 2_000_000, cached: 0, output: 500_000, reasoning: null });
+  seeded.close();
   const entry = path.join(temp, "fixture.cjs");
   writeFileSync(entry, `require('electron').app.setPath("userData", ${JSON.stringify(temp)}); require(${JSON.stringify(main)});`);
   const app = await _electron.launch({ executablePath: require("electron"), args: [entry] });
@@ -21,9 +25,9 @@ async function main() {
     await page.getByRole("heading", { name: "Usage overview" }).waitFor();
     await page.getByLabel("Local base URL").waitFor();
     assert.equal(await page.getByLabel("Local base URL").inputValue(), "http://127.0.0.1:8766/v1");
-    for (const metric of ["input", "output", "spend"]) {
-      assert.equal(await page.locator("#" + metric).innerText(), "—");
-    }
+    assert.equal(await page.locator("#spend").innerText(), "—");
+    assert.equal(await page.locator("#estimate").innerText(), "—");
+    assert.match(await page.locator("#estimate-note").innerText(), /Unpriced calls: 1/);
     await page.getByLabel("Client name").fill("Smoke test");
     await page.getByRole("button", { name: "Create client token" }).click();
     const token = await page.getByLabel("Local client token · shown once").inputValue();
@@ -42,8 +46,20 @@ async function main() {
     await page.keyboard.press("Escape");
     await page.waitForFunction(() => document.getElementById("project-key").value === "");
     assert.equal(await input.inputValue(), "");
+
+    await page.getByRole("button", { name: "Settings" }).click();
+    await page.getByLabel("fixture-model input price").fill("2");
+    await page.getByLabel("fixture-model output price").fill("8");
+    await page.getByRole("button", { name: "Save fixture-model prices" }).click();
+    await page.getByText("Saved fixture-model.").waitFor();
+    if (process.env.HARBOR_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.HARBOR_SCREENSHOTS, "settings.png") });
+    await page.getByRole("button", { name: "Done" }).click();
+    // 2M input x $2 + 0.5M output x $8, per 1M tokens.
+    await page.waitForFunction(() => document.getElementById("estimate").textContent === "$8.00");
+    assert.match(await page.locator("#calls").innerText(), /\$8\.00/);
+    if (process.env.HARBOR_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.HARBOR_SCREENSHOTS, "overview.png"), fullPage: true });
     assert.deepEqual(problems, []);
-    console.log("PASS Electron desktop launch, blank state, token creation/revocation, masked key entry");
+    console.log("PASS Electron desktop launch, token creation/revocation, masked key entry, model price cost estimate");
   } finally {
     await app.close();
     rmSync(temp, { recursive: true, force: true });
