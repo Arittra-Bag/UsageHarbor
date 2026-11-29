@@ -4,12 +4,15 @@ const http = require('node:http');
 const https = require('node:https');
 const { TextDecoder } = require('node:util');
 
-const ROUTES = new Map([
-  ['/v1/models', 'GET'],
+// Usage is read only from these calls. Other /v1 calls pass through unmetered so a retrieved response is never counted twice.
+const METERED = new Map([
   ['/v1/responses', 'POST'],
   ['/v1/chat/completions', 'POST'],
   ['/v1/embeddings', 'POST'],
 ]);
+const METHODS = new Set(['GET', 'POST', 'DELETE']);
+// Plain /v1 segments only: no percent-encoding, empty, dot or dot-dot segments. Colons allow fine-tuned model IDs.
+const API_PATH = /^\/v1(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~:-]*)+$/;
 const MAX_REQUEST = 10 * 1024 * 1024;
 const MAX_RESPONSE = 2 * 1024 * 1024;
 const MAX_EVENT = 256 * 1024;
@@ -96,18 +99,22 @@ function startRelay({ getKey, getClientToken, onRecord, port = 8766, request = h
       res.writeHead(403).end();
       return;
     }
-    const expectedMethod = ROUTES.get(req.url);
-    if (!expectedMethod) { res.writeHead(404).end(); return; }
-    if (req.method !== expectedMethod) { res.writeHead(405, { Allow: expectedMethod }).end(); return; }
+    const queryAt = req.url.indexOf('?');
+    const path = queryAt < 0 ? req.url : req.url.slice(0, queryAt);
+    const query = queryAt < 0 ? '' : req.url.slice(queryAt);
+    // Organization endpoints need an Admin key, which the relay never holds.
+    if (!API_PATH.test(path) || path === '/v1/organization' || path.startsWith('/v1/organization/')) { res.writeHead(404).end(); return; }
+    if (!METHODS.has(req.method)) { res.writeHead(405, { Allow: 'GET, POST, DELETE' }).end(); return; }
+    const metered = METERED.get(path) === req.method;
     const match = /^Bearer ([^\s]+)$/i.exec(req.headers.authorization || '');
     let client;
-    try { client = match && getClientToken(match[1], req.url); } catch { client = null; }
+    try { client = match && getClientToken(match[1], path); } catch { client = null; }
     if (typeof client !== 'string' || !client) { res.writeHead(401).end(); return; }
     let key;
     try { key = getKey(); } catch { key = null; }
     if (typeof key !== 'string' || !key || /[\r\n]/.test(key)) { res.writeHead(503).end(); return; }
     const started = Date.now();
-    const record = { at: new Date().toISOString(), client, endpoint: req.url, model: null, status: null, milliseconds: null, input: null, cached: null, output: null, reasoning: null };
+    const record = { at: new Date().toISOString(), client, endpoint: path, model: null, status: null, milliseconds: null, input: null, cached: null, output: null, reasoning: null };
     let recorded = false;
     let upstream;
     function finish(status) {
@@ -130,7 +137,7 @@ function startRelay({ getKey, getClientToken, onRecord, port = 8766, request = h
     req.on('end', () => {
       if (length > MAX_REQUEST) return;
       const body = Buffer.concat(chunks);
-      if (req.method === 'POST') {
+      if (metered) {
         try {
           const parsed = JSON.parse(body.toString('utf8'));
           if (!parsed || typeof parsed !== 'object' || Array.isArray(parsed)) throw new Error('Invalid body');
@@ -144,9 +151,9 @@ function startRelay({ getKey, getClientToken, onRecord, port = 8766, request = h
       headers.host = 'api.openai.com';
       headers['content-length'] = String(body.length);
       try {
-        upstream = request({ protocol: 'https:', hostname: 'api.openai.com', port: 443, path: req.url, method: req.method, headers }, (upstreamRes) => {
+        upstream = request({ protocol: 'https:', hostname: 'api.openai.com', port: 443, path: path + query, method: req.method, headers }, (upstreamRes) => {
           const status = upstreamRes.statusCode || 502;
-          const observer = status < 300 ? usageObserver(upstreamRes.headers['content-type'], record) : null;
+          const observer = metered && status < 300 ? usageObserver(upstreamRes.headers['content-type'], record) : null;
           res.writeHead(status, headersWithoutHop(upstreamRes.headers));
           upstreamRes.on('data', (chunk) => observer?.write(chunk));
           upstreamRes.on('end', () => { observer?.end(); finish(status); });
