@@ -77,6 +77,7 @@ test('passes other /v1 calls through unmetered with their query', async (t) => {
   assert.equal(upstream[1].body, multipart);
   assert.equal(upstream[1].type, 'multipart/form-data; boundary=b');
   assert.equal(upstream[2].method, 'DELETE');
+  assert.equal(upstream[4].method, 'DELETE');
   assert.deepEqual(records.map((record) => [record.endpoint, record.status, record.input, record.output]), [
     ['/v1/responses/resp_1', 200, null, null],
     ['/v1/files', 200, null, null],
