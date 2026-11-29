@@ -1,0 +1,62 @@
+name: Publish 0.1.0 test preview
+
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful native installer workflow run
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: usage-harbor-preview-publication
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 15
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Verify installer provenance and native smoke outcomes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh run view "$RUN_ID" --json workflowName,headBranch,headSha,conclusion,event,jobs > run.json
+          jq -e '
+            .workflowName == "Installer builds" and .headBranch == "main" and
+            .event == "push" and .conclusion == "success" and
+            ([.jobs[].name] | sort) == ["macos arm64","macos x64","ubuntu arm64","ubuntu x64","windows arm64","windows x64"] and
+            all(.jobs[]; .conclusion == "success" and
+              any(.steps[]; (.name | startswith("Smoke-test the installed")) and .conclusion == "success"))
+          ' run.json
+          source_sha=$(jq -er '.headSha | select(test("^[a-f0-9]{40}$"))' run.json)
+          expected_sha=887d3129285d864a0266a162e60badd00f98d268
+          test "$source_sha" = "$expected_sha"
+          printf 'SOURCE_SHA=%s\n' "$source_sha" >> "$GITHUB_ENV"
+      - name: Collect installers and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$RUN_ID" --pattern 'usage-harbor-*' --dir artifacts
+          python3 scripts/prepare-preview.py artifacts preview
+          cd preview
+          sha256sum -c SHA256SUMS.txt
+      - name: Publish the test preview
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create v0.1.0-preview.1 preview/* --target "$SOURCE_SHA" \
+            --title "Usage Harbor 0.1.0 Test Preview" --prerelease \
+            --notes-file docs/releases/0.1.0-preview.1.md
