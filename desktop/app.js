@@ -138,8 +138,13 @@ function renderInsights(insights) {
   }));
   const forecast = insights.forecast;
   text("forecast", forecast ? money(forecast.expected) : "—");
-  text("forecast-note", forecast ? `95% range ${money(forecast.low)} to ${money(forecast.high)}`
-    : `Needs ${insights.forecastDays} days of history for a 95% range. Day ${insights.historyDays} of ${insights.forecastDays}.`);
+  if (forecast) {
+    text("forecast-note", `Estimated range ${money(forecast.low)} to ${money(forecast.high)}`);
+  } else if (insights.forecastUnpriced) {
+    text("forecast-note", `Forecast paused · ${count(insights.forecastUnpriced)} calls with missing prices or token counts.`);
+  } else {
+    text("forecast-note", `Needs ${insights.forecastDays} days of history from the first priced call. Day ${insights.historyDays} of ${insights.forecastDays}.`);
+  }
 }
 
 function renderPrices(prices) {

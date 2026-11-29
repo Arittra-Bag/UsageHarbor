@@ -62,14 +62,14 @@ function openLedger(filename) {
 
   function insights(since, now) {
     const byModel = db.prepare(`SELECT c.model AS name, sum(${COST}) AS cost, sum(c.input) AS input,
-      sum(coalesce(c.cached, 0)) AS cached, sum(c.output) AS output FROM calls c JOIN prices p ON p.model = c.model
-      WHERE c.at >= ? AND c.input IS NOT NULL AND c.output IS NOT NULL GROUP BY c.model ORDER BY cost DESC`).all(since);
+      sum(coalesce(c.cached, 0)) AS cached, sum(${BILLABLE_OUTPUT}) AS output FROM calls c JOIN prices p ON p.model = c.model
+      WHERE c.at >= ? AND (${COST}) IS NOT NULL GROUP BY c.model ORDER BY cost DESC`).all(since);
     const byClient = db.prepare(`SELECT coalesce(c.client, 'Unknown') AS name, sum(${COST}) AS cost FROM calls c
-      JOIN prices p ON p.model = c.model WHERE c.at >= ? AND c.input IS NOT NULL AND c.output IS NOT NULL
+      JOIN prices p ON p.model = c.model WHERE c.at >= ? AND (${COST}) IS NOT NULL
       GROUP BY c.client ORDER BY cost DESC`).all(since);
     const cache = db.prepare(`SELECT sum(c.input) AS input, sum(c.cached) AS cached,
       sum(coalesce(c.cached, 0) * (p.input - coalesce(p.cached, p.input))) / 1000000.0 AS saved
-      FROM calls c LEFT JOIN prices p ON p.model = c.model WHERE c.at >= ? AND c.input IS NOT NULL`).get(since);
+      FROM calls c JOIN prices p ON p.model = c.model WHERE c.at >= ? AND (${COST}) IS NOT NULL`).get(since);
     const prices = db.prepare("SELECT model, input, cached, output FROM prices").all();
     const top = byModel[0];
     const whatIf = top ? prices.filter(price => price.model !== top.name)
@@ -78,12 +78,17 @@ function openLedger(filename) {
       .sort((a, b) => a.cost - b.cost) : [];
     const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
     const start = today - FORECAST_DAYS * DAY;
-    const first = db.prepare("SELECT min(at) AS at FROM calls").get().at;
-    const costs = new Map(db.prepare(`SELECT substr(c.at, 1, 10) AS day, sum(${COST}) AS cost FROM calls c
-      LEFT JOIN prices p ON p.model = c.model WHERE c.at >= ? AND c.at < ? GROUP BY day`)
-      .all(new Date(start).toISOString(), new Date(today).toISOString()).map(row => [row.day, row.cost ?? 0]));
+    const todayISO = new Date(today).toISOString();
+    const first = db.prepare(`SELECT min(c.at) AS at FROM calls c JOIN prices p ON p.model = c.model
+      WHERE c.at < ? AND (${COST}) IS NOT NULL`).get(todayISO).at;
+    const days = db.prepare(`SELECT substr(c.at, 1, 10) AS day, sum(${COST}) AS cost,
+      count(*) - count(${COST}) AS unpriced FROM calls c LEFT JOIN prices p ON p.model = c.model
+      WHERE c.at >= ? AND c.at < ? AND (c.input IS NOT NULL OR c.output IS NOT NULL) GROUP BY day`)
+      .all(new Date(start).toISOString(), todayISO);
+    const forecastUnpriced = days.reduce((total, day) => total + day.unpriced, 0);
+    const costs = new Map(days.map(row => [row.day, row.cost]));
     const historyDays = first ? Math.max(0, Math.floor((today - Date.parse(first.slice(0, 10))) / DAY)) : 0;
-    const daily = historyDays >= FORECAST_DAYS ? Array.from({ length: FORECAST_DAYS },
+    const daily = historyDays >= FORECAST_DAYS && forecastUnpriced === 0 ? Array.from({ length: FORECAST_DAYS },
       (_, i) => costs.get(new Date(start + i * DAY).toISOString().slice(0, 10)) ?? 0) : [];
     return {
       models: pareto(byModel.map(({ name, cost }) => ({ name, cost }))),
@@ -91,6 +96,7 @@ function openLedger(filename) {
       cache: { rate: cache.input ? (cache.cached ?? 0) / cache.input : null, saved: cache.saved },
       whatIf: top ? { model: top.name, cost: top.cost, alternatives: whatIf } : null,
       forecast: forecast(daily),
+      forecastUnpriced,
       historyDays: Math.min(historyDays, FORECAST_DAYS),
       forecastDays: FORECAST_DAYS,
     };

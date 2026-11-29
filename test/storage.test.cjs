@@ -161,3 +161,33 @@ test("ledger prices historical input-only embeddings and keeps other missing usa
     ledger.close();
   }
 });
+
+test("forecast excludes unpriced history and pauses for missing costs in its window", () => {
+  const ledger = openLedger(":memory:");
+  try {
+    const now = new Date("2026-11-29T12:00:00.000Z");
+    const call = (at, endpoint, model, input, output) => ledger.record({
+      at, client: "fixture", endpoint, model, status: 200, milliseconds: 5,
+      input, output, cached: null, reasoning: null,
+    });
+    call("2026-10-01T00:00:00.000Z", "/v1/models", null, null, null);
+    call("2026-10-01T10:00:00.000Z", "/v1/embeddings", "embed", 1_000_000, null);
+    call("2026-11-28T10:00:00.000Z", "/v1/embeddings", "embed", 1_000_000, null);
+    call("2026-11-28T11:00:00.000Z", "/v1/responses", "other", 1_000_000, 0);
+    let insights = ledger.report(now).insights;
+    assert.equal(insights.historyDays, 0);
+    assert.equal(insights.forecast, null);
+    ledger.savePrice("embed", 2, null, 0);
+    insights = ledger.report(now).insights;
+    assert.deepEqual(insights.models.map(row => [row.name, row.cost]), [["embed", 2]]);
+    assert.equal(insights.historyDays, 56);
+    assert.equal(insights.forecastUnpriced, 1);
+    assert.equal(insights.forecast, null);
+    ledger.savePrice("other", 6, null, 0);
+    insights = ledger.report(now).insights;
+    assert.equal(insights.forecastUnpriced, 0);
+    assert.equal(insights.forecast.expected, 1);
+  } finally {
+    ledger.close();
+  }
+});
