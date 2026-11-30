@@ -148,7 +148,7 @@ function openLedger(filename) {
     budget(client, now = new Date()) {
       const second = Math.floor(now.getTime() / 1000);
       const hit = budgets.get(client);
-      if (hit && hit.second === second) return hit.value;
+      if (hit?.second === second) return hit.value;
       const value = this.measureBudget(client, now);
       budgets.set(client, { second, value });
       return value;
