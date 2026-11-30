@@ -238,3 +238,26 @@ test("daily caps count priced spend over 24 hours and migrate old ledgers", t =>
   assert.equal(ledger.budget("codex", now), null);
   assert.deepEqual(ledger.report(now).budgets, {});
 });
+
+test("budget checks reuse a client's sum within one second and refresh on changes", () => {
+  const ledger = openLedger(":memory:");
+  ledger.addClient("codex");
+  const { id } = ledger.report().clients[0];
+  ledger.setCap(id, 10);
+  ledger.savePrice("m", 2, null, 0);
+  const now = new Date("2026-11-30T12:00:00.000Z");
+  const call = () => ledger.record({ at: now.toISOString(), client: "codex", endpoint: "/v1/responses", model: "m",
+    status: 200, milliseconds: 5, input: 1_000_000, cached: 0, output: 0, reasoning: null });
+  call();
+  assert.equal(ledger.budget("codex", now).spent, 2);
+  call();
+  // Same second: the sum is reused, so the cap can act up to a second late.
+  assert.equal(ledger.budget("codex", now).spent, 2);
+  assert.equal(ledger.budget("codex", new Date(now.getTime() + 1000)).spent, 4);
+  // A price or cap change takes effect at once.
+  ledger.savePrice("m", 3, null, 0);
+  assert.equal(ledger.budget("codex", new Date(now.getTime() + 1000)).spent, 6);
+  ledger.setCap(id, 5);
+  assert.equal(ledger.budget("codex", new Date(now.getTime() + 1000)).cap, 5);
+  ledger.close();
+});
