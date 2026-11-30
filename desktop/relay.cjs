@@ -53,26 +53,28 @@ function readUsage(data, record) {
 // Only a "usage" key with an object value counts: response metadata holds strings, so "tag":"usage" cannot match,
 // and a quoted "usage" inside a JSON string is escaped.
 const MODEL_FIELD = /"model"\s*:\s*"([^"\\]{1,128})"/g;
+// Index just past the JSON object that opens at start, or -1 if the text ends first.
+function objectEnd(text, start) {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (escaped) escaped = false;
+    else if (inString && ch === '\\') escaped = true;
+    else if (ch === '"') inString = !inString;
+    else if (!inString && ch === '{') depth++;
+    else if (!inString && ch === '}' && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
 function readUsageFromTail(text, record, head = '') {
   const usage = [...text.matchAll(/"usage"\s*:\s*\{/g)].at(-1);
   if (usage) {
     const start = usage.index + usage[0].length - 1;
-    let depth = 0;
-    let inString = false;
-    let escaped = false;
-    for (let i = start; i < text.length; i++) {
-      const ch = text[i];
-      if (inString) {
-        if (escaped) escaped = false;
-        else if (ch === '\\') escaped = true;
-        else if (ch === '"') inString = false;
-      } else if (ch === '"') inString = true;
-      else if (ch === '{') depth++;
-      else if (ch === '}' && --depth === 0) {
-        try { readUsage({ usage: JSON.parse(text.slice(start, i + 1)) }, record); } catch { /* Damaged tail leaves usage unknown. */ }
-        break;
-      }
-    }
+    const end = objectEnd(text, start);
+    try { if (end > 0) readUsage({ usage: JSON.parse(text.slice(start, end)) }, record); } catch { /* Damaged tail leaves usage unknown. */ }
   }
   if (record.model === null) {
     // Responses and Chat Completions name the model near the start, embeddings just before usage.
