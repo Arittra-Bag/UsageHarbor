@@ -2,7 +2,7 @@
 const { join } = require("node:path");
 const { chmodSync, mkdirSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
-const { app, BrowserWindow, Menu, ipcMain, safeStorage, dialog } = require("electron");
+const { app, BrowserWindow, Menu, Notification, ipcMain, safeStorage, dialog } = require("electron");
 const { openLedger } = require("./ledger.cjs");
 const { openVault } = require("./vault.cjs");
 const { startRelay } = require("./relay.cjs");
@@ -16,6 +16,8 @@ let ledger;
 let reportRequest;
 let notice;
 let ledgerIssue;
+const capped = new Set();
+const money = value => new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 2 }).format(value);
 
 function notify() {
   notice ??= setTimeout(() => {
@@ -62,6 +64,18 @@ async function initialize() {
     getKey: () => vault.get("project"),
     getClientToken: token => ledger.lookupClient(token),
     onRecord: record => { ledger.record(record); notify(); },
+    allow: client => {
+      const budget = ledger.budget(client);
+      if (!budget || budget.spent < budget.cap) { capped.delete(client); return null; }
+      const message = `Usage Harbor stopped "${client}": ${money(budget.spent)} of its ${money(budget.cap)} daily cap was spent in the last 24 hours. Raise the cap in Usage Harbor or wait for older calls to age out.`;
+      // Notify once per breach, not on every refused retry.
+      if (!capped.has(client)) {
+        capped.add(client);
+        if (Notification.isSupported()) new Notification({ title: `Usage Harbor stopped ${client}`, body: message }).show();
+        notify();
+      }
+      return message;
+    },
   });
   relay.on("recordError", () => {
     ledgerIssue = "The app could not save recent usage. Check free disk space and permissions.";
@@ -78,6 +92,7 @@ async function initialize() {
   });
   handler("add-client", name => ledger.addClient(name));
   handler("remove-client", id => ledger.removeClient(id));
+  handler("set-cap", (id, value) => { ledger.setCap(id, value); notify(); });
   handler("save-price", (model, input, cached, output) => { ledger.savePrice(model, input, cached, output); notify(); });
   handler("read-report", project => {
     if (!reportRequest) {

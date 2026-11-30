@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const { startRelay, readUsageFromTail } = require('../desktop/relay.cjs');
 
-async function fixture(t, handler) {
+async function fixture(t, handler, allow) {
   const upstream = http.createServer(handler);
   await new Promise((resolve) => upstream.listen(0, '127.0.0.1', resolve));
   const records = [];
@@ -14,6 +14,7 @@ async function fixture(t, handler) {
     getKey: () => 'upstream-secret',
     getClientToken: (token) => token === 'client-token' ? 'editor' : null,
     onRecord: (record) => records.push(record),
+    ...(allow && { allow }),
     port: 0,
     request: (options, callback) => {
       seen.push(options);
@@ -178,4 +179,31 @@ test('rejects uploads over 10 MB and closes the connection', async (t) => {
   }
   assert.equal(seen.length, 0);
   assert.equal(records[0].status, 413);
+});
+
+test('refuses billable calls with 429 when allow returns a message', async (t) => {
+  const asked = [];
+  const { relay, records, seen } = await fixture(t, (req, res) => { req.resume(); res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}'); },
+    (client) => { asked.push(client); return 'Daily cap reached.'; });
+  const refused = await call(relay, '/v1/responses', { method: 'POST', body: '{"model":"m"}' });
+  assert.equal(refused.status, 429);
+  assert.equal(refused.headers['x-should-retry'], 'false');
+  assert.deepEqual(JSON.parse(refused.body).error, { message: 'Daily cap reached.', type: 'insufficient_quota', param: null, code: 'usage_harbor_budget' });
+  // Unmetered passthrough calls are not checked against the cap.
+  const listed = await call(relay, '/v1/models');
+  assert.equal(listed.status, 200);
+  assert.deepEqual(asked, ['editor']);
+  assert.equal(seen.length, 1);
+  assert.deepEqual(records.map((record) => [record.endpoint, record.status]), [['/v1/responses', 429], ['/v1/models', 200]]);
+});
+
+test('a failing budget check lets the call through and reports the error', async (t) => {
+  const { relay, records } = await fixture(t, (req, res) => { req.resume(); res.writeHead(200, { 'content-type': 'application/json' }); res.end('{}'); },
+    () => { throw new Error('ledger unavailable'); });
+  const errors = [];
+  relay.on('recordError', (error) => errors.push(error.message));
+  const result = await call(relay, '/v1/responses', { method: 'POST', body: '{"model":"m"}' });
+  assert.equal(result.status, 200);
+  assert.deepEqual(errors, ['ledger unavailable']);
+  assert.equal(records[0].status, 200);
 });

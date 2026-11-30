@@ -204,3 +204,37 @@ test("seven-day totals use the same UTC days as the OpenAI report", () => {
   assert.equal(ledger.report(now).totals.requests, 2);
   ledger.close();
 });
+
+test("daily caps count priced spend over 24 hours and migrate old ledgers", t => {
+  const temp = mkdtempSync(join(tmpdir(), "harbor-cap-"));
+  t.after(() => rmSync(temp, { force: true, recursive: true }));
+  const filename = join(temp, "usage.sqlite");
+  // A ledger created before budgets existed has no daily_cap column.
+  const { DatabaseSync } = require("node:sqlite");
+  const old = new DatabaseSync(filename);
+  old.exec("CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, digest TEXT NOT NULL UNIQUE)");
+  old.close();
+  const ledger = openLedger(filename);
+  t.after(() => ledger.close());
+  ledger.addClient("codex");
+  const { id } = ledger.report().clients[0];
+  assert.equal(ledger.budget("codex"), null);
+  assert.throws(() => ledger.setCap(id, 0), /between \$0.01 and \$100,000/);
+  assert.throws(() => ledger.setCap(id, Number.NaN), /between/);
+  assert.throws(() => ledger.setCap(0, 5), /Unknown client/);
+  ledger.setCap(id, 5);
+  ledger.savePrice("m", 2, null, 8);
+  const now = new Date("2026-11-30T12:00:00.000Z");
+  const call = (at, model, input, output) => ledger.record({ at, client: "codex", endpoint: "/v1/responses", model,
+    status: 200, milliseconds: 5, input, cached: 0, output, reasoning: null });
+  call("2026-11-29T11:59:00.000Z", "m", 1_000_000, 1_000_000);
+  call("2026-11-29T12:30:00.000Z", "m", 1_000_000, 0);
+  call("2026-11-30T11:00:00.000Z", "m", 500_000, 0);
+  call("2026-11-30T11:30:00.000Z", "unpriced", 10, 10);
+  // Only the last two priced calls are inside 24 hours: $2 + $1.
+  assert.deepEqual(ledger.budget("codex", now), { cap: 5, spent: 3, unpriced: 1 });
+  assert.deepEqual(ledger.report(now).budgets, { codex: { cap: 5, spent: 3, unpriced: 1 } });
+  ledger.setCap(id, null);
+  assert.equal(ledger.budget("codex", now), null);
+  assert.deepEqual(ledger.report(now).budgets, {});
+});

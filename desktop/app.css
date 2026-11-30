@@ -61,8 +61,16 @@ label { font-weight: 600; }
 input { min-width: 0; }
 form input, .endpoint input, #token { flex: 1; }
 #clients { list-style: none; padding: 0; margin: 0; }
-#clients li { display: flex; align-items: center; gap: 12px; padding: 8px 0; border-top: 1px solid var(--line-soft); }
-#clients li span { margin-left: auto; color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+#clients li { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; padding: 10px 0; border-top: 1px solid var(--line-soft); }
+#clients li strong { font-weight: 600; }
+#clients li > button { margin-left: auto; }
+#clients .client-usage { color: var(--muted); font-size: 13px; font-variant-numeric: tabular-nums; }
+#clients .cap { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; margin-left: auto; }
+#clients .cap label { font-size: 13px; font-weight: 600; color: var(--muted); }
+#clients .cap input { flex: 0 0 96px; width: 96px; }
+#clients .cap-status:empty { display: none; }
+#clients .cap-status { flex-basis: 100%; text-align: right; color: var(--muted); font-size: 12.5px; font-variant-numeric: tabular-nums; }
+#clients .stopped { margin-right: 6px; padding: 1px 6px; border-radius: 4px; background: #b42318; color: #fff; font-size: 11.5px; font-weight: 650; }
 
 .table-scroll { overflow-x: auto; }
 table { width: 100%; border-collapse: collapse; font-variant-numeric: tabular-nums; }

@@ -47,7 +47,12 @@ function openLedger(filename) {
       cached REAL, output REAL NOT NULL);
     CREATE INDEX IF NOT EXISTS calls_at ON calls(at);
     CREATE INDEX IF NOT EXISTS calls_model ON calls(model) WHERE input IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS calls_client_at ON calls(client, at);
   `);
+  // Ledgers created before budgets have no daily_cap column.
+  if (!db.prepare("PRAGMA table_info(clients)").all().some(column => column.name === "daily_cap")) {
+    db.exec("ALTER TABLE clients ADD COLUMN daily_cap REAL");
+  }
   // USD per 1M tokens. Cached tokens are part of input, and reasoning tokens are part of output.
   // Embeddings report input only, including calls already stored with NULL output.
   const BILLABLE_OUTPUT = `CASE WHEN c.endpoint = '/v1/embeddings' THEN 0 ELSE c.output END`;
@@ -135,6 +140,22 @@ function openLedger(filename) {
       record.run(entry.at, entry.client, entry.endpoint, entry.model, entry.status, entry.milliseconds,
         entry.input, entry.cached, entry.output, entry.reasoning);
     },
+    // Spend over the last 24 hours against the client's daily cap. Only priced calls can be counted.
+    budget(client, now = new Date()) {
+      const cap = db.prepare("SELECT daily_cap FROM clients WHERE name = ?").get(client)?.daily_cap ?? null;
+      if (cap === null) return null;
+      const spend = db.prepare(`SELECT coalesce(sum(${COST}), 0) AS spent, count(c.input) - count(${COST}) AS unpriced
+        FROM calls c LEFT JOIN prices p ON p.model = c.model WHERE c.client = ? AND c.at >= ? AND ${COUNTED_ENDPOINT}`)
+        .get(client, new Date(now.getTime() - DAY).toISOString());
+      return { cap, spent: spend.spent, unpriced: spend.unpriced };
+    },
+    setCap(id, value) {
+      if (!Number.isSafeInteger(id) || id < 1) throw new Error("Unknown client.");
+      if (value !== null && !(typeof value === "number" && Number.isFinite(value) && value >= 0.01 && value <= 100000)) {
+        throw new Error("Enter a daily cap between $0.01 and $100,000, or leave it blank for no cap.");
+      }
+      db.prepare("UPDATE clients SET daily_cap = ? WHERE id = ?").run(value, id);
+    },
     report(now = new Date()) {
       // Same window as the OpenAI report: today's UTC day so far plus the six full UTC days before it.
       const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - 6 * DAY).toISOString();
@@ -154,6 +175,8 @@ function openLedger(filename) {
           (SELECT DISTINCT model FROM calls WHERE model IS NOT NULL AND input IS NOT NULL UNION SELECT model FROM prices) m
           LEFT JOIN prices p ON p.model = m.model ORDER BY m.model`).all(),
         insights: insights(since, now),
+        budgets: Object.fromEntries(db.prepare("SELECT name FROM clients WHERE daily_cap IS NOT NULL").all()
+          .map(({ name }) => [name, this.budget(name, now)])),
         official: JSON.parse(db.prepare("SELECT value FROM saved WHERE name = 'report'").get()?.value ?? "null"),
       };
     },
