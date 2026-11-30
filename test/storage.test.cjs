@@ -191,3 +191,16 @@ test("forecast excludes unpriced history and pauses for missing costs in its win
     ledger.close();
   }
 });
+
+test("seven-day totals use the same UTC days as the OpenAI report", () => {
+  const ledger = openLedger(":memory:");
+  const now = new Date("2026-11-29T12:00:00.000Z");
+  const call = at => ledger.record({ at, client: "codex", endpoint: "/v1/responses", model: "m", status: 200,
+    milliseconds: 5, input: 10, cached: 0, output: 1, reasoning: null });
+  // Inside a rolling 168 hours but before UTC midnight six days ago.
+  call("2026-11-22T20:30:00.000Z");
+  call("2026-11-23T00:00:00.000Z");
+  call("2026-11-29T11:59:00.000Z");
+  assert.equal(ledger.report(now).totals.requests, 2);
+  ledger.close();
+});

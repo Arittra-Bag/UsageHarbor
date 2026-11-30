@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { startRelay } = require('../desktop/relay.cjs');
+const { startRelay, readUsageFromTail } = require('../desktop/relay.cjs');
 
 async function fixture(t, handler) {
   const upstream = http.createServer(handler);
@@ -125,4 +125,57 @@ test('preserves error status and leaves unavailable usage unknown', async (t) =>
   const result = await call(relay, '/v1/embeddings', { method: 'POST', body: '{"model":"m","input":"secret"}' });
   assert.equal(result.status, 429);
   assert.deepEqual([records[0].input, records[0].cached, records[0].output, records[0].reasoning], [null, null, null, null]);
+});
+
+test('reads usage from the tail of a response larger than the buffer', async (t) => {
+  // About 2.5 MB of vectors, then model and usage, like a large embeddings batch.
+  const vectors = Array.from({ length: 180 }, (_, index) => ({ object: 'embedding', index, embedding: Array(1536).fill(0.012345) }));
+  const body = JSON.stringify({ object: 'list', data: vectors, model: 'text-embedding-3-small', usage: { prompt_tokens: 4096, total_tokens: 4096 } });
+  assert.ok(body.length > 2 * 1024 * 1024);
+  const { relay, records } = await fixture(t, (req, res) => {
+    req.resume();
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(body);
+  });
+  const result = await call(relay, '/v1/embeddings', { method: 'POST', body: '{"model":"text-embedding-3-small","input":["a"]}' });
+  assert.equal(result.body.length, body.length);
+  assert.deepEqual([records[0].model, records[0].input, records[0].output], ['text-embedding-3-small', 4096, null]);
+});
+
+test('reads usage from an oversized response.completed event', async (t) => {
+  const created = { type: 'response.created', response: { model: 'gpt-test', usage: null } };
+  // Large instructions and tools are repeated in the completed response before usage.
+  const completed = { type: 'response.completed', response: { model: 'gpt-test', instructions: 'x'.repeat(400 * 1024),
+    output: [{ type: 'message', content: [{ type: 'output_text', text: 'decoy "usage": {"input_tokens": 1}' }] }],
+    usage: { input_tokens: 120000, input_tokens_details: { cached_tokens: 100000 }, output_tokens: 900, output_tokens_details: { reasoning_tokens: 300 } } } };
+  const payload = `event: response.created\ndata: ${JSON.stringify(created)}\n\nevent: response.completed\ndata: ${JSON.stringify(completed)}\n\n`;
+  const { relay, records } = await fixture(t, (req, res) => {
+    req.resume();
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    for (let i = 0; i < payload.length; i += 16384) res.write(payload.slice(i, i + 16384));
+    res.end();
+  });
+  const result = await call(relay, '/v1/responses', { method: 'POST', body: '{"model":"gpt-test","stream":true}' });
+  assert.equal(result.body, payload);
+  assert.deepEqual([records[0].model, records[0].input, records[0].cached, records[0].output, records[0].reasoning], ['gpt-test', 120000, 100000, 900, 300]);
+});
+
+test('tail parsing ignores escaped usage text and damaged tails', () => {
+  const record = { model: null, input: null, cached: null, output: null, reasoning: null };
+  readUsageFromTail('"text":"say \\"usage\\": {\\"input_tokens\\": 9}"},"usage":{"input_tokens":5,"output_tokens":2},"model":"m-1"}', record);
+  assert.deepEqual([record.model, record.input, record.output], ['m-1', 5, 2]);
+  const damaged = { model: null, input: null, cached: null, output: null, reasoning: null };
+  readUsageFromTail('"usage":{"input_tokens":5,"output_', damaged);
+  assert.equal(damaged.input, null);
+});
+
+test('rejects uploads over 10 MB and closes the connection', async (t) => {
+  const { relay, records, seen } = await fixture(t, (req, res) => { req.resume(); res.end('{}'); });
+  const result = await call(relay, '/v1/responses', { method: 'POST', body: Buffer.alloc(11 * 1024 * 1024, 32) }).catch((error) => ({ error }));
+  if (!result.error) {
+    assert.equal(result.status, 413);
+    assert.equal(result.headers.connection, 'close');
+  }
+  assert.equal(seen.length, 0);
+  assert.equal(records[0].status, 413);
 });
