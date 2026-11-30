@@ -14,6 +14,8 @@ const METHODS = new Set(['GET', 'POST', 'DELETE']);
 // Plain /v1 segments only: no percent-encoding, empty, dot or dot-dot segments. Colons allow fine-tuned model IDs.
 const API_PATH = /^\/v1(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~:-]*)+$/;
 const MAX_REQUEST = 10 * 1024 * 1024;
+// After a 413 the relay keeps discarding upload bytes up to this total so the client can read the answer.
+const MAX_DRAIN = 2 * MAX_REQUEST;
 const MAX_RESPONSE = 2 * 1024 * 1024;
 const MAX_EVENT = 256 * 1024;
 // Oversized bodies keep only this much of their end, which is where OpenAI puts usage.
@@ -197,8 +199,10 @@ function startRelay({ getKey, getClientToken, onRecord, allow = () => null, port
     req.on('data', (chunk) => {
       length += chunk.length;
       if (length > MAX_REQUEST) {
-        // Close the connection so the rest of an oversized upload is not read.
-        if (!res.headersSent) { res.writeHead(413, { connection: 'close' }).end(); finish(413); }
+        // Answer at once but keep reading and discarding the upload: closing a socket with unread data sends a
+        // reset on Windows, so the client would see ECONNRESET instead of the 413 and the OpenAI SDKs would retry.
+        if (!res.headersSent) { res.writeHead(413).end(); finish(413); }
+        if (length > MAX_DRAIN) req.socket.destroy();
       } else chunks.push(chunk);
     });
     req.on('aborted', () => { if (upstream) upstream.destroy(); finish(499); });

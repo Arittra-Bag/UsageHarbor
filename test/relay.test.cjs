@@ -177,26 +177,39 @@ test('tail parsing ignores escaped usage text and damaged tails', () => {
   assert.equal(damaged.input, null);
 });
 
-test('rejects uploads over 10 MB and closes the connection', { timeout: 15000 }, async (t) => {
+test('answers 413 to an oversized upload and lets the client read it', { timeout: 15000 }, async (t) => {
   const { relay, records, seen } = await fixture(t, (req, res) => { req.resume(); res.end('{}'); });
-  // Send 11 MiB but never finish the request, so the relay has to answer and close while the upload is open.
-  const response = await new Promise((resolve, reject) => {
-    const req = http.request({ hostname: '127.0.0.1', port: relay.address().port, path: '/v1/responses', method: 'POST',
-      headers: { authorization: 'Bearer client-token', 'content-type': 'application/json' } }, (res) => {
-      res.resume();
-      const closed = res.socket.destroyed ? Promise.resolve() : new Promise((done) => res.socket.once('close', done));
-      // The upload was cut short on purpose, so a reset after the response is expected.
-      req.removeListener('error', reject);
-      req.on('error', () => {});
-      resolve({ status: res.statusCode, connection: res.headers.connection, closed });
-    });
-    req.on('error', reject);
-    const chunk = Buffer.alloc(1024 * 1024, 32);
-    for (let i = 0; i < 11; i++) req.write(chunk);
+  // Any transport error fails the test: closing with unread upload bytes sends a reset on Windows.
+  const result = await call(relay, '/v1/responses', { method: 'POST', body: Buffer.alloc(11 * 1024 * 1024, 32) });
+  assert.equal(result.status, 413);
+  assert.equal(seen.length, 0);
+  assert.deepEqual(records.map((record) => record.status), [413]);
+});
+
+test('keeps draining past 10 MB and cuts the upload off after 20 MB', { timeout: 20000 }, async (t) => {
+  const { relay, records, seen } = await fixture(t, (req, res) => { req.resume(); res.end('{}'); });
+  const mib = 1024 * 1024;
+  let written = 0;
+  let status = null;
+  let closedAt = null;
+  const req = http.request({ hostname: '127.0.0.1', port: relay.address().port, path: '/v1/responses', method: 'POST',
+    headers: { authorization: 'Bearer client-token', 'content-type': 'application/json' } }, (res) => {
+    status = res.statusCode;
+    res.resume();
   });
-  assert.equal(response.status, 413);
-  assert.equal(response.connection, 'close');
-  await response.closed;
+  req.on('socket', (socket) => socket.once('close', () => { closedAt = written; }));
+  // The relay cuts the upload short on purpose, so write errors after that are expected.
+  req.on('error', () => {});
+  // Upload slowly and never finish, so only the relay's drain limit can close the connection.
+  for (let i = 0; i < 26 && closedAt === null; i++) {
+    await new Promise((resolve) => req.write(Buffer.alloc(mib, 32), resolve));
+    written += mib;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  req.destroy();
+  assert.equal(status, 413);
+  assert.ok(closedAt !== null && closedAt > 20 * mib, `closed after ${closedAt === null ? 'never' : closedAt / mib} MiB`);
   assert.equal(seen.length, 0);
   assert.deepEqual(records.map((record) => record.status), [413]);
 });
