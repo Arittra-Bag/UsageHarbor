@@ -163,8 +163,15 @@ test('reads usage from an oversized response.completed event', async (t) => {
 
 test('tail parsing ignores escaped usage text and damaged tails', () => {
   const record = { model: null, input: null, cached: null, output: null, reasoning: null };
-  readUsageFromTail('"text":"say \\"usage\\": {\\"input_tokens\\": 9}"},"usage":{"input_tokens":5,"output_tokens":2},"model":"m-1"}', record);
+  readUsageFromTail('"text":"say \\"usage\\": {\\"input_tokens\\": 9}"}],"model":"m-1","usage":{"input_tokens":5,"output_tokens":2}}', record);
   assert.deepEqual([record.model, record.input, record.output], ['m-1', 5, 2]);
+  // Response metadata comes after usage and holds strings, including keys or values such as "usage" and "model".
+  const withMetadata = { model: null, input: null, cached: null, output: null, reasoning: null };
+  readUsageFromTail('"text":"hi"}]}],"usage":{"input_tokens":7,"output_tokens":3},"metadata":{"tag":"usage","model":"wrong"}}', withMetadata, '{"id":"resp_1","model":"gpt-real","output":[');
+  assert.deepEqual([withMetadata.model, withMetadata.input, withMetadata.output], ['gpt-real', 7, 3]);
+  const noHead = { model: null, input: null, cached: null, output: null, reasoning: null };
+  readUsageFromTail('"usage":{"input_tokens":7,"output_tokens":3},"metadata":{"model":"wrong"}}', noHead);
+  assert.deepEqual([noHead.model, noHead.input], [null, 7]);
   const damaged = { model: null, input: null, cached: null, output: null, reasoning: null };
   readUsageFromTail('"usage":{"input_tokens":5,"output_', damaged);
   assert.equal(damaged.input, null);
@@ -206,4 +213,12 @@ test('a failing budget check lets the call through and reports the error', async
   assert.equal(result.status, 200);
   assert.deepEqual(errors, ['ledger unavailable']);
   assert.equal(records[0].status, 200);
+});
+
+test('reads the response model from the head of an oversized body, not from metadata', async (t) => {
+  const body = JSON.stringify({ id: 'resp_1', object: 'response', model: 'gpt-real', output: [{ type: 'message', content: [{ type: 'output_text', text: 'y'.repeat(3 * 1024 * 1024) }] }],
+    usage: { input_tokens: 11, output_tokens: 800000 }, metadata: { tag: 'usage', model: 'wrong' } });
+  const { relay, records } = await fixture(t, (req, res) => { req.resume(); res.writeHead(200, { 'content-type': 'application/json' }); res.end(body); });
+  await call(relay, '/v1/responses', { method: 'POST', body: '{"model":"gpt-real"}' });
+  assert.deepEqual([records[0].model, records[0].input, records[0].output], ['gpt-real', 11, 800000]);
 });

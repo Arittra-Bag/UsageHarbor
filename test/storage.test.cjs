@@ -207,7 +207,6 @@ test("seven-day totals use the same UTC days as the OpenAI report", () => {
 
 test("daily caps count priced spend over 24 hours and migrate old ledgers", t => {
   const temp = mkdtempSync(join(tmpdir(), "harbor-cap-"));
-  t.after(() => rmSync(temp, { force: true, recursive: true }));
   const filename = join(temp, "usage.sqlite");
   // A ledger created before budgets existed has no daily_cap column.
   const { DatabaseSync } = require("node:sqlite");
@@ -215,7 +214,8 @@ test("daily caps count priced spend over 24 hours and migrate old ledgers", t =>
   old.exec("CREATE TABLE clients (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE, digest TEXT NOT NULL UNIQUE)");
   old.close();
   const ledger = openLedger(filename);
-  t.after(() => ledger.close());
+  // Close before deleting: Windows cannot remove an open SQLite file, and after hooks run in order.
+  t.after(() => { ledger.close(); rmSync(temp, { force: true, recursive: true }); });
   ledger.addClient("codex");
   const { id } = ledger.report().clients[0];
   assert.equal(ledger.budget("codex"), null);
