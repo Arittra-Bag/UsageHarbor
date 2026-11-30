@@ -3,6 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
+const net = require('node:net');
 const { startRelay, readUsageFromTail } = require('../desktop/relay.cjs');
 
 async function fixture(t, handler, allow) {
@@ -177,26 +178,41 @@ test('tail parsing ignores escaped usage text and damaged tails', () => {
   assert.equal(damaged.input, null);
 });
 
-test('rejects uploads over 10 MB and closes the connection', { timeout: 15000 }, async (t) => {
+test('answers 413 to an oversized upload and lets the client read it', { timeout: 15000 }, async (t) => {
   const { relay, records, seen } = await fixture(t, (req, res) => { req.resume(); res.end('{}'); });
-  // Send 11 MiB but never finish the request, so the relay has to answer and close while the upload is open.
-  const response = await new Promise((resolve, reject) => {
-    const req = http.request({ hostname: '127.0.0.1', port: relay.address().port, path: '/v1/responses', method: 'POST',
-      headers: { authorization: 'Bearer client-token', 'content-type': 'application/json' } }, (res) => {
-      res.resume();
-      const closed = res.socket.destroyed ? Promise.resolve() : new Promise((done) => res.socket.once('close', done));
-      // The upload was cut short on purpose, so a reset after the response is expected.
-      req.removeListener('error', reject);
-      req.on('error', () => {});
-      resolve({ status: res.statusCode, connection: res.headers.connection, closed });
-    });
-    req.on('error', reject);
-    const chunk = Buffer.alloc(1024 * 1024, 32);
-    for (let i = 0; i < 11; i++) req.write(chunk);
-  });
-  assert.equal(response.status, 413);
-  assert.equal(response.connection, 'close');
-  await response.closed;
+  // Any transport error fails the test: closing with unread upload bytes sends a reset on Windows.
+  const result = await call(relay, '/v1/responses', { method: 'POST', body: Buffer.alloc(11 * 1024 * 1024, 32) });
+  assert.equal(result.status, 413);
+  assert.equal(seen.length, 0);
+  assert.deepEqual(records.map((record) => record.status), [413]);
+});
+
+for (const connection of ['keep-alive', 'close']) test(`keeps draining past 10 MB and cuts the upload off after 20 MB (Connection: ${connection})`, { timeout: 20000 }, async (t) => {
+  const { relay, records, seen } = await fixture(t, (req, res) => { req.resume(); res.end('{}'); });
+  const mib = 1024 * 1024;
+  // A raw socket never closes by itself, so any close here comes from the relay.
+  const socket = net.connect(relay.address().port, '127.0.0.1');
+  await new Promise((resolve) => socket.once('connect', resolve));
+  let reply = '';
+  let written = 0;
+  let answeredAt = null;
+  let closedAt = null;
+  socket.on('data', (data) => { reply += data; if (answeredAt === null && reply.includes('\r\n\r\n')) answeredAt = written; });
+  socket.on('close', () => { closedAt = written; });
+  socket.on('error', () => {});
+  socket.write(`POST /v1/responses HTTP/1.1\r\nHost: 127.0.0.1:${relay.address().port}\r\nAuthorization: Bearer client-token\r\n` +
+    `Content-Type: application/json\r\nContent-Length: ${30 * mib}\r\nConnection: ${connection}\r\n\r\n`);
+  for (let i = 0; i < 26 && closedAt === null; i++) {
+    await new Promise((resolve) => socket.write(Buffer.alloc(mib, 32), resolve));
+    written += mib;
+    await new Promise((resolve) => setTimeout(resolve, 10));
+  }
+  await new Promise((resolve) => setTimeout(resolve, 100));
+  // Close our side before asserting, so a failure cannot leave the relay waiting on this socket.
+  socket.destroy();
+  assert.match(reply, /^HTTP\/1\.1 413 /);
+  assert.ok(answeredAt !== null && answeredAt <= 12 * mib, `answered after ${answeredAt === null ? 'never' : answeredAt / mib} MiB`);
+  assert.ok(closedAt !== null && closedAt > 20 * mib, `closed after ${closedAt === null ? 'never' : closedAt / mib} MiB`);
   assert.equal(seen.length, 0);
   assert.deepEqual(records.map((record) => record.status), [413]);
 });
