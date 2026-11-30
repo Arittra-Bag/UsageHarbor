@@ -335,11 +335,26 @@ supports_websockets = false</pre>
               <div class="platform-head"><h3 id="download-macos">macOS</h3><span class="tag">.dmg</span></div>
               <a class="platform-cta" aria-label="Download Apple Silicon (Arm64) for macOS" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.2/UsageHarbor-1.0.2-macOS-arm64.dmg">Apple Silicon (Arm64) <span aria-hidden="true">↓</span></a>
               <a class="platform-cta" aria-label="Download Intel (x64) for macOS" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.2/UsageHarbor-1.0.2-macOS-x64.dmg">Intel (x64) <span aria-hidden="true">↓</span></a>
+              <div class="platform-note">
+                <p>First launch: the app isn’t notarized yet, so macOS blocks it once.</p>
+                <ol>
+                  <li>Drag it to Applications and open it.</li>
+                  <li>Open System Settings → Privacy &amp; Security and click Open Anyway.</li>
+                  <li>Confirm with your password.</li>
+                </ol>
+              </div>
             </article>
             <article class="platform" aria-labelledby="download-windows">
               <div class="platform-head"><h3 id="download-windows">Windows</h3><span class="tag">.exe</span></div>
               <a class="platform-cta" aria-label="Download Intel or AMD (x64) for Windows" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.2/UsageHarbor-1.0.2-Windows-x64.exe">Intel or AMD (x64) <span aria-hidden="true">↓</span></a>
               <a class="platform-cta" aria-label="Download Arm64 for Windows" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.2/UsageHarbor-1.0.2-Windows-arm64.exe">Arm64 <span aria-hidden="true">↓</span></a>
+              <div class="platform-note">
+                <p>First launch: the installer isn’t signed yet, so SmartScreen may warn.</p>
+                <ol>
+                  <li>Click More info.</li>
+                  <li>Click Run anyway.</li>
+                </ol>
+              </div>
             </article>
             <article class="platform" aria-labelledby="download-linux">
               <div class="platform-head"><h3 id="download-linux">Ubuntu / Debian</h3><span class="tag">.deb</span></div>
@@ -348,7 +363,7 @@ supports_websockets = false</pre>
               <p class="platform-note">Tested on Ubuntu 22.04. Debian compatibility is unverified.</p>
             </article>
           </div>
-          <p class="note"><span class="square"></span><span>macOS may block the first launch because these builds aren’t notarized. After verifying the download, <a href="https://support.apple.com/en-us/102445#if-you-want-to-open-an-app-that-hasnt-been-notarized-or-is-from-an-unidentified-developer">follow Apple’s first-open instructions</a>. Windows builds are unsigned. <a href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.2/SHA256SUMS.txt">Download SHA256SUMS</a> to verify your installer.</span></p>
+          <p class="note"><span class="square"></span><span>Check your installer against <a href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.2/SHA256SUMS.txt">SHA256SUMS</a> before the first launch. Apple’s guide covers <a href="https://support.apple.com/en-us/102445#if-you-want-to-open-an-app-that-hasnt-been-notarized-or-is-from-an-unidentified-developer">opening apps that aren’t notarized</a>.</span></p>
         </div>
       </section>
     </main>

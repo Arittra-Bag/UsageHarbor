@@ -130,3 +130,61 @@ jobs:
           name: usage-harbor-${{ matrix.os }}-${{ matrix.arch }}
           path: dist/*.${{ matrix.extension }}
           if-no-files-found: error
+
+  store:
+    name: windows store package
+    runs-on: windows-2025
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      # Until the Partner Center identity is saved as repository variables, a placeholder identity
+      # proves the package builds. Only packages built with the real identity can be submitted.
+      - name: Build Store packages
+        shell: bash
+        env:
+          CSC_IDENTITY_AUTO_DISCOVERY: 'false'
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME || 'UsageHarbor.Placeholder' }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER || 'CN=UsageHarborPlaceholder' }}
+          MSIX_PUBLISHER_DISPLAY_NAME: ${{ vars.MSIX_PUBLISHER_DISPLAY_NAME || 'Usage Harbor' }}
+        run: >-
+          npm run package -- --win appx --x64 --arm64 --publish never
+          "-c.appx.identityName=$MSIX_IDENTITY_NAME"
+          "-c.appx.publisher=$MSIX_PUBLISHER"
+          "-c.appx.publisherDisplayName=$MSIX_PUBLISHER_DISPLAY_NAME"
+      - name: Verify package manifests and tiles
+        shell: pwsh
+        env:
+          MSIX_IDENTITY_NAME: ${{ vars.MSIX_IDENTITY_NAME || 'UsageHarbor.Placeholder' }}
+          MSIX_PUBLISHER: ${{ vars.MSIX_PUBLISHER || 'CN=UsageHarborPlaceholder' }}
+        run: |
+          $version = (Get-Content package.json | ConvertFrom-Json).version + ".0"
+          $packages = Get-ChildItem dist -Filter "*.appx"
+          if ($packages.Count -ne 2) { throw "Expected 2 Store packages, found $($packages.Count)" }
+          foreach ($package in $packages) {
+            $folder = Join-Path $env:RUNNER_TEMP $package.BaseName
+            Copy-Item $package.FullName "$folder.zip"
+            Expand-Archive "$folder.zip" $folder
+            [xml]$manifest = Get-Content (Join-Path $folder "AppxManifest.xml")
+            $identity = $manifest.Package.Identity
+            if ($identity.Name -ne $env:MSIX_IDENTITY_NAME) { throw "Identity name is $($identity.Name)" }
+            if ($identity.Publisher -ne $env:MSIX_PUBLISHER) { throw "Publisher is $($identity.Publisher)" }
+            if ($identity.Version -ne $version) { throw "Version is $($identity.Version), expected $version" }
+            $arch = if ($package.Name -match "arm64") { "arm64" } else { "x64" }
+            if ($identity.ProcessorArchitecture -ne $arch) { throw "Architecture is $($identity.ProcessorArchitecture)" }
+            if ($manifest.OuterXml -notmatch "runFullTrust") { throw "Missing runFullTrust capability" }
+            foreach ($tile in Get-ChildItem build/appx) {
+              $packed = Get-ChildItem $folder -Recurse -Filter $tile.Name | Select-Object -First 1
+              if (-not $packed) { throw "Missing tile $($tile.Name)" }
+              if ((Get-FileHash $packed.FullName).Hash -ne (Get-FileHash $tile.FullName).Hash) { throw "Tile $($tile.Name) is not the Usage Harbor icon" }
+            }
+            Write-Host "OK $($package.Name) $($identity.Name) $($identity.Version) $arch"
+          }
+      - uses: actions/upload-artifact@v4
+        with:
+          name: usage-harbor-windows-store
+          path: dist/*.appx
+          if-no-files-found: error

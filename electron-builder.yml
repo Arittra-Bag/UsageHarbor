@@ -36,6 +36,14 @@ win:
 nsis:
   installerIcon: build/UsageHarbor.ico
   uninstallerIcon: build/UsageHarbor.ico
+# Microsoft Store package. The Store re-signs it, so no certificate is needed. CI passes identityName,
+# publisher and publisherDisplayName from the Partner Center app identity. Tiles live in build/appx.
+appx:
+  applicationId: UsageHarbor
+  displayName: Usage Harbor
+  backgroundColor: transparent
+  languages: en-US
+  artifactName: UsageHarbor-${version}-Windows-Store-${arch}.${ext}
 linux:
   target: deb
   category: Utility
