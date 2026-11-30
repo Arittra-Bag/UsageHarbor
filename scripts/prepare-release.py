@@ -1,0 +1,38 @@
+"""Rename the six verified CI installers for a release and write SHA256SUMS.txt.
+
+Usage: prepare-release.py <downloaded artifacts> <output folder> <version>
+"""
+import hashlib
+from pathlib import Path
+import re
+import sys
+
+root, output = map(Path, sys.argv[1:3])
+version = sys.argv[3]
+if not re.fullmatch(r"\d+\.\d+\.\d+", version):
+    raise SystemExit(f"Version must look like 1.2.3, got {version!r}")
+output.mkdir()
+targets = {
+    "macos-arm64": "macOS-arm64.dmg",
+    "macos-x64": "macOS-x64.dmg",
+    "windows-arm64": "Windows-arm64.exe",
+    "windows-x64": "Windows-x64.exe",
+    "ubuntu-arm64": "Ubuntu-arm64.deb",
+    "ubuntu-x64": "Ubuntu-amd64.deb",
+}
+checksums = []
+for job, suffix in targets.items():
+    extension = suffix.rsplit(".", 1)[1]
+    files = list((root / f"usage-harbor-{job}").glob(f"*.{extension}"))
+    if len(files) != 1 or not files[0].is_file() or files[0].is_symlink():
+        raise SystemExit(f"Expected exactly one .{extension} installer for {job}")
+    source = files[0]
+    # electron-builder puts the package.json version in every installer name.
+    if version not in source.name:
+        raise SystemExit(f"{source.name} was not built as version {version}")
+    with source.open("rb") as installer:
+        digest = hashlib.file_digest(installer, "sha256").hexdigest()
+    target = f"UsageHarbor-{version}-{suffix}"
+    source.rename(output / target)
+    checksums.append(f"{digest}  {target}")
+(output / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n")

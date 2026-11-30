@@ -7,6 +7,10 @@ on:
 
 permissions:
   contents: read
+# A newer push or PR update replaces the older run. Runs on main are never cancelled, since releases use them.
+concurrency:
+  group: installers-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
 
 jobs:
   build:
