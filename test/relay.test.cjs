@@ -177,15 +177,28 @@ test('tail parsing ignores escaped usage text and damaged tails', () => {
   assert.equal(damaged.input, null);
 });
 
-test('rejects uploads over 10 MB and closes the connection', async (t) => {
+test('rejects uploads over 10 MB and closes the connection', { timeout: 15000 }, async (t) => {
   const { relay, records, seen } = await fixture(t, (req, res) => { req.resume(); res.end('{}'); });
-  const result = await call(relay, '/v1/responses', { method: 'POST', body: Buffer.alloc(11 * 1024 * 1024, 32) }).catch((error) => ({ error }));
-  if (!result.error) {
-    assert.equal(result.status, 413);
-    assert.equal(result.headers.connection, 'close');
-  }
+  // Send 11 MiB but never finish the request, so the relay has to answer and close while the upload is open.
+  const response = await new Promise((resolve, reject) => {
+    const req = http.request({ hostname: '127.0.0.1', port: relay.address().port, path: '/v1/responses', method: 'POST',
+      headers: { authorization: 'Bearer client-token', 'content-type': 'application/json' } }, (res) => {
+      res.resume();
+      const closed = res.socket.destroyed ? Promise.resolve() : new Promise((done) => res.socket.once('close', done));
+      // The upload was cut short on purpose, so a reset after the response is expected.
+      req.removeListener('error', reject);
+      req.on('error', () => {});
+      resolve({ status: res.statusCode, connection: res.headers.connection, closed });
+    });
+    req.on('error', reject);
+    const chunk = Buffer.alloc(1024 * 1024, 32);
+    for (let i = 0; i < 11; i++) req.write(chunk);
+  });
+  assert.equal(response.status, 413);
+  assert.equal(response.connection, 'close');
+  await response.closed;
   assert.equal(seen.length, 0);
-  assert.equal(records[0].status, 413);
+  assert.deepEqual(records.map((record) => record.status), [413]);
 });
 
 test('refuses billable calls with 429 when allow returns a message', async (t) => {
