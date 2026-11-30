@@ -1,0 +1,70 @@
+name: Publish release
+
+# Run from main after the "Installer builds" push run for main's current commit has passed.
+# Bump package.json and add docs/releases/<version>.md first. The result is a draft release.
+on:
+  workflow_dispatch:
+    inputs:
+      run_id:
+        description: Successful "Installer builds" push run for the current main commit
+        required: true
+        type: string
+
+permissions: {}
+concurrency:
+  group: usage-harbor-release
+  cancel-in-progress: false
+
+jobs:
+  publish:
+    if: github.ref == 'refs/heads/main' && github.actor == github.repository_owner
+    runs-on: ubuntu-24.04
+    timeout-minutes: 25
+    permissions:
+      contents: write
+      actions: read
+    env:
+      GH_REPO: ${{ github.repository }}
+      RUN_ID: ${{ inputs.run_id }}
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - name: Read the version and check the release notes
+        run: |
+          version=$(jq -er '.version | select(test("^[0-9]+\\.[0-9]+\\.[0-9]+$"))' package.json)
+          test -s "docs/releases/$version.md"
+          if gh release view "v$version" >/dev/null 2>&1; then echo "v$version already exists"; exit 1; fi
+          printf 'VERSION=%s\n' "$version" >> "$GITHUB_ENV"
+        env:
+          GH_TOKEN: ${{ github.token }}
+      - name: Verify installer provenance and native smoke outcomes
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          [[ "$RUN_ID" =~ ^[0-9]+$ ]]
+          gh run view "$RUN_ID" --json workflowName,headBranch,headSha,conclusion,event,jobs > run.json
+          # The installers must come from a passing push build of exactly this main commit.
+          jq -e --arg sha "$GITHUB_SHA" '
+            .workflowName == "Installer builds" and .headBranch == "main" and .headSha == $sha and
+            .event == "push" and .conclusion == "success" and
+            ([.jobs[].name] | sort) == ["macos arm64","macos x64","ubuntu arm64","ubuntu x64","windows arm64","windows store package","windows x64"] and
+            all(.jobs[]; .conclusion == "success") and
+            all(.jobs[] | select(.name != "windows store package");
+              any(.steps[]; (.name | startswith("Smoke-test the installed")) and .conclusion == "success"))
+          ' run.json
+      - name: Collect installers and checksums
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh run download "$RUN_ID" --pattern 'usage-harbor-*' --dir artifacts
+          python3 scripts/prepare-release.py artifacts release "$VERSION"
+          cd release
+          sha256sum -c SHA256SUMS.txt
+      - name: Create the release draft
+        env:
+          GH_TOKEN: ${{ github.token }}
+        run: |
+          gh release create "v$VERSION" release/* --target "$GITHUB_SHA" \
+            --title "Usage Harbor $VERSION" --draft \
+            --notes-file "docs/releases/$VERSION.md"

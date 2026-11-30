@@ -116,6 +116,13 @@ npm run package -- --publish never
 
 The installer workflow runs on native runners for each platform and architecture. For the landing page, use the `site` directory as the Vercel project root with framework preset **Other**. The static site does not process credentials or metered requests.
 
+### Release
+
+1. In a pull request, bump `version` in `package.json` and `package-lock.json` and add `docs/releases/<version>.md`.
+2. Merge it. Wait for the **Installer builds** push run on `main` to pass. It builds and smoke-tests all six installers, including upgrades from an earlier release.
+3. Run **Publish release** from `main` with that run's id: `gh workflow run release.yml -f run_id=<id>`. It checks that the run is a passing push build of the exact `main` commit, renames the installers, writes `SHA256SUMS.txt` and creates a draft release.
+4. Check the draft, publish it, then point the site's download links at the new version.
+
 ## Related work
 
 [Meterline](https://github.com/apolonuss/meterline) and [LLM Meter](https://github.com/ChenMiaoi/llm-meter) also meter local LLM API traffic. [Token Monitor](https://github.com/Javis603/token-monitor) reads the local logs of AI coding tools instead, so it needs no setup but sees only tools that write usage logs. Usage Harbor meters scripts, SDKs and any client you route through it. [LiteLLM](https://github.com/BerriAI/litellm) and [Helicone](https://github.com/Helicone/helicone) provide broader gateway and observability options. Usage Harbor focuses on native desktop installation, per-client tokens and a prompt-free metadata ledger.
