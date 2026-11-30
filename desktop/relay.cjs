@@ -49,12 +49,14 @@ function readUsage(data, record) {
   record.reasoning = numberOrNull(usage.output_tokens_details?.reasoning_tokens ?? usage.completion_tokens_details?.reasoning_tokens);
 }
 
-// usage follows output, data and tools in OpenAI responses, so the last "usage" object in a tail is the real one.
-// A quoted "usage" inside a JSON string is escaped and cannot match.
-function readUsageFromTail(text, record) {
-  const at = text.lastIndexOf('"usage"');
-  const start = at < 0 ? -1 : text.indexOf('{', at);
-  if (start >= 0 && /^"usage"\s*:\s*$/.test(text.slice(at, start))) {
+// usage follows output, data and tools in OpenAI responses, so the last usage object in a tail is the real one.
+// Only a "usage" key with an object value counts: response metadata holds strings, so "tag":"usage" cannot match,
+// and a quoted "usage" inside a JSON string is escaped.
+const MODEL_FIELD = /"model"\s*:\s*"([^"\\]{1,128})"/g;
+function readUsageFromTail(text, record, head = '') {
+  const usage = [...text.matchAll(/"usage"\s*:\s*\{/g)].at(-1);
+  if (usage) {
+    const start = usage.index + usage[0].length - 1;
     let depth = 0;
     let inString = false;
     let escaped = false;
@@ -73,8 +75,12 @@ function readUsageFromTail(text, record) {
     }
   }
   if (record.model === null) {
-    const models = [...text.matchAll(/"model"\s*:\s*"([^"\\]{1,128})"/g)];
-    if (models.length) readUsage({ model: models.at(-1)[1] }, record);
+    // Responses and Chat Completions name the model near the start, embeddings just before usage.
+    // Metadata, which can hold a "model" string, comes after usage, so later matches are ignored.
+    const first = [...head.matchAll(MODEL_FIELD)][0];
+    const beforeUsage = usage ? [...text.slice(0, usage.index).matchAll(MODEL_FIELD)].at(-1) : undefined;
+    const model = first?.[1] ?? beforeUsage?.[1];
+    if (model) readUsage({ model }, record);
   }
 }
 
@@ -82,6 +88,7 @@ function usageObserver(contentType, record) {
   const decoder = new TextDecoder();
   const sse = /^text\/event-stream\b/i.test(contentType || '');
   let buffer = '';
+  let head = '';
   let truncated = false;
   function parseEvent(event) {
     const lines = event.split(/\r?\n/).filter((line) => line.startsWith('data:'));
@@ -90,9 +97,11 @@ function usageObserver(contentType, record) {
     try { readUsage(JSON.parse(data), record); } catch { /* Ignore non-JSON events. */ }
   }
   function handleEvent(event) {
-    if (truncated || event.length > MAX_EVENT) readUsageFromTail(event.slice(-TAIL), record);
+    if (truncated) readUsageFromTail(event.slice(-TAIL), record, head);
+    else if (event.length > MAX_EVENT) readUsageFromTail(event.slice(-TAIL), record, event.slice(0, TAIL));
     else parseEvent(event);
     truncated = false;
+    head = '';
   }
   function feedSse(text, final = false) {
     buffer += text;
@@ -102,7 +111,11 @@ function usageObserver(contentType, record) {
       buffer = buffer.slice(match.index + match[0].length);
       handleEvent(event);
     }
-    if (buffer.length > MAX_EVENT) { buffer = buffer.slice(-TAIL); truncated = true; }
+    if (buffer.length > MAX_EVENT) {
+      if (!truncated) head = buffer.slice(0, TAIL);
+      buffer = buffer.slice(-TAIL);
+      truncated = true;
+    }
     if (final && buffer) handleEvent(buffer);
   }
   return {
@@ -111,13 +124,17 @@ function usageObserver(contentType, record) {
       if (sse) feedSse(text);
       else {
         buffer += text;
-        if (buffer.length > (truncated ? 2 * TAIL : MAX_RESPONSE)) { buffer = buffer.slice(-TAIL); truncated = true; }
+        if (buffer.length > (truncated ? 2 * TAIL : MAX_RESPONSE)) {
+          if (!truncated) head = buffer.slice(0, TAIL);
+          buffer = buffer.slice(-TAIL);
+          truncated = true;
+        }
       }
     },
     end() {
       const tail = decoder.decode();
       if (sse) feedSse(tail, true);
-      else if (truncated) readUsageFromTail(buffer + tail, record);
+      else if (truncated) readUsageFromTail(buffer + tail, record, head);
       else {
         buffer += tail;
         try { readUsage(JSON.parse(buffer), record); } catch { /* Missing or non-JSON usage remains unknown. */ }
