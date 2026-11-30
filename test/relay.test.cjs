@@ -3,7 +3,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const http = require('node:http');
-const { startRelay } = require('../desktop/relay.cjs');
+const { startRelay, readUsageFromTail } = require('../desktop/relay.cjs');
 
 async function fixture(t, handler) {
   const upstream = http.createServer(handler);
@@ -125,4 +125,85 @@ test('preserves error status and leaves unavailable usage unknown', async (t) =>
   const result = await call(relay, '/v1/embeddings', { method: 'POST', body: '{"model":"m","input":"secret"}' });
   assert.equal(result.status, 429);
   assert.deepEqual([records[0].input, records[0].cached, records[0].output, records[0].reasoning], [null, null, null, null]);
+});
+
+test('reads usage from the tail of a response larger than the buffer', async (t) => {
+  // About 2.5 MB of vectors, then model and usage, like a large embeddings batch.
+  const vectors = Array.from({ length: 180 }, (_, index) => ({ object: 'embedding', index, embedding: Array(1536).fill(0.012345) }));
+  const body = JSON.stringify({ object: 'list', data: vectors, model: 'text-embedding-3-small', usage: { prompt_tokens: 4096, total_tokens: 4096 } });
+  assert.ok(body.length > 2 * 1024 * 1024);
+  const { relay, records } = await fixture(t, (req, res) => {
+    req.resume();
+    res.writeHead(200, { 'content-type': 'application/json' });
+    res.end(body);
+  });
+  const result = await call(relay, '/v1/embeddings', { method: 'POST', body: '{"model":"text-embedding-3-small","input":["a"]}' });
+  assert.equal(result.body.length, body.length);
+  assert.deepEqual([records[0].model, records[0].input, records[0].output], ['text-embedding-3-small', 4096, null]);
+});
+
+test('reads usage from an oversized response.completed event', async (t) => {
+  const created = { type: 'response.created', response: { model: 'gpt-test', usage: null } };
+  // Large instructions and tools are repeated in the completed response before usage.
+  const completed = { type: 'response.completed', response: { model: 'gpt-test', instructions: 'x'.repeat(400 * 1024),
+    output: [{ type: 'message', content: [{ type: 'output_text', text: 'decoy "usage": {"input_tokens": 1}' }] }],
+    usage: { input_tokens: 120000, input_tokens_details: { cached_tokens: 100000 }, output_tokens: 900, output_tokens_details: { reasoning_tokens: 300 } } } };
+  const payload = `event: response.created\ndata: ${JSON.stringify(created)}\n\nevent: response.completed\ndata: ${JSON.stringify(completed)}\n\n`;
+  const { relay, records } = await fixture(t, (req, res) => {
+    req.resume();
+    res.writeHead(200, { 'content-type': 'text/event-stream' });
+    for (let i = 0; i < payload.length; i += 16384) res.write(payload.slice(i, i + 16384));
+    res.end();
+  });
+  const result = await call(relay, '/v1/responses', { method: 'POST', body: '{"model":"gpt-test","stream":true}' });
+  assert.equal(result.body, payload);
+  assert.deepEqual([records[0].model, records[0].input, records[0].cached, records[0].output, records[0].reasoning], ['gpt-test', 120000, 100000, 900, 300]);
+});
+
+test('tail parsing ignores escaped usage text and damaged tails', () => {
+  const record = { model: null, input: null, cached: null, output: null, reasoning: null };
+  readUsageFromTail('"text":"say \\"usage\\": {\\"input_tokens\\": 9}"}],"model":"m-1","usage":{"input_tokens":5,"output_tokens":2}}', record);
+  assert.deepEqual([record.model, record.input, record.output], ['m-1', 5, 2]);
+  // Response metadata comes after usage and holds strings, including keys or values such as "usage" and "model".
+  const withMetadata = { model: null, input: null, cached: null, output: null, reasoning: null };
+  readUsageFromTail('"text":"hi"}]}],"usage":{"input_tokens":7,"output_tokens":3},"metadata":{"tag":"usage","model":"wrong"}}', withMetadata, '{"id":"resp_1","model":"gpt-real","output":[');
+  assert.deepEqual([withMetadata.model, withMetadata.input, withMetadata.output], ['gpt-real', 7, 3]);
+  const noHead = { model: null, input: null, cached: null, output: null, reasoning: null };
+  readUsageFromTail('"usage":{"input_tokens":7,"output_tokens":3},"metadata":{"model":"wrong"}}', noHead);
+  assert.deepEqual([noHead.model, noHead.input], [null, 7]);
+  const damaged = { model: null, input: null, cached: null, output: null, reasoning: null };
+  readUsageFromTail('"usage":{"input_tokens":5,"output_', damaged);
+  assert.equal(damaged.input, null);
+});
+
+test('rejects uploads over 10 MB and closes the connection', { timeout: 15000 }, async (t) => {
+  const { relay, records, seen } = await fixture(t, (req, res) => { req.resume(); res.end('{}'); });
+  // Send 11 MiB but never finish the request, so the relay has to answer and close while the upload is open.
+  const response = await new Promise((resolve, reject) => {
+    const req = http.request({ hostname: '127.0.0.1', port: relay.address().port, path: '/v1/responses', method: 'POST',
+      headers: { authorization: 'Bearer client-token', 'content-type': 'application/json' } }, (res) => {
+      res.resume();
+      const closed = res.socket.destroyed ? Promise.resolve() : new Promise((done) => res.socket.once('close', done));
+      // The upload was cut short on purpose, so a reset after the response is expected.
+      req.removeListener('error', reject);
+      req.on('error', () => {});
+      resolve({ status: res.statusCode, connection: res.headers.connection, closed });
+    });
+    req.on('error', reject);
+    const chunk = Buffer.alloc(1024 * 1024, 32);
+    for (let i = 0; i < 11; i++) req.write(chunk);
+  });
+  assert.equal(response.status, 413);
+  assert.equal(response.connection, 'close');
+  await response.closed;
+  assert.equal(seen.length, 0);
+  assert.deepEqual(records.map((record) => record.status), [413]);
+});
+
+test('reads the response model from the head of an oversized body, not from metadata', async (t) => {
+  const body = JSON.stringify({ id: 'resp_1', object: 'response', model: 'gpt-real', output: [{ type: 'message', content: [{ type: 'output_text', text: 'y'.repeat(3 * 1024 * 1024) }] }],
+    usage: { input_tokens: 11, output_tokens: 800000 }, metadata: { tag: 'usage', model: 'wrong' } });
+  const { relay, records } = await fixture(t, (req, res) => { req.resume(); res.writeHead(200, { 'content-type': 'application/json' }); res.end(body); });
+  await call(relay, '/v1/responses', { method: 'POST', body: '{"model":"gpt-real"}' });
+  assert.deepEqual([records[0].model, records[0].input, records[0].output], ['gpt-real', 11, 800000]);
 });

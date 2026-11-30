@@ -16,6 +16,10 @@ const API_PATH = /^\/v1(?:\/[A-Za-z0-9_~-][A-Za-z0-9._~:-]*)+$/;
 const MAX_REQUEST = 10 * 1024 * 1024;
 const MAX_RESPONSE = 2 * 1024 * 1024;
 const MAX_EVENT = 256 * 1024;
+// Oversized bodies keep only this much of their end, which is where OpenAI puts usage.
+const TAIL = 64 * 1024;
+// Matches the OpenAI SDK default. Non-streaming reasoning calls send nothing until they finish.
+const UPSTREAM_IDLE_MS = 600000;
 const HOP_HEADERS = new Set(['connection', 'keep-alive', 'proxy-authenticate', 'proxy-authorization', 'te', 'trailer', 'transfer-encoding', 'upgrade']);
 
 function headersWithoutHop(headers) {
@@ -45,16 +49,61 @@ function readUsage(data, record) {
   record.reasoning = numberOrNull(usage.output_tokens_details?.reasoning_tokens ?? usage.completion_tokens_details?.reasoning_tokens);
 }
 
+// usage follows output, data and tools in OpenAI responses, so the last usage object in a tail is the real one.
+// Only a "usage" key with an object value counts: response metadata holds strings, so "tag":"usage" cannot match,
+// and a quoted "usage" inside a JSON string is escaped.
+const MODEL_FIELD = /"model"\s*:\s*"([^"\\]{1,128})"/g;
+// Index just past the JSON object that opens at start, or -1 if the text ends first.
+function objectEnd(text, start) {
+  let depth = 0;
+  let inString = false;
+  let escaped = false;
+  for (let i = start; i < text.length; i++) {
+    const ch = text[i];
+    if (escaped) escaped = false;
+    else if (inString && ch === '\\') escaped = true;
+    else if (ch === '"') inString = !inString;
+    else if (!inString && ch === '{') depth++;
+    else if (!inString && ch === '}' && --depth === 0) return i + 1;
+  }
+  return -1;
+}
+
+function readUsageFromTail(text, record, head = '') {
+  const usage = [...text.matchAll(/"usage"\s*:\s*\{/g)].at(-1);
+  if (usage) {
+    const start = usage.index + usage[0].length - 1;
+    const end = objectEnd(text, start);
+    try { if (end > 0) readUsage({ usage: JSON.parse(text.slice(start, end)) }, record); } catch { /* Damaged tail leaves usage unknown. */ }
+  }
+  if (record.model === null) {
+    // Responses and Chat Completions name the model near the start, embeddings just before usage.
+    // Metadata, which can hold a "model" string, comes after usage, so later matches are ignored.
+    const first = [...head.matchAll(MODEL_FIELD)][0];
+    const beforeUsage = usage ? [...text.slice(0, usage.index).matchAll(MODEL_FIELD)].at(-1) : undefined;
+    const model = first?.[1] ?? beforeUsage?.[1];
+    if (model) readUsage({ model }, record);
+  }
+}
+
 function usageObserver(contentType, record) {
   const decoder = new TextDecoder();
   const sse = /^text\/event-stream\b/i.test(contentType || '');
   let buffer = '';
-  let dropped = false;
+  let head = '';
+  let truncated = false;
   function parseEvent(event) {
     const lines = event.split(/\r?\n/).filter((line) => line.startsWith('data:'));
     const data = lines.map((line) => line.slice(5).replace(/^ /, '')).join('\n');
     if (!data || data === '[DONE]') return;
     try { readUsage(JSON.parse(data), record); } catch { /* Ignore non-JSON events. */ }
+  }
+  function handleEvent(event) {
+    if (truncated) readUsageFromTail(event.slice(-TAIL), record, head);
+    else if (event.length > MAX_EVENT) readUsageFromTail(event.slice(-TAIL), record, event.slice(0, TAIL));
+    else parseEvent(event);
+    truncated = false;
+    head = '';
   }
   function feedSse(text, final = false) {
     buffer += text;
@@ -62,25 +111,33 @@ function usageObserver(contentType, record) {
     while ((match = /\r?\n\r?\n/.exec(buffer))) {
       const event = buffer.slice(0, match.index);
       buffer = buffer.slice(match.index + match[0].length);
-      if (!dropped && event.length <= MAX_EVENT) parseEvent(event);
-      dropped = false;
+      handleEvent(event);
     }
-    if (buffer.length > MAX_EVENT) { buffer = ''; dropped = true; }
-    if (final && !dropped && buffer) parseEvent(buffer);
+    if (buffer.length > MAX_EVENT) {
+      if (!truncated) head = buffer.slice(0, TAIL);
+      buffer = buffer.slice(-TAIL);
+      truncated = true;
+    }
+    if (final && buffer) handleEvent(buffer);
   }
   return {
     write(chunk) {
       const text = decoder.decode(chunk, { stream: true });
       if (sse) feedSse(text);
-      else if (!dropped) {
+      else {
         buffer += text;
-        if (buffer.length > MAX_RESPONSE) { buffer = ''; dropped = true; }
+        if (buffer.length > (truncated ? 2 * TAIL : MAX_RESPONSE)) {
+          if (!truncated) head = buffer.slice(0, TAIL);
+          buffer = buffer.slice(-TAIL);
+          truncated = true;
+        }
       }
     },
     end() {
       const tail = decoder.decode();
       if (sse) feedSse(tail, true);
-      else if (!dropped) {
+      else if (truncated) readUsageFromTail(buffer + tail, record, head);
+      else {
         buffer += tail;
         try { readUsage(JSON.parse(buffer), record); } catch { /* Missing or non-JSON usage remains unknown. */ }
       }
@@ -129,7 +186,8 @@ function startRelay({ getKey, getClientToken, onRecord, port = 8766, request = h
     req.on('data', (chunk) => {
       length += chunk.length;
       if (length > MAX_REQUEST) {
-        if (!res.headersSent) { res.writeHead(413).end(); finish(413); }
+        // Close the connection so the rest of an oversized upload is not read.
+        if (!res.headersSent) { res.writeHead(413, { connection: 'close' }).end(); finish(413); }
       } else chunks.push(chunk);
     });
     req.on('aborted', () => { if (upstream) upstream.destroy(); finish(499); });
@@ -161,7 +219,7 @@ function startRelay({ getKey, getClientToken, onRecord, port = 8766, request = h
           upstreamRes.on('aborted', () => { finish(status); res.destroy(); });
           upstreamRes.pipe(res);
         });
-        upstream.setTimeout(120000, () => {
+        upstream.setTimeout(UPSTREAM_IDLE_MS, () => {
           if (!res.headersSent) res.writeHead(504).end(); else res.destroy();
           finish(504);
           upstream.destroy();
@@ -186,4 +244,4 @@ function startRelay({ getKey, getClientToken, onRecord, port = 8766, request = h
   });
 }
 
-module.exports = { startRelay };
+module.exports = { startRelay, readUsageFromTail };

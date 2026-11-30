@@ -10,6 +10,7 @@ const precise = new Intl.NumberFormat("en-US", { style: "currency", currency: "U
 function money(value) {
   if (value == null) return "—";
   // Sub-cent costs keep four decimals so they do not round to $0.00.
+  if (value > 0 && value < 0.0001) return "<$0.0001";
   return (value > 0 && value < 0.01 ? precise : dollars).format(value);
 }
 let projectChanged = false;

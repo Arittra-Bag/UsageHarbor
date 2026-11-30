@@ -21,7 +21,7 @@ function notify() {
   notice ??= setTimeout(() => {
     notice = null;
     if (window && !window.isDestroyed()) window.webContents.send("harbor:changed");
-  }, 200).unref();
+  }, 1000).unref();
 }
 
 function windowOpen() {

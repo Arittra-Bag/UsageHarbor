@@ -45,6 +45,8 @@ function openLedger(filename) {
     CREATE TABLE IF NOT EXISTS saved (name TEXT PRIMARY KEY, value TEXT NOT NULL);
     CREATE TABLE IF NOT EXISTS prices (model TEXT PRIMARY KEY, input REAL NOT NULL,
       cached REAL, output REAL NOT NULL);
+    CREATE INDEX IF NOT EXISTS calls_at ON calls(at);
+    CREATE INDEX IF NOT EXISTS calls_model ON calls(model) WHERE input IS NOT NULL;
   `);
   // USD per 1M tokens. Cached tokens are part of input, and reasoning tokens are part of output.
   // Embeddings report input only, including calls already stored with NULL output.
@@ -77,6 +79,18 @@ function openLedger(filename) {
       .map(row => ({ ...row, change: top.cost > 0 ? row.cost / top.cost - 1 : null }))
       .sort((a, b) => a.cost - b.cost) : [];
     const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
+    return { models: pareto(byModel.map(({ name, cost }) => ({ name, cost }))), clients: pareto(byClient),
+      cache: { rate: cache.input ? (cache.cached ?? 0) / cache.input : null, saved: cache.saved },
+      whatIf: top ? { model: top.name, cost: top.cost, alternatives: whatIf } : null,
+      ...forecastFor(today, prices), forecastDays: FORECAST_DAYS };
+  }
+
+  // The forecast reads only complete UTC days, so it changes only when the day rolls over, a price changes
+  // or a call lands before today (a backdated row or a clock moved back), which record() checks.
+  let forecastCache = { key: null, todayISO: null, value: null };
+  function forecastFor(today, prices) {
+    const key = today + JSON.stringify(prices);
+    if (forecastCache.key === key) return forecastCache.value;
     const start = today - FORECAST_DAYS * DAY;
     const todayISO = new Date(today).toISOString();
     const first = db.prepare(`SELECT min(c.at) AS at FROM calls c JOIN prices p ON p.model = c.model
@@ -90,16 +104,9 @@ function openLedger(filename) {
     const historyDays = first ? Math.max(0, Math.floor((today - Date.parse(first.slice(0, 10))) / DAY)) : 0;
     const daily = historyDays >= FORECAST_DAYS && forecastUnpriced === 0 ? Array.from({ length: FORECAST_DAYS },
       (_, i) => costs.get(new Date(start + i * DAY).toISOString().slice(0, 10)) ?? 0) : [];
-    return {
-      models: pareto(byModel.map(({ name, cost }) => ({ name, cost }))),
-      clients: pareto(byClient),
-      cache: { rate: cache.input ? (cache.cached ?? 0) / cache.input : null, saved: cache.saved },
-      whatIf: top ? { model: top.name, cost: top.cost, alternatives: whatIf } : null,
-      forecast: forecast(daily),
-      forecastUnpriced,
-      historyDays: Math.min(historyDays, FORECAST_DAYS),
-      forecastDays: FORECAST_DAYS,
-    };
+    const value = { forecast: forecast(daily), forecastUnpriced, historyDays: Math.min(historyDays, FORECAST_DAYS) };
+    forecastCache = { key, todayISO, value };
+    return value;
   }
 
   return {
@@ -124,11 +131,13 @@ function openLedger(filename) {
       db.prepare("DELETE FROM clients WHERE id = ?").run(id);
     },
     record(entry) {
+      if (forecastCache.todayISO !== null && entry.at < forecastCache.todayISO) forecastCache = { key: null, todayISO: null, value: null };
       record.run(entry.at, entry.client, entry.endpoint, entry.model, entry.status, entry.milliseconds,
         entry.input, entry.cached, entry.output, entry.reasoning);
     },
     report(now = new Date()) {
-      const since = new Date(now.getTime() - 7 * 86400000).toISOString();
+      // Same window as the OpenAI report: today's UTC day so far plus the six full UTC days before it.
+      const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - 6 * DAY).toISOString();
       const totals = db.prepare(`SELECT count(*) AS requests, sum(c.input) AS input,
         sum(c.cached) AS cached, sum(c.output) AS output, sum(c.reasoning) AS reasoning,
         count(c.input) AS metered, sum(${COST}) AS cost, count(c.input) - count(${COST}) AS unpriced
