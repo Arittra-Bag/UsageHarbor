@@ -199,16 +199,21 @@ function startRelay({ getKey, getClientToken, onRecord, allow = () => null, port
     req.on('data', (chunk) => {
       length += chunk.length;
       if (length > MAX_REQUEST) {
-        // Answer at once but keep reading and discarding the upload: closing a socket with unread data sends a
+        // Send the 413 status at once but finish the response only when the upload ends. Node closes the socket
+        // when a response finishes on a Connection: close request, and closing with unread upload bytes sends a
         // reset on Windows, so the client would see ECONNRESET instead of the 413 and the OpenAI SDKs would retry.
-        if (!res.headersSent) { res.writeHead(413).end(); finish(413); }
-        if (length > MAX_DRAIN) req.socket.destroy();
+        if (!res.headersSent) {
+          res.writeHead(413, { 'content-length': '0' });
+          res.flushHeaders();
+          finish(413);
+        }
+        if (length > MAX_DRAIN) { res.end(); req.socket.destroy(); }
       } else chunks.push(chunk);
     });
     req.on('aborted', () => { if (upstream) upstream.destroy(); finish(499); });
     req.on('error', () => { if (upstream) upstream.destroy(); finish(res.statusCode === 413 ? 413 : 400); });
     req.on('end', () => {
-      if (length > MAX_REQUEST) return;
+      if (length > MAX_REQUEST) { res.end(); return; }
       const body = Buffer.concat(chunks);
       if (metered) {
         try {
