@@ -54,3 +54,8 @@ for (const button of document.querySelectorAll(".copy")) {
     }
   });
 }
+
+// The System Settings link only works on a Mac. iPadOS also reports "Mac", so require a non-touch device.
+if (/Mac/.test(navigator.platform) && navigator.maxTouchPoints < 2) {
+  document.getElementById("open-privacy").hidden = false;
+}
