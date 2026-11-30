@@ -12,7 +12,26 @@ Installer availability and checksums are listed under [GitHub Releases](https://
 | Windows | NSIS setup (.exe) | Arm64 and x64 |
 | Ubuntu 22.04 or later | Debian package (.deb) | Arm64 and amd64 |
 
-End users install the appropriate package without Homebrew, Node.js, or Python. Ubuntu needs a running GNOME libsecret or KWallet-compatible credential store to save API keys. The app declines to save keys when Electron selects its unencrypted Linux fallback. CI artifacts are for testing. Public distribution should use signed installers where required by the operating system.
+End users install the appropriate package without Homebrew, Node.js, or Python. Ubuntu needs a running GNOME libsecret or KWallet-compatible credential store to save API keys. The app declines to save keys when Electron selects its unencrypted Linux fallback. CI artifacts are for testing.
+
+### First launch
+
+The installers are not yet signed by Apple or Microsoft, so each system asks once. Check the file against `SHA256SUMS.txt` from the release first.
+
+- **macOS**: drag Usage Harbor to Applications and open it. macOS blocks it once. Open **System Settings → Privacy & Security**, click **Open Anyway**, and confirm with your password. On macOS 15 and later, right-click → Open no longer skips this step. [Apple guide](https://support.apple.com/en-us/102445)
+- **Windows**: if SmartScreen shows "Windows protected your PC", click **More info**, then **Run anyway**.
+- **Ubuntu**: no extra step.
+
+### Microsoft Store package
+
+CI also builds Store packages (`UsageHarbor-<version>-Windows-Store-<arch>.appx`, x64 and Arm64). The Store re-signs packages it accepts, so Store installs show no SmartScreen warning and need no certificate. To submit:
+
+1. Create a free individual account at [storedeveloper.microsoft.com](https://storedeveloper.microsoft.com) and reserve the app name in Partner Center.
+2. Copy **Package/Identity/Name**, **Package/Identity/Publisher** and **Package/Properties/PublisherDisplayName** from the app's **Product identity** page.
+3. Save them as repository variables `MSIX_IDENTITY_NAME`, `MSIX_PUBLISHER` and `MSIX_PUBLISHER_DISPLAY_NAME`.
+4. Run the **Installer builds** workflow, download the `usage-harbor-windows-store` artifact and upload both packages in a Partner Center submission.
+
+Without those variables the packages use a placeholder identity. They prove the build works but the Store rejects them.
 
 ## Connect a client
 
