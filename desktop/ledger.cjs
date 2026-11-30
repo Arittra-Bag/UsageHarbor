@@ -47,7 +47,12 @@ function openLedger(filename) {
       cached REAL, output REAL NOT NULL);
     CREATE INDEX IF NOT EXISTS calls_at ON calls(at);
     CREATE INDEX IF NOT EXISTS calls_model ON calls(model) WHERE input IS NOT NULL;
+    CREATE INDEX IF NOT EXISTS calls_client_at ON calls(client, at);
   `);
+  // Ledgers created before budgets have no daily_cap column.
+  if (!db.prepare("PRAGMA table_info(clients)").all().some(column => column.name === "daily_cap")) {
+    db.exec("ALTER TABLE clients ADD COLUMN daily_cap REAL");
+  }
   // USD per 1M tokens. Cached tokens are part of input, and reasoning tokens are part of output.
   // Embeddings report input only, including calls already stored with NULL output.
   const BILLABLE_OUTPUT = `CASE WHEN c.endpoint = '/v1/embeddings' THEN 0 ELSE c.output END`;
@@ -88,6 +93,7 @@ function openLedger(filename) {
   // The forecast reads only complete UTC days, so it changes only when the day rolls over, a price changes
   // or a call lands before today (a backdated row or a clock moved back), which record() checks.
   let forecastCache = { key: null, todayISO: null, value: null };
+  const budgets = new Map();
   function forecastFor(today, prices) {
     const key = today + JSON.stringify(prices);
     if (forecastCache.key === key) return forecastCache.value;
@@ -129,11 +135,39 @@ function openLedger(filename) {
     removeClient(id) {
       if (!Number.isSafeInteger(id) || id < 1) throw new Error("Unknown client.");
       db.prepare("DELETE FROM clients WHERE id = ?").run(id);
+      budgets.clear();
     },
     record(entry) {
       if (forecastCache.todayISO !== null && entry.at < forecastCache.todayISO) forecastCache = { key: null, todayISO: null, value: null };
       record.run(entry.at, entry.client, entry.endpoint, entry.model, entry.status, entry.milliseconds,
         entry.input, entry.cached, entry.output, entry.reasoning);
+    },
+    // Spend over the last 24 hours against the client's daily cap. Only priced calls can be counted.
+    // The relay calls this before every billable call. Summing a busy client's day takes tens of ms on a
+    // synchronous database, so each client's result is reused within the same second.
+    budget(client, now = new Date()) {
+      const second = Math.floor(now.getTime() / 1000);
+      const hit = budgets.get(client);
+      if (hit?.second === second) return hit.value;
+      const value = this.measureBudget(client, now);
+      budgets.set(client, { second, value });
+      return value;
+    },
+    measureBudget(client, now) {
+      const cap = db.prepare("SELECT daily_cap FROM clients WHERE name = ?").get(client)?.daily_cap ?? null;
+      if (cap === null) return null;
+      const spend = db.prepare(`SELECT coalesce(sum(${COST}), 0) AS spent, count(c.input) - count(${COST}) AS unpriced
+        FROM calls c LEFT JOIN prices p ON p.model = c.model WHERE c.client = ? AND c.at >= ? AND ${COUNTED_ENDPOINT}`)
+        .get(client, new Date(now.getTime() - DAY).toISOString());
+      return { cap, spent: spend.spent, unpriced: spend.unpriced };
+    },
+    setCap(id, value) {
+      if (!Number.isSafeInteger(id) || id < 1) throw new Error("Unknown client.");
+      if (value !== null && !(typeof value === "number" && Number.isFinite(value) && value >= 0.01 && value <= 100000)) {
+        throw new Error("Enter a daily cap between $0.01 and $100,000, or leave it blank for no cap.");
+      }
+      db.prepare("UPDATE clients SET daily_cap = ? WHERE id = ?").run(value, id);
+      budgets.clear();
     },
     report(now = new Date()) {
       // Same window as the OpenAI report: today's UTC day so far plus the six full UTC days before it.
@@ -154,6 +188,8 @@ function openLedger(filename) {
           (SELECT DISTINCT model FROM calls WHERE model IS NOT NULL AND input IS NOT NULL UNION SELECT model FROM prices) m
           LEFT JOIN prices p ON p.model = m.model ORDER BY m.model`).all(),
         insights: insights(since, now),
+        budgets: Object.fromEntries(db.prepare("SELECT name FROM clients WHERE daily_cap IS NOT NULL").all()
+          .map(({ name }) => [name, this.budget(name, now)])),
         official: JSON.parse(db.prepare("SELECT value FROM saved WHERE name = 'report'").get()?.value ?? "null"),
       };
     },
@@ -165,6 +201,7 @@ function openLedger(filename) {
       if (typeof model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_:.-]{0,127}$/.test(model)) throw new Error("Unknown model.");
       if (input === null && output === null && cached === null) {
         db.prepare("DELETE FROM prices WHERE model = ?").run(model);
+        budgets.clear();
         return;
       }
       const valid = value => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10000;
@@ -172,6 +209,7 @@ function openLedger(filename) {
         throw new Error("Enter prices between 0 and 10,000 USD per 1M tokens. Cached input is optional.");
       }
       db.prepare("INSERT OR REPLACE INTO prices(model,input,cached,output) VALUES(?,?,?,?)").run(model, input, cached, output);
+      budgets.clear();
     },
     close() { db.close(); },
   };

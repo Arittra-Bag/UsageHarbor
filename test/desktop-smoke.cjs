@@ -37,6 +37,9 @@ async function main() {
     assert.match(token, /^uh_[A-Za-z0-9_-]{43}$/);
     await page.getByRole("button", { name: "Hide", exact: true }).click();
     assert.equal(await page.getByLabel("Local client token · shown once").inputValue(), "");
+    await page.getByLabel("Daily cap").fill("1");
+    await page.getByRole("button", { name: "Save daily cap for Smoke test" }).click();
+    await page.getByText("$0.00 of $1.00 · 24 h").waitFor();
     await page.getByRole("button", { name: "Revoke Smoke test" }).click();
     await page.getByRole("button", { name: "Revoke Smoke test" }).waitFor({ state: "detached" });
 

@@ -145,7 +145,8 @@ function usageObserver(contentType, record) {
   };
 }
 
-function startRelay({ getKey, getClientToken, onRecord, port = 8766, request = https.request }) {
+// allow(client) returns null to forward a billable call, or a message to refuse it with 429.
+function startRelay({ getKey, getClientToken, onRecord, allow = () => null, port = 8766, request = https.request }) {
   if (typeof getKey !== 'function' || typeof getClientToken !== 'function' || typeof onRecord !== 'function') {
     throw new TypeError('getKey, getClientToken and onRecord are required');
   }
@@ -180,6 +181,16 @@ function startRelay({ getKey, getClientToken, onRecord, port = 8766, request = h
       record.status = status;
       record.milliseconds = Date.now() - started;
       try { onRecord({ ...record }); } catch (error) { server.emit('recordError', error); }
+    }
+    let refusal = null;
+    // A failing budget check must not stop the user's tools, so it lets the call through and reports the error.
+    try { refusal = metered ? allow(client) : null; } catch (error) { server.emit('recordError', error); }
+    if (refusal) {
+      const body = JSON.stringify({ error: { message: String(refusal), type: 'insufficient_quota', param: null, code: 'usage_harbor_budget' } });
+      // x-should-retry stops the OpenAI SDKs from retrying a refusal that will not change for a while.
+      res.writeHead(429, { 'content-type': 'application/json', 'x-should-retry': 'false', connection: 'close' }).end(body);
+      finish(429);
+      return;
     }
     const chunks = [];
     let length = 0;

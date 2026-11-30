@@ -86,6 +86,7 @@
             <ul class="checks">
               <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>Key in the OS keychain</li>
               <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>Binds to loopback only</li>
+              <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>Daily spend cap per tool</li>
               <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>macOS · Windows · Ubuntu</li>
             </ul>
           </div>
@@ -176,7 +177,8 @@
               <ul class="steps">
                 <li><b>1</b>Matches the token against a SHA-256 digest</li>
                 <li><b>2</b>Swaps in your project key from the keychain</li>
-                <li><b>3</b>Writes one metadata row when the response ends</li>
+                <li><b>3</b>Refuses billable calls once the tool's daily cap is spent</li>
+                <li><b>4</b>Writes one metadata row when the response ends</li>
               </ul>
               <pre>127.0.0.1:8766/v1</pre>
             </li>
@@ -254,7 +256,7 @@
           </div>
           <div class="limit">
             <h3>Billing stays canonical</h3>
-            <p>No spending cutoff, no live credit balance, no model-switch advice, since answer quality is never stored. OpenAI Billing is the source of truth.</p>
+            <p>Daily caps count priced calls only, and a call already running can finish past one. No live credit balance or model-switch advice, since answer quality is never stored. OpenAI Billing is the source of truth.</p>
           </div>
         </div>
       </section>

@@ -58,7 +58,8 @@ async function render() {
     cell.colSpan = 8;
     cell.textContent = "Create a client token and configure a client to see usage here.";
   }
-  get("clients").replaceChildren(...state.clients.map(client => {
+  // Redrawing would discard a cap the user is typing, so skip it while focus is in the list.
+  if (!get("clients").contains(document.activeElement)) get("clients").replaceChildren(...state.clients.map(client => {
     const item = document.createElement("li");
     const button = document.createElement("button");
     button.textContent = "Revoke";
@@ -70,9 +71,12 @@ async function render() {
         await render();
       } catch (error) { showError("status", error); }
     });
+    const name = document.createElement("strong");
+    name.textContent = client.name;
     const usage = document.createElement("span");
+    usage.className = "client-usage";
     usage.textContent = `${count(client.requests)} requests · ${money(client.cost)} · 7 days`;
-    item.append(client.name, usage, button);
+    item.append(name, usage, capForm(client, state.budgets[client.name]), button);
     return item;
   }));
   if (!get("settings").open) renderPrices(state.prices);
@@ -189,6 +193,47 @@ function renderPrices(prices) {
     cell.colSpan = 5;
     cell.textContent = "Models appear here after their first call with usage.";
   }
+}
+
+// A daily cap per client token. The relay refuses billable calls once priced spend over 24 hours reaches it.
+function capForm(client, budget) {
+  const form = document.createElement("form");
+  form.className = "cap";
+  const label = document.createElement("label");
+  const id = "cap-" + client.id;
+  label.htmlFor = id;
+  label.textContent = "Daily cap";
+  const input = document.createElement("input");
+  Object.assign(input, { id, type: "number", min: "0.01", max: "100000", step: "0.01", placeholder: "No cap", value: budget?.cap ?? "" });
+  input.setAttribute("aria-describedby", id + "-status");
+  const save = document.createElement("button");
+  save.textContent = "Save";
+  save.setAttribute("aria-label", "Save daily cap for " + client.name);
+  const status = document.createElement("span");
+  status.id = id + "-status";
+  status.className = "cap-status";
+  if (budget) {
+    status.textContent = `${money(budget.spent)} of ${money(budget.cap)} · 24 h` + (budget.unpriced ? ` · ${count(budget.unpriced)} unpriced not counted` : "");
+    if (budget.spent >= budget.cap) {
+      const stopped = document.createElement("span");
+      stopped.className = "stopped";
+      stopped.textContent = "Stopped";
+      status.prepend(stopped);
+    }
+  }
+  form.append(label, input, save, status);
+  form.addEventListener("submit", async event => {
+    event.preventDefault();
+    try {
+      await harbor.setCap(client.id, input.value === "" ? null : Number(input.value));
+      text("status", input.value === "" ? `Removed the cap for ${client.name}.` : `Saved the daily cap for ${client.name}.`);
+      // Release focus so render() redraws the list with the new cap.
+      document.activeElement.blur();
+      await render();
+      get(id)?.focus();
+    } catch (error) { showError("status", error); }
+  });
+  return form;
 }
 
 function hideToken() {
