@@ -22,6 +22,7 @@ files:
 # Worker threads load their script from disk, so the importers live outside the asar archive.
 asarUnpack:
   - desktop/importers/**
+  - desktop/sources.cjs
 mac:
   target: dmg
   icon: build/UsageHarbor.icns

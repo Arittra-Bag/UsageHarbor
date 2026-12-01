@@ -75,6 +75,8 @@ function timed(rows, from, now, keep) {
 }
 
 const activeHours = rows => new Set(rows.map(({ t }) => Math.floor(t / QUARTER))).size / 4;
+// A window's length from its name ("5 hour", "weekly", Copilot's monthly "premium requests"). An unknown name never expires.
+const windowMs = name => name === "weekly" ? 7 * DAY : name === "premium requests" ? 31 * DAY : parseFloat(name) * HOUR || Infinity;
 const sameWindow = (a, b) => a.resetsAt === b.resetsAt || Math.abs(Date.parse(a.resetsAt) - Date.parse(b.resetsAt)) < SAME_WINDOW;
 
 // Planner open question 1: does limit use track API-equivalent cost? Per limit source and window name over the last
@@ -137,7 +139,9 @@ function plans({ calls, readings, project = null, now = Date.now() }) {
     const lastCall = rows.at(-1)?.t ?? -Infinity;
     const latest = new Map();
     for (const reading of timed(readings, 0, now, reading => reading.source === source)) latest.set(reading.row.name, reading);
-    const windows = [...latest.values()].filter(({ row }) => row.usedPercent != null && !(row.resetsAt && Date.parse(row.resetsAt) <= now))
+    // A reading older than its window is over even without a reset time.
+    const windows = [...latest.values()].filter(({ t, row }) => row.usedPercent != null && !(row.resetsAt && Date.parse(row.resetsAt) <= now)
+      && now - t <= windowMs(row.name))
       .map(({ t, row }) => {
         const pace = link[source][row.name];
         let burn = null;

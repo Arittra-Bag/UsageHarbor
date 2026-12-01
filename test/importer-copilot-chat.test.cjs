@@ -97,8 +97,9 @@ test('Copilot Chat reads Insiders, empty window, remote server and flat files, a
     JSON.stringify(session('session-b', [request('r1', { promptTokens: 1, completionTokens: 1 }), request('old', { modelState: undefined, modelId: 'copilot/fixture-4o', result: { metadata: { promptTokens: 30, outputTokens: 3 } } })])));
   write(join(insiders, 'globalStorage', 'emptyWindowChatSessions', 'session-c.jsonl'), [
     { kind: 0, v: session('session-c', []) },
-    // The Claude SDK leaves cached tokens out of inputTokens, so they are added back to the whole prompt.
-    { kind: 2, k: ['requests'], v: [request('r1', { modelTotals: [{ model: 'a', inputTokens: 10, cachedTokens: 90, outputTokens: 1 }, { model: 'b', inputTokens: 5, cachedTokens: 0, outputTokens: 2 }] }), request('no-usage')] },
+    // The Claude SDK leaves cached tokens out of inputTokens, so they are added back to the whole prompt. This is checked per
+    // model, so a larger Copilot engine model beside it does not hide model a's cache.
+    { kind: 2, k: ['requests'], v: [request('r1', { modelTotals: [{ model: 'a', inputTokens: 10, cachedTokens: 90, outputTokens: 1 }, { model: 'b', inputTokens: 1000, cachedTokens: 500, outputTokens: 2 }] }), request('no-usage')] },
   ]);
   write(join(home, '.vscode-server', 'data', 'User', 'workspaceStorage', 'hash3', 'chatSessions', 'session-d.jsonl'), [{ kind: 0, v: session('session-d', [request('r1', { copilotCredits: 3.25 })]) }]);
   // A session the Copilot agent host also recorded is left to the Copilot CLI source.
@@ -119,7 +120,7 @@ test('Copilot Chat reads Insiders, empty window, remote server and flat files, a
   assert.deepEqual([rows['copilot-chat:session-b:r1'].input, rows['copilot-chat:session-b:r1'].output, rows['copilot-chat:session-b:r1'].project], [100, 10, 'team']);
   assert.deepEqual([rows['copilot-chat:session-b:old'].input, rows['copilot-chat:session-b:old'].output, rows['copilot-chat:session-b:old'].model], [30, 3, 'fixture-4o']);
   assert.deepEqual([rows['copilot-chat:session-c:r1'].input, rows['copilot-chat:session-c:r1'].cached, rows['copilot-chat:session-c:r1'].output, rows['copilot-chat:session-c:r1'].model, rows['copilot-chat:session-c:r1'].project],
-    [105, 90, 3, 'auto', null]);
+    [1100, 590, 3, 'auto', null]);
   assert.deepEqual([rows['copilot-chat:session-d:r1'].input, rows['copilot-chat:session-d:r1'].knownCost], [null, 0.0325]);
   assert.equal(rows['copilot-chat:session-e:r1'].account, 'backup');
   assert.equal(first.summary.rows, 5);

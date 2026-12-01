@@ -105,7 +105,8 @@ const iso = ms => new Date(ms).toISOString();
 
 // A stored limit value's windows as { name, usedPercent, windowMinutes, resetsAt }, before any are dropped.
 function limitWindows(source, value) {
-  if (source === "codex") {
+  // Codex rollout logs name two windows in snake case. The live check sends a windows list like every other source.
+  if (source === "codex" && !Array.isArray(value.windows)) {
     return [value.primary, value.secondary].filter(window => window && typeof window === "object").map(window => ({
       name: windowName(finite(window.window_minutes)), usedPercent: finite(window.used_percent),
       windowMinutes: finite(window.window_minutes), resetsAt: toIso(finite(window.resets_at)) }));
@@ -183,6 +184,8 @@ function openLedger(filename) {
       CREATE TABLE IF NOT EXISTS plans (provider TEXT PRIMARY KEY, monthly REAL NOT NULL);
       CREATE TABLE IF NOT EXISTS states (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS limits (source TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS seat_limits (source TEXT NOT NULL, seat TEXT NOT NULL, is_default INTEGER NOT NULL,
+        value TEXT NOT NULL, PRIMARY KEY (source, seat));
       CREATE TABLE IF NOT EXISTS limit_history (source TEXT NOT NULL, name TEXT NOT NULL, at TEXT NOT NULL,
         used_percent REAL, resets_at TEXT);
       CREATE TABLE IF NOT EXISTS seats (seat TEXT PRIMARY KEY, source TEXT, account TEXT, label TEXT, org_name TEXT,
@@ -196,8 +199,12 @@ function openLedger(filename) {
       DROP INDEX IF EXISTS calls_model;
     `);
     // 1.0.4 and 2.0 calls gain attribution columns in place. Old rows keep null, which reads as unknown.
+    let reprice = migrated;
     for (const column of ["agent", "account", "via", "seat", "granularity"]) {
-      if (!columns("calls").includes(column)) db.exec(`ALTER TABLE calls ADD COLUMN ${column} TEXT`);
+      if (columns("calls").includes(column)) continue;
+      db.exec(`ALTER TABLE calls ADD COLUMN ${column} TEXT`);
+      // A ledger from before 2.0 holds calls on models that had no price then, so every call is priced once more.
+      if (column === "via") reprice = true;
     }
     // 2.0 limit readings say where they came from, when they were seen and which seat they belong to.
     for (const column of ["origin", "observed_at", "seat"]) {
@@ -209,7 +216,7 @@ function openLedger(filename) {
     db.exec("CREATE INDEX IF NOT EXISTS calls_session_totals ON calls(source, at) WHERE granularity = 'session'");
     // Recorded in the migration's own transaction and cleared by a full reprice, so an upgrade that stops before
     // pricing its old calls prices them on the next launch.
-    if (migrated) db.prepare("INSERT OR REPLACE INTO saved (name, value) VALUES ('reprice', 'pending')").run();
+    if (reprice) db.prepare("INSERT OR REPLACE INTO saved (name, value) VALUES ('reprice', 'pending')").run();
     if (!tables().has("rollup")) {
       db.exec(`CREATE TABLE rollup (${ROLLUP}); CREATE UNIQUE INDEX rollup_key ON rollup(${KEYS})`);
       rebuildRollup();
@@ -341,26 +348,42 @@ function openLedger(filename) {
   const setState = db.prepare("INSERT OR REPLACE INTO states (key, value) VALUES (?, ?)");
   const putLimit = db.prepare("INSERT OR REPLACE INTO limits (source, value) VALUES (?, ?)");
   const getLimit = db.prepare("SELECT value FROM limits WHERE source = ?");
-  const storedLimit = source => JSON.parse(getLimit.get(source)?.value ?? "null");
-  const lastReading = db.prepare("SELECT at, used_percent AS usedPercent FROM limit_history WHERE source = ? AND name = ? ORDER BY at DESC LIMIT 1");
+  // A reading with a seat lives in seat_limits, so two seats of one tool never overwrite each other. The limits table
+  // keeps the readings without one, where a 1.x build still finds them.
+  const putSeatLimit = db.prepare("INSERT OR REPLACE INTO seat_limits (source, seat, is_default, value) VALUES (?, ?, ?, ?)");
+  const getSeatLimit = db.prepare("SELECT value FROM seat_limits WHERE source = ? AND seat = ?");
+  const seatLimits = db.prepare("SELECT is_default AS isDefault, value FROM seat_limits WHERE source = ? ORDER BY seat");
+  const storedLimit = (source, seat = null) => JSON.parse((seat ? getSeatLimit.get(source, seat) : getLimit.get(source))?.value ?? "null");
+  const storedLimits = source => [{ isDefault: 1, value: getLimit.get(source)?.value }, ...seatLimits.all(source)]
+    .filter(row => row.value).map(row => ({ isDefault: Boolean(row.isDefault), value: JSON.parse(row.value) }));
+  // History rows of the default account: readings without a seat and those of seats stored as the default.
+  const DEFAULT_ACCOUNT = "(seat IS NULL OR seat IN (SELECT seat FROM seat_limits WHERE source = limit_history.source AND is_default))";
+  const lastReading = db.prepare("SELECT at, used_percent AS usedPercent FROM limit_history WHERE source = ? AND name = ? AND seat IS ? ORDER BY at DESC LIMIT 1");
   const addReading = db.prepare(`INSERT INTO limit_history (source, name, at, used_percent, resets_at, origin, observed_at, seat)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
   const pruneReadings = db.prepare("DELETE FROM limit_history WHERE at < ?");
 
-  // Latest value per source, plus a history reading per window when its percent moved or 10 minutes passed.
-  // origin is the caller's default for a value that does not name its own.
+  // Latest value per source and seat, plus a history reading per window when its percent moved or 10 minutes passed.
+  // origin is the caller's default for a value that does not name its own. A reading is the default account's unless
+  // it says isDefault false.
   function storeLimit(source, value, origin) {
     if (!(source in LIMIT_SOURCES)) throw new Error("Unknown limit source.");
     if (!value || typeof value !== "object") throw new Error("A limit value is required.");
-    const at = toIso(value.at) ?? new Date().toISOString();
+    // A cached snapshot names when the tool saw it, so one that is hours old never passes for a fresh reading.
+    const at = toIso(value.at) ?? toIso(value.observedAt) ?? new Date().toISOString();
     // A quick read can meet an old file, so an older reading never replaces a newer one.
-    const stored = toIso(storedLimit(source)?.at);
+    const seat = seatHash(value.seat);
+    const stored = toIso(storedLimit(source, seat)?.at);
     // Saved with the time it was compared by, so a reading without one cannot slip past this check next time.
     const reading = { origin: LIMIT_ORIGINS.includes(value.origin) ? value.origin : origin, observedAt: toIso(value.observedAt) ?? at,
-      seat: seatHash(value.seat) };
-    if (!stored || at >= stored) putLimit.run(source, JSON.stringify({ ...value, at, ...reading }));
+      seat };
+    if (!stored || at >= stored) {
+      const json = JSON.stringify({ ...value, at, ...reading });
+      if (seat) putSeatLimit.run(source, seat, value.isDefault === false ? 0 : 1, json);
+      else putLimit.run(source, json);
+    }
     for (const window of limitWindows(source, value)) {
-      const last = lastReading.get(source, window.name);
+      const last = lastReading.get(source, window.name, seat);
       if (last && (at < last.at || (at < iso(Date.parse(last.at) + HISTORY_EVERY) && last.usedPercent === window.usedPercent))) continue;
       addReading.run(source, window.name, at, window.usedPercent, window.resetsAt, reading.origin, reading.observedAt, reading.seat);
     }
@@ -414,9 +437,7 @@ function openLedger(filename) {
   }
 
   // A live limit in the shape of section 2: expired or stale windows dropped, the fullest live one binding.
-  function liveLimit(source, nowMs) {
-    const value = storedLimit(source);
-    if (!value) return null;
+  function liveLimit(source, nowMs, value) {
     const atMs = Date.parse(toIso(value.at));
     const measured = Number.isFinite(atMs) ? atMs : nowMs;
     const windows = limitWindows(source, value).filter(window => !(window.resetsAt && Date.parse(window.resetsAt) <= nowMs)
@@ -435,22 +456,34 @@ function openLedger(filename) {
       start: binding.start, end: binding.resetsAt, cost: null, calls: null };
   }
 
-  // Live statusline windows when Claude Code sent them, else the 1.0.4 block estimate.
-  function claudeLimit(nowMs) {
-    const actual = liveLimit("claude", nowMs);
-    if (actual) return actual;
+  // The 1.0.4 block estimate, for when no real Claude reading is live.
+  function claudeEstimate(nowMs) {
     const block = claudeBlock(nowMs);
     if (!block) return null;
     const window = { name: "5 hour", usedPercent: null, windowMinutes: 300, resetsAt: block.end, start: block.start, runOutAt: null };
     return { kind: "estimate", at: null, plan: null, ...window, windows: [window], ...block };
   }
 
+  // One source's limit in its 1.x shape for the default account, plus bySeat with every seat's live reading.
+  function sourceLimit(source, nowMs) {
+    const live = storedLimits(source).map(row => ({ ...row, limit: liveLimit(source, nowMs, row.value) })).filter(row => row.limit);
+    // The desktop app's samples carry no reset times, so a reading that has them comes first. Then the freshest wins.
+    const rank = limit => (limit.windows.some(window => window.resetsAt) ? "1" : "0") + (limit.at ?? "");
+    const top = live.filter(row => row.isDefault).map(row => row.limit).reduce((best, limit) => !best || rank(limit) > rank(best) ? limit : best, null);
+    const bySeat = live.map(({ limit }) => ({ seat: limit.seat, windows: limit.windows, origin: limit.origin, observedAt: limit.observedAt, kind: limit.kind }));
+    // Only other seats have readings: the default account's part is empty and kind says so.
+    const limit = top ?? (source === "claude" ? claudeEstimate(nowMs) : null)
+      ?? (bySeat.length ? { kind: "none", at: null, plan: null, name: null, usedPercent: null, windows: [] } : null);
+    return limit && { ...limit, bySeat };
+  }
+  const allLimits = nowMs => Object.fromEntries(Object.keys(LIMIT_SOURCES).map(source => [source, sourceLimit(source, nowMs)]));
+
   // The highest reading per window per local day over the last 14 local days, oldest first. The window draws daily
   // maxima, and raw readings every 10 minutes would make each state refresh hundreds of KB.
   function limitHistory(from, nowMs, localDay, midnight) {
     const days = new Map();
     for (const row of db.prepare(`SELECT source, name, at, used_percent AS usedPercent FROM limit_history WHERE at >= ? AND at <= ?
-      ORDER BY at, rowid`).all(iso(from), iso(nowMs))) {
+      AND ${DEFAULT_ACCOUNT} ORDER BY at, rowid`).all(iso(from), iso(nowMs))) {
       const day = localDay(Date.parse(row.at));
       const key = [row.source, row.name, day].join("\n");
       const point = days.get(key);
@@ -648,7 +681,7 @@ function openLedger(filename) {
       value: db.prepare("SELECT coalesce(sum(cost), 0) AS value FROM rollup WHERE source = ? AND at >= ? AND at <= ?")
         .get(source, ...thirty).value,
     }]));
-    const limits = { claude: claudeLimit(nowMs), codex: liveLimit("codex", nowMs), copilot: liveLimit("copilot", nowMs) };
+    const limits = allLimits(nowMs);
     const budgetRows = db.prepare("SELECT client FROM caps ORDER BY client").all().map(({ client }) => {
       const value = budget(client, now);
       return { client, cap: value.cap, spent: value.spent, unpriced: value.unpriced, stopped: value.spent >= value.cap };
@@ -812,12 +845,23 @@ function openLedger(filename) {
     },
     // Only the limits, for alerts and the menu bar, without building a whole report.
     limits(now = new Date()) {
-      const nowMs = now.getTime();
-      return { claude: claudeLimit(nowMs), codex: liveLimit("codex", nowMs), copilot: liveLimit("copilot", nowMs) };
+      return allLimits(now.getTime());
     },
-    // When the stored reading of a source was taken, even after its windows have ended.
-    limitAt(source) {
-      return toIso(storedLimit(source)?.at);
+    // When the newest stored reading of a source was taken, even after its windows have ended. With an origin, when
+    // that origin last gave a reading. History rows from 1.x name no origin and count for any.
+    limitAt(source, origin) {
+      if (origin) return db.prepare("SELECT max(at) AS at FROM limit_history WHERE source = ? AND (origin = ? OR origin IS NULL)").get(source, origin).at;
+      return storedLimits(source).map(row => toIso(row.value.at)).filter(Boolean).sort().at(-1) ?? null;
+    },
+    // What the planner cards read: the default account's calls and limit readings since a time, oldest first. The
+    // desktop app's samples carry no reset times, which the planner needs to tell one window from the next.
+    plannerRows(since) {
+      return {
+        calls: db.prepare(`SELECT source, model, project, session, agent, input, cached, cache_write AS cacheWrite,
+          cache_write_1h AS cacheWrite1h, output, cost, at FROM calls WHERE at >= ? AND account IS NULL ORDER BY at`).all(since),
+        readings: db.prepare(`SELECT source, name, used_percent AS usedPercent, resets_at AS resetsAt, at FROM limit_history
+          WHERE at >= ? AND ${DEFAULT_ACCOUNT} AND origin IS NOT 'claude-app' ORDER BY at`).all(since),
+      };
     },
     // Stored calls per source and account (null for the default folders), for the sources list. The
     // (source, account, at) index answers it without reading rows.

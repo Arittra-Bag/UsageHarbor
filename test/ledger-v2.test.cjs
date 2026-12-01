@@ -16,9 +16,22 @@ const pricer = row => ({ cost: row.input === null ? row.knownCost : (row.input +
 const row = fields => ({ source: "claude-code", extId: null, at: "2026-11-30T12:00:00.000Z", provider: "anthropic", model: "claude-x",
   client: "Claude Code", endpoint: "claude-code", status: 200, input: 1_000_000, cached: 0, output: 0, ...fields });
 
+// Windows cannot delete an open database, and after hooks run in the order they were added, so one hook closes every
+// database of the test before it removes any folder.
+function cleanup(t) {
+  if (!t.harbor) {
+    t.harbor = { close: [], remove: [] };
+    t.after(() => {
+      for (const close of t.harbor.close) close();
+      for (const folder of t.harbor.remove) rmSync(folder, { recursive: true, force: true });
+    });
+  }
+  return t.harbor;
+}
+
 function temp(t) {
   const folder = mkdtempSync(join(tmpdir(), "usage-harbor-v2-"));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  cleanup(t).remove.push(folder);
   return folder;
 }
 
@@ -26,7 +39,7 @@ function open(t, file = join(temp(t), "ledger.sqlite")) {
   const ledger = openLedger(file);
   ledger.setPricer(pricer);
   const db = new DatabaseSync(file);
-  t.after(() => { db.close(); ledger.close(); });
+  cleanup(t).close.push(() => { db.close(); ledger.close(); });
   return { ledger, db };
 }
 
@@ -76,7 +89,8 @@ test("limit readings carry their origin, the time they were seen and the hashed 
   assert.deepEqual({ ...db.prepare("SELECT origin, observed_at, seat FROM limit_history WHERE source = 'claude' ORDER BY at DESC").get() },
     { origin: "claude-cache", observed_at: iso(now + 90000), seat: hash("org_raw_123") });
   assert.ok(!db.prepare("SELECT value FROM limits WHERE source = 'claude'").get().value.includes("org_raw_123"));
-  // A reading stored by 1.x has no origin and reads as the only writer that source had.
+  // A reading stored by 1.x has no origin and reads as the only writer that source had. It knew no seats.
+  db.exec("DELETE FROM seat_limits");
   db.prepare("UPDATE limits SET value = ? WHERE source = 'claude'").run(JSON.stringify({ at: iso(now), windows }));
   assert.equal(ledger.limits(new Date(now)).claude.origin, "statusline");
 });
@@ -144,7 +158,7 @@ test("a ledger written by the released version opens with its data intact and th
   const after = ledger.report({ now, days: 7, timeZone: "UTC" });
   assert.deepEqual(after.totals, before.totals);
   assert.deepEqual(after.sessions, before.sessions);
-  const { origin, observedAt, seat, ...codex } = after.limits.codex;
+  const { origin, observedAt, seat, bySeat, ...codex } = after.limits.codex;
   assert.deepEqual(codex, before.limits.codex);
   assert.deepEqual([origin, observedAt, seat], ["log", limit.at, null]);
   assert.deepEqual(after.limitHistory, before.limitHistory);
