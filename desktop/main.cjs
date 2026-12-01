@@ -46,7 +46,9 @@ const canWatch = process.platform !== "linux";
 const loginItemSupported = (process.platform === "darwin" || process.platform === "win32") && app.isPackaged;
 const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
-  alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null };
+  alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, theme: "system" };
+const THEMES = ["system", "light", "dark"];
+const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const money = value => dollars.format(value || 0);
 const when = new Intl.DateTimeFormat(undefined, { weekday: "long", hour: "2-digit", minute: "2-digit" });
@@ -73,7 +75,6 @@ let lastUpdate = null;
 let ledgerIssue = null;
 let notice;
 let summaryNotice;
-let quitting = false;
 let statuslineSeen = null;
 let statuslineNote = null;
 let storedSources = { at: 0, rows: [] };
@@ -337,7 +338,7 @@ function showWindow() {
   }
   window = new BrowserWindow({
     width: 1240, height: 860, minWidth: 410, minHeight: 530, show: false, title: "Usage Harbor",
-    backgroundColor: nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE",
+    backgroundColor: background(),
     ...(process.platform === "linux" && { icon: join(__dirname, "usage-harbor.png") }),
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
@@ -345,12 +346,6 @@ function showWindow() {
   window.webContents.on("will-navigate", event => event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, reply) => reply(false));
   window.once("ready-to-show", () => window.show());
-  window.on("close", event => {
-    if (keepsRunning && !quitting) {
-      event.preventDefault();
-      window.hide();
-    }
-  });
   window.on("focus", () => {
     importChanged();
     if (Date.now() - lastFullImport > 120000) void importNow();
@@ -361,7 +356,7 @@ function showWindow() {
 function handler(name, fn) {
   ipcMain.handle("harbor:" + name, async (event, ...args) => {
     // The window routes with #overview and the like, so the hash is not part of the check.
-    if (!window || event.sender !== window.webContents || event.senderFrame?.url.split("#")[0] !== localPage
+    if (!window || window.isDestroyed() || event.sender !== window.webContents || event.senderFrame?.url.split("#")[0] !== localPage
         || event.senderFrame.parent) throw new Error("Invalid desktop caller.");
     return fn(...args);
   });
@@ -411,12 +406,19 @@ function state(range) {
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle, autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
       alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
+      theme: settings.theme,
     },
     issue: ledgerIssue || importError,
   };
 }
 
 function setSetting(name, value) {
+  if (name === "theme") {
+    if (!THEMES.includes(value)) throw new Error("Unknown theme.");
+    saveSettings({ theme: value });
+    nativeTheme.themeSource = value;
+    return notify();
+  }
   if (typeof value !== "boolean") throw new Error("Unknown setting.");
   if (name.startsWith("source:")) {
     const id = name.slice(7);
@@ -442,6 +444,9 @@ async function initialize() {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(directory, 0o700);
   settings = readSettings();
+  // Set before the first window so its first frame already has the chosen theme.
+  nativeTheme.themeSource = THEMES.includes(settings.theme) ? settings.theme : "system";
+  nativeTheme.on("updated", () => { if (window && !window.isDestroyed()) window.setBackgroundColor(background()); });
   secrets = openSecrets(join(directory, "secrets.json"));
   ledger = openLedger(join(directory, "usage.sqlite"));
   loadPrices();
@@ -600,7 +605,7 @@ else {
     dialog.showErrorBox("Usage Harbor could not start", "Check access to the app data folder and reopen Usage Harbor.");
     app.quit();
   });
-  app.on("before-quit", () => { quitting = true; });
+  // Closing destroys the window to free its renderer. The tray keeps the app running and showWindow builds a new one.
   app.on("window-all-closed", () => { if (!keepsRunning) app.quit(); });
   app.on("will-quit", () => {
     for (const watcher of watchers.values()) watcher.close();

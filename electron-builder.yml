@@ -1,6 +1,9 @@
 appId: com.usageharbor.desktop
 productName: Usage Harbor
 asar: true
+# The UI is English only, so the other Electron locales are left out.
+electronLanguages:
+  - en
 files:
   - desktop/**/*.cjs
   - desktop/**/*.js
@@ -21,6 +24,8 @@ mac:
   target: dmg
   icon: build/UsageHarbor.icns
 dmg:
+  # lzfse, the strongest format electron-builder 26.18 accepts. It has no lzma (ULMO). NSIS and deb already use LZMA and xz.
+  format: ULFO
   title: Install Usage Harbor ${version}
   icon: build/UsageHarbor.icns
   background: build/dmg-background.png

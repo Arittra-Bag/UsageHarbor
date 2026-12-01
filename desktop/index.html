@@ -306,6 +306,11 @@
           <section class="card" aria-labelledby="general-title">
             <h2 id="general-title">General</h2>
             <div class="rows">
+              <div class="line"><span id="theme-label">Appearance</span><div class="segmented" role="radiogroup" aria-labelledby="theme-label">
+                <label><input type="radio" name="theme" value="system">System</label>
+                <label><input type="radio" name="theme" value="light">Light</label>
+                <label><input type="radio" name="theme" value="dark">Dark</label>
+              </div></div>
               <label class="line"><span>Open Usage Harbor when I log in<span class="note block" id="login-note" hidden>Not available on this system.</span></span><input type="checkbox" role="switch" id="open-at-login"></label>
               <label class="line"><span>Show today's spend in the menu bar</span><input type="checkbox" role="switch" id="tray-title"></label>
               <label class="line"><span>Check for updates<span class="note block">Looks once a day for a newer release. Nothing about your usage is sent.</span></span><input type="checkbox" role="switch" id="check-updates"></label>
