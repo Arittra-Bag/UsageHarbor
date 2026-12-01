@@ -1,0 +1,158 @@
+'use strict';
+
+const assert = require('node:assert/strict');
+const { test } = require('node:test');
+const { trimCatalog, loadCatalog, lookup, createPricer, refreshCatalog } = require('../desktop/pricing.cjs');
+
+const M = 1e-6;
+const FULL = {
+  'fixture-claude': {
+    litellm_provider: 'anthropic', mode: 'chat', input_cost_per_token: 4 * M, output_cost_per_token: 20 * M,
+    cache_read_input_token_cost: 0.2 * M, cache_creation_input_token_cost: 5 * M, cache_creation_input_token_cost_above_1hr: 8 * M,
+    cache_creation_input_token_cost_batches: 1 * M, provider_specific_entry: { us: 1.1, fast: 2 },
+  },
+  'fixture-small': {
+    litellm_provider: 'anthropic', mode: 'chat', input_cost_per_token: 0.1 * M, output_cost_per_token: 0.5 * M,
+    cache_read_input_token_cost: 0.01 * M, cache_creation_input_token_cost: 0.125 * M, cache_creation_input_token_cost_above_1hr: 0.2 * M,
+    input_cost_per_token_above_100k_tokens: 0.5 * M, output_cost_per_token_above_100k_tokens: 2.5 * M,
+    cache_read_input_token_cost_above_100k_tokens: 0.05 * M, cache_creation_input_token_cost_above_1hr_above_100k_tokens: 1 * M,
+    input_cost_per_token_above_100k_tokens_batches: 9 * M,
+  },
+  'fixture-gpt': {
+    litellm_provider: 'openai', mode: 'responses', input_cost_per_token: 2 * M, output_cost_per_token: 10 * M,
+    cache_read_input_token_cost: 0.1 * M, input_cost_per_token_above_272k_tokens: 4 * M, output_cost_per_token_above_272k_tokens: 15 * M,
+    cache_creation_input_token_cost_above_12hr: 5 * M, input_cost_per_token_priority: 8 * M,
+  },
+  'openai/fixture-gpt': { litellm_provider: 'openai', mode: 'chat', input_cost_per_token: 99 * M, output_cost_per_token: 99 * M },
+  'anthropic/fixture-prefixed': { litellm_provider: 'anthropic', mode: 'chat', input_cost_per_token: 1 * M, output_cost_per_token: 2 * M },
+  'fixture-image': { litellm_provider: 'openai', mode: 'image_generation', input_cost_per_token: 1 * M, output_cost_per_token: 1 * M },
+  'fixture-other': { litellm_provider: 'vertex_ai', mode: 'chat', input_cost_per_token: 1 * M, output_cost_per_token: 1 * M },
+};
+
+function row(fields) {
+  return { model: 'fixture-claude', input: 0, cached: 0, cacheWrite: 0, cacheWrite1h: 0, output: 0, speed: null, geo: null, knownCost: null, ...fields };
+}
+
+const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-12, `${actual} != ${expected}`);
+
+test('trimCatalog keeps priced Anthropic and OpenAI models in USD per 1M with tiers', () => {
+  const models = trimCatalog(FULL);
+  assert.deepEqual(Object.keys(models), ['fixture-claude', 'fixture-gpt', 'fixture-prefixed', 'fixture-small']);
+  assert.deepEqual(models['fixture-claude'], {
+    provider: 'anthropic', mode: 'chat', input: 4, output: 20, cacheRead: 0.2, cacheWrite: 5, cacheWrite1h: 8, us: 1.1, fast: 2,
+  });
+  assert.deepEqual(models['fixture-small'].tiers, [{ above: 100000, input: 0.5, output: 2.5, cacheRead: 0.05, cacheWrite1h: 1 }]);
+  // The bare key wins over the prefixed copy, and 12 hour, priority and batch prices are dropped.
+  assert.deepEqual(models['fixture-gpt'], {
+    provider: 'openai', mode: 'responses', input: 2, output: 10, cacheRead: 0.1, tiers: [{ above: 272000, input: 4, output: 15 }],
+  });
+});
+
+test('lookup normalizes case, dates and provider prefixes without fuzzy matching', () => {
+  const models = trimCatalog(FULL);
+  assert.equal(lookup(models, 'Fixture-Claude'), models['fixture-claude']);
+  assert.equal(lookup(models, 'fixture-claude-20261101'), models['fixture-claude']);
+  assert.equal(lookup(models, 'us.anthropic.fixture-claude'), models['fixture-claude']);
+  assert.equal(lookup(models, 'openai/fixture-gpt'), models['fixture-gpt']);
+  assert.equal(lookup(models, 'fixture-claud'), null);
+  assert.equal(lookup(models, 'fixture-claude-mini'), null);
+  assert.equal(lookup(models, null), null);
+});
+
+test('price follows the contract formula with cache reads, both write durations and multipliers', () => {
+  const price = createPricer({ catalog: { models: trimCatalog(FULL) } });
+  // 1000 input = 500 uncached + 200 read + 300 written (100 of them for 1 hour).
+  const base = price(row({ input: 1000, cached: 200, cacheWrite: 300, cacheWrite1h: 100, output: 50 }));
+  near(base.cost, (500 * 4 + 200 * 0.2 + 200 * 5 + 100 * 8 + 50 * 20) / 1e6);
+  near(base.saved, 200 * (4 - 0.2) / 1e6);
+  near(price(row({ input: 1000, output: 50, speed: 'fast' })).cost, (1000 * 4 + 50 * 20) * 2 / 1e6);
+  near(price(row({ input: 1000, output: 50, speed: 'fast', geo: 'us' })).cost, (1000 * 4 + 50 * 20) * 2 * 1.1 / 1e6);
+});
+
+test('price switches to tier prices only above the threshold', () => {
+  const price = createPricer({ catalog: { models: trimCatalog(FULL) } });
+  near(price(row({ model: 'fixture-small', input: 100000, output: 10 })).cost, (100000 * 0.1 + 10 * 0.5) / 1e6);
+  // Above 100k: tier input, read and 1 hour write; the 5 minute write has no tier price and keeps the base one.
+  const above = price(row({ model: 'fixture-small', input: 100001, cached: 1, cacheWrite: 30, cacheWrite1h: 10, output: 10 }));
+  near(above.cost, (99970 * 0.5 + 1 * 0.05 + 20 * 0.125 + 10 * 1 + 10 * 2.5) / 1e6);
+  near(price(row({ model: 'fixture-gpt', input: 300000, cached: 100000, output: 10 })).cost, (200000 * 4 + 100000 * 0.1 + 10 * 15) / 1e6);
+});
+
+test('price handles unknown models, missing input, known cost and overrides', () => {
+  const catalog = { models: trimCatalog(FULL) };
+  const price = createPricer({ catalog, overrides: [{ model: 'fixture-claude', input: 1, cached: 0.5, output: 2 }, { model: 'local-model', input: 1, output: 1 }] });
+  assert.deepEqual(price(row({ model: 'unknown', input: 10 })), { cost: null, saved: null });
+  assert.deepEqual(price(row({ model: 'unknown', input: 10, knownCost: 0.25 })), { cost: 0.25, saved: null });
+  assert.deepEqual(price(row({ input: null })), { cost: null, saved: null });
+  const known = price(row({ model: 'fixture-gpt', input: 1000, cached: 1000, knownCost: 0.5 }));
+  assert.equal(known.cost, 0.5);
+  near(known.saved, 1000 * (2 - 0.1) / 1e6);
+  // Overrides replace input, read and output but keep the catalog's write prices.
+  near(price(row({ input: 1000, cached: 100, cacheWrite: 200, cacheWrite1h: 50, output: 10 })).cost,
+    (700 * 1 + 100 * 0.5 + 150 * 5 + 50 * 8 + 10 * 2) / 1e6);
+  near(price(row({ model: 'local-model', input: 100, cached: 50, output: 10 })).cost, (100 * 1 + 10 * 1) / 1e6);
+});
+
+test('the bundled catalog matches the official reference prices', () => {
+  const { models, fetchedAt } = loadCatalog();
+  assert.match(fetchedAt, /^\d{4}-\d{2}-\d{2}$/);
+  const opus = lookup(models, 'claude-opus-5-5');
+  assert.deepEqual([opus.input, opus.output, opus.cacheRead, opus.cacheWrite, opus.cacheWrite1h], [4, 20, 0.2, 5, 8]);
+  const sol = lookup(models, 'gpt-6.1-sol');
+  assert.deepEqual([sol.input, sol.cacheRead, sol.output, sol.tiers[0].above, sol.tiers[0].input, sol.tiers[0].output], [2, 0.1, 10, 272000, 4, 15]);
+  const haiku = lookup(models, 'claude-haiku-5-5');
+  assert.deepEqual([haiku.input, haiku.tiers[0].above, haiku.tiers[0].input], [0.1, 100000, 0.5]);
+  assert.ok(lookup(models, 'claude-sonnet-5'));
+  assert.ok(lookup(models, 'gpt-6-luna'));
+});
+
+function fakeFetch(body, headers = {}) {
+  return async () => ({
+    ok: true, status: 200,
+    headers: { get: (name) => headers[name] ?? null },
+    body: (async function* chunks() { yield Buffer.from(body); })(),
+  });
+}
+
+test('refreshCatalog trims a good list and refuses small, oversized or failed ones', async () => {
+  const many = {};
+  for (let i = 0; i < 25; i++) many[`fixture-${i}`] = { litellm_provider: i % 2 ? 'openai' : 'anthropic', mode: 'chat', input_cost_per_token: M, output_cost_per_token: M };
+  const catalog = await refreshCatalog(fakeFetch(JSON.stringify(many)));
+  assert.equal(Object.keys(catalog.models).length, 25);
+  await assert.rejects(refreshCatalog(fakeFetch(JSON.stringify(FULL))), /too few/);
+  await assert.rejects(refreshCatalog(fakeFetch('{}', { 'content-length': String(26 * 1024 * 1024) })), /25 MB/);
+  await assert.rejects(refreshCatalog(async () => ({ ok: false, status: 503 })), /503/);
+});
+
+test('dotted Claude versions and named free variants are priced, other unknown models are not', () => {
+  const catalog = { models: {
+    'claude-opus-4-6': { input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25, cacheWrite1h: 10 },
+    'gpt-4.1': { input: 2, output: 8 },
+  } };
+  const price = createPricer({ catalog });
+  const row = (model) => ({ model, input: 1_000_000, cached: 0, cacheWrite: 0, cacheWrite1h: 0, output: 100_000 });
+  assert.equal(price(row('claude-opus-4.6')).cost, 7.5);
+  assert.equal(price(row('gpt-4.1')).cost, 2.8);
+  for (const model of ['openrouter/free', 'deepseek-v4-flash-free', 'nvidia/nemotron-3:free']) {
+    assert.deepEqual(price(row(model)), { cost: 0, saved: 0 });
+  }
+  assert.deepEqual(price(row('freestyle-model')), { cost: null, saved: null });
+  assert.deepEqual(price({ ...row('openrouter/free'), knownCost: 0.25 }), { cost: 0.25, saved: null });
+});
+
+test('a provider prefix, a date and a dotted version together still resolve', () => {
+  const models = { 'claude-sonnet-4-5': { input: 3, output: 15 } };
+  for (const id of ['anthropic/claude-sonnet-4.5', 'anthropic.claude-sonnet-4.5-20250929']) assert.equal(lookup(models, id), models['claude-sonnet-4-5']);
+});
+
+test('a pricer resolves each model once and keeps overrides per pricer', () => {
+  const catalog = { models: { 'fixture-claude': { input: 1, output: 2 }, 'fixture-gpt': { input: 3, output: 4 } } };
+  const price = createPricer({ catalog, overrides: [{ model: 'fixture-claude', input: 4, output: 8 }] });
+  const row = (model) => ({ model, input: 1_000_000, output: 0 });
+  assert.equal(price(row('fixture-claude')).cost, 4);
+  assert.equal(price(row('fixture-gpt')).cost, 3);
+  // A resolved entry is reused, so the catalog is not searched again for the same model.
+  delete catalog.models['fixture-gpt'];
+  assert.equal(price(row('fixture-gpt')).cost, 3);
+  assert.equal(createPricer({ catalog })(row('fixture-gpt')).cost, null);
+});

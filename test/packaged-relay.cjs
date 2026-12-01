@@ -14,6 +14,8 @@ const fixtureName = "Previous version upgrade fixture";
 const fixtureToken = "uh_" + "a".repeat(43);
 const probe = (headers) => fetch(localURL, { headers, signal: AbortSignal.timeout(800) })
   .then(response => response.status);
+const answer = (headers) => fetch(localURL, { headers, signal: AbortSignal.timeout(800) })
+  .then(async response => ({ status: response.status, body: await response.json() }));
 
 function verifyProfile(profile, mode) {
   const db = new DatabaseSync(join(profile, "usage.sqlite"), { readOnly: mode === "upgrade" });
@@ -24,7 +26,8 @@ function verifyProfile(profile, mode) {
       db.prepare(`INSERT INTO calls(at,client,endpoint,model,status,milliseconds,input,output)
         VALUES(?,?,'/v1/responses','fixture',200,10,100,25)`).run(new Date().toISOString(), fixtureName);
     } else {
-      assert.equal(db.prepare("SELECT input FROM calls WHERE client = ?").get(fixtureName)?.input, 100);
+      const row = db.prepare("SELECT input, source, provider FROM calls WHERE client = ?").get(fixtureName);
+      assert.deepEqual({ ...row }, { input: 100, source: "relay", provider: "openai" });
       assert.ok(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table' AND name = 'prices'").get());
     }
   } finally {
@@ -76,7 +79,7 @@ async function main() {
   const profile = mode ? resolve(savedProfile) : mkdtempSync(join(tmpdir(), "harbor-package-test-"));
   if (mode === "previous") mkdirSync(profile);
   const args = ["--user-data-dir=" + profile];
-  // The relay checks storage availability after token authentication.
+  // Only the previous release used the OS key store. The flags keep its CI runs free of prompts.
   if (process.platform === "darwin") args.push("--use-mock-keychain");
   if (process.platform === "linux") args.push("--password-store=basic");
   const verifyWindowIcon = process.platform === "linux" && process.env.HARBOR_VERIFY_WINDOW_ICON === "1";
@@ -95,8 +98,10 @@ async function main() {
       if (child.exitCode !== null || child.signalCode !== null) throw new Error("Installed desktop process exited early.");
       if (await probe().catch(() => null) === 401) {
         if (mode === "upgrade") {
-          assert.equal(await probe({ Authorization: "Bearer " + fixtureToken }), 503,
-            "The retained client token should authenticate without a configured upstream key.");
+          // 1.0.4 forwards each tool's own key, so an old local token gets a 401 that says what to change.
+          const retired = await answer({ Authorization: "Bearer " + fixtureToken });
+          assert.equal(retired.status, 401);
+          assert.match(retired.body.error.message, /own (OpenAI )?(API )?key/i);
         }
         if (verifyWindowIcon && !hasLinuxWindowIcon()) {
           await sleep(200);
@@ -122,8 +127,8 @@ async function main() {
   }
   if (mode) verifyProfile(profile, mode);
   console.log(mode === "upgrade"
-    ? "Installed upgrade retained the previous ledger and local client token."
-    : "Installed Usage Harbor started and enforced loopback authentication.");
+    ? "Installed upgrade kept the previous ledger and explained the retired local token."
+    : "Installed Usage Harbor started and asked for credentials on its loopback relay.");
 }
 
 main().catch(error => { console.error(error.message); process.exitCode = 1; });

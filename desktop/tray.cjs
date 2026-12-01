@@ -1,0 +1,65 @@
+"use strict";
+const { join } = require("node:path");
+const { Tray, Menu, nativeImage } = require("electron");
+const { windowName } = require("./ledger.cjs");
+
+const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+const money = value => dollars.format(value || 0);
+const time = new Intl.DateTimeFormat(undefined, { weekday: "long", hour: "2-digit", minute: "2-digit" });
+const clock = new Intl.DateTimeFormat(undefined, { hour: "2-digit", minute: "2-digit" });
+
+// The app mark, three rising bars, as a template image so macOS tints it for light and dark menu bars.
+function templateImage() {
+  const size = 32;
+  const pixels = Buffer.alloc(size * size * 4);
+  for (const [left, height] of [[4, 10], [13, 16], [22, 24]]) {
+    for (let y = 28 - height; y < 28; y++) {
+      for (let x = left; x < left + 6; x++) pixels.writeUInt32LE(0xff000000, (y * size + x) * 4);
+    }
+  }
+  const image = nativeImage.createFromBitmap(pixels, { width: size, height: size, scaleFactor: 2 });
+  image.setTemplateImage(true);
+  return image;
+}
+
+function createTray({ open, toggleRelay, importNow, quit }) {
+  const mac = process.platform === "darwin";
+  const tray = new Tray(mac ? templateImage()
+    : nativeImage.createFromPath(join(__dirname, "usage-harbor.png")).resize({ width: 16, height: 16 }));
+  tray.setToolTip("Usage Harbor");
+  // macOS opens the menu on click. Elsewhere a click opens the window and a right click shows the menu.
+  if (!mac) tray.on("click", open);
+  return {
+    update({ today, tools, limits, relay, showTitle }) {
+      const items = [
+        { label: `Today ${money(today)}`, enabled: false },
+        ...tools.filter(tool => tool.cost > 0).map(tool => ({ label: `${tool.name}   ${money(tool.cost)}`, enabled: false })),
+        { type: "separator" },
+      ];
+      if (limits.codex) {
+        items.push({ label: `Codex ${windowName(limits.codex.windowMinutes)} limit: ${Math.round(limits.codex.usedPercent)}% used`, enabled: false,
+          sublabel: limits.codex.resetsAt ? `Resets ${time.format(new Date(limits.codex.resetsAt))}` : undefined });
+      }
+      if (limits.claude) {
+        items.push({ label: `Claude Code window: ${money(limits.claude.cost)} so far`, enabled: false,
+          sublabel: `Ends ${clock.format(new Date(limits.claude.end))}` });
+      }
+      if (limits.codex || limits.claude) items.push({ type: "separator" });
+      items.push(relay.running
+        ? { label: "Relay on", type: "checkbox", checked: !relay.paused, click: toggleRelay }
+        : { label: "Relay off: its port is busy", enabled: false });
+      items.push(
+        { label: "Open Usage Harbor", accelerator: "CommandOrControl+O", click: open },
+        { label: "Read logs now", click: importNow },
+        { type: "separator" },
+        { label: "Quit Usage Harbor", accelerator: "CommandOrControl+Q", click: quit },
+      );
+      tray.setContextMenu(Menu.buildFromTemplate(items));
+      tray.setToolTip(`Usage Harbor · today ${money(today)}`);
+      if (mac) tray.setTitle(showTitle ? money(today) : "", { fontType: "monospacedDigit" });
+    },
+    destroy() { tray.destroy(); },
+  };
+}
+
+module.exports = { createTray };

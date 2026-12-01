@@ -1,89 +1,131 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { mkdtempSync, writeFileSync, rmSync } = require("node:fs");
+const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = require("node:fs");
+const net = require("node:net");
 const path = require("node:path");
 const { tmpdir } = require("node:os");
+const { createPricer } = require("../desktop/pricing.cjs");
+
+const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
+const precise = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
+const money = value => (value > 0 && value < 0.01 ? precise : dollars).format(value);
+
+function freePort() {
+  return new Promise((resolve, reject) => {
+    const server = net.createServer();
+    server.on("error", reject);
+    server.listen(0, "127.0.0.1", () => {
+      const { port } = server.address();
+      server.close(() => resolve(port));
+    });
+  });
+}
+
+function writeLines(file, lines) {
+  mkdirSync(path.dirname(file), { recursive: true });
+  writeFileSync(file, lines.map(line => JSON.stringify(line) + "\n").join(""));
+}
+
+// Synthetic logs: two Claude Code calls, one written twice as Claude Code does, and one Codex response.
+function writeFixtureLogs(home, now) {
+  const at = new Date(now - 60000).toISOString();
+  const claude = (id, usage) => ({ type: "assistant", timestamp: at, sessionId: "smoke-session", cwd: "/work/smoke-project",
+    gitBranch: "main", requestId: "req_" + id, message: { id, model: "claude-sonnet-5", role: "assistant", content: [], usage } });
+  const first = { input_tokens: 100000, cache_creation_input_tokens: 200000, cache_read_input_tokens: 3000000, output_tokens: 50000,
+    cache_creation: { ephemeral_5m_input_tokens: 0, ephemeral_1h_input_tokens: 200000 } };
+  const second = { input_tokens: 40000, cache_creation_input_tokens: 0, cache_read_input_tokens: 0, output_tokens: 10000 };
+  writeLines(path.join(home, ".claude", "projects", "smoke", "session.jsonl"),
+    [claude("msg_smoke_1", first), claude("msg_smoke_1", first), claude("msg_smoke_2", second)]);
+  writeLines(path.join(home, ".codex", "sessions", "2026", "12", "01", "rollout-smoke.jsonl"), [
+    { timestamp: at, type: "session_meta", payload: { id: "smoke-codex", cwd: "/work/smoke-project", model_provider: "openai" } },
+    { timestamp: at, type: "turn_context", payload: { model: "gpt-6.1-sol", cwd: "/work/smoke-project" } },
+    { timestamp: at, type: "token_usage_record", payload: { session_id: "smoke-codex", response_id: "resp_smoke_1",
+      usage: { input_tokens: 200000, cached_input_tokens: 150000, cache_write_input_tokens: 0, output_tokens: 8000,
+        reasoning_output_tokens: 2000, total_tokens: 208000 } } },
+    { timestamp: at, type: "event_msg", payload: { type: "token_count", info: null, rate_limits: {
+      primary: { used_percent: 42, window_minutes: 10080, resets_at: Math.floor(now / 1000) + 3 * 86400 },
+      secondary: null, plan_type: "pro" } } },
+  ]);
+  // The same calls in the ledger's row shape, priced with the bundled list the app uses.
+  const price = createPricer();
+  return [
+    { model: "claude-sonnet-5", input: 3300000, cached: 3000000, cacheWrite: 200000, cacheWrite1h: 200000, output: 50000 },
+    { model: "claude-sonnet-5", input: 40000, cached: 0, cacheWrite: 0, cacheWrite1h: 0, output: 10000 },
+    { model: "gpt-6.1-sol", input: 200000, cached: 150000, cacheWrite: 0, cacheWrite1h: 0, output: 8000 },
+  ].reduce((sum, row) => sum + price(row).cost, 0);
+}
 
 async function main() {
   const playwright = process.argv[2];
   if (!playwright || !path.isAbsolute(playwright)) throw new Error("Supply an absolute Playwright module path.");
   const { _electron, chromium } = require(playwright);
   const temp = mkdtempSync(path.join(tmpdir(), "harbor-smoke-"));
-  const main = path.resolve(__dirname, "../desktop/main.cjs");
-  const seeded = require("../desktop/ledger.cjs").openLedger(path.join(temp, "usage.sqlite"));
-  seeded.record({ at: new Date().toISOString(), client: "fixture", endpoint: "/v1/responses", model: "fixture-model",
-    status: 200, milliseconds: 9, input: 2_000_000, cached: 0, output: 500_000, reasoning: null });
-  seeded.record({ at: new Date().toISOString(), client: "script", endpoint: "/v1/responses", model: "fixture-mini",
-    status: 200, milliseconds: 4, input: 1_000_000, cached: 500_000, output: 0, reasoning: null });
-  seeded.close();
-  const entry = path.join(temp, "fixture.cjs");
-  writeFileSync(entry, `require('electron').app.setPath("userData", ${JSON.stringify(temp)}); require(${JSON.stringify(main)});`);
-  const app = await _electron.launch({ executablePath: require("electron"), args: [entry] });
+  const profile = path.join(temp, "profile");
+  const home = path.join(temp, "home");
+  mkdirSync(profile);
+  // No price download during the test, so the bundled list sets every cost.
+  writeFileSync(path.join(profile, "settings.json"), JSON.stringify({ autoPrices: false }));
+  const expected = writeFixtureLogs(home, Date.now());
+  assert.ok(expected > 0.5, "The fixture models must be in the bundled price list.");
+  const port = await freePort();
+  const relay = `http://127.0.0.1:${port}/v1/models`;
+  const env = { ...process.env, USAGE_HARBOR_HOME: profile, USAGE_HARBOR_SCAN_HOME: home, USAGE_HARBOR_PORT: String(port) };
+  delete env.OPENAI_ADMIN_KEY;
+  const app = await _electron.launch({ executablePath: require("electron"), args: [path.resolve(__dirname, "../desktop/main.cjs")], env });
+  const shots = process.env.HARBOR_SCREENSHOTS;
   try {
     const page = await app.firstWindow();
     const problems = [];
     page.on("pageerror", error => problems.push(error.message));
-    await page.getByRole("heading", { name: "Usage overview" }).waitFor();
-    await page.getByLabel("Local base URL").waitFor();
-    assert.equal(await page.getByLabel("Local base URL").inputValue(), "http://127.0.0.1:8766/v1");
-    assert.equal(await page.locator("#spend").innerText(), "—");
-    assert.equal(await page.locator("#estimate").innerText(), "—");
-    assert.match(await page.locator("#estimate-note").innerText(), /Unpriced calls: 2/);
-    assert.match(await page.locator("#forecast-note").innerText(), /Needs 56 days/);
-    await page.getByLabel("Client name").fill("Smoke test");
-    await page.getByRole("button", { name: "Create client token" }).click();
-    const token = await page.getByLabel("Local client token · shown once").inputValue();
-    assert.match(token, /^uh_[A-Za-z0-9_-]{43}$/);
-    await page.getByRole("button", { name: "Hide", exact: true }).click();
-    assert.equal(await page.getByLabel("Local client token · shown once").inputValue(), "");
-    await page.getByLabel("Daily cap").fill("1");
-    await page.getByRole("button", { name: "Save daily cap for Smoke test" }).click();
-    await page.getByText("$0.00 of $1.00 · 24 h").waitFor();
-    await page.getByRole("button", { name: "Revoke Smoke test" }).click();
-    await page.getByRole("button", { name: "Revoke Smoke test" }).waitFor({ state: "detached" });
 
-    await page.getByRole("button", { name: "Settings" }).click();
-    const input = page.getByLabel("Project API key", { exact: true });
-    const fixture = "sk-" + "fixture_" + "f".repeat(20);
-    await input.focus();
-    await page.keyboard.insertText(fixture);
-    assert.equal(await input.inputValue(), fixture);
-    await page.keyboard.press("Escape");
-    await page.waitForFunction(() => document.getElementById("project-key").value === "");
-    assert.equal(await input.inputValue(), "");
+    await page.getByRole("heading", { name: "Your AI usage, already counted." }).waitFor();
+    await page.locator("#found").getByText(/2 model calls/).waitFor();
+    await page.locator("#found").getByText(/1 model call\b/).waitFor();
+    if (shots) await page.screenshot({ path: path.join(shots, "onboarding.png") });
+    await page.locator("#finish").click();
 
-    await page.getByRole("button", { name: "Settings" }).click();
-    await page.getByLabel("fixture-model input price").fill("2");
-    await page.getByLabel("fixture-model output price").fill("8");
-    await page.getByRole("button", { name: "Save fixture-model prices" }).click();
-    await page.getByText("Saved fixture-model.").waitFor();
-    await page.getByLabel("fixture-mini input price").fill("1");
-    await page.getByLabel("fixture-mini cached input price").fill("0.1");
-    await page.getByLabel("fixture-mini output price").fill("4");
-    await page.getByRole("button", { name: "Save fixture-mini prices" }).click();
-    await page.getByText("Saved fixture-mini.").waitFor();
-    if (process.env.HARBOR_SCREENSHOTS) await page.screenshot({ path: path.join(process.env.HARBOR_SCREENSHOTS, "settings.png") });
-    await page.getByRole("button", { name: "Done" }).click();
-    // fixture-model: 2M input x $2 + 0.5M output x $8 = $8. fixture-mini: 0.5M x $1 + 0.5M x $0.10 = $0.55.
-    await page.waitForFunction(() => document.getElementById("estimate").textContent === "$8.55");
-    assert.match(await page.locator("#calls").innerText(), /\$8\.00/);
-    assert.match(await page.locator("#pareto-models").innerText(), /fixture-model\s*Top 80%/);
-    assert.equal(await page.locator("#cache-rate").innerText(), "16.7%");
-    // Same fixture-model tokens at fixture-mini prices: 2M x $1 + 0.5M x $4 = $4, which is 50% less.
-    assert.match(await page.locator("#whatif").innerText(), /fixture-mini\s*\$4\.00 \(-50%\)/);
-    if (process.env.HARBOR_SCREENSHOTS) {
-      await page.screenshot({ path: path.join(process.env.HARBOR_SCREENSHOTS, "overview.png"), fullPage: true });
-      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(420, 900));
-      await page.waitForFunction(() => window.innerWidth < 440);
-      await page.screenshot({ path: path.join(process.env.HARBOR_SCREENSHOTS, "narrow.png"), fullPage: true });
+    await page.locator("#overview-title").waitFor();
+    await page.waitForFunction(text => document.getElementById("cost").textContent === text, money(expected));
+    assert.match(await page.locator("#codex-used").innerText(), /42%/);
+    if (shots) await page.screenshot({ path: path.join(shots, "overview.png"), fullPage: true });
+
+    // The relay asks for credentials and explains retired 1.0.3 tokens.
+    assert.equal((await fetch(relay)).status, 401);
+    const retired = await fetch(relay, { headers: { Authorization: "Bearer uh_" + "a".repeat(43) } });
+    assert.equal(retired.status, 401);
+    assert.match((await retired.json()).error.message, /own (OpenAI )?(API )?key/i);
+
+    await page.locator('a[href="#activity"]').first().click();
+    await page.locator("#sessions").getByText("smoke-project").first().waitFor();
+    await page.locator('a[href="#budgets"]').first().click();
+    await page.locator("#plan-anthropic").fill("100");
+    await page.locator("#plans-form button[type=submit]").click();
+    await page.locator('a[href="#overview"]').first().click();
+    await page.waitForFunction(() => document.getElementById("plan-ratio").textContent.trim() !== "");
+    await page.locator('a[href="#settings"]').first().click();
+    await page.locator("#sources").getByText("Claude Code").waitFor();
+    if (shots) await page.screenshot({ path: path.join(shots, "settings.png"), fullPage: true });
+
+    await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(420, 900));
+    await page.waitForFunction(() => window.innerWidth < 440);
+    for (const view of ["overview", "activity", "budgets", "settings"]) {
+      await page.locator(`a[href="#${view}"]`).first().click();
+      await page.locator(`#view-${view}`).waitFor();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${view} overflows at 420 px`);
     }
-    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1));
+    if (shots) await page.screenshot({ path: path.join(shots, "narrow.png"), fullPage: true });
     assert.deepEqual(problems, []);
-    console.log("PASS Electron desktop launch, token creation/revocation, masked key entry, model price cost estimate");
+
+    // On macOS and Windows, closing the window keeps the app and its relay running in the menu bar or tray.
+    if (process.platform !== "linux") {
+      await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
+      assert.equal((await fetch(relay)).status, 401);
+    }
+    console.log("PASS Electron first launch, log import, cost, plan limit, relay credentials, every view at two widths");
   } finally {
     await app.close();
-    rmSync(temp, { recursive: true, force: true });
+    rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
   }
 
   const browser = await chromium.launch({ executablePath: chromium.executablePath() });
