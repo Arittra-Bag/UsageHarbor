@@ -159,14 +159,6 @@ A call seen twice, for example by the relay and in a Claude Code log, is counted
 
 ## Plan limits and accounts
 
-<p align="center">
-  <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/limits-dark.png">
-    <img src="docs/images/limits-light.png" width="100%" alt="Plan limits with made-up sample data: two Claude Code accounts, one read from the statusline and one cached by Claude Code, a Codex limit read from logs, and the card that offers to continue on another folder">
-  </picture>
-</p>
-<p align="center"><sub>Plan limits and the switch card, running on made-up sample data.</sub></p>
-
 Each limit says where its reading came from and how long ago it was taken:
 
 - **Logs**: Codex writes its limits to its own session logs, so Codex limits need no setup.
