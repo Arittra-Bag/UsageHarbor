@@ -102,7 +102,12 @@ test('Antigravity .db conversations give one row per model call and are read onc
 
 test('Antigravity opens a conversation again only when its size, time or -wal changed', async (t) => {
   const home = fs.mkdtempSync(join(tmpdir(), 'harbor-antigravity-'));
-  t.after(() => fs.rmSync(home, { force: true, recursive: true }));
+  let writer = null;
+  // Windows refuses to delete a database that is still open, so the writer closes before the folder goes.
+  t.after(() => {
+    writer?.close();
+    fs.rmSync(home, { force: true, recursive: true });
+  });
   const file = join(home, '.gemini', 'antigravity', 'conversations', 'fixture-quiet.db');
   makeDb(file, [CLI]);
   const wal = new DatabaseSync(file);
@@ -119,8 +124,7 @@ test('Antigravity opens a conversation again only when its size, time or -wal ch
 
   // A live conversation writes its -wal while the .db itself stays as it was.
   const before = fs.statSync(file);
-  const writer = new DatabaseSync(file);
-  t.after(() => writer.close());
+  writer = new DatabaseSync(file);
   writer.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(9, Buffer.from(STANDALONE[1], 'hex'));
   assert.deepEqual([fs.statSync(file).size, fs.statSync(file).mtimeMs], [before.size, before.mtimeMs]);
   const grown = await run(home, first.state);
