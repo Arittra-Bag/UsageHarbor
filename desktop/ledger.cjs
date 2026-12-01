@@ -1,6 +1,7 @@
 "use strict";
 const { DatabaseSync } = require("node:sqlite");
 const { openSync, writeSync, closeSync } = require("node:fs");
+const { createHash } = require("node:crypto");
 
 const HOUR = 3600000;
 const DAY = 86400000;
@@ -17,6 +18,7 @@ const SOURCE_NAMES = { "claude-code": "Claude Code", codex: "Codex", opencode: "
   copilot: "Copilot CLI", cline: "Cline", qwen: "Qwen Code", relay: "Relay" };
 // Limit sources and the calls source whose use counts against each.
 const LIMIT_SOURCES = { claude: "claude-code", codex: "codex", copilot: "copilot" };
+const LIMIT_ORIGINS = ["log", "statusline", "claude-cache", "claude-app", "codex-check"];
 const MINUTE = 60000;
 const HISTORY_EVERY = 10 * MINUTE;
 const HISTORY_KEEP = 30 * DAY;
@@ -79,6 +81,17 @@ const addDays = (day, n) => dayString(Date.parse(day) + n * DAY);
 const nonNegative = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
 const text = (value, max = 512) => typeof value === "string" && value && value.length <= max ? value : null;
 const finite = value => typeof value === "number" && Number.isFinite(value) ? value : null;
+// A seat is kept only as this hash of the organization or account id, so the raw id never reaches the ledger.
+// A machine has a handful of seats and every row names one, so hashes are remembered in memory.
+const seatHashes = new Map();
+const seatHash = id => {
+  if (!text(id)) return null;
+  if (!seatHashes.has(id)) {
+    if (seatHashes.size >= 256) seatHashes.clear();
+    seatHashes.set(id, createHash("sha256").update(id).digest("hex").slice(0, 16));
+  }
+  return seatHashes.get(id);
+};
 // Codex rate limit windows by length. An unknown length counts as weekly, as in the app window.
 // ISO time from an ISO string, epoch seconds or epoch ms.
 const toIso = value => {
@@ -122,7 +135,8 @@ function runOut(window, start, measuredMs) {
 const COLUMNS = `id INTEGER PRIMARY KEY, source TEXT NOT NULL, ext_id TEXT, at TEXT NOT NULL, provider TEXT, model TEXT,
   client TEXT, project TEXT, branch TEXT, session TEXT, endpoint TEXT NOT NULL, status INTEGER NOT NULL, milliseconds INTEGER,
   input INTEGER, cached INTEGER, cache_write INTEGER, cache_write_1h INTEGER, output INTEGER, reasoning INTEGER,
-  speed TEXT, geo TEXT, key_hint TEXT, known_cost REAL, cost REAL, saved REAL, agent TEXT, account TEXT`;
+  speed TEXT, geo TEXT, key_hint TEXT, known_cost REAL, cost REAL, saved REAL, agent TEXT, account TEXT, via TEXT, seat TEXT,
+  granularity TEXT`;
 // Rows with usage, summed per UTC quarter hour and attribution. Keys hold '' for NULL so the unique index sees them.
 // Quarter hours keep local buckets exact for every time zone, including +05:30 and +05:45.
 const ROLLUP = `at TEXT NOT NULL, source TEXT NOT NULL, client TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
@@ -170,6 +184,8 @@ function openLedger(filename) {
       CREATE TABLE IF NOT EXISTS limits (source TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS limit_history (source TEXT NOT NULL, name TEXT NOT NULL, at TEXT NOT NULL,
         used_percent REAL, resets_at TEXT);
+      CREATE TABLE IF NOT EXISTS seats (seat TEXT PRIMARY KEY, source TEXT, account TEXT, label TEXT, org_name TEXT,
+        org_type TEXT, seat_tier TEXT, role TEXT, email TEXT, updated_at TEXT NOT NULL);
       CREATE INDEX IF NOT EXISTS limit_history_key ON limit_history(source, name, at);
       CREATE INDEX IF NOT EXISTS limit_history_at ON limit_history(at);
       CREATE INDEX IF NOT EXISTS calls_at ON calls(at);
@@ -178,12 +194,18 @@ function openLedger(filename) {
       CREATE UNIQUE INDEX IF NOT EXISTS calls_ext_id ON calls(ext_id) WHERE ext_id IS NOT NULL;
       DROP INDEX IF EXISTS calls_model;
     `);
-    // 1.0.4 calls gain attribution columns in place. Old rows keep null, which reads as unknown.
-    for (const column of ["agent", "account"]) {
+    // 1.0.4 and 2.0 calls gain attribution columns in place. Old rows keep null, which reads as unknown.
+    for (const column of ["agent", "account", "via", "seat", "granularity"]) {
       if (!columns("calls").includes(column)) db.exec(`ALTER TABLE calls ADD COLUMN ${column} TEXT`);
+    }
+    // 2.0 limit readings say where they came from, when they were seen and which seat they belong to.
+    for (const column of ["origin", "observed_at", "seat"]) {
+      if (!columns("limit_history").includes(column)) db.exec(`ALTER TABLE limit_history ADD COLUMN ${column} TEXT`);
     }
     // After the account column exists. The sources list counts calls per source and account from this index alone.
     db.exec("CREATE INDEX IF NOT EXISTS calls_source_account_at ON calls(source, account, at)");
+    // Session totals are few. Their own index finds them without reading every call's granularity.
+    db.exec("CREATE INDEX IF NOT EXISTS calls_session_totals ON calls(source, at) WHERE granularity = 'session'");
     // Recorded in the migration's own transaction and cleared by a full reprice, so an upgrade that stops before
     // pricing its old calls prices them on the next launch.
     if (migrated) db.prepare("INSERT OR REPLACE INTO saved (name, value) VALUES ('reprice', 'pending')").run();
@@ -201,7 +223,7 @@ function openLedger(filename) {
   function rebuildRollup() {
     db.exec(`DELETE FROM rollup;
       INSERT INTO rollup SELECT ${QUARTER_SQL} AS q, source, coalesce(client, ''), coalesce(provider, ''), coalesce(model, ''),
-        coalesce(project, ''), coalesce(branch, ''), coalesce(session, ''), count(*), coalesce(sum(input), 0),
+        coalesce(project, ''), coalesce(branch, ''), coalesce(session, ''), sum(granularity IS NOT 'session'), coalesce(sum(input), 0),
         coalesce(sum(cached), 0), coalesce(sum(cache_write), 0), coalesce(sum(output), 0), coalesce(sum(cost), 0),
         coalesce(sum(saved), 0), count(input) - count(CASE WHEN input IS NOT NULL THEN cost END), min(at), max(at)
       FROM calls WHERE ${HAS_USAGE} GROUP BY q, source, client, provider, model, project, branch, session`);
@@ -209,7 +231,7 @@ function openLedger(filename) {
 
   const insertCall = db.prepare(`INSERT INTO calls (source, ext_id, at, provider, model, client, project, branch, session,
     endpoint, status, milliseconds, input, cached, cache_write, cache_write_1h, output, reasoning, speed, geo, key_hint,
-    known_cost, cost, saved, agent, account) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    known_cost, cost, saved, agent, account, via, seat, granularity) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT (ext_id) WHERE ext_id IS NOT NULL DO NOTHING`);
   const existingCall = db.prepare("SELECT * FROM calls WHERE ext_id = ?");
   const takeRelay = db.prepare(`UPDATE calls SET source = ?, client = ?, endpoint = ?, status = ?, milliseconds = ?, key_hint = ?,
@@ -222,19 +244,23 @@ function openLedger(filename) {
     cached = cached + excluded.cached, cache_write = cache_write + excluded.cache_write, output = output + excluded.output,
     cost = cost + excluded.cost, saved = saved + excluded.saved, unpriced = unpriced + excluded.unpriced,
     first_at = min(first_at, excluded.first_at), last_at = max(last_at, excluded.last_at)`);
-  const dropEmptyRollup = db.prepare(`DELETE FROM rollup WHERE ${KEYS.split(", ").map(key => `${key} = ?`).join(" AND ")} AND calls <= 0`);
+  // Session total rows add no calls, so a key without calls is only empty once no such row is left under it.
+  const dropEmptyRollup = db.prepare(`DELETE FROM rollup WHERE ${KEYS.split(", ").map(key => `${key} = ?`).join(" AND ")} AND calls <= 0
+    AND NOT EXISTS (SELECT 1 FROM calls WHERE source = rollup.source AND at >= rollup.at AND at < ? AND granularity = 'session'
+      AND ${HAS_USAGE} AND ${KEYS.split(", ").slice(2).map(key => `coalesce(${key}, '') = rollup.${key}`).join(" AND ")})`);
 
   // row uses ledger column names. sign -1 removes a row's share, for an upsert that moves it to a filled project.
   function rollup(row, sign = 1) {
     if (row.input === null && row.output === null && row.cost === null) return;
-    const quarter = new Date(Math.floor(Date.parse(row.at) / QUARTER) * QUARTER).toISOString();
+    const quarter = Math.floor(Date.parse(row.at) / QUARTER) * QUARTER;
     // shortcut: a removed share leaves first_at and last_at of the old key as they were. They only feed session times.
-    const key = [quarter, row.source, row.client ?? "", row.provider ?? "", row.model ?? "", row.project ?? "",
+    const key = [iso(quarter), row.source, row.client ?? "", row.provider ?? "", row.model ?? "", row.project ?? "",
       row.branch ?? "", row.session ?? ""];
-    addRollup.run(...key, sign, sign * (row.input ?? 0), sign * (row.cached ?? 0), sign * (row.cache_write ?? 0),
-      sign * (row.output ?? 0), sign * (row.cost ?? 0), sign * (row.saved ?? 0),
+    // A session total costs money but is not a call, so it leaves the call count alone.
+    addRollup.run(...key, row.granularity === "session" ? 0 : sign, sign * (row.input ?? 0), sign * (row.cached ?? 0),
+      sign * (row.cache_write ?? 0), sign * (row.output ?? 0), sign * (row.cost ?? 0), sign * (row.saved ?? 0),
       sign * (row.input !== null && row.cost === null ? 1 : 0), row.at, row.at);
-    if (sign < 0) dropEmptyRollup.run(...key);
+    if (sign < 0) dropEmptyRollup.run(...key, iso(quarter + QUARTER));
   }
 
   let pricer = row => ({ cost: row.knownCost ?? null, saved: null });
@@ -262,6 +288,7 @@ function openLedger(filename) {
       speed: row.speed === "fast" ? "fast" : null, geo: row.geo === "us" ? "us" : null, keyHint: text(row.keyHint, 16),
       knownCost: finite(row.knownCost) !== null && row.knownCost >= 0 ? row.knownCost : null,
       agent: row.agent === "main" || row.agent === "subagent" ? row.agent : null, account: text(row.account, 128),
+      via: text(row.via, 32), seat: seatHash(row.seat), granularity: text(row.granularity, 32),
     };
   }
 
@@ -273,7 +300,8 @@ function openLedger(filename) {
     const { cost, saved } = price(row);
     const result = insertCall.run(row.source, row.extId, row.at, row.provider, row.model, row.client, row.project, row.branch,
       row.session, row.endpoint, row.status, row.milliseconds, row.input, row.cached, row.cacheWrite, row.cacheWrite1h,
-      row.output, row.reasoning, row.speed, row.geo, row.keyHint, row.knownCost, cost, saved, row.agent, row.account);
+      row.output, row.reasoning, row.speed, row.geo, row.keyHint, row.knownCost, cost, saved, row.agent, row.account,
+      row.via, row.seat, row.granularity);
     if (result.changes) {
       rollup({ ...row, cache_write: row.cacheWrite, cost, saved });
       budgets.clear();
@@ -314,22 +342,26 @@ function openLedger(filename) {
   const getLimit = db.prepare("SELECT value FROM limits WHERE source = ?");
   const storedLimit = source => JSON.parse(getLimit.get(source)?.value ?? "null");
   const lastReading = db.prepare("SELECT at, used_percent AS usedPercent FROM limit_history WHERE source = ? AND name = ? ORDER BY at DESC LIMIT 1");
-  const addReading = db.prepare("INSERT INTO limit_history (source, name, at, used_percent, resets_at) VALUES (?, ?, ?, ?, ?)");
+  const addReading = db.prepare(`INSERT INTO limit_history (source, name, at, used_percent, resets_at, origin, observed_at, seat)
+    VALUES (?, ?, ?, ?, ?, ?, ?, ?)`);
   const pruneReadings = db.prepare("DELETE FROM limit_history WHERE at < ?");
 
   // Latest value per source, plus a history reading per window when its percent moved or 10 minutes passed.
-  function storeLimit(source, value) {
+  // origin is the caller's default for a value that does not name its own.
+  function storeLimit(source, value, origin) {
     if (!(source in LIMIT_SOURCES)) throw new Error("Unknown limit source.");
     if (!value || typeof value !== "object") throw new Error("A limit value is required.");
     const at = toIso(value.at) ?? new Date().toISOString();
     // A quick read can meet an old file, so an older reading never replaces a newer one.
     const stored = toIso(storedLimit(source)?.at);
     // Saved with the time it was compared by, so a reading without one cannot slip past this check next time.
-    if (!stored || at >= stored) putLimit.run(source, JSON.stringify({ ...value, at }));
+    const reading = { origin: LIMIT_ORIGINS.includes(value.origin) ? value.origin : origin, observedAt: toIso(value.observedAt) ?? at,
+      seat: seatHash(value.seat) };
+    if (!stored || at >= stored) putLimit.run(source, JSON.stringify({ ...value, at, ...reading }));
     for (const window of limitWindows(source, value)) {
       const last = lastReading.get(source, window.name);
       if (last && (at < last.at || (at < iso(Date.parse(last.at) + HISTORY_EVERY) && last.usedPercent === window.usedPercent))) continue;
-      addReading.run(source, window.name, at, window.usedPercent, window.resetsAt);
+      addReading.run(source, window.name, at, window.usedPercent, window.resetsAt, reading.origin, reading.observedAt, reading.seat);
     }
     pruneReadings.run(iso(Date.parse(at) - HISTORY_KEEP));
   }
@@ -394,7 +426,10 @@ function openLedger(filename) {
     if (!windows.length) return null;
     // Either window can stop the tool first, so the fullest one binds.
     const binding = windows.reduce((best, window) => (window.usedPercent ?? -1) > (best.usedPercent ?? -1) ? window : best, windows[0]);
-    return { kind: "actual", at: toIso(value.at), plan: text(value.plan, 64), name: binding.name, usedPercent: binding.usedPercent,
+    // Readings stored before 2.0 name no origin. Then only the statusline wrote Claude's and only logs the others.
+    return { kind: "actual", at: toIso(value.at), origin: value.origin ?? (source === "claude" ? "statusline" : "log"),
+      observedAt: toIso(value.observedAt) ?? toIso(value.at), seat: text(value.seat, 16),
+      plan: text(value.plan, 64), name: binding.name, usedPercent: binding.usedPercent,
       windowMinutes: binding.windowMinutes, resetsAt: binding.resetsAt, runOutAt: binding.runOutAt, windows,
       start: binding.start, end: binding.resetsAt, cost: null, calls: null };
   }
@@ -452,12 +487,19 @@ function openLedger(filename) {
       session.calls += row.calls;
       sessions.set(row.session, session);
     }
+    // A session total costs money but is not a call, so it leaves the call counts.
+    for (const row of db.prepare(`SELECT session, count(*) AS n FROM calls INDEXED BY calls_session_totals WHERE source = ?
+      AND account IS NULL AND at >= ? AND at <= ? AND ${HAS_USAGE} AND granularity = 'session' GROUP BY session`).all(...range)) {
+      use.calls -= row.n;
+      if (sessions.has(row.session)) sessions.get(row.session).calls -= row.n;
+    }
     const ranked = map => [...map].map(([name, cost]) => ({ name, cost })).sort((a, b) => b.cost - a.cost || a.name.localeCompare(b.name));
     use.bySession = [...sessions.values()].sort((a, b) => b.cost - a.cost).slice(0, 8);
     use.byProject = ranked(projects);
     use.byModel = ranked(models);
     use.cacheMisses = db.prepare(`SELECT at, session, project AS folder, model, input, coalesce(cached, 0) AS cached, cost ${from}
-      AND input > 0 AND coalesce(cached, 0) * 2 < input AND cost IS NOT NULL ORDER BY cost DESC LIMIT 5`).all(...range)
+      AND input > 0 AND coalesce(cached, 0) * 2 < input AND cost IS NOT NULL AND granularity IS NOT 'session'
+      ORDER BY cost DESC LIMIT 5`).all(...range)
       .map(row => ({ at: row.at, session: row.session, folder: row.folder, model: row.model, input: row.input,
         cachedShare: row.cached / row.input, cost: row.cost }));
     return use;
@@ -660,7 +702,7 @@ function openLedger(filename) {
       return transaction(() => {
         const inserted = (rows ?? []).reduce((count, row) => count + insertOne(row), 0);
         for (const [key, value] of Object.entries(states ?? {})) setState.run(key, JSON.stringify(value));
-        for (const [source, value] of Object.entries(limits ?? {})) if (value && source in LIMIT_SOURCES) storeLimit(source, value);
+        for (const [source, value] of Object.entries(limits ?? {})) if (value && source in LIMIT_SOURCES) storeLimit(source, value, "log");
         return inserted;
       });
     },
@@ -676,7 +718,24 @@ function openLedger(filename) {
     },
     // A limit reading as section 2 of the contract describes, from the statusline bridge or an importer.
     setLimit(source, value) {
-      transaction(() => storeLimit(source, value));
+      transaction(() => storeLimit(source, value, "statusline"));
+    },
+    // Stores what is known about a seat under the hash of its raw id and returns the hash. A field left out keeps its
+    // stored value and null clears it, so an owner can remove an email. The email never leaves this machine.
+    upsertSeat(input) {
+      const seat = seatHash(input?.seat);
+      if (!seat) throw new Error("A seat id is required.");
+      const old = db.prepare("SELECT * FROM seats WHERE seat = ?").get(seat) ?? {};
+      const field = (name, column, max) => input[name] === undefined ? old[column] ?? null : text(input[name], max);
+      db.prepare("INSERT OR REPLACE INTO seats VALUES (?,?,?,?,?,?,?,?,?,?)").run(seat, field("source", "source", 64),
+        field("account", "account", 128), field("label", "label", 128), field("orgName", "org_name", 256),
+        field("orgType", "org_type", 64), field("seatTier", "seat_tier", 64), field("role", "role", 64),
+        field("email", "email", 320), new Date().toISOString());
+      return seat;
+    },
+    seats() {
+      return db.prepare(`SELECT seat, source, account, label, org_name AS orgName, org_type AS orgType, seat_tier AS seatTier,
+        role, email, updated_at AS updatedAt FROM seats ORDER BY source, seat`).all();
     },
     getStates() {
       return Object.fromEntries(db.prepare("SELECT key, value FROM states").all().map(row => [row.key, JSON.parse(row.value)]));
