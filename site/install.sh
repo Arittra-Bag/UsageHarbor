@@ -65,7 +65,8 @@ install_mac() {
 
   # UH_TEST_DEST is for the tests only, so they never touch /Applications.
   dest="${UH_TEST_DEST:-/Applications}"
-  if [ ! -w "$dest" ]; then
+  # A copy that lives only in ~/Applications is updated there, so no second copy appears.
+  if [ ! -w "$dest" ] || { [ -e "$HOME/Applications/$bundle" ] && [ ! -e "$dest/$bundle" ]; }; then
     dest="$HOME/Applications"
     mkdir -p "$dest"
   fi

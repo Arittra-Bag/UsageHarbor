@@ -154,3 +154,12 @@ test('install.sh keeps the checked package and names the command to run when Lin
   assert.equal(fs.readFileSync(kept, 'utf8'), 'payload');
   assert.deepEqual(list(box, 'home'), []);
 });
+
+test('install.sh updates a Mac app that lives only in ~/Applications there, so no second copy appears', { skip: noShasum }, t => {
+  const box = sandbox(t, `${sum}  ${asset}\n`, mac);
+  const app = oldApp(box, path.join('home', 'Applications'));
+  const result = install(box);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(version(app), 'new');
+  assert.deepEqual([list(box, 'Apps'), list(box, path.join('home', 'Applications'))], [[], ['Usage Harbor.app']]);
+});
