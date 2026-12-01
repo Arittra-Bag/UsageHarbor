@@ -13,7 +13,10 @@ const SQL = `SELECT id, session_id, data FROM message
   WHERE json_extract(data, '$.role') = 'assistant' AND json_extract(data, '$.tokens') IS NOT NULL`;
 
 // Some builds write epoch seconds where OpenCode writes milliseconds.
-const ms = (value) => (Number.isFinite(value) && value > 0 ? (value > 1e12 ? value : value * 1000) : null);
+function ms(value) {
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return value > 1e12 ? value : value * 1000;
+}
 
 function stamp(file) {
   try {
@@ -43,6 +46,8 @@ function toRow(record, session) {
   const output = count(tokens.output);
   const reasoning = count(tokens.reasoning);
   const version = typeof session?.version === 'string' ? session.version.trim().toLowerCase() : null;
+  let via = null;
+  if (version !== null) via = version.startsWith('desktop-') ? 'desktop' : 'cli';
   return {
     source: 'mimo-code',
     extId: `mimo-code:${record.id}`,
@@ -67,7 +72,7 @@ function toRow(record, session) {
     keyHint: null,
     knownCost: Number.isFinite(data.cost) && data.cost > 0 ? data.cost : null,
     agent: null,
-    via: version === null ? null : version.startsWith('desktop-') ? 'desktop' : 'cli',
+    via,
   };
 }
 
@@ -105,7 +110,7 @@ async function importMimo({ home, env, state, commit, onProgress, only, extra })
 async function importDatabase(file, account, { state, commit, onProgress, summary }) {
   summary.files++;
   const key = `mimo-code:${file}`;
-  const seen = `${stamp(file)}|${stamp(`${file}-wal`)}`;
+  const seen = `${stamp(file)}|${stamp(file + '-wal')}`;
   if (state[key]?.seen === seen) return;
   let db;
   let commitError = null;
@@ -141,7 +146,8 @@ async function importDatabase(file, account, { state, commit, onProgress, summar
     }
     await send(rows, { [key]: { seen } });
     onProgress?.({ source: 'mimo-code', done: 1, total: 1, bytes: 0 });
-  } catch (error) {
+  } catch {
+    // A commit failure is rethrown, a read failure only marks this source as unreadable.
     if (commitError) throw commitError;
     summary.error = 'Could not read the MiMo Code database.';
   } finally {

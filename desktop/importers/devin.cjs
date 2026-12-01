@@ -29,7 +29,7 @@ function toRow(record) {
   return {
     source: 'devin-cli',
     // A retry is stored as a sibling node with the same request id and the same numbers.
-    extId: `devin-cli:${session}:${request ?? `row:${record.row_id}`}`,
+    extId: `devin-cli:${session}:${request ?? 'row:' + record.row_id}`,
     at,
     provider: 'devin',
     model: text(metadata.generation_model) ?? (fallback === 'adaptive' ? null : fallback),
@@ -89,7 +89,7 @@ async function importStore({ file, account }, { state, commit, summary }) {
         AND json_type(m.chat_message, '$.metadata') = 'object'
       ORDER BY m.row_id LIMIT ?`);
     const seen = new Set();
-    for (let slice; (slice = page.all(mark, top, BATCH)).length;) {
+    for (let slice = page.all(mark, top, BATCH); slice.length; slice = page.all(mark, top, BATCH)) {
       const rows = [];
       for (const record of slice) {
         try {
@@ -111,7 +111,8 @@ async function importStore({ file, account }, { state, commit, summary }) {
       mark = top;
       await save([]);
     }
-  } catch (error) {
+  } catch {
+    // A commit failure is rethrown, a read failure only marks this source as unreadable.
     if (commitError) throw commitError;
     summary.error = 'Could not read the Devin CLI session store.';
   } finally {

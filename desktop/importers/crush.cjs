@@ -16,9 +16,10 @@ const MODEL = `SELECT model FROM messages WHERE session_id = ? AND model IS NOT 
 
 // Crush's own order: CRUSH_GLOBAL_DATA, XDG_DATA_HOME, LOCALAPPDATA on Windows, then ~/.local/share.
 function registryPath(home, env, platform) {
-  const base = env.CRUSH_GLOBAL_DATA || (env.XDG_DATA_HOME ? path.join(env.XDG_DATA_HOME, 'crush')
-    : platform === 'win32' ? path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'crush')
-      : path.join(home, '.local', 'share', 'crush'));
+  let base = path.join(home, '.local', 'share', 'crush');
+  if (env.CRUSH_GLOBAL_DATA) base = env.CRUSH_GLOBAL_DATA;
+  else if (env.XDG_DATA_HOME) base = path.join(env.XDG_DATA_HOME, 'crush');
+  else if (platform === 'win32') base = path.join(env.LOCALAPPDATA || path.join(home, 'AppData', 'Local'), 'crush');
   return path.join(base, 'projects.json');
 }
 
@@ -99,6 +100,7 @@ async function importCrush({ home, env, platform, state, commit, onProgress, onl
   const summary = newSummary('crush', 'Crush', dbs.map((db) => path.dirname(db.file)));
   summary.found = dbs.length > 0;
   if (only) dbs = dbs.filter((db) => only.includes(db.file) || only.includes(`${db.file}-wal`));
+  // One database at a time on purpose, so memory stays flat and commits land in order.
   for (const db of dbs) await importDatabase(db, { state, commit, onProgress, summary });
   return summary;
 }
@@ -152,7 +154,8 @@ async function importDatabase({ dir, file, account }, { state, commit, onProgres
     }
     if (dirty) await save();
     onProgress?.({ source: 'crush', done: 1, total: 1, bytes: 0 });
-  } catch (error) {
+  } catch {
+    // A commit failure is rethrown, a read failure only marks this source as unreadable.
     if (commitError) throw commitError;
     summary.error = 'Could not read a Crush database.';
   } finally {

@@ -34,7 +34,9 @@ const seconds = (value) => (Number.isFinite(value) && value > 0 ? iso(value * 10
 // Totals grow while a session runs and the ledger keeps the first row per extId, so each run adds only the growth.
 // A step's extId names the totals it grew from, so a lost state gives the first id again and the ledger drops it.
 function toRow(record, seen) {
-  const cost = record.actual_cost_usd > 0 ? record.actual_cost_usd : record.estimated_cost_usd > 0 ? record.estimated_cost_usd : 0;
+  let cost = 0;
+  if (record.actual_cost_usd > 0) cost = record.actual_cost_usd;
+  else if (record.estimated_cost_usd > 0) cost = record.estimated_cost_usd;
   const now = [record.input_tokens, record.cache_read_tokens, record.cache_write_tokens, record.output_tokens, record.reasoning_tokens]
     .map((value) => count(value) ?? 0).concat(cost);
   const before = seen[record.id] || [0, 0, 0, 0, 0, 0];
@@ -85,6 +87,7 @@ async function importHermes({ home, env, platform, state, commit, onProgress, on
   const summary = newSummary('hermes', 'Hermes Agent', roots.map((root) => root.dir));
   summary.found = dbs.length > 0;
   if (only) dbs = dbs.filter((db) => only.includes(db.file) || only.includes(`${db.file}-wal`));
+  // One database at a time on purpose, so memory stays flat and commits land in order.
   for (const db of dbs) await importDatabase(db, { state, commit, summary });
   onProgress?.({ source: 'hermes', done: 1, total: 1, bytes: 0 });
   return summary;
@@ -124,7 +127,8 @@ async function importDatabase({ file, account }, { state, commit, summary }) {
       commitError = error;
       throw error;
     }
-  } catch (error) {
+  } catch {
+    // A commit failure is rethrown, a read failure only marks this source as unreadable.
     if (commitError) throw commitError;
     summary.error = 'Could not read the Hermes Agent database.';
   } finally {

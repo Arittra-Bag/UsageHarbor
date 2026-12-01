@@ -35,7 +35,8 @@ function cliProjects(share) {
   for (const entry of Array.isArray(dirs) ? dirs : []) {
     const dir = text(entry?.path);
     if (!dir) continue;
-    const hash = crypto.createHash('md5').update(dir, 'utf8').digest('hex');
+    // md5 only matches Kimi's own folder names here, it protects nothing.
+    const hash = crypto.createHash('md5').update(dir, 'utf8').digest('hex'); // NOSONAR
     names.set(hash, project(dir));
     if (text(entry.kaos) && entry.kaos !== 'local') names.set(`${entry.kaos}_${hash}`, project(dir));
   }

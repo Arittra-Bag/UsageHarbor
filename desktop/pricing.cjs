@@ -24,7 +24,7 @@ const NAMES = {
   cache_creation_input_token_cost_above_1hr: 'cacheWrite1h',
 };
 // LiteLLM key prefixes, Bedrock geo prefixes (us., eu., global., ...) and the vendor names OpenRouter ids use.
-const PREFIX = new RegExp(`^(?:(?:[a-z]+(?:-gov)?\\.)?anthropic\\.|(?:${['anthropic', 'openai', 'gemini', 'vertex_ai', 'xai', 'x-ai',
+const PREFIX = new RegExp(String.raw`^(?:(?:[a-z]+(?:-gov)?\.)?anthropic\.|(?:${['anthropic', 'openai', 'gemini', 'vertex_ai', 'xai', 'x-ai',
   'deepseek', 'moonshot', 'moonshotai', 'dashscope', 'qwen', 'mistral', 'mistralai', 'codestral', 'zai', 'z-ai', 'bigmodel', 'google',
   'groq', 'fireworks_ai', 'together_ai', 'openrouter', 'bedrock'].join('|')})/)+`);
 const DATE = /-\d{8}$/;
