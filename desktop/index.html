@@ -75,7 +75,7 @@
           <section class="card" id="switch" aria-labelledby="switch-title" hidden>
             <div class="card-head top">
               <div class="prose"><h2 id="switch-title">Continue on another folder</h2><p class="note" id="switch-why"></p></div>
-              <label class="field">Folder<select id="switch-to"></select></label>
+              <label class="field">Folder<span class="select"><select id="switch-to"></select></span></label>
             </div>
             <!-- The handoff strip. The card's own words say the same, so the drawing stays out of the accessibility tree. -->
             <div class="flow phase-open" id="switch-flow" aria-hidden="true">
@@ -380,7 +380,7 @@
       <form id="folder-form" autocomplete="off">
         <div><h2 id="folder-title">Add a folder</h2><p class="note">For a second account, or logs kept somewhere else. Its calls are grouped under the name you give it.</p></div>
         <!-- Filled from state.folderSources, the tools main.cjs takes extra folders for. -->
-        <label class="field">Tool<select id="folder-tool"></select></label>
+        <label class="field">Tool<span class="select"><select id="folder-tool"></select></span></label>
         <label class="field">Name for this folder<input id="folder-label" required maxlength="40" placeholder="Work account" spellcheck="false"></label>
         <p class="toast error" id="folder-error" role="alert"></p>
         <div class="actions"><button type="button" class="btn" commandfor="folder-sheet" command="close">Cancel</button><button type="submit" class="btn primary">Choose folder</button></div>

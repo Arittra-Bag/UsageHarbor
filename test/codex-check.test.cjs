@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { chmodSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
+const { chmodSync, existsSync, mkdtempSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { checkCodex } = require("../desktop/codex-check.cjs");
@@ -155,7 +155,9 @@ test("an aborted check stops the child at once", posix, async t => {
   const s = stub(t, { silent: true });
   const controller = new AbortController();
   const pending = checkCodex({ ...s, timeoutMs: 5000, signal: controller.signal });
-  setTimeout(() => controller.abort(), 300);
+  // Abort once the stub has started and logged its pid, so a slow runner still has a child to stop.
+  while (!existsSync(join(s.codexHome, "log.jsonl"))) await new Promise(resolve => setTimeout(resolve, 20));
+  controller.abort();
   const started = Date.now();
   assert.deepEqual(await pending, { error: "aborted" });
   assert.ok(Date.now() - started < 2000);

@@ -114,6 +114,14 @@ input[role="switch"]:disabled { opacity: 0.5; cursor: default; }
 .switch { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }
 .field input[type="search"] { width: 240px; max-width: 100%; }
+/* The native menu arrow sits against the border, so a select draws its own chevron in the muted text colour, clear of the edge. */
+.select { position: relative; display: grid; }
+.select select { appearance: none; padding-right: 36px; cursor: pointer; }
+.select::after { content: ""; position: absolute; right: 13px; top: 50%; width: 12px; height: 12px; margin-top: -6px; background: var(--muted); mask: url("chevron.svg") center / contain no-repeat; pointer-events: none; }
+.select:has(select:disabled)::after { opacity: 0.5; }
+/* Number fields keep the arrow keys but drop the stacked spin arrows. */
+input[type="number"] { appearance: textfield; }
+input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-outer-spin-button { appearance: none; margin: 0; }
 .dollar { display: flex; align-items: center; gap: 6px; }
 .dollar input { width: 110px; }
 .row-form { display: flex; flex-wrap: wrap; align-items: flex-end; gap: 12px 16px; }
