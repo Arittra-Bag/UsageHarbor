@@ -87,6 +87,8 @@ const finite = value => typeof value === "number" && Number.isFinite(value) ? va
 const seatHashes = new Map();
 const seatHash = id => {
   if (!text(id)) return null;
+  // Importers hash the id as they read it. Hashing that again would part their rows from the seat's name and limits.
+  if (/^[0-9a-f]{16}$/.test(id)) return id;
   if (!seatHashes.has(id)) {
     if (seatHashes.size >= 256) seatHashes.clear();
     seatHashes.set(id, createHash("sha256").update(id).digest("hex").slice(0, 16));

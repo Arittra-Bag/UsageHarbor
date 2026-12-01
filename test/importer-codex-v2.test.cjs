@@ -7,6 +7,7 @@ const zlib = require('node:zlib');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { importCodex } = require('../desktop/importers/codex.cjs');
+const { seatHash: seat } = require('../desktop/importers/jsonl.cjs');
 
 // Every fixture below is synthetic.
 function tempHome(t) {
@@ -53,13 +54,13 @@ test('Codex rows carry branch, agent, via and seat from session_meta, and a seco
     source: 'codex', extId: 'resp_fixture-main', at: at(2), provider: 'openai', model: 'fixture-gpt', client: 'Codex', project: 'codex-app',
     branch: 'fixture-branch', session: 'fixture-main', endpoint: 'codex', status: 200, milliseconds: null, input: 100, cached: 40, cacheWrite: 0,
     cacheWrite1h: 0, output: 10, reasoning: 0, speed: null, geo: null, keyHint: null, knownCost: null, agent: 'main',
-    via: 'desktop', seat: 'fixture-workspace', account: null,
+    via: 'desktop', seat: seat('fixture-workspace'), account: null,
   });
   // Lines appended later resume from the saved context and keep the fields.
   fs.appendFileSync(codexFile(home, 'rollout-main.jsonl'), text([record(4, 'resp_fixture-main-3')]));
   const again = await run(home, first.state);
   assert.deepEqual(again.rows.map((row) => [row.extId, row.branch, row.agent, row.via, row.seat]),
-    [['resp_fixture-main-3', 'fixture-branch', 'main', 'desktop', 'fixture-workspace']]);
+    [['resp_fixture-main-3', 'fixture-branch', 'main', 'desktop', seat('fixture-workspace')]]);
   assert.equal((await run(home, again.state)).rows.length, 0);
 });
 
@@ -74,7 +75,7 @@ test('Codex subagent threads are marked, and a replayed parent session_meta does
   write(codexFile(home, 'rollout-review.jsonl'), session('fixture-review', { ...full, source: { subagent: 'review' } }));
   const { rows } = await run(home);
   assert.equal(rows.length, 3);
-  for (const row of rows) assert.deepEqual([row.agent, row.branch, row.via, row.seat], ['subagent', 'fixture-branch', 'desktop', 'fixture-workspace']);
+  for (const row of rows) assert.deepEqual([row.agent, row.branch, row.via, row.seat], ['subagent', 'fixture-branch', 'desktop', seat('fixture-workspace')]);
 });
 
 test('Codex originator values map to a front end, unknown ones are kept, and missing fields are left out', async (t) => {
@@ -103,6 +104,6 @@ test('Codex archived, .jsonl.zst and CODEX_HOME rollouts carry the same fields',
   }
   const first = await run(home, {}, { CODEX_HOME: other });
   assert.deepEqual(first.rows.map((row) => row.session).sort(), ['fixture-archived', ...(zipped ? ['fixture-zipped'] : [])]);
-  for (const row of first.rows) assert.deepEqual([row.branch, row.agent, row.via, row.seat], ['fixture-branch', 'main', 'desktop', 'fixture-workspace']);
+  for (const row of first.rows) assert.deepEqual([row.branch, row.agent, row.via, row.seat], ['fixture-branch', 'main', 'desktop', seat('fixture-workspace')]);
   assert.equal((await run(home, first.state, { CODEX_HOME: other })).rows.length, 0);
 });

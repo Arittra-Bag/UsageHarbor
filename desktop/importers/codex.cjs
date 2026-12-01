@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('node:path');
-const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, NO_LIMITS } = require('./jsonl.cjs');
+const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, NO_LIMITS, seatHash } = require('./jsonl.cjs');
 
 const LINE_TYPE = /"type":"([a-z_]+)"/;
 const WANTED = new Set(['session_meta', 'turn_context', 'token_usage_record']);
@@ -74,8 +74,8 @@ function onLine(line, ctx, emit, limits) {
       else ctx.agent = payload.source.subagent == null ? 'main' : 'subagent';
       const originator = text(payload.originator);
       ctx.via = originator && (VIA.get(originator) ?? originator);
-      // The raw workspace id. The ledger hashes it.
-      ctx.seat = text(payload.creator_account_id);
+      // The workspace id, hashed here so the saved ctx never holds the raw id.
+      ctx.seat = seatHash(payload.creator_account_id);
     }
     ctx.session = payload.id ?? payload.session_id ?? ctx.session;
     ctx.cwd = payload.cwd ?? ctx.cwd;

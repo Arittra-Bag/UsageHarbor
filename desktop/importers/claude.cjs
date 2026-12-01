@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('node:path');
-const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary } = require('./jsonl.cjs');
+const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, seatHash } = require('./jsonl.cjs');
 
 function claudeRoots(home, env) {
   const roots = [];
@@ -82,8 +82,8 @@ async function importClaude({ home, env, state, commit, onProgress, only, extra 
     onLine(line, ctx, emit, file) {
       // A marker names the organization for the lines below it, until the next marker. ctx carries it across runs.
       if (line.type === 'attachment' && line.attachment?.type === 'credential_org') {
-        const org = line.attachment.organizationUuid;
-        ctx.org = typeof org === 'string' && org ? org : null;
+        // Hashed here, so the saved ctx never holds the raw id.
+        ctx.org = seatHash(line.attachment.organizationUuid);
         return;
       }
       const row = toRow(line, file);
