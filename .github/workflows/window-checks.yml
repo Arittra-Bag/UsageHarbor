@@ -1,0 +1,60 @@
+name: Window checks
+
+# Walks the app window on Linux and Windows (test/desktop-smoke.cjs: first launch, every view, two widths) and keeps
+# screenshots of each screen. It is separate from Installer builds, whose push runs releases use, so a flaky screen
+# check can never block a release.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: window-checks-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  window:
+    name: window ${{ matrix.os }}
+    runs-on: ${{ matrix.runner }}
+    timeout-minutes: 20
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - { os: ubuntu, runner: ubuntu-22.04 }
+          - { os: windows, runner: windows-2025 }
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      - run: npm ci
+      - name: Install Playwright and its Chromium
+        shell: bash
+        run: |
+          npm install --no-save playwright@1.65.1
+          npx playwright install ${{ matrix.os == 'ubuntu' && '--with-deps' || '' }} chromium
+      - name: Walk every view
+        shell: bash
+        env:
+          HARBOR_SCREENSHOTS: window-shots
+          PLAYWRIGHT_MODULE: ${{ github.workspace }}/node_modules/playwright
+        run: |
+          if [ "$RUNNER_OS" = "Linux" ]; then
+            xvfb-run -a node test/desktop-smoke.cjs "$PLAYWRIGHT_MODULE"
+          else
+            node test/desktop-smoke.cjs "$PLAYWRIGHT_MODULE"
+          fi
+      - uses: actions/upload-artifact@v4
+        if: always()
+        with:
+          name: window-${{ matrix.os }}
+          path: window-shots
+          if-no-files-found: ignore
+          retention-days: 14
