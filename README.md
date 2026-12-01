@@ -303,20 +303,21 @@ Bug reports and ideas are welcome in [GitHub Issues](https://github.com/Arittra-
 
 ## How it compares
 
-Usage Harbor is not the only app that does this. CodeBurn and T3 Code overlap with it a lot. What follows comes from their own repos and docs as of 1 December 2026. We have not run either app, so read "not found" as not found in their docs, not as proven missing.
+Usage Harbor is not the only app that does this. CodeBurn and T3 Code overlap with it a lot. What follows comes from their own repos and docs as of 2 December 2026. We have not run either app, so read "not found" as not found in their docs, not as proven missing.
 
-**[CodeBurn](https://github.com/getagentseal/codeburn)** is a free MIT app that reads local logs from 42 tools and shows today's spend in the menu bar or tray. It is ahead of Usage Harbor in three ways.
+**[CodeBurn](https://github.com/getagentseal/codeburn)** is a free MIT app that reads local logs from 42 tools and shows today's spend in the menu bar or tray. It is ahead of Usage Harbor in four ways.
 
 - Its macOS builds are signed and notarized, and it has a Microsoft Store app. Usage Harbor's installers are not signed yet, so macOS and Windows warn you once.
 - It reads live Claude and Codex limits with no setup. Usage Harbor reads the last reading Claude Code saved, which can be a few minutes old, and needs the opt-in statusline bridge or Codex check for a reading taken right now.
+- It reads Cursor, which Usage Harbor does not.
 - It is much better known, with thousands of stars and a longer track record.
 
 Usage Harbor is ahead in other places. CodeBurn reads live limits by signing requests with each tool's stored login. Usage Harbor never reads a login. CodeBurn's README says it does not predict when you run out. Usage Harbor shows when each window would reach 100% at your pace. CodeBurn's desktop app asks about telemetry on first launch, with the switch on by default outside Europe. Usage Harbor has no telemetry. A split of the current window by session and project, limits per account and a ready command to continue on another account were not found in its docs.
 
-**[T3 Code](https://github.com/pingdotgg/t3code)** is a free MIT app that runs your coding agents for you. Its Usage page reads local history for Codex, Claude Code, Grok Build, OpenCode, Antigravity, Pi, Muse Code and Cursor. It is ahead of Usage Harbor in three ways.
+**[T3 Code](https://github.com/pingdotgg/t3code)** is a free MIT app that runs your coding agents for you. Its Usage page reads local history for Codex, Claude Code, Grok Build, OpenCode, Antigravity, Pi and Muse Code. It is ahead of Usage Harbor in three ways.
 
 - It shows live limits with no extra setup, Claude included.
-- It reads Cursor, which Usage Harbor does not.
+- It pools each account's limits across your machines.
 - It is a full agent app with a large community and a fast release pace, not only a tracker.
 
 Usage Harbor runs no agents. It only reads the logs your tools already write, so it works whichever app or terminal started the session, and it labels each session with that app. It also reads tools T3 Code's Usage page does not list, such as Gemini CLI, Copilot CLI, Cline, Roo Code, Kilo Code and Qwen Code. A run-out time, limit alerts, a tray item and a split of the current window were not found in T3 Code's docs. T3 Code sends usage events by default. Usage Harbor sends none.

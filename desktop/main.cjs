@@ -84,6 +84,8 @@ let pricesError = null;
 let lastUpdate = null;
 let ledgerIssue = null;
 let notice;
+// Electron can drop a notification nothing holds, and then its click never arrives.
+let updateNote = null;
 let summaryNotice;
 let statuslineSeen = null;
 let statuslineNote = null;
@@ -212,10 +214,10 @@ async function checkForUpdate() {
     if (newer && settings.notifiedRelease !== latest) {
       saveSettings({ notifiedRelease: latest });
       if (Notification.isSupported()) {
-        const note = new Notification({ title: `Usage Harbor ${latest} is out`,
+        updateNote = new Notification({ title: `Usage Harbor ${latest} is out`,
           body: download ? "Click to download the installer for this computer." : "Click to see what is new." });
-        note.on("click", () => void openUpdate().catch(() => {}));
-        note.show();
+        updateNote.on("click", () => void openUpdate().catch(() => {}));
+        updateNote.show();
       }
     }
     refreshSummary();
@@ -836,6 +838,10 @@ async function initialize() {
   setInterval(() => void checkForUpdate(), 3600000).unref();
   setInterval(refreshSummary, 60000).unref();
 }
+
+// Windows shows notifications only for the app ID on the Start Menu shortcut, which the installer sets to appId in
+// electron-builder.yml. A Store install takes its ID from the package instead.
+if (process.platform === "win32" && !process.windowsStore) app.setAppUserModelId("com.usageharbor.desktop");
 
 if (!app.requestSingleInstanceLock()) app.quit();
 else {

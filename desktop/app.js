@@ -201,7 +201,8 @@ function render() {
   get("update").hidden = !state.update;
   // Every unsigned macOS download needs the same one-time permission, so the notice says so before it surprises.
   if (state.update) {
-    text("update-text", `Usage Harbor ${state.update.version} is out.${/Mac/.test(navigator.platform) ? " macOS asks you to allow it once more in Privacy & Security, as it did the first time." : ""}`);
+    // Finder will not replace an app that is still running, so the Mac note says to quit from the menu bar first.
+    text("update-text", `Usage Harbor ${state.update.version} is out.${/Mac/.test(navigator.platform) ? " Quit Usage Harbor from the menu bar before you replace it in Applications. macOS then asks you to allow it once more in Privacy & Security, as it did the first time." : ""}`);
     // With this system's installer known, the button downloads it and the notes sit beside it. Without, it opens the notes.
     text("open-release", state.update.download ? `Download ${state.update.version}` : "See what is new");
     get("open-release-notes").hidden = !state.update.download;
