@@ -100,7 +100,10 @@ async function main() {
   // No price download during the test, so the bundled list sets every cost.
   const expected = writeFixtureLogs(home, Date.now());
   const alerted = writeFixtureAccounts(home, Date.now());
-  writeFileSync(path.join(profile, "settings.json"), JSON.stringify({ autoPrices: false, alerted }));
+  // A known newer release, and no update check, so the banner shows the same thing on every run.
+  const release = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
+  const latestRelease = { version: "99.0.0", url: release + "tag/v99.0.0", download: release + "download/v99.0.0/UsageHarbor-99.0.0-macOS-arm64.dmg" };
+  writeFileSync(path.join(profile, "settings.json"), JSON.stringify({ autoPrices: false, alerted, checkUpdates: false, latestRelease }));
   assert.ok(expected > 0.5, "The fixture models must be in the bundled price list.");
   const port = await freePort();
   const relay = `http://127.0.0.1:${port}/v1/models`;
@@ -126,6 +129,10 @@ async function main() {
     await page.locator("#finish").click();
 
     await page.locator("#overview-title").waitFor();
+    // A newer release offers this system's installer, with its notes one click away.
+    await page.locator("#update").getByRole("button", { name: "Download 99.0.0" }).waitFor();
+    assert.ok(await page.locator("#open-release-notes").isVisible(), "The notes button sits beside the download.");
+    if (shots) await page.locator("#update").screenshot({ path: path.join(shots, "update-banner.png") });
     await page.waitForFunction(text => document.getElementById("cost").textContent === text, money(expected));
     await page.locator("#limit-list").getByText("42% used").waitFor();
     // Only the work seat has a reading, so it gets its own row, named without the email, with its source and age.

@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { alertsToSend, isNewer } = require("../desktop/alerts.cjs");
+const { alertsToSend, isNewer, installerFor } = require("../desktop/alerts.cjs");
 
 const LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
 const weekly = (usedPercent, resetsAt = "2026-12-04T15:00:20.000Z") =>
@@ -44,4 +44,20 @@ test("isNewer compares versions part by part", () => {
   assert.equal(isNewer("1.0.3", "1.0.4"), false);
   assert.equal(isNewer("v1.0.5", "1.0.4"), false);
   assert.equal(isNewer("1.0", "1.0.4"), false);
+});
+
+test("installerFor picks this system's installer from a release and only from this repository", () => {
+  const base = "https://github.com/Arittra-Bag/UsageHarbor/releases/download/v2.0.1/";
+  const assets = ["SHA256SUMS.txt", "UsageHarbor-2.0.1-macOS-arm64.dmg", "UsageHarbor-2.0.1-macOS-x64.dmg", "UsageHarbor-2.0.1-Ubuntu-amd64.deb",
+    "UsageHarbor-2.0.1-Ubuntu-arm64.deb", "UsageHarbor-2.0.1-Windows-arm64.exe", "UsageHarbor-2.0.1-Windows-x64.exe"]
+    .map(name => ({ name, browser_download_url: base + name }));
+  const pick = (platform, arch) => installerFor(assets, platform, arch)?.slice(base.length) ?? null;
+  assert.deepEqual([pick("darwin", "arm64"), pick("darwin", "x64"), pick("win32", "x64"), pick("win32", "arm64"), pick("linux", "x64"), pick("linux", "arm64")],
+    ["UsageHarbor-2.0.1-macOS-arm64.dmg", "UsageHarbor-2.0.1-macOS-x64.dmg", "UsageHarbor-2.0.1-Windows-x64.exe", "UsageHarbor-2.0.1-Windows-arm64.exe",
+      "UsageHarbor-2.0.1-Ubuntu-amd64.deb", "UsageHarbor-2.0.1-Ubuntu-arm64.deb"]);
+  // No installer for this system, an odd release or a link anywhere else gives nothing, and the window falls back to the notes.
+  assert.equal(pick("freebsd", "x64"), null);
+  assert.equal(installerFor(null, "darwin", "arm64"), null);
+  assert.equal(installerFor([{ name: "UsageHarbor-2.0.1-macOS-arm64.dmg", browser_download_url: "https://example.com/UsageHarbor-2.0.1-macOS-arm64.dmg" }], "darwin", "arm64"), null);
+  assert.equal(installerFor([{ name: "UsageHarbor-2.0.1-macOS-arm64.dmg", browser_download_url: base + "../../../evil/UsageHarbor-2.0.1-macOS-arm64.dmg" }], "darwin", "arm64"), null);
 });

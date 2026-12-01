@@ -200,7 +200,12 @@ function render() {
   text("issue", state.issue || "");
   get("update").hidden = !state.update;
   // Every unsigned macOS download needs the same one-time permission, so the notice says so before it surprises.
-  if (state.update) text("update-text", `Usage Harbor ${state.update.version} is out.${/Mac/.test(navigator.platform) ? " macOS asks you to allow it once more in Privacy & Security, as it did the first time." : ""}`);
+  if (state.update) {
+    text("update-text", `Usage Harbor ${state.update.version} is out.${/Mac/.test(navigator.platform) ? " macOS asks you to allow it once more in Privacy & Security, as it did the first time." : ""}`);
+    // With this system's installer known, the button downloads it and the notes sit beside it. Without, it opens the notes.
+    text("open-release", state.update.download ? `Download ${state.update.version}` : "See what is new");
+    get("open-release-notes").hidden = !state.update.download;
+  }
   renderStatus();
   renderOverview();
   renderActivity();
@@ -1501,6 +1506,7 @@ get("open-at-login").addEventListener("change", event => void act(null, () => ha
 get("check-updates").addEventListener("change", event => void act(null, () => harbor.setSetting("checkUpdates", event.target.checked),
   event.target.checked ? "Usage Harbor looks for updates once a day." : "Usage Harbor no longer looks for updates."));
 get("open-release").addEventListener("click", event => void act(event.currentTarget, () => harbor.openRelease()));
+get("open-release-notes").addEventListener("click", event => void act(event.currentTarget, () => harbor.openReleaseNotes()));
 get("statusline-toggle").addEventListener("click", event => {
   const on = !state.statusline?.installed;
   void act(event.currentTarget, () => harbor.setStatusline(on),

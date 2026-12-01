@@ -11,7 +11,7 @@ const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
 const { createTray } = require("./tray.cjs");
 const statusline = require("./statusline.cjs");
-const { alertsToSend, isNewer } = require("./alerts.cjs");
+const { alertsToSend, isNewer, installerFor } = require("./alerts.cjs");
 const pricing = require("./pricing.cjs");
 const { runImport } = require("./importers/host.cjs");
 const { findHomes, readClaudeAccount } = require("./accounts.cjs");
@@ -55,7 +55,7 @@ const canWatch = process.platform !== "linux";
 const loginItemSupported = (process.platform === "darwin" || process.platform === "win32") && app.isPackaged;
 const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
-  alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, theme: "system",
+  alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
   codexCheck: false };
 const THEMES = ["system", "light", "dark"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
@@ -181,7 +181,16 @@ async function refreshPrices(force) {
   }
 }
 
-// Only tells the person and opens the release page. Nothing is downloaded or run by the app.
+// Opens the installer for this system in the browser, or the release page. The browser downloads it, and the
+// person runs it. The app itself never downloads or runs anything.
+async function openUpdate(installer = true) {
+  const { url, download } = settings.latestRelease ?? {};
+  const target = installer && typeof download === "string" && download.startsWith(RELEASES) ? download : url;
+  if (typeof target === "string" && target.startsWith(RELEASES)) return shell.openExternal(target);
+  throw new Error("No newer version is known.");
+}
+
+// Only tells the person and points the browser at the installer. Nothing is downloaded or run by the app.
 async function checkForUpdate() {
   if (!settings.checkUpdates || Date.now() - settings.updatesCheckedAt < UPDATES_EVERY) return;
   saveSettings({ updatesCheckedAt: Date.now() });
@@ -195,7 +204,21 @@ async function checkForUpdate() {
     if (!settings.checkUpdates) return;
     const latest = String(release.tag_name || "").replace(/^v/, "");
     const url = String(release.html_url || "");
-    saveSettings({ latestRelease: isNewer(latest, version) && url.startsWith(RELEASES) ? { version: latest, url } : null });
+    const newer = isNewer(latest, version) && url.startsWith(RELEASES);
+    // An x64 build running under Apple's or Windows' translation on an Arm machine gets the Arm installer.
+    const download = newer ? installerFor(release.assets, process.platform, app.runningUnderARM64Translation ? "arm64" : process.arch) : null;
+    saveSettings({ latestRelease: newer ? { version: latest, url, download } : null });
+    // One system notification per new version, so a person who lives in the menu bar still hears of it.
+    if (newer && settings.notifiedRelease !== latest) {
+      saveSettings({ notifiedRelease: latest });
+      if (Notification.isSupported()) {
+        const note = new Notification({ title: `Usage Harbor ${latest} is out`,
+          body: download ? "Click to download the installer for this computer." : "Click to see what is new." });
+        note.on("click", () => void openUpdate().catch(() => {}));
+        note.show();
+      }
+    }
+    refreshSummary();
     notify();
   } catch { /* Offline or rate limited. The next daily check tries again. */ }
 }
@@ -441,7 +464,8 @@ function refreshSummary() {
   if (tray) {
     // A source where only other seats have readings has nothing to say about the default account.
     const limits = Object.fromEntries(Object.entries(today.limits).map(([source, limit]) => [source, limit?.kind === "none" ? null : limit]));
-    tray.update({ today: today.totals.cost, tools: today.tools, limits,
+    const update = settings.latestRelease && isNewer(settings.latestRelease.version, version) ? settings.latestRelease.version : null;
+    tray.update({ today: today.totals.cost, tools: today.tools, limits, update,
       relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle });
   }
   const parts = [`Today ${money(today.totals.cost)}`];
@@ -781,16 +805,14 @@ async function initialize() {
     return { cards: [planner.planHeadroom, planner.runway, planner.modelMix, planner.handoff, planner.cacheWaste]
       .map(card => card(opts)).filter(Boolean), pick: planner.autoPick(opts) };
   });
-  handler("open-release", () => {
-    const url = settings.latestRelease?.url;
-    if (typeof url === "string" && url.startsWith(RELEASES)) return shell.openExternal(url);
-    throw new Error("No newer version is known.");
-  });
+  handler("open-release-notes", () => openUpdate(false));
+  handler("open-release", () => openUpdate());
 
   if (keepsRunning) {
     try {
       tray = createTray({
         open: showWindow,
+        openUpdate: () => void openUpdate().catch(() => {}),
         toggleRelay: () => setSetting("relayPaused", !settings.relayPaused),
         importNow,
         quit: () => app.quit(),
