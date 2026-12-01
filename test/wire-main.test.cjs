@@ -99,9 +99,10 @@ test("readings in the shape the Codex check and the Claude cache return are stor
 
 test("a ledger from before 2.0 reprices every call once after the upgrade", t => {
   const folder = mkdtempSync(join(tmpdir(), "harbor-reprice-"));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
   const file = join(folder, "ledger.sqlite");
   let ledger = openLedger(file);
+  // Windows cannot delete an open database, so the last ledger closes before its folder goes.
+  t.after(() => { ledger.close(); rmSync(folder, { recursive: true, force: true }); });
   assert.equal(ledger.needsReprice(), false);
   // Stored with no price list, as a model the 1.x list did not know.
   ledger.insert([{ source: "gemini", extId: "a", at: "2026-11-30T12:00:00.000Z", provider: "google", model: "gemini-x", client: "Gemini CLI",
@@ -120,7 +121,6 @@ test("a ledger from before 2.0 reprices every call once after the upgrade", t =>
   assert.deepEqual([cost(), ledger.needsReprice()], [1, false]);
   ledger.close();
   ledger = openLedger(file);
-  t.after(() => ledger.close());
   assert.equal(ledger.needsReprice(), false);
 });
 
@@ -153,7 +153,9 @@ test("the main process wiring", async t => {
   put(join(home, ".claude", "projects", "-work-app", `${SESSION}.jsonl`), JSON.stringify({ type: "user", sessionId: SESSION }) + "\n");
   put(join(home, ".claude-work", ".claude.json"), { oauthAccount: login("org-work", "Acme", "claude_team"), cachedUsageUtilization: usage(96) });
   put(join(home, ".codex", "config.toml"), "");
-  put(join(bin, "codex"), "");
+  // Windows only ever runs a plain codex.exe, so the stub carries the name each system looks for.
+  const codexName = process.platform === "win32" ? "codex.exe" : "codex";
+  put(join(bin, codexName), "");
   put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false,
     extraFolders: [{ id: "f1", source: "claude-code", path: join(root, "elsewhere"), label: "side" }] });
   mkdirSync(join(root, "elsewhere"));
@@ -254,7 +256,7 @@ test("the main process wiring", async t => {
     const result = await call("check-codex-now");
     assert.deepEqual([result.enabled, result.error, Date.parse(result.lastAt) > 0], [true, null, true]);
     // Turning the setting on checks at once and the request checks again. The binary comes from PATH.
-    assert.deepEqual(checks.map(given => given.codexPath), [join(bin, "codex"), join(bin, "codex")]);
+    assert.deepEqual(checks.map(given => given.codexPath), [join(bin, codexName), join(bin, codexName)]);
     state = await call("state", 30);
     assert.deepEqual([state.limits.codex.origin, state.limits.codex.plan, state.limits.codex.usedPercent, state.limits.codex.seat],
       ["codex-check", "pro", 30, hash("acct-codex-raw")]);

@@ -16,9 +16,22 @@ const pricer = row => ({ cost: row.input === null ? row.knownCost : (row.input +
 const row = fields => ({ source: "claude-code", extId: null, at: "2026-11-30T12:00:00.000Z", provider: "anthropic", model: "claude-x",
   client: "Claude Code", endpoint: "claude-code", status: 200, input: 1_000_000, cached: 0, output: 0, ...fields });
 
+// Windows cannot delete an open database, and after hooks run in the order they were added, so one hook closes every
+// database of the test before it removes any folder.
+function cleanup(t) {
+  if (!t.harbor) {
+    t.harbor = { close: [], remove: [] };
+    t.after(() => {
+      for (const close of t.harbor.close) close();
+      for (const folder of t.harbor.remove) rmSync(folder, { recursive: true, force: true });
+    });
+  }
+  return t.harbor;
+}
+
 function temp(t) {
   const folder = mkdtempSync(join(tmpdir(), "usage-harbor-v2-"));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
+  cleanup(t).remove.push(folder);
   return folder;
 }
 
@@ -26,7 +39,7 @@ function open(t, file = join(temp(t), "ledger.sqlite")) {
   const ledger = openLedger(file);
   ledger.setPricer(pricer);
   const db = new DatabaseSync(file);
-  t.after(() => { db.close(); ledger.close(); });
+  cleanup(t).close.push(() => { db.close(); ledger.close(); });
   return { ledger, db };
 }
 
