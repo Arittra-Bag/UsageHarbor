@@ -93,11 +93,15 @@ async function main() {
     await page.waitForFunction(text => document.getElementById("cost").textContent === text, money(expected));
     await page.locator("#limit-list").getByText("42% used").waitFor();
     // The Codex window is weekly, so its start and end fall on the same weekday and must show different dates.
-    await page.locator('[data-window="codex"]').click();
+    await page.locator("[name=window][value=codex]").check();
     const span = (await page.locator("#window-use-note").textContent()).split(", ").slice(1).join(", ").split(" to ");
     assert.equal(span.length, 2, "The window note names a start and an end.");
     assert.notEqual(span[0], span[1], "A weekly window must not read as starting and ending at the same moment.");
-    await page.locator('[data-window="claude"]').click();
+    await page.locator("[name=window][value=claude]").check();
+    // Chart numbers read out from the keyboard, not from a mouse-only tooltip.
+    await page.locator("#chart").press("End");
+    assert.match(await page.locator("#chart-readout").textContent(), /Claude Code \$.* · Codex \$/);
+    assert.equal(await page.locator("details, summary, [title]:is(.bar, .calendar span, .rhythm i)").count(), 0);
     if (shots) await page.screenshot({ path: path.join(shots, "overview.png"), fullPage: true });
 
     // The opt-in statusline bridge: install into the fixture home, feed the real script a payload, see actual limits,
@@ -130,15 +134,39 @@ async function main() {
 
     await page.locator('a[href="#activity"]').first().click();
     await page.locator("#sessions").getByText("smoke-project").first().waitFor();
+    // A session row opens the slide-over with focus on its title, and Escape gives focus back to the row.
+    await page.locator("#sessions .row-link").first().press("Enter");
+    await page.locator("#sheet[open]").waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.id), "sheet-title");
+    await page.keyboard.press("Escape");
+    await page.locator("#sheet").waitFor({ state: "hidden" });
+    assert.ok(await page.evaluate(() => document.activeElement.matches("#sessions .row-link")));
+    await page.locator("#sessions .row-link").first().click();
+    await page.locator("#sheet").getByRole("button", { name: "Close" }).click();
+    await page.locator("#sheet").waitFor({ state: "hidden" });
     if (shots) await page.screenshot({ path: path.join(shots, "activity.png"), fullPage: true });
     await page.locator('a[href="#budgets"]').first().click();
     await page.locator("#plan-anthropic").fill("100");
     await page.locator("#plans-form button[type=submit]").click();
+    // The connect snippet follows the system, and the Windows tab gives PowerShell lines.
+    const snippet = page.locator("#connect-snippet");
+    assert.match(await snippet.textContent(), process.platform === "win32" ? /^\$env:OPENAI_BASE_URL="http/ : /^export OPENAI_BASE_URL=http/);
+    await page.locator("[name=shell][value=windows]").check();
+    assert.match(await snippet.textContent(), /^\$env:OPENAI_BASE_URL="http:\/\/127\.0\.0\.1:\d+\S*"\n\$env:ANTHROPIC_BASE_URL="http/);
     if (shots) await page.screenshot({ path: path.join(shots, "budgets.png"), fullPage: true });
     await page.locator('a[href="#overview"]').first().click();
     await page.waitForFunction(() => document.getElementById("plan-ratio").textContent.trim() !== "");
     await page.locator('a[href="#settings"]').first().click();
     await page.locator("#sources").getByText("Claude Code").waitFor();
+    // Add folder opens a modal sheet on the tool field. Tab stays inside, and Escape returns focus to the button.
+    await page.locator("#add-folder").click();
+    await page.locator("#folder-sheet[open]").waitFor();
+    assert.equal(await page.evaluate(() => document.activeElement.id), "folder-tool");
+    for (let i = 0; i < 5; i++) await page.keyboard.press("Tab");
+    assert.ok(await page.evaluate(() => document.getElementById("folder-sheet").contains(document.activeElement)), "Tab left the sheet");
+    await page.keyboard.press("Escape");
+    await page.locator("#folder-sheet").waitFor({ state: "hidden" });
+    assert.equal(await page.evaluate(() => document.activeElement.id), "add-folder");
     if (shots) await page.screenshot({ path: path.join(shots, "settings.png"), fullPage: true });
 
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(420, 900));
