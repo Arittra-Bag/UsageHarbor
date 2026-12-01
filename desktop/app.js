@@ -1257,8 +1257,9 @@ function renderThresholds() {
   const on = thresholdsOf();
   for (const chip of document.querySelectorAll("[data-threshold]")) chip.setAttribute("aria-pressed", String(on.includes(Number(chip.dataset.threshold))));
   const line = state.statusline ?? {};
-  // Without the statusline Claude has an estimate but no percent, so it cannot cross a mark.
-  const claude = line.available && !line.installed ? " Claude Code alerts need Show real Claude limits, above." : "";
+  // An estimate has no percent, so it cannot cross a mark. A cached or statusline reading can.
+  const claude = line.available && !line.installed && state.limits?.claude?.kind === "estimate"
+    ? " Claude Code alerts need a real reading. Show real Claude limits, above, gives one." : "";
   text("thresholds-note", (on.length ? `Alerts at ${on.map(n => n + "%").join(", ")} of any plan limit.` : "No alerts. Pick a mark to get one.") + claude);
 }
 
