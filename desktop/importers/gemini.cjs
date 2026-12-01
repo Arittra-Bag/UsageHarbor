@@ -5,7 +5,9 @@ const { exists, collect, extraRoots, importFiles, importJsonFiles, iso, count, n
 
 // Gemini CLI keeps chats in <home>/.gemini/tmp/<project>/chats/ as one session-*.json per session (older builds) or a
 // .jsonl of message records, $set updates and a session header (newer builds). GEMINI_CLI_HOME replaces the home.
+// Subagent chats sit one folder deeper, in chats/<parent session id>/<subagent session id>.jsonl.
 const tmpDir = (base) => path.join(base, 'tmp');
+const isSubagent = (file) => path.basename(path.dirname(path.dirname(file))) === 'chats';
 
 // tokens copy the API's usageMetadata (as the splitrail and tokscale parsers read it): input is the whole prompt with
 // cached included, tool is the tool-use prompt, and output excludes thoughts, which are billed as output.
@@ -41,13 +43,14 @@ function toRow(message, session, file) {
     geo: null,
     keyHint: null,
     knownCost: null,
-    agent: null,
+    agent: isSubagent(file) ? 'subagent' : null,
   };
 }
 
 // The folder under tmp is the project's short name, or a SHA-256 of its path on older builds, which names nothing.
 function projectOf(file) {
-  const name = path.basename(path.dirname(path.dirname(file)));
+  const chats = isSubagent(file) ? path.dirname(path.dirname(file)) : path.dirname(file);
+  const name = path.basename(path.dirname(chats));
   return /^[0-9a-f]{64}$/.test(name) ? null : name || null;
 }
 
@@ -61,7 +64,7 @@ async function importGemini({ home, env, state, commit, onProgress, only, extra 
   const summary = newSummary('gemini', 'Gemini CLI', roots.map((root) => root.dir));
   summary.found = roots.length > 0;
   const all = collect(roots, ['.json', '.jsonl'], only);
-  for (const file of all.keys()) if (path.basename(path.dirname(file)) !== 'chats') all.delete(file);
+  for (const file of all.keys()) if (path.basename(path.dirname(file)) !== 'chats' && !isSubagent(file)) all.delete(file);
   const files = [...all.keys()];
   // A message is rewritten as it streams and again by $set lines: the first copy with tokens counts.
   const seen = new Set();
