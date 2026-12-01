@@ -65,15 +65,17 @@ test('findHomes lists default, named and sibling homes', (t) => {
   const homes = findHomes({ home, env, platform: process.platform });
   const at = (...parts) => path.join(home, ...parts);
   assert.deepEqual(homes, [
+    // The importers read every folder these variables name as the default account, and Codex then skips ~/.codex.
     { kind: 'claude', dir: at('.claude'), label: 'default', isDefault: true },
-    { kind: 'claude', dir: at('elsewhere', 'claude-env'), label: 'claude-env', isDefault: false },
-    { kind: 'claude', dir: at('.claude-work'), label: 'work', isDefault: false },
+    { kind: 'claude', dir: at('elsewhere', 'claude-env'), label: 'default', isDefault: true },
+    { kind: 'claude', dir: at('.claude-work'), label: 'default', isDefault: true },
     { kind: 'claude', dir: at('.claude-red'), label: 'red', isDefault: false },
-    { kind: 'codex', dir: at('.codex'), label: 'default', isDefault: true },
-    { kind: 'codex', dir: at('elsewhere', 'codex-env'), label: 'codex-env', isDefault: false },
+    { kind: 'codex', dir: at('elsewhere', 'codex-env'), label: 'default', isDefault: true },
     { kind: 'codex', dir: at('.codex-biz'), label: 'biz', isDefault: false },
     { kind: 'codex', dir: at('.codex-work'), label: 'work', isDefault: false },
   ]);
+  // Without the variables the usual folders are the defaults and the rest are only offered.
+  assert.deepEqual(findHomes({ home, env: {} }).filter((found) => found.isDefault).map((found) => found.dir), [at('.claude'), at('.codex')]);
 });
 
 test('findHomes copes with an empty or missing home', (t) => {

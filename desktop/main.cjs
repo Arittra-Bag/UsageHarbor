@@ -353,7 +353,8 @@ function readClaudeLimits() {
     const id = homeSeats.get(home.dir)?.id;
     // A reading without a seat counts for the default account, so another folder's is kept only with its seat.
     if (!id && !home.isDefault) continue;
-    const reading = readClaudeCache(join(home.isDefault ? scanHome : home.dir, ".claude.json"));
+    // Only ~/.claude keeps its settings file beside it in home, as in readClaudeAccount.
+    const reading = readClaudeCache(join(home.dir === resolve(scanHome, ".claude") ? scanHome : home.dir, ".claude.json"));
     // Another folder signed in to the default folder's login reads the same account, so its reading stays the default's.
     if (reading) readings.push({ ...reading, seat: id, isDefault: home.isDefault || id === own });
   }
@@ -522,7 +523,8 @@ function sourcesView() {
 
 function accountsView() {
   const seats = ledger.seats();
-  return homes.map(({ id, label, kind, dir, isDefault, added }) => ({ id, label, kind, dir, isDefault, added,
+  // found tells the window which homes knownHome answers for, so the switch card offers only those.
+  return homes.map(({ id, label, kind, dir, isDefault, added, found }) => ({ id, label, kind, dir, isDefault, added, found,
     seats: seats.filter(seat => seat.seat === homeSeats.get(dir)?.seat) }));
 }
 
