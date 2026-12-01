@@ -433,6 +433,9 @@ function openLedger(filename) {
     const firstPriced = db.prepare("SELECT min(at) AS at FROM rollup WHERE cost > 0").get().at;
     const historyDays = firstPriced ? Math.max(0, Math.round((Date.parse(today) - Date.parse(localDay(Date.parse(firstPriced)))) / DAY)) : 0;
     const daily = historyDays >= FORECAST_DAYS ? calendarDays.slice(-1 - FORECAST_DAYS, -1).map(day => day.cost) : [];
+    // Unpriced calls in the forecast's own 56 days, so the window can say when the forecast leaves some out.
+    const forecastUnpriced = daily.length ? db.prepare("SELECT coalesce(sum(unpriced), 0) AS n FROM rollup WHERE at >= ? AND at < ?")
+      .get(iso(midnight(calendarDays.at(-1 - FORECAST_DAYS).day)), iso(midnight(today))).n : 0;
     let longestStreak = 0;
     let streak = 0;
     let biggestDay = null;
@@ -482,6 +485,7 @@ function openLedger(filename) {
         busiest,
         forecast: forecast(daily),
         forecastDays: FORECAST_DAYS,
+        forecastUnpriced,
         historyDays: Math.min(historyDays, FORECAST_DAYS),
         longestStreak,
         biggestDay,

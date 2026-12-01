@@ -156,3 +156,9 @@ test('a pricer resolves each model once and keeps overrides per pricer', () => {
   assert.equal(price(row('fixture-gpt')).cost, 3);
   assert.equal(createPricer({ catalog })(row('fixture-gpt')).cost, null);
 });
+
+test('a prefixed, dotted and dated id finds a dated-only catalog entry', () => {
+  const price = createPricer({ catalog: { models: { 'claude-sonnet-4-5-20250929': { input: 3, output: 15 } } } });
+  const row = { model: 'anthropic/claude-sonnet-4.5-20250929', input: 1_000_000, cached: 0, cacheWrite: 0, cacheWrite1h: 0, output: 0 };
+  assert.equal(price(row).cost, 3);
+});

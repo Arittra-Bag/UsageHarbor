@@ -320,6 +320,13 @@ test("report ranks models, tools, projects and sessions and forecasts from 56 fu
   report = ledger.report({ now, days: 7, timeZone: "UTC" });
   assert.equal(report.insights.historyDays, 56);
   assert.deepEqual(report.insights.forecast, { expected: 7, low: 7, high: 7 });
+  assert.equal(report.insights.forecastUnpriced, 0);
+  // An unpriced call inside the forecast's 56 days is reported even when the chosen range does not include it.
+  ledger.setPricer(entry => entry.model === "mystery" ? { cost: null, saved: null } : pricer(entry));
+  ledger.insert([row({ extId: "u1", model: "mystery", at: "2026-11-02T15:00:00.000Z" })]);
+  report = ledger.report({ now, days: 7, timeZone: "UTC" });
+  assert.equal(report.totals.unpriced, 0);
+  assert.equal(report.insights.forecastUnpriced, 1);
   assert.equal(openLedger(":memory:").report().firstRun, true);
 });
 

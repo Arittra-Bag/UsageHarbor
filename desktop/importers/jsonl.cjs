@@ -132,13 +132,15 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
       continue;
     }
     // Device and inode as BigInt strings tell a replaced file from an appended one without losing precision.
-    let identity = null;
+    let identity = `${stat.dev}:${stat.ino}`;
     try {
       const big = fs.statSync(file, { bigint: true });
       identity = `${big.dev}:${big.ino}`;
-    } catch { /* Keep the size and offset checks only. */ }
+    } catch { /* The number form above still tells files apart on this machine. */ }
     const previous = state[key];
-    const replaced = Boolean(previous?.identity && identity && previous.identity !== identity);
+    // A saved position is trusted only for the same file. Without a matching identity the file is read again from the
+    // start, and ids keep the calls it already gave from counting twice.
+    const replaced = Boolean(previous && previous.identity !== identity);
     if (!replaced && previous && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs) continue;
     let offset = Number.isSafeInteger(previous?.offset) ? previous.offset : 0;
     let ctx = previous?.ctx && typeof previous.ctx === 'object' ? previous.ctx : source.newCtx();

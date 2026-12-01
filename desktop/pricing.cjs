@@ -73,7 +73,9 @@ function lookup(models, id) {
   // Some tools write Claude versions with a dot (claude-opus-4.6) where the list uses a dash.
   const dashed = lower.replace(/(\d)\.(\d)/g, '$1-$2');
   const bare = lower.replace(PREFIX, '').replace(DATE, '');
-  for (const name of [id, lower, lower.replace(DATE, ''), lower.replace(PREFIX, ''), bare, dashed, bare.replace(/(\d)\.(\d)/g, '$1-$2')]) {
+  const unprefixed = lower.replace(PREFIX, '');
+  for (const name of [id, lower, lower.replace(DATE, ''), unprefixed, bare, dashed, bare.replace(/(\d)\.(\d)/g, '$1-$2'),
+    unprefixed.replace(/(\d)\.(\d)/g, '$1-$2')]) {
     if (Object.hasOwn(models, name)) return models[name];
   }
   return null;

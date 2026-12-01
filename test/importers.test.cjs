@@ -369,3 +369,18 @@ test('OpenCode reads a large history in pages and keeps one cursor per database 
   assert.deepEqual(state[`opencode:${file}:message`], { time: 2049, id: 'msg_page_02049' });
   assert.equal(Object.keys(state).some((key) => key === 'opencode:message'), false);
 });
+
+test('a saved read position without a file identity is not trusted', async (t) => {
+  const home = tempHome(t);
+  const file = claudeFile(home);
+  write(file, [claudeLine('msg_fixture_legacy_a'), claudeLine('msg_fixture_legacy_b')]);
+  const stat = fs.statSync(file);
+  const key = `claude:${file}`;
+  // A position saved without an identity, as an early build wrote it, for this exact size and time.
+  const state = { [key]: { size: stat.size, mtimeMs: stat.mtimeMs, offset: stat.size, ctx: {} } };
+  const again = await run(home, state);
+  assert.deepEqual(again.rows.map((row) => row.extId), ['msg_fixture_legacy_a', 'msg_fixture_legacy_b']);
+  assert.ok(again.state[key].identity);
+  const quiet = await run(home, again.state);
+  assert.equal(quiet.rows.length, 0);
+});
