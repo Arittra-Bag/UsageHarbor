@@ -42,9 +42,10 @@ Everything stays on your computer. It reads token counts, never prompts or answe
 | Feature | What it does |
 | --- | --- |
 | **Nothing to set up** | It finds the logs your tools already keep. No keys to paste, no account. The first screen lists what it found. |
-| **Every call priced** | Prices come from the open LiteLLM price list, with cache reads, 5 minute and 1 hour cache writes, long prompt tiers and fast mode. Your own prices win. |
+| **About 45 tools** | 35 sources, from Claude Code, Codex and Gemini CLI to Cline, Roo Code, Kilo Code, Zed, Amp, Goose and Kimi. The full list is under [Supported tools](#supported-tools). |
+| **Every call priced** | The bundled LiteLLM price list covers 1,642 models from Anthropic, OpenAI, Google, xAI, DeepSeek, Moonshot, Alibaba, Mistral, Zhipu, Groq, Fireworks, Together, OpenRouter and Bedrock. It prices cache reads, 5 minute and 1 hour cache writes, long prompt tiers and fast mode. Your own prices win. |
 | **Cost by tool, model, project and session** | See which folder, branch or session the money went to, plus a 6 month calendar and a weekday by hour rhythm. |
-| **Plan limits you can trust** | Claude Code, Codex and Copilot limits, each marked **Actual** or **Estimate**, with when it resets and, at your pace, when it would run out. |
+| **Plan limits you can trust** | Claude Code, Codex and Copilot limits, each marked **Actual** or **Estimate**, with how long ago it was read, when it resets and, at your pace, when it would run out. A line of daily peaks shows the last 14 days. |
 | **What used this window** | The current Claude or Codex window split by session, project, model and subagent, with the cache misses that cost the most. |
 | **Alerts before the wall** | Notifications at the levels you pick, 80% and 95% by default, once per window and level. |
 | **Plan value** | See what your Claude and ChatGPT plans delivered at API prices. |
@@ -53,6 +54,7 @@ Everything stays on your computer. It reads token counts, never prompts or answe
 | **More than one account** | **Add another folder** follows a second account, like a work Claude config folder or a second Codex home. |
 | **Optional daily caps** | A local relay that forwards each tool's own key and stops an app at its daily limit. |
 | **Update notice** | A daily check tells you when a newer release is out. It never downloads anything by itself. |
+| **Looks at home** | System, Light and Dark appearance, native window chrome with the macOS sidebar material, and real switches and radio buttons. |
 
 ## How it works
 
@@ -62,15 +64,45 @@ Everything stays on your computer. It reads token counts, never prompts or answe
 
 ## Supported tools
 
-| Tool | Where it reads | What it reads |
+35 sources cover about 45 tools. Each source reads model and token counts, and the folder, branch and session where the tool records them. The table shows the main folder on macOS and Linux. [docs/privacy.md](docs/privacy.md) lists every path on every system.
+
+| Source | Tools | Where it reads |
 | --- | --- | --- |
-| Claude Code | `~/.claude/projects`, or each folder in `CLAUDE_CONFIG_DIR` | Each model call: model, tokens, 5 minute and 1 hour cache writes, folder, branch and session |
-| Codex | `sessions` and `archived_sessions` in `~/.codex` or `CODEX_HOME`, plain or `.zst` | Each response: model, tokens, folder and session, plus the weekly plan limit |
-| OpenCode | `opencode.db` in `~/.local/share/opencode` or `XDG_DATA_HOME`, read only | Each finished message: provider, model, tokens and OpenCode's own cost |
-| Gemini CLI | `chats` folders under `~/.gemini/tmp`, or `GEMINI_CLI_HOME` | Each response: model and tokens, thoughts counted as output |
-| Copilot CLI | `~/.copilot/session-state`, and `session-store.db` when present | Each call: model, tokens and its cost, plus the premium-request quota |
-| Cline, Roo Code, Kilo Code | Task logs in the `globalStorage` of VS Code, VS Code Insiders, VSCodium, Cursor and Windsurf | Each request: tokens, cache reads and writes, and the extension's own cost |
-| Qwen Code | `chats` folders under `~/.qwen/projects` | Each response: model and tokens |
+| Claude Code | Claude Code | `~/.claude/projects`, or each folder in `CLAUDE_CONFIG_DIR` |
+| Codex | Codex | `sessions` and `archived_sessions` in `~/.codex` or `CODEX_HOME`, plain or `.zst` |
+| OpenCode | OpenCode | `opencode.db` in `~/.local/share/opencode` |
+| Gemini CLI | Gemini CLI | `~/.gemini/tmp` |
+| Copilot CLI | Copilot CLI | `~/.copilot/session-state` and `session-store.db` |
+| Copilot Chat | Copilot Chat in VS Code | `chatSessions` in VS Code's `workspaceStorage` |
+| Cline | Cline, Cline CLI, Roo Code, Kilo Code, Zoo Code | Task logs in the `globalStorage` of VS Code, VS Code Insiders, VSCodium, Cursor and Windsurf, and `~/.cline/data/sessions` |
+| Qwen Code | Qwen Code | `~/.qwen/projects` |
+| Pi | Pi, OMP, Prime Agent, Senpi, Kimchi, gajae-code | `agent/sessions` in `~/.pi`, `~/.omp` and each fork's folder |
+| OpenClaw | OpenClaw | `~/.openclaw/agents` |
+| DeepSeek Harness | DeepSeek Harness | `~/.dsh/sessions` |
+| Kilo CLI | Kilo CLI | `kilo.db` in `~/.local/share/kilo` |
+| Zed | Zed | `threads.db` in Zed's data folder |
+| Antigravity | Antigravity, Antigravity IDE, Antigravity CLI | `conversations` under `~/.gemini/antigravity` |
+| Grok Build | Grok Build | `~/.grok/sessions` |
+| OpenClaude | OpenClaude | `~/.openclaude/projects` |
+| Amp | Amp | `~/.local/share/amp/threads` |
+| Kimi | Kimi Code, Kimi CLI | `~/.kimi-code/sessions` and `~/.kimi/sessions` |
+| Mux | Mux | `~/.mux/sessions` |
+| Forge | Forge | `.forge.db` in `~/forge` or `~/.forge` |
+| Codebuff | Codebuff | `~/.config/manicode/projects` |
+| Command Code | Command Code | `~/.commandcode/projects` |
+| ZCode | ZCode | `~/.zcode/cli/db/db.sqlite` |
+| Devin CLI | Devin CLI | `sessions.db` in `~/.local/share/devin/cli` |
+| Augment | Augment | `~/.augment/sessions` |
+| MiMo Code | MiMo Code | `mimocode.db` in `~/.local/share/mimocode` |
+| Jcode | Jcode | `~/.jcode/sessions` |
+| Muse Code | Muse Code | `~/.local/share/muse/sessions` |
+| IBM Bob | IBM Bob | Task logs in IBM Bob's `globalStorage` |
+| Hermes | Hermes | `state.db` in `~/.hermes` |
+| Goose | Goose | `sessions.db` in Goose's data folder |
+| Crush | Crush | `crush.db` in each project Crush lists in its `projects.json` |
+| Droid | Droid | `~/.factory/sessions` |
+| Mistral Vibe | Mistral Vibe | `~/.vibe/logs/session` |
+| fx | fx | `~/.fx/sessions` |
 
 On macOS and Windows, Usage Harbor watches these folders and reads changed files within about 20 seconds, and everything again every 10 minutes, so an idle app reads almost nothing. On Linux it checks every file every 20 seconds instead. Only changed files are read, in a background thread. Logs that grow are read from where the last read stopped, and files that are rewritten or compressed are read again whole. The numbers stay in Usage Harbor's own database after Claude Code deletes its logs, which it does after 30 days by default. Each source can be turned off in **Sources and settings**.
 
@@ -93,8 +125,10 @@ The script saves the numbers for Usage Harbor and prints one line with today's s
 
 ## Privacy and security
 
-- Logs are opened read only. Only token counts, model, time, folder name, branch and session id are stored, never prompts, answers, tool output or keys. The relay keeps the last four characters of a key to tell keys apart.
-- No account, no telemetry and no keychain prompts. Usage Harbor never uses the OS keychain and never asks for a login token.
+[docs/privacy.md](docs/privacy.md) lists every file Usage Harbor reads, everything it keeps and every request it makes.
+
+- Logs are opened read only. Only token counts, model, time, folder name, branch and session id are stored, never prompts, answers, tool output or keys. The organization or account id a call was billed to is kept only as a short hash. The relay keeps the last four characters of a key to tell keys apart.
+- No account, no telemetry and no keychain prompts. Usage Harbor never uses the OS keychain, never reads a tool's login file and never asks for a login token.
 - The relay listens on 127.0.0.1 only, refuses other host names and any browser origin, and blocks OpenAI organization endpoints. Do not expose its port on a network or through a tunnel.
 - The window loads only local files under a strict content policy.
 - Two requests go out on their own: the daily price list from GitHub, and a daily check of the latest release through the GitHub API, which only shows a notice and opens the release page when you click. **Update daily** and **Check for updates** turn them off.
@@ -192,7 +226,7 @@ macOS builds are ad hoc signed without notarization, and Windows builds are unsi
 <details>
 <summary><b>Does it send my data anywhere?</b></summary>
 <br>
-No. Your usage stays on your computer, and prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and a daily release check, and you can turn both off. The relay and the OpenAI Admin key only talk to the providers you already use.
+No. Your usage stays on your computer, and prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and a daily release check, and you can turn both off. The relay and the OpenAI Admin key only talk to the providers you already use. <a href="docs/privacy.md">docs/privacy.md</a> has the full list.
 </details>
 
 <details>
@@ -226,9 +260,27 @@ The installer workflow runs on native runners for each platform and architecture
 
 Bug reports and ideas are welcome in [GitHub Issues](https://github.com/Arittra-Bag/UsageHarbor/issues). If a tool you use is missing from the list above, an issue with where it keeps its logs is the best place to start. For code changes, run `npm test` and the desktop walk from **Build and test** before you open a pull request.
 
-## Related work
+## How it compares
 
-[ccusage](https://github.com/ccusage/ccusage) reports usage from the same logs in the terminal. [CodexBar](https://github.com/steipete/CodexBar) shows plan limits in the macOS menu bar. [LiteLLM](https://github.com/BerriAI/litellm) and [Helicone](https://github.com/Helicone/helicone) are gateways with budgets that run as a server or in the cloud. Usage Harbor puts log import, API-priced cost with cache detail, and a local budget relay in one desktop app for macOS, Windows and Linux.
+Usage Harbor is not the only app that does this. CodeBurn and T3 Code are the closest. What follows comes from their own repos and docs as of 1 December 2026. We have not run either app, so read "not found" as not found in their docs, not as proven missing.
+
+**[CodeBurn](https://github.com/getagentseal/codeburn)** is a free MIT app that reads local logs from 42 tools and shows today's spend in the menu bar or tray. It is ahead of Usage Harbor in three ways.
+
+- Its macOS builds are signed and notarized, and it has a Microsoft Store app. Usage Harbor's installers are not signed yet, so macOS and Windows warn you once.
+- It reads live Claude and Codex limits with no setup. Usage Harbor needs the opt-in statusline bridge for real Claude limits.
+- It is far better known, with thousands of stars and a longer track record.
+
+The trade-offs run the other way too. CodeBurn reads live limits by signing requests with each tool's stored login. Usage Harbor never reads a login. Its README says it does not predict when you run out, where Usage Harbor shows when each window would run out at your pace. Its desktop app asks about telemetry on first launch, with the switch on by default outside Europe. Usage Harbor has no telemetry. A split of the current window by session and project was not found in its docs.
+
+**[T3 Code](https://github.com/pingdotgg/t3code)** is a free MIT app that runs your coding agents for you. Its Usage page reads local history for Codex, Claude Code, Grok Build, OpenCode, Antigravity, Pi, Muse Code and Cursor. It is ahead of Usage Harbor in three ways.
+
+- It shows live limits with no extra setup, Claude included.
+- It reads Cursor, which Usage Harbor does not.
+- It is a full agent app with a large community and a fast release pace, not only a tracker.
+
+Usage Harbor runs no agents. It only reads the logs your tools already write, so it works whichever app or terminal started the session. It also reads tools T3 Code's Usage page does not list, such as Gemini CLI, Copilot CLI, Cline, Roo Code, Kilo Code and Qwen Code. A run-out time, limit alerts, a tray item and a split of the current window were not found in T3 Code's docs. T3 Code sends usage events by default. Usage Harbor sends none.
+
+Others: [ccusage](https://github.com/ccusage/ccusage) reports usage from the same logs in the terminal. [CodexBar](https://github.com/steipete/CodexBar) shows plan limits in the macOS menu bar. [LiteLLM](https://github.com/BerriAI/litellm) and [Helicone](https://github.com/Helicone/helicone) are gateways with budgets that run as a server or in the cloud.
 
 ## License
 
