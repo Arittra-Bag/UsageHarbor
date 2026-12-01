@@ -200,6 +200,10 @@ async function checkForUpdate() {
   } catch { /* Offline or rate limited. The next daily check tries again. */ }
 }
 
+// Every SQLite read touches the database's -shm file, so counting it would start a read every 20 seconds forever.
+// A real write still shows in the database or its -wal.
+const countsAsChange = name => !String(name).endsWith("-shm");
+
 // Watching each folder means a quiet app reads nothing, instead of checking thousands of files every 20 seconds.
 function watchRoots(summary) {
   if (!canWatch) return;
@@ -213,8 +217,8 @@ function watchRoots(summary) {
       const file = statSync(root).isFile();
       const folder = file ? dirname(root) : root;
       const watcher = watch(folder, { recursive: !file, persistent: false }, (_event, name) => {
-        // A database file changes through its -wal and -shm companions, which still mean the database changed.
-        if (name) changed.add(file ? root : join(folder, String(name)));
+        // A database file changes through its -wal companion, which still means the database changed.
+        if (name && countsAsChange(name)) changed.add(file ? root : join(folder, String(name)));
       });
       watcher.on("error", () => { watcher.close(); watchers.delete(root); });
       watchers.set(root, watcher);
@@ -826,3 +830,5 @@ else {
     ledger?.close();
   });
 }
+
+module.exports = { countsAsChange };

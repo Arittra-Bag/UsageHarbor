@@ -207,7 +207,7 @@ test("the main process wiring", async t => {
     Object.assign(process.env, savedEnv);
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
-  require(main);
+  const { countsAsChange } = require(main);
   // Everything after the relay starts runs in one turn, so the last handler means the app is up.
   while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
 
@@ -218,6 +218,11 @@ test("the main process wiring", async t => {
 
   await assert.rejects(handlers.get("harbor:state")({ sender: {}, senderFrame: { url: page, parent: null } }), /Invalid desktop caller/);
   assert.equal(options[0].webPreferences.spellcheck, false);
+
+  await t.test("the folder watcher ignores the -shm file every SQLite read touches, so a read never starts another", () => {
+    assert.deepEqual(["threads.db", "threads.db-wal", "threads.db-shm", join("sub", "state.vscdb-shm"), "x.jsonl"].map(countsAsChange),
+      [true, true, false, false, true]);
+  });
 
   let state = await call("state", 30);
   await t.test("accounts list every home with its seat, and offer the ones not added", () => {
