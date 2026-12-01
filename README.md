@@ -67,6 +67,7 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 | **More than one account** | Usage Harbor offers the other Claude and Codex folders it finds, like `~/.claude-work`. **Add folder** follows any other folder. |
 | **Optional daily caps** | A local relay that forwards each tool's own key and stops an app at its daily limit. |
 | **Update notice** | A daily check tells you when a newer release is out. It never downloads anything by itself. |
+| **Smaller download** | macOS disk images use lzma compression, about 23% smaller than before, and the app ships with English locale files only. |
 | **Looks at home** | System, Light and Dark appearance, native window chrome, real switches and radio buttons, and icons for tools and model makers. |
 
 ## Install
