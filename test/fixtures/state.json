@@ -2,7 +2,7 @@
   "version": "1.0.4",
   "firstRun": false,
   "range": 30,
-  "updatedAt": "2026-12-01T07:56:28.699Z",
+  "updatedAt": "2026-12-01T09:50:31.249Z",
   "sources": [
     {
       "id": "claude-code",
@@ -13,7 +13,7 @@
       ],
       "files": 256,
       "rows": 31840,
-      "lastAt": "2026-12-01T07:56:00.699Z",
+      "lastAt": "2026-12-01T09:50:03.249Z",
       "error": null
     },
     {
@@ -25,7 +25,7 @@
       ],
       "files": 343,
       "rows": 12210,
-      "lastAt": "2026-12-01T07:46:40.699Z",
+      "lastAt": "2026-12-01T09:40:43.249Z",
       "error": null
     },
     {
@@ -37,20 +37,94 @@
       ],
       "files": 1,
       "rows": 6521,
-      "lastAt": "2026-11-28T07:56:40.699Z",
+      "lastAt": "2026-11-28T09:50:43.249Z",
       "error": null
+    },
+    {
+      "id": "gemini",
+      "name": "Gemini CLI",
+      "found": true,
+      "roots": [
+        "~/.gemini/tmp"
+      ],
+      "files": 48,
+      "rows": 2210,
+      "lastAt": "2026-12-01T04:50:43.249Z",
+      "error": null
+    },
+    {
+      "id": "copilot",
+      "name": "Copilot CLI",
+      "found": true,
+      "roots": [
+        "~/.copilot/session-state"
+      ],
+      "files": 31,
+      "rows": 980,
+      "lastAt": "2026-11-30T09:50:43.249Z",
+      "error": null
+    },
+    {
+      "id": "cline",
+      "name": "Cline",
+      "found": true,
+      "roots": [
+        "VS Code extension storage"
+      ],
+      "files": 76,
+      "rows": 4105,
+      "lastAt": "2026-12-01T07:50:43.249Z",
+      "error": null
+    },
+    {
+      "id": "qwen",
+      "name": "Qwen Code",
+      "found": false,
+      "roots": [
+        "~/.qwen/tmp"
+      ],
+      "files": 0,
+      "rows": 0,
+      "lastAt": null,
+      "error": null
+    },
+    {
+      "id": "claude-code",
+      "name": "Claude Code",
+      "account": "Work",
+      "found": true,
+      "roots": [
+        "~/.claude-work/projects"
+      ],
+      "files": 41,
+      "rows": 3920,
+      "lastAt": "2026-12-01T06:50:43.249Z",
+      "error": null
+    },
+    {
+      "id": "codex",
+      "name": "Codex",
+      "account": "Work",
+      "found": false,
+      "roots": [
+        "~/work/.codex"
+      ],
+      "files": 0,
+      "rows": 0,
+      "lastAt": null,
+      "error": "Folder not found. Was it moved?"
     }
   ],
   "totals": {
-    "cost": 863.44,
-    "calls": 1813,
+    "cost": 1005.58,
+    "calls": 2112,
     "input": 410000000,
     "cached": 385000000,
     "cacheWrite": 12000000,
     "output": 4400000,
-    "saved": 2676.66,
+    "saved": 3117.3,
     "unpriced": 397,
-    "previousCost": 770.93
+    "previousCost": 897.84
   },
   "series": {
     "unit": "day",
@@ -62,9 +136,13 @@
           "claude-code": 11.98,
           "codex": 14.05,
           "opencode": 1.5,
+          "gemini": 0.94,
+          "copilot": 0.61,
+          "cline": 0.61,
+          "qwen": 0.59,
           "relay": 1.2
         },
-        "total": 28.73
+        "total": 31.48
       },
       {
         "label": "3 Nov",
@@ -73,9 +151,13 @@
           "claude-code": 19.03,
           "codex": 15.22,
           "opencode": 1.04,
+          "gemini": 0.51,
+          "copilot": 1.63,
+          "cline": 0.95,
+          "qwen": 1.2,
           "relay": 1.7
         },
-        "total": 36.99
+        "total": 41.28
       },
       {
         "label": "4 Nov",
@@ -84,9 +166,13 @@
           "claude-code": 28.27,
           "codex": 11.18,
           "opencode": 2.06,
+          "gemini": 0.74,
+          "copilot": 1.94,
+          "cline": 1.69,
+          "qwen": 0.49,
           "relay": 1.75
         },
-        "total": 43.26
+        "total": 48.12
       },
       {
         "label": "5 Nov",
@@ -95,9 +181,13 @@
           "claude-code": 30.57,
           "codex": 6.08,
           "opencode": 3.46,
+          "gemini": 1.5,
+          "copilot": 1.02,
+          "cline": 2.58,
+          "qwen": 0.34,
           "relay": 1.31
         },
-        "total": 41.42
+        "total": 46.86
       },
       {
         "label": "6 Nov",
@@ -106,9 +196,13 @@
           "claude-code": 23.82,
           "codex": 7.39,
           "opencode": 3.7,
+          "gemini": 2.31,
+          "copilot": 0.4,
+          "cline": 3.3,
+          "qwen": 1.14,
           "relay": 0.71
         },
-        "total": 35.62
+        "total": 42.77
       },
       {
         "label": "7 Nov",
@@ -117,9 +211,13 @@
           "claude-code": 6.96,
           "codex": 2.4,
           "opencode": 1.14,
+          "gemini": 1.21,
+          "copilot": 0.5,
+          "cline": 1.62,
+          "qwen": 0.35,
           "relay": 0.4
         },
-        "total": 10.9
+        "total": 14.58
       },
       {
         "label": "8 Nov",
@@ -128,9 +226,13 @@
           "claude-code": 5.73,
           "codex": 1.69,
           "opencode": 0.55,
+          "gemini": 1.09,
+          "copilot": 0.89,
+          "cline": 1.52,
+          "qwen": 0.09,
           "relay": 0.63
         },
-        "total": 8.6
+        "total": 12.19
       },
       {
         "label": "9 Nov",
@@ -139,9 +241,13 @@
           "claude-code": 14.4,
           "codex": 9.12,
           "opencode": 1.2,
+          "gemini": 1.64,
+          "copilot": 1.55,
+          "cline": 2.71,
+          "qwen": 0.94,
           "relay": 1.21
         },
-        "total": 25.93
+        "total": 32.77
       },
       {
         "label": "10 Nov",
@@ -150,9 +256,13 @@
           "claude-code": 15.05,
           "codex": 10.64,
           "opencode": 2.5,
+          "gemini": 0.84,
+          "copilot": 0.55,
+          "cline": 1.83,
+          "qwen": 1.04,
           "relay": 1.71
         },
-        "total": 29.9
+        "total": 34.16
       },
       {
         "label": "11 Nov",
@@ -161,9 +271,13 @@
           "claude-code": 14.41,
           "codex": 11.42,
           "opencode": 3.69,
+          "gemini": 0.5,
+          "copilot": 0.63,
+          "cline": 1.04,
+          "qwen": 0.24,
           "relay": 1.75
         },
-        "total": 31.27
+        "total": 33.68
       },
       {
         "label": "12 Nov",
@@ -172,9 +286,13 @@
           "claude-code": 17.41,
           "codex": 17.24,
           "opencode": 3.47,
+          "gemini": 0.83,
+          "copilot": 1.66,
+          "cline": 0.63,
+          "qwen": 0.66,
           "relay": 1.3
         },
-        "total": 39.42
+        "total": 43.2
       },
       {
         "label": "13 Nov",
@@ -183,9 +301,13 @@
           "claude-code": 25.12,
           "codex": 17.17,
           "opencode": 2.08,
+          "gemini": 1.63,
+          "copilot": 1.93,
+          "cline": 0.72,
+          "qwen": 1.18,
           "relay": 0.7
         },
-        "total": 45.07
+        "total": 50.53
       },
       {
         "label": "14 Nov",
@@ -194,9 +316,13 @@
           "claude-code": 13.76,
           "codex": 6.68,
           "opencode": 0.47,
+          "gemini": 1.08,
+          "copilot": 0.45,
+          "cline": 0.59,
+          "qwen": 0.19,
           "relay": 0.4
         },
-        "total": 21.31
+        "total": 23.62
       },
       {
         "label": "15 Nov",
@@ -205,9 +331,13 @@
           "claude-code": 12.13,
           "codex": 7.51,
           "opencode": 0.67,
+          "gemini": 1.21,
+          "copilot": 0.18,
+          "cline": 0.97,
+          "qwen": 0.18,
           "relay": 0.64
         },
-        "total": 20.95
+        "total": 23.49
       },
       {
         "label": "16 Nov",
@@ -216,9 +346,13 @@
           "claude-code": 17.05,
           "codex": 12.73,
           "opencode": 2.93,
+          "gemini": 2.32,
+          "copilot": 1.14,
+          "cline": 3,
+          "qwen": 1.17,
           "relay": 1.22
         },
-        "total": 33.93
+        "total": 41.56
       },
       {
         "label": "17 Nov",
@@ -227,9 +361,13 @@
           "claude-code": 10.3,
           "codex": 7.7,
           "opencode": 3.8,
+          "gemini": 1.51,
+          "copilot": 1.98,
+          "cline": 3.52,
+          "qwen": 0.7,
           "relay": 1.72
         },
-        "total": 23.52
+        "total": 31.23
       },
       {
         "label": "18 Nov",
@@ -238,9 +376,13 @@
           "claude-code": 11.41,
           "codex": 8.54,
           "opencode": 3.14,
+          "gemini": 0.75,
+          "copilot": 1.53,
+          "cline": 3.55,
+          "qwen": 0.23,
           "relay": 1.74
         },
-        "total": 24.83
+        "total": 30.89
       },
       {
         "label": "19 Nov",
@@ -249,9 +391,13 @@
           "claude-code": 15.85,
           "codex": 5.51,
           "opencode": 1.67,
+          "gemini": 0.51,
+          "copilot": 0.54,
+          "cline": 3.07,
+          "qwen": 1.01,
           "relay": 1.28
         },
-        "total": 24.31
+        "total": 29.44
       },
       {
         "label": "20 Nov",
@@ -260,9 +406,13 @@
           "claude-code": 17.88,
           "codex": 3.28,
           "opencode": 1,
+          "gemini": 0.93,
+          "copilot": 0.65,
+          "cline": 2.25,
+          "qwen": 0.98,
           "relay": 0.69
         },
-        "total": 22.85
+        "total": 27.66
       },
       {
         "label": "21 Nov",
@@ -271,9 +421,13 @@
           "claude-code": 8.37,
           "codex": 3.58,
           "opencode": 0.84,
+          "gemini": 0.79,
+          "copilot": 0.75,
+          "cline": 0.62,
+          "qwen": 0.1,
           "relay": 0.4
         },
-        "total": 13.19
+        "total": 15.45
       },
       {
         "label": "22 Nov",
@@ -282,9 +436,13 @@
           "claude-code": 10.08,
           "codex": 3.99,
           "opencode": 1.49,
+          "gemini": 1.12,
+          "copilot": 0.86,
+          "cline": 0.34,
+          "qwen": 0.33,
           "relay": 0.64
         },
-        "total": 16.2
+        "total": 18.85
       },
       {
         "label": "23 Nov",
@@ -293,9 +451,13 @@
           "claude-code": 28,
           "codex": 9.83,
           "opencode": 3.76,
+          "gemini": 2.68,
+          "copilot": 0.97,
+          "cline": 0.61,
+          "qwen": 1.16,
           "relay": 1.23
         },
-        "total": 42.82
+        "total": 48.24
       },
       {
         "label": "24 Nov",
@@ -304,9 +466,13 @@
           "claude-code": 28.29,
           "codex": 16.07,
           "opencode": 2.73,
+          "gemini": 2.22,
+          "copilot": 0.41,
+          "cline": 0.98,
+          "qwen": 0.37,
           "relay": 1.72
         },
-        "total": 48.81
+        "total": 52.79
       },
       {
         "label": "25 Nov",
@@ -315,9 +481,13 @@
           "claude-code": 20.23,
           "codex": 16.5,
           "opencode": 1.34,
+          "gemini": 1.38,
+          "copilot": 1.16,
+          "cline": 1.74,
+          "qwen": 0.46,
           "relay": 1.74
         },
-        "total": 39.81
+        "total": 44.55
       },
       {
         "label": "26 Nov",
@@ -326,9 +496,13 @@
           "claude-code": 10.54,
           "codex": 15.21,
           "opencode": 1.11,
+          "gemini": 0.67,
+          "copilot": 1.98,
+          "cline": 2.62,
+          "qwen": 1.19,
           "relay": 1.27
         },
-        "total": 28.13
+        "total": 34.59
       },
       {
         "label": "27 Nov",
@@ -337,9 +511,13 @@
           "claude-code": 8.26,
           "codex": 17.83,
           "opencode": 2.29,
+          "gemini": 0.53,
+          "copilot": 1.5,
+          "cline": 3.33,
+          "qwen": 0.63,
           "relay": 0.68
         },
-        "total": 29.06
+        "total": 35.05
       },
       {
         "label": "28 Nov",
@@ -348,9 +526,13 @@
           "claude-code": 6.25,
           "codex": 6.37,
           "opencode": 1.62,
+          "gemini": 0.46,
+          "copilot": 0.23,
+          "cline": 1.62,
+          "qwen": 0.12,
           "relay": 0.4
         },
-        "total": 14.64
+        "total": 17.07
       },
       {
         "label": "29 Nov",
@@ -359,9 +541,13 @@
           "claude-code": 9.03,
           "codex": 4.25,
           "opencode": 1.62,
+          "gemini": 0.85,
+          "copilot": 0.3,
+          "cline": 1.51,
+          "qwen": 0.48,
           "relay": 0.65
         },
-        "total": 15.55
+        "total": 18.69
       },
       {
         "label": "30 Nov",
@@ -370,9 +556,13 @@
           "claude-code": 21.83,
           "codex": 10,
           "opencode": 2.29,
+          "gemini": 2.56,
+          "copilot": 1.7,
+          "cline": 2.66,
+          "qwen": 0.91,
           "relay": 1.24
         },
-        "total": 35.36
+        "total": 43.19
       },
       {
         "label": "1 Dec",
@@ -381,9 +571,13 @@
           "claude-code": 22.09,
           "codex": 6.13,
           "opencode": 1.11,
+          "gemini": 2.66,
+          "copilot": 1.9,
+          "cline": 1.78,
+          "qwen": 0.2,
           "relay": 1.73
         },
-        "total": 31.06
+        "total": 37.6
       }
     ]
   },
@@ -407,6 +601,30 @@
       "calls": 121
     },
     {
+      "id": "gemini",
+      "name": "Gemini CLI",
+      "cost": 37.97,
+      "calls": 76
+    },
+    {
+      "id": "copilot",
+      "name": "Copilot CLI",
+      "cost": 31.54,
+      "calls": 63
+    },
+    {
+      "id": "cline",
+      "name": "Cline",
+      "cost": 53.96,
+      "calls": 108
+    },
+    {
+      "id": "qwen",
+      "name": "Qwen Code",
+      "cost": 18.67,
+      "calls": 37
+    },
+    {
       "id": "relay",
       "name": "API via relay",
       "cost": 33.76,
@@ -420,8 +638,8 @@
         "Claude Code"
       ],
       "cost": 348.55,
-      "share": 0.40367831001575094,
-      "cumulative": 0.40367831001575094,
+      "share": 0.34661787227271823,
+      "cumulative": 0.34661787227271823,
       "vital": true
     },
     {
@@ -430,8 +648,8 @@
         "Codex"
       ],
       "cost": 236.81,
-      "share": 0.2742602844436208,
-      "cumulative": 0.6779385944593719,
+      "share": 0.23549324767795698,
+      "cumulative": 0.5821111199506753,
       "vital": true
     },
     {
@@ -440,8 +658,8 @@
         "Claude Code"
       ],
       "cost": 101.66,
-      "share": 0.11773950708792735,
-      "cumulative": 0.7956781015472992,
+      "share": 0.10109687941287615,
+      "cumulative": 0.6832079993635515,
       "vital": true
     },
     {
@@ -451,9 +669,30 @@
         "OpenCode"
       ],
       "cost": 84.66,
-      "share": 0.09805510516075235,
-      "cumulative": 0.8937332067080517,
+      "share": 0.08419489249985083,
+      "cumulative": 0.7674028918634024,
       "vital": true
+    },
+    {
+      "name": "kimi-k3",
+      "tools": [
+        "Cline",
+        "Roo Code"
+      ],
+      "cost": 53.96,
+      "share": 0.05366057399709619,
+      "cumulative": 0.8210634658604986,
+      "vital": true
+    },
+    {
+      "name": "gemini-3-pro",
+      "tools": [
+        "Gemini CLI"
+      ],
+      "cost": 37.97,
+      "share": 0.037759303088764705,
+      "cumulative": 0.8588227689492633,
+      "vital": false
     },
     {
       "name": "claude-haiku-5-5",
@@ -461,8 +700,8 @@
         "Claude Code"
       ],
       "cost": 33.89,
-      "share": 0.03924650236264246,
-      "cumulative": 0.9329797090706942,
+      "share": 0.03369895980429206,
+      "cumulative": 0.8925217287535554,
       "vital": false
     },
     {
@@ -471,18 +710,38 @@
         "API via relay"
       ],
       "cost": 33.76,
-      "share": 0.03909941628833502,
-      "cumulative": 0.9720791253590292,
+      "share": 0.03357266453191192,
+      "cumulative": 0.9260943932854674,
       "vital": false
     },
     {
-      "name": "kimi-k3",
+      "name": "claude-sonnet-5 (Copilot)",
+      "tools": [
+        "Copilot CLI"
+      ],
+      "cost": 31.54,
+      "share": 0.0313649833926689,
+      "cumulative": 0.9574593766781362,
+      "vital": false
+    },
+    {
+      "name": "qwen-4-coder-plus",
+      "tools": [
+        "Qwen Code"
+      ],
+      "cost": 18.67,
+      "share": 0.018566399490841105,
+      "cumulative": 0.9760257761689772,
+      "vital": false
+    },
+    {
+      "name": "kimi-k3 (OpenCode)",
       "tools": [
         "OpenCode"
       ],
       "cost": 12.05,
-      "share": 0.0139604373204855,
-      "cumulative": 0.9860395626795146,
+      "share": 0.011987111915511446,
+      "cumulative": 0.9880128880844887,
       "vital": false
     },
     {
@@ -491,8 +750,8 @@
         "OpenCode"
       ],
       "cost": 7.23,
-      "share": 0.008376262392291299,
-      "cumulative": 0.9944158250718059,
+      "share": 0.007192267149306867,
+      "cumulative": 0.9952051552337955,
       "vital": false
     },
     {
@@ -501,7 +760,7 @@
         "OpenCode"
       ],
       "cost": 4.82,
-      "share": 0.005584174928194199,
+      "share": 0.0047948447662045784,
       "cumulative": 1.0000000000000002,
       "vital": false
     }
@@ -510,77 +769,105 @@
     {
       "name": "usage-harbor",
       "sessions": 41,
-      "cost": 366.27,
+      "cost": 412.98,
       "bySource": {
         "claude-code": 203.32,
         "codex": 156.92,
         "opencode": 6.03,
+        "gemini": 18.99,
+        "copilot": 9.46,
+        "cline": 10.79,
+        "qwen": 7.47,
         "relay": 0
       }
     },
     {
       "name": "landing-site",
       "sessions": 23,
-      "cost": 199.18,
+      "cost": 259.3,
       "bySource": {
         "claude-code": 121.03,
         "codex": 57.06,
         "opencode": 21.09,
+        "gemini": 11.39,
+        "copilot": 12.62,
+        "cline": 32.38,
+        "qwen": 3.73,
         "relay": 0
       }
     },
     {
       "name": "data-pipeline",
       "sessions": 17,
-      "cost": 156.58,
+      "cost": 163.69,
       "bySource": {
         "claude-code": 87.14,
         "codex": 42.8,
         "opencode": 3.01,
+        "gemini": 1.9,
+        "copilot": 1.58,
+        "cline": 2.7,
+        "qwen": 0.93,
         "relay": 23.63
       }
     },
     {
       "name": "research-notes",
       "sessions": 12,
-      "cost": 89.64,
+      "cost": 96.75,
       "bySource": {
         "claude-code": 48.41,
         "codex": 17.12,
         "opencode": 24.11,
+        "gemini": 1.9,
+        "copilot": 1.58,
+        "cline": 2.7,
+        "qwen": 0.93,
         "relay": 0
       }
     },
     {
       "name": "blog",
       "sessions": 9,
-      "cost": 26.62,
+      "cost": 33.73,
       "bySource": {
         "claude-code": 14.52,
         "codex": 5.71,
         "opencode": 3.01,
+        "gemini": 1.9,
+        "copilot": 1.58,
+        "cline": 2.7,
+        "qwen": 0.93,
         "relay": 3.38
       }
     },
     {
       "name": "dotfiles",
       "sessions": 8,
-      "cost": 12.88,
+      "cost": 19.99,
       "bySource": {
         "claude-code": 4.84,
         "codex": 2.85,
         "opencode": 1.81,
+        "gemini": 1.9,
+        "copilot": 1.58,
+        "cline": 2.7,
+        "qwen": 0.93,
         "relay": 3.38
       }
     },
     {
       "name": "scratch",
       "sessions": 13,
-      "cost": 12.28,
+      "cost": 19.39,
       "bySource": {
         "claude-code": 4.84,
         "codex": 2.85,
         "opencode": 1.21,
+        "gemini": 1.9,
+        "copilot": 1.58,
+        "cline": 2.7,
+        "qwen": 0.93,
         "relay": 3.38
       }
     }
@@ -590,11 +877,12 @@
       "id": "s1",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "landing-site",
       "branch": "revamp-relay",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-12-01T00:56:40.699Z",
-      "endedAt": "2026-12-01T01:53:40.699Z",
+      "startedAt": "2026-12-01T02:50:43.249Z",
+      "endedAt": "2026-12-01T03:47:43.249Z",
       "input": 58666561,
       "cached": 54559902,
       "output": 703999,
@@ -604,11 +892,12 @@
       "id": "s3",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "research-notes",
       "branch": "nightly",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-30T12:56:40.699Z",
-      "endedAt": "2026-11-30T15:07:40.699Z",
+      "startedAt": "2026-11-30T14:50:43.249Z",
+      "endedAt": "2026-11-30T17:01:43.249Z",
       "input": 50303375,
       "cached": 46782139,
       "output": 603641,
@@ -618,11 +907,12 @@
       "id": "s10",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "usage-harbor",
       "branch": null,
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-28T18:56:40.699Z",
-      "endedAt": "2026-11-28T19:46:40.699Z",
+      "startedAt": "2026-11-28T20:50:43.249Z",
+      "endedAt": "2026-11-28T21:40:43.249Z",
       "input": 40455900,
       "cached": 37623987,
       "output": 485471,
@@ -632,11 +922,12 @@
       "id": "s5",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "tests",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-30T00:56:40.699Z",
-      "endedAt": "2026-11-30T01:31:40.699Z",
+      "startedAt": "2026-11-30T02:50:43.249Z",
+      "endedAt": "2026-11-30T03:25:43.249Z",
       "input": 40327381,
       "cached": 37504464,
       "output": 483929,
@@ -646,11 +937,12 @@
       "id": "s12",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": "Work",
       "folder": "data-pipeline",
       "branch": "main",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-28T06:56:40.699Z",
-      "endedAt": "2026-11-28T09:00:40.699Z",
+      "startedAt": "2026-11-28T08:50:43.249Z",
+      "endedAt": "2026-11-28T10:54:43.249Z",
       "input": 39492234,
       "cached": 36727778,
       "output": 473907,
@@ -660,11 +952,12 @@
       "id": "s8",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "research-notes",
       "branch": "design-pass",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-29T06:56:40.699Z",
-      "endedAt": "2026-11-29T09:22:40.699Z",
+      "startedAt": "2026-11-29T08:50:43.249Z",
+      "endedAt": "2026-11-29T11:16:43.249Z",
       "input": 38821221,
       "cached": 36103736,
       "output": 465855,
@@ -674,11 +967,12 @@
       "id": "s14",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "blog",
       "branch": "design-pass",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-27T18:56:40.699Z",
-      "endedAt": "2026-11-27T19:24:40.699Z",
+      "startedAt": "2026-11-27T20:50:43.249Z",
+      "endedAt": "2026-11-27T21:18:43.249Z",
       "input": 36298769,
       "cached": 33757855,
       "output": 435585,
@@ -688,11 +982,12 @@
       "id": "s6",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "landing-site",
       "branch": "main",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-29T18:56:40.699Z",
-      "endedAt": "2026-11-29T20:08:40.699Z",
+      "startedAt": "2026-11-29T20:50:43.249Z",
+      "endedAt": "2026-11-29T22:02:43.249Z",
       "input": 34301909,
       "cached": 31900775,
       "output": 411623,
@@ -702,11 +997,12 @@
       "id": "s16",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "landing-site",
       "branch": null,
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-27T06:56:40.699Z",
-      "endedAt": "2026-11-27T08:38:40.699Z",
+      "startedAt": "2026-11-27T08:50:43.249Z",
+      "endedAt": "2026-11-27T10:32:43.249Z",
       "input": 31309102,
       "cached": 29117465,
       "output": 375709,
@@ -716,11 +1012,12 @@
       "id": "s23",
       "source": "relay",
       "tool": "API via relay",
+      "account": null,
       "folder": "research-notes",
       "branch": "tests",
       "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-25T12:56:40.699Z",
-      "endedAt": "2026-11-25T13:17:40.699Z",
+      "startedAt": "2026-11-25T14:50:43.249Z",
+      "endedAt": "2026-11-25T15:11:43.249Z",
       "input": 29505125,
       "cached": 27439766,
       "output": 354062,
@@ -730,11 +1027,12 @@
       "id": "s7",
       "source": "relay",
       "tool": "API via relay",
+      "account": null,
       "folder": "data-pipeline",
       "branch": "revamp-relay",
       "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-29T12:56:40.699Z",
-      "endedAt": "2026-11-29T14:45:40.699Z",
+      "startedAt": "2026-11-29T14:50:43.249Z",
+      "endedAt": "2026-11-29T16:39:43.249Z",
       "input": 29472761,
       "cached": 27409668,
       "output": 353673,
@@ -744,11 +1042,12 @@
       "id": "s21",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "landing-site",
       "branch": "nightly",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-26T00:56:40.699Z",
-      "endedAt": "2026-11-26T02:53:40.699Z",
+      "startedAt": "2026-11-26T02:50:43.249Z",
+      "endedAt": "2026-11-26T04:47:43.249Z",
       "input": 28624390,
       "cached": 26620683,
       "output": 343493,
@@ -758,11 +1057,12 @@
       "id": "s25",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "revamp-relay",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-25T00:56:40.699Z",
-      "endedAt": "2026-11-25T02:31:40.699Z",
+      "startedAt": "2026-11-25T02:50:43.249Z",
+      "endedAt": "2026-11-25T04:25:43.249Z",
       "input": 28562307,
       "cached": 26562946,
       "output": 342748,
@@ -770,13 +1070,14 @@
     },
     {
       "id": "s4",
-      "source": "claude-code",
-      "tool": "Claude Code",
+      "source": "gemini",
+      "tool": "Gemini CLI",
+      "account": null,
       "folder": "blog",
       "branch": null,
-      "model": "claude-opus-5-5",
-      "startedAt": "2026-11-30T06:56:40.699Z",
-      "endedAt": "2026-11-30T09:44:40.699Z",
+      "model": "gemini-3-pro",
+      "startedAt": "2026-11-30T08:50:43.249Z",
+      "endedAt": "2026-11-30T11:38:43.249Z",
       "input": 26705668,
       "cached": 24836271,
       "output": 320468,
@@ -786,11 +1087,12 @@
       "id": "s27",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": "Work",
       "folder": "data-pipeline",
       "branch": "nightly",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-24T12:56:40.699Z",
-      "endedAt": "2026-11-24T15:45:40.699Z",
+      "startedAt": "2026-11-24T14:50:43.249Z",
+      "endedAt": "2026-11-24T17:39:43.249Z",
       "input": 26010952,
       "cached": 24190185,
       "output": 312131,
@@ -800,11 +1102,12 @@
       "id": "s19",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "blog",
       "branch": "revamp-relay",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-26T12:56:40.699Z",
-      "endedAt": "2026-11-26T13:39:40.699Z",
+      "startedAt": "2026-11-26T14:50:43.249Z",
+      "endedAt": "2026-11-26T15:33:43.249Z",
       "input": 25794704,
       "cached": 23989075,
       "output": 309536,
@@ -814,11 +1117,12 @@
       "id": "s18",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "research-notes",
       "branch": "main",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-26T18:56:40.699Z",
-      "endedAt": "2026-11-26T21:52:40.699Z",
+      "startedAt": "2026-11-26T20:50:43.249Z",
+      "endedAt": "2026-11-26T23:46:43.249Z",
       "input": 25000866,
       "cached": 23250805,
       "output": 300010,
@@ -828,11 +1132,12 @@
       "id": "s36",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "landing-site",
       "branch": "main",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-22T06:56:40.699Z",
-      "endedAt": "2026-11-22T09:38:40.699Z",
+      "startedAt": "2026-11-22T08:50:43.249Z",
+      "endedAt": "2026-11-22T11:32:43.249Z",
       "input": 23388642,
       "cached": 21751437,
       "output": 280664,
@@ -842,11 +1147,12 @@
       "id": "s34",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "blog",
       "branch": null,
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-22T18:56:40.699Z",
-      "endedAt": "2026-11-22T20:24:40.699Z",
+      "startedAt": "2026-11-22T20:50:43.249Z",
+      "endedAt": "2026-11-22T22:18:43.249Z",
       "input": 23097864,
       "cached": 21481014,
       "output": 277174,
@@ -856,11 +1162,12 @@
       "id": "s38",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "research-notes",
       "branch": "design-pass",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-21T18:56:40.699Z",
-      "endedAt": "2026-11-21T20:02:40.699Z",
+      "startedAt": "2026-11-21T20:50:43.249Z",
+      "endedAt": "2026-11-21T21:56:43.249Z",
       "input": 22288058,
       "cached": 20727894,
       "output": 267457,
@@ -870,11 +1177,12 @@
       "id": "s29",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "blog",
       "branch": "tests",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-24T00:56:40.699Z",
-      "endedAt": "2026-11-24T02:09:40.699Z",
+      "startedAt": "2026-11-24T02:50:43.249Z",
+      "endedAt": "2026-11-24T04:03:43.249Z",
       "input": 22138536,
       "cached": 20588838,
       "output": 265662,
@@ -884,11 +1192,12 @@
       "id": "s32",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": "Work",
       "folder": "data-pipeline",
       "branch": "design-pass",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-23T06:56:40.699Z",
-      "endedAt": "2026-11-23T10:00:40.699Z",
+      "startedAt": "2026-11-23T08:50:43.249Z",
+      "endedAt": "2026-11-23T11:54:43.249Z",
       "input": 21329860,
       "cached": 19836770,
       "output": 255958,
@@ -898,11 +1207,12 @@
       "id": "s17",
       "source": "codex",
       "tool": "Codex",
+      "account": "Work",
       "folder": "data-pipeline",
       "branch": "tests",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-27T00:56:40.699Z",
-      "endedAt": "2026-11-27T03:15:40.699Z",
+      "startedAt": "2026-11-27T02:50:43.249Z",
+      "endedAt": "2026-11-27T05:09:43.249Z",
       "input": 20993643,
       "cached": 19524088,
       "output": 251924,
@@ -910,13 +1220,14 @@
     },
     {
       "id": "s40",
-      "source": "claude-code",
-      "tool": "Claude Code",
+      "source": "gemini",
+      "tool": "Gemini CLI",
+      "account": null,
       "folder": "usage-harbor",
       "branch": null,
-      "model": "claude-opus-5-5",
-      "startedAt": "2026-11-21T06:56:40.699Z",
-      "endedAt": "2026-11-21T09:16:40.699Z",
+      "model": "gemini-3-pro",
+      "startedAt": "2026-11-21T08:50:43.249Z",
+      "endedAt": "2026-11-21T11:10:43.249Z",
       "input": 19958554,
       "cached": 18561455,
       "output": 239503,
@@ -926,11 +1237,12 @@
       "id": "s47",
       "source": "relay",
       "tool": "API via relay",
+      "account": null,
       "folder": "data-pipeline",
       "branch": "tests",
       "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-19T12:56:40.699Z",
-      "endedAt": "2026-11-19T13:55:40.699Z",
+      "startedAt": "2026-11-19T14:50:43.249Z",
+      "endedAt": "2026-11-19T15:49:43.249Z",
       "input": 19514681,
       "cached": 18148653,
       "output": 234176,
@@ -938,13 +1250,14 @@
     },
     {
       "id": "s49",
-      "source": "codex",
-      "tool": "Codex",
+      "source": "copilot",
+      "tool": "Copilot CLI",
+      "account": null,
       "folder": "blog",
       "branch": "revamp-relay",
-      "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-19T00:56:40.699Z",
-      "endedAt": "2026-11-19T03:09:40.699Z",
+      "model": "claude-sonnet-5",
+      "startedAt": "2026-11-19T02:50:43.249Z",
+      "endedAt": "2026-11-19T05:03:43.249Z",
       "input": 19371444,
       "cached": 18015443,
       "output": 232457,
@@ -954,11 +1267,12 @@
       "id": "s45",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "nightly",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-20T00:56:40.699Z",
-      "endedAt": "2026-11-20T03:31:40.699Z",
+      "startedAt": "2026-11-20T02:50:43.249Z",
+      "endedAt": "2026-11-20T05:25:43.249Z",
       "input": 18467908,
       "cached": 17175154,
       "output": 221615,
@@ -968,11 +1282,12 @@
       "id": "s9",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "blog",
       "branch": "nightly",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-29T00:56:40.699Z",
-      "endedAt": "2026-11-29T03:59:40.699Z",
+      "startedAt": "2026-11-29T02:50:43.249Z",
+      "endedAt": "2026-11-29T05:53:43.249Z",
       "input": 18416851,
       "cached": 17127671,
       "output": 221002,
@@ -982,11 +1297,12 @@
       "id": "s51",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "landing-site",
       "branch": "nightly",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-18T12:56:40.699Z",
-      "endedAt": "2026-11-18T13:33:40.699Z",
+      "startedAt": "2026-11-18T14:50:43.249Z",
+      "endedAt": "2026-11-18T15:27:43.249Z",
       "input": 18115245,
       "cached": 16847178,
       "output": 217383,
@@ -996,11 +1312,12 @@
       "id": "s30",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "main",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-23T18:56:40.699Z",
-      "endedAt": "2026-11-23T20:46:40.699Z",
+      "startedAt": "2026-11-23T20:50:43.249Z",
+      "endedAt": "2026-11-23T22:40:43.249Z",
       "input": 18085500,
       "cached": 16819515,
       "output": 217026,
@@ -1010,11 +1327,12 @@
       "id": "s20",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "design-pass",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-26T06:56:40.699Z",
-      "endedAt": "2026-11-26T08:16:40.699Z",
+      "startedAt": "2026-11-26T08:50:43.249Z",
+      "endedAt": "2026-11-26T10:10:43.249Z",
       "input": 17872481,
       "cached": 16621407,
       "output": 214470,
@@ -1022,13 +1340,14 @@
     },
     {
       "id": "s31",
-      "source": "relay",
-      "tool": "API via relay",
+      "source": "qwen",
+      "tool": "Qwen Code",
+      "account": null,
       "folder": "landing-site",
       "branch": "revamp-relay",
-      "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-23T12:56:40.699Z",
-      "endedAt": "2026-11-23T15:23:40.699Z",
+      "model": "qwen-4-coder-plus",
+      "startedAt": "2026-11-23T14:50:43.249Z",
+      "endedAt": "2026-11-23T17:17:43.249Z",
       "input": 17285009,
       "cached": 16075058,
       "output": 207420,
@@ -1038,11 +1357,12 @@
       "id": "s60",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "main",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-16T06:56:40.699Z",
-      "endedAt": "2026-11-16T07:26:40.699Z",
+      "startedAt": "2026-11-16T08:50:43.249Z",
+      "endedAt": "2026-11-16T09:20:43.249Z",
       "input": 16922402,
       "cached": 15737834,
       "output": 203069,
@@ -1052,11 +1372,12 @@
       "id": "s42",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "data-pipeline",
       "branch": "main",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-20T18:56:40.699Z",
-      "endedAt": "2026-11-20T19:40:40.699Z",
+      "startedAt": "2026-11-20T20:50:43.249Z",
+      "endedAt": "2026-11-20T21:34:43.249Z",
       "input": 16625295,
       "cached": 15461524,
       "output": 199504,
@@ -1066,11 +1387,12 @@
       "id": "s62",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "data-pipeline",
       "branch": "design-pass",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-15T18:56:40.699Z",
-      "endedAt": "2026-11-15T20:40:40.699Z",
+      "startedAt": "2026-11-15T20:50:43.249Z",
+      "endedAt": "2026-11-15T22:34:43.249Z",
       "input": 16454967,
       "cached": 15303119,
       "output": 197460,
@@ -1078,13 +1400,14 @@
     },
     {
       "id": "s58",
-      "source": "opencode",
-      "tool": "OpenCode",
+      "source": "cline",
+      "tool": "Roo Code",
+      "account": null,
       "folder": "research-notes",
       "branch": null,
-      "model": "gpt-6-luna",
-      "startedAt": "2026-11-16T18:56:40.699Z",
-      "endedAt": "2026-11-16T21:02:40.699Z",
+      "model": "kimi-k3",
+      "startedAt": "2026-11-16T20:50:43.249Z",
+      "endedAt": "2026-11-16T22:56:43.249Z",
       "input": 16397499,
       "cached": 15249674,
       "output": 196770,
@@ -1094,11 +1417,12 @@
       "id": "s43",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "research-notes",
       "branch": "revamp-relay",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-20T12:56:40.699Z",
-      "endedAt": "2026-11-20T14:17:40.699Z",
+      "startedAt": "2026-11-20T14:50:43.249Z",
+      "endedAt": "2026-11-20T16:11:43.249Z",
       "input": 16226430,
       "cached": 15090580,
       "output": 194717,
@@ -1108,11 +1432,12 @@
       "id": "s2",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "data-pipeline",
       "branch": "design-pass",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-30T18:56:40.699Z",
-      "endedAt": "2026-11-30T20:30:40.699Z",
+      "startedAt": "2026-11-30T20:50:43.249Z",
+      "endedAt": "2026-11-30T22:24:43.249Z",
       "input": 15938606,
       "cached": 14822904,
       "output": 191263,
@@ -1122,11 +1447,12 @@
       "id": "s53",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "research-notes",
       "branch": "tests",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-18T00:56:40.699Z",
-      "endedAt": "2026-11-18T02:47:40.699Z",
+      "startedAt": "2026-11-18T02:50:43.249Z",
+      "endedAt": "2026-11-18T04:41:43.249Z",
       "input": 15887085,
       "cached": 14774989,
       "output": 190645,
@@ -1136,11 +1462,12 @@
       "id": "s64",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "blog",
       "branch": null,
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-15T06:56:40.699Z",
-      "endedAt": "2026-11-15T09:54:40.699Z",
+      "startedAt": "2026-11-15T08:50:43.249Z",
+      "endedAt": "2026-11-15T11:48:43.249Z",
       "input": 15072782,
       "cached": 14017687,
       "output": 180873,
@@ -1150,11 +1477,12 @@
       "id": "s73",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "research-notes",
       "branch": "revamp-relay",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-13T00:56:40.699Z",
-      "endedAt": "2026-11-13T03:47:40.699Z",
+      "startedAt": "2026-11-13T02:50:43.249Z",
+      "endedAt": "2026-11-13T05:41:43.249Z",
       "input": 14902901,
       "cached": 13859698,
       "output": 178835,
@@ -1164,11 +1492,12 @@
       "id": "s56",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "landing-site",
       "branch": "design-pass",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-17T06:56:40.699Z",
-      "endedAt": "2026-11-17T07:48:40.699Z",
+      "startedAt": "2026-11-17T08:50:43.249Z",
+      "endedAt": "2026-11-17T09:42:43.249Z",
       "input": 14863764,
       "cached": 13823301,
       "output": 178365,
@@ -1178,11 +1507,12 @@
       "id": "s71",
       "source": "relay",
       "tool": "API via relay",
+      "account": null,
       "folder": "landing-site",
       "branch": "tests",
       "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-13T12:56:40.699Z",
-      "endedAt": "2026-11-13T14:33:40.699Z",
+      "startedAt": "2026-11-13T14:50:43.249Z",
+      "endedAt": "2026-11-13T16:27:43.249Z",
       "input": 14772559,
       "cached": 13738480,
       "output": 177271,
@@ -1192,11 +1522,12 @@
       "id": "s15",
       "source": "relay",
       "tool": "API via relay",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "nightly",
       "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-27T12:56:40.699Z",
-      "endedAt": "2026-11-27T14:01:40.699Z",
+      "startedAt": "2026-11-27T14:50:43.249Z",
+      "endedAt": "2026-11-27T15:55:43.249Z",
       "input": 14310572,
       "cached": 13308832,
       "output": 171727,
@@ -1206,11 +1537,12 @@
       "id": "s75",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "nightly",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-12T12:56:40.699Z",
-      "endedAt": "2026-11-12T14:11:40.699Z",
+      "startedAt": "2026-11-12T14:50:43.249Z",
+      "endedAt": "2026-11-12T16:05:43.249Z",
       "input": 14188995,
       "cached": 13195765,
       "output": 170268,
@@ -1220,11 +1552,12 @@
       "id": "s69",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "blog",
       "branch": "nightly",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-14T00:56:40.699Z",
-      "endedAt": "2026-11-14T01:19:40.699Z",
+      "startedAt": "2026-11-14T02:50:43.249Z",
+      "endedAt": "2026-11-14T03:13:43.249Z",
       "input": 13769155,
       "cached": 12805314,
       "output": 165230,
@@ -1234,11 +1567,12 @@
       "id": "s28",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "research-notes",
       "branch": null,
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-24T06:56:40.699Z",
-      "endedAt": "2026-11-24T07:32:40.699Z",
+      "startedAt": "2026-11-24T08:50:43.249Z",
+      "endedAt": "2026-11-24T09:26:43.249Z",
       "input": 13458136,
       "cached": 12516066,
       "output": 161498,
@@ -1248,11 +1582,12 @@
       "id": "s84",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "blog",
       "branch": "main",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-10T06:56:40.699Z",
-      "endedAt": "2026-11-10T08:04:40.699Z",
+      "startedAt": "2026-11-10T08:50:43.249Z",
+      "endedAt": "2026-11-10T09:58:43.249Z",
       "input": 13421564,
       "cached": 12482055,
       "output": 161059,
@@ -1262,11 +1597,12 @@
       "id": "s86",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "landing-site",
       "branch": "design-pass",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-09T18:56:40.699Z",
-      "endedAt": "2026-11-09T21:18:40.699Z",
+      "startedAt": "2026-11-09T20:50:43.249Z",
+      "endedAt": "2026-11-09T23:12:43.249Z",
       "input": 13244751,
       "cached": 12317618,
       "output": 158937,
@@ -1276,11 +1612,12 @@
       "id": "s66",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "landing-site",
       "branch": "main",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-14T18:56:40.699Z",
-      "endedAt": "2026-11-14T20:18:40.699Z",
+      "startedAt": "2026-11-14T20:50:43.249Z",
+      "endedAt": "2026-11-14T22:12:43.249Z",
       "input": 12906994,
       "cached": 12003504,
       "output": 154884,
@@ -1290,11 +1627,12 @@
       "id": "s55",
       "source": "relay",
       "tool": "API via relay",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "revamp-relay",
       "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-17T12:56:40.699Z",
-      "endedAt": "2026-11-17T16:01:40.699Z",
+      "startedAt": "2026-11-17T14:50:43.249Z",
+      "endedAt": "2026-11-17T17:55:43.249Z",
       "input": 12880199,
       "cached": 11978585,
       "output": 154562,
@@ -1304,11 +1642,12 @@
       "id": "s41",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "landing-site",
       "branch": "tests",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-21T00:56:40.699Z",
-      "endedAt": "2026-11-21T03:53:40.699Z",
+      "startedAt": "2026-11-21T02:50:43.249Z",
+      "endedAt": "2026-11-21T05:47:43.249Z",
       "input": 12862309,
       "cached": 11961947,
       "output": 154348,
@@ -1318,11 +1657,12 @@
       "id": "s82",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "data-pipeline",
       "branch": null,
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-10T18:56:40.699Z",
-      "endedAt": "2026-11-10T21:40:40.699Z",
+      "startedAt": "2026-11-10T20:50:43.249Z",
+      "endedAt": "2026-11-10T23:34:43.249Z",
       "input": 12832008,
       "cached": 11933767,
       "output": 153984,
@@ -1332,11 +1672,12 @@
       "id": "s77",
       "source": "codex",
       "tool": "Codex",
+      "account": "Work",
       "folder": "data-pipeline",
       "branch": "tests",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-12T00:56:40.699Z",
-      "endedAt": "2026-11-12T03:25:40.699Z",
+      "startedAt": "2026-11-12T02:50:43.249Z",
+      "endedAt": "2026-11-12T05:19:43.249Z",
       "input": 12711822,
       "cached": 11821994,
       "output": 152542,
@@ -1346,11 +1687,12 @@
       "id": "s44",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "blog",
       "branch": "design-pass",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-20T06:56:40.699Z",
-      "endedAt": "2026-11-20T08:54:40.699Z",
+      "startedAt": "2026-11-20T08:50:43.249Z",
+      "endedAt": "2026-11-20T10:48:43.249Z",
       "input": 12559541,
       "cached": 11680373,
       "output": 150714,
@@ -1360,11 +1702,12 @@
       "id": "s54",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "blog",
       "branch": "main",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-17T18:56:40.699Z",
-      "endedAt": "2026-11-17T21:24:40.699Z",
+      "startedAt": "2026-11-17T20:50:43.249Z",
+      "endedAt": "2026-11-17T23:18:43.249Z",
       "input": 12369838,
       "cached": 11503949,
       "output": 148438,
@@ -1374,11 +1717,12 @@
       "id": "s88",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "research-notes",
       "branch": null,
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-09T06:56:40.699Z",
-      "endedAt": "2026-11-09T07:42:40.699Z",
+      "startedAt": "2026-11-09T08:50:43.249Z",
+      "endedAt": "2026-11-09T09:36:43.249Z",
       "input": 12341621,
       "cached": 11477708,
       "output": 148099,
@@ -1388,11 +1732,12 @@
       "id": "s97",
       "source": "codex",
       "tool": "Codex",
+      "account": "Work",
       "folder": "data-pipeline",
       "branch": "revamp-relay",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-07T00:56:40.699Z",
-      "endedAt": "2026-11-07T01:35:40.699Z",
+      "startedAt": "2026-11-07T02:50:43.249Z",
+      "endedAt": "2026-11-07T03:29:43.249Z",
       "input": 12250616,
       "cached": 11393073,
       "output": 147007,
@@ -1402,11 +1747,12 @@
       "id": "s95",
       "source": "relay",
       "tool": "API via relay",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "tests",
       "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-07T12:56:40.699Z",
-      "endedAt": "2026-11-07T15:11:40.699Z",
+      "startedAt": "2026-11-07T14:50:43.249Z",
+      "endedAt": "2026-11-07T17:05:43.249Z",
       "input": 11993014,
       "cached": 11153503,
       "output": 143916,
@@ -1414,13 +1760,14 @@
     },
     {
       "id": "s67",
-      "source": "claude-code",
-      "tool": "Claude Code",
+      "source": "qwen",
+      "tool": "Qwen Code",
+      "account": null,
       "folder": "data-pipeline",
       "branch": "revamp-relay",
-      "model": "claude-opus-5-5",
-      "startedAt": "2026-11-14T12:56:40.699Z",
-      "endedAt": "2026-11-14T14:55:40.699Z",
+      "model": "qwen-4-coder-plus",
+      "startedAt": "2026-11-14T14:50:43.249Z",
+      "endedAt": "2026-11-14T16:49:43.249Z",
       "input": 11920137,
       "cached": 11085727,
       "output": 143042,
@@ -1430,11 +1777,12 @@
       "id": "s99",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "blog",
       "branch": "nightly",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-06T12:56:40.699Z",
-      "endedAt": "2026-11-06T14:49:40.699Z",
+      "startedAt": "2026-11-06T14:50:43.249Z",
+      "endedAt": "2026-11-06T16:43:43.249Z",
       "input": 11830322,
       "cached": 11002199,
       "output": 141964,
@@ -1444,11 +1792,12 @@
       "id": "s33",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "research-notes",
       "branch": "nightly",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-23T00:56:40.699Z",
-      "endedAt": "2026-11-23T01:47:40.699Z",
+      "startedAt": "2026-11-23T02:50:43.249Z",
+      "endedAt": "2026-11-23T03:41:43.249Z",
       "input": 11821107,
       "cached": 10993630,
       "output": 141853,
@@ -1458,11 +1807,12 @@
       "id": "s80",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "design-pass",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-11T06:56:40.699Z",
-      "endedAt": "2026-11-11T08:26:40.699Z",
+      "startedAt": "2026-11-11T08:50:43.249Z",
+      "endedAt": "2026-11-11T10:20:43.249Z",
       "input": 11485198,
       "cached": 10681234,
       "output": 137822,
@@ -1472,11 +1822,12 @@
       "id": "s108",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "research-notes",
       "branch": "main",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-04T06:56:40.699Z",
-      "endedAt": "2026-11-04T08:42:40.699Z",
+      "startedAt": "2026-11-04T08:50:43.249Z",
+      "endedAt": "2026-11-04T10:36:43.249Z",
       "input": 11218167,
       "cached": 10432895,
       "output": 134618,
@@ -1486,11 +1837,12 @@
       "id": "s110",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "design-pass",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-03T18:56:40.699Z",
-      "endedAt": "2026-11-03T21:56:40.699Z",
+      "startedAt": "2026-11-03T20:50:43.249Z",
+      "endedAt": "2026-11-03T23:50:43.249Z",
       "input": 11204656,
       "cached": 10420330,
       "output": 134456,
@@ -1500,11 +1852,12 @@
       "id": "s93",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "research-notes",
       "branch": "nightly",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-08T00:56:40.699Z",
-      "endedAt": "2026-11-08T01:57:40.699Z",
+      "startedAt": "2026-11-08T02:50:43.249Z",
+      "endedAt": "2026-11-08T03:51:43.249Z",
       "input": 11050976,
       "cached": 10277408,
       "output": 132612,
@@ -1514,11 +1867,12 @@
       "id": "s90",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "main",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-08T18:56:40.699Z",
-      "endedAt": "2026-11-08T20:56:40.699Z",
+      "startedAt": "2026-11-08T20:50:43.249Z",
+      "endedAt": "2026-11-08T22:50:43.249Z",
       "input": 10797097,
       "cached": 10041300,
       "output": 129565,
@@ -1528,11 +1882,12 @@
       "id": "s101",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "landing-site",
       "branch": "tests",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-06T00:56:40.699Z",
-      "endedAt": "2026-11-06T04:03:40.699Z",
+      "startedAt": "2026-11-06T02:50:43.249Z",
+      "endedAt": "2026-11-06T05:57:43.249Z",
       "input": 10781942,
       "cached": 10027206,
       "output": 129383,
@@ -1542,11 +1897,12 @@
       "id": "s106",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "landing-site",
       "branch": null,
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-04T18:56:40.699Z",
-      "endedAt": "2026-11-04T19:28:40.699Z",
+      "startedAt": "2026-11-04T20:50:43.249Z",
+      "endedAt": "2026-11-04T21:22:43.249Z",
       "input": 10610272,
       "cached": 9867553,
       "output": 127323,
@@ -1556,11 +1912,12 @@
       "id": "s79",
       "source": "relay",
       "tool": "API via relay",
+      "account": null,
       "folder": "blog",
       "branch": "revamp-relay",
       "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-11T12:56:40.699Z",
-      "endedAt": "2026-11-11T13:49:40.699Z",
+      "startedAt": "2026-11-11T14:50:43.249Z",
+      "endedAt": "2026-11-11T15:43:43.249Z",
       "input": 10597400,
       "cached": 9855582,
       "output": 127169,
@@ -1568,13 +1925,14 @@
     },
     {
       "id": "s112",
-      "source": "claude-code",
-      "tool": "Claude Code",
+      "source": "gemini",
+      "tool": "Gemini CLI",
+      "account": null,
       "folder": "data-pipeline",
       "branch": null,
-      "model": "claude-opus-5-5",
-      "startedAt": "2026-11-03T06:56:40.699Z",
-      "endedAt": "2026-11-03T08:20:40.699Z",
+      "model": "gemini-3-pro",
+      "startedAt": "2026-11-03T08:50:43.249Z",
+      "endedAt": "2026-11-03T10:14:43.249Z",
       "input": 10589592,
       "cached": 9848321,
       "output": 127075,
@@ -1582,13 +1940,14 @@
     },
     {
       "id": "s22",
-      "source": "opencode",
-      "tool": "OpenCode",
+      "source": "cline",
+      "tool": "Roo Code",
+      "account": null,
       "folder": "data-pipeline",
       "branch": null,
-      "model": "gpt-6-luna",
-      "startedAt": "2026-11-25T18:56:40.699Z",
-      "endedAt": "2026-11-25T21:30:40.699Z",
+      "model": "kimi-k3",
+      "startedAt": "2026-11-25T20:50:43.249Z",
+      "endedAt": "2026-11-25T23:24:43.249Z",
       "input": 10419189,
       "cached": 9689846,
       "output": 125030,
@@ -1598,11 +1957,12 @@
       "id": "s119",
       "source": "relay",
       "tool": "API via relay",
+      "account": null,
       "folder": "blog",
       "branch": "tests",
       "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-01T12:56:40.699Z",
-      "endedAt": "2026-11-01T15:49:40.699Z",
+      "startedAt": "2026-11-01T14:50:43.249Z",
+      "endedAt": "2026-11-01T17:43:43.249Z",
       "input": 10159615,
       "cached": 9448442,
       "output": 121915,
@@ -1612,11 +1972,12 @@
       "id": "s68",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "research-notes",
       "branch": "design-pass",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-14T06:56:40.699Z",
-      "endedAt": "2026-11-14T09:32:40.699Z",
+      "startedAt": "2026-11-14T08:50:43.249Z",
+      "endedAt": "2026-11-14T11:26:43.249Z",
       "input": 10131846,
       "cached": 9422617,
       "output": 121582,
@@ -1626,11 +1987,12 @@
       "id": "s91",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "landing-site",
       "branch": "revamp-relay",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-08T12:56:40.699Z",
-      "endedAt": "2026-11-08T15:33:40.699Z",
+      "startedAt": "2026-11-08T14:50:43.249Z",
+      "endedAt": "2026-11-08T17:27:43.249Z",
       "input": 9463144,
       "cached": 8800724,
       "output": 113558,
@@ -1640,11 +2002,12 @@
       "id": "s78",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "research-notes",
       "branch": "main",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-11T18:56:40.699Z",
-      "endedAt": "2026-11-11T22:02:40.699Z",
+      "startedAt": "2026-11-11T20:50:43.249Z",
+      "endedAt": "2026-11-11T23:56:43.249Z",
       "input": 9440712,
       "cached": 8779862,
       "output": 113289,
@@ -1654,11 +2017,12 @@
       "id": "s114",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "blog",
       "branch": "main",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-02T18:56:40.699Z",
-      "endedAt": "2026-11-02T21:34:40.699Z",
+      "startedAt": "2026-11-02T20:50:43.249Z",
+      "endedAt": "2026-11-02T23:28:43.249Z",
       "input": 9431021,
       "cached": 8770850,
       "output": 113172,
@@ -1668,11 +2032,12 @@
       "id": "s104",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "blog",
       "branch": "design-pass",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-05T06:56:40.699Z",
-      "endedAt": "2026-11-05T09:04:40.699Z",
+      "startedAt": "2026-11-05T08:50:43.249Z",
+      "endedAt": "2026-11-05T10:58:43.249Z",
       "input": 9401793,
       "cached": 8743667,
       "output": 112822,
@@ -1682,11 +2047,12 @@
       "id": "s57",
       "source": "codex",
       "tool": "Codex",
+      "account": "Work",
       "folder": "data-pipeline",
       "branch": "nightly",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-17T00:56:40.699Z",
-      "endedAt": "2026-11-17T02:25:40.699Z",
+      "startedAt": "2026-11-17T02:50:43.249Z",
+      "endedAt": "2026-11-17T04:19:43.249Z",
       "input": 9325796,
       "cached": 8672990,
       "output": 111910,
@@ -1696,11 +2062,12 @@
       "id": "s65",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "tests",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-15T00:56:40.699Z",
-      "endedAt": "2026-11-15T01:41:40.699Z",
+      "startedAt": "2026-11-15T02:50:43.249Z",
+      "endedAt": "2026-11-15T03:35:43.249Z",
       "input": 9309873,
       "cached": 8658182,
       "output": 111718,
@@ -1710,11 +2077,12 @@
       "id": "s117",
       "source": "codex",
       "tool": "Codex",
+      "account": "Work",
       "folder": "data-pipeline",
       "branch": "nightly",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-02T00:56:40.699Z",
-      "endedAt": "2026-11-02T02:35:40.699Z",
+      "startedAt": "2026-11-02T02:50:43.249Z",
+      "endedAt": "2026-11-02T04:29:43.249Z",
       "input": 9272784,
       "cached": 8623689,
       "output": 111273,
@@ -1722,13 +2090,14 @@
     },
     {
       "id": "s103",
-      "source": "relay",
-      "tool": "API via relay",
+      "source": "qwen",
+      "tool": "Qwen Code",
+      "account": null,
       "folder": "research-notes",
       "branch": "revamp-relay",
-      "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-05T12:56:40.699Z",
-      "endedAt": "2026-11-05T14:27:40.699Z",
+      "model": "qwen-4-coder-plus",
+      "startedAt": "2026-11-05T14:50:43.249Z",
+      "endedAt": "2026-11-05T16:21:43.249Z",
       "input": 9193986,
       "cached": 8550407,
       "output": 110328,
@@ -1738,11 +2107,12 @@
       "id": "s52",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": "Work",
       "folder": "data-pipeline",
       "branch": null,
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-18T06:56:40.699Z",
-      "endedAt": "2026-11-18T08:10:40.699Z",
+      "startedAt": "2026-11-18T08:50:43.249Z",
+      "endedAt": "2026-11-18T10:04:43.249Z",
       "input": 9029638,
       "cached": 8397563,
       "output": 108356,
@@ -1752,11 +2122,12 @@
       "id": "s92",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": "Work",
       "folder": "data-pipeline",
       "branch": "design-pass",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-08T06:56:40.699Z",
-      "endedAt": "2026-11-08T07:20:40.699Z",
+      "startedAt": "2026-11-08T08:50:43.249Z",
+      "endedAt": "2026-11-08T09:14:43.249Z",
       "input": 8734007,
       "cached": 8122627,
       "output": 104808,
@@ -1766,11 +2137,12 @@
       "id": "s39",
       "source": "relay",
       "tool": "API via relay",
+      "account": null,
       "folder": "blog",
       "branch": "nightly",
       "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-21T12:56:40.699Z",
-      "endedAt": "2026-11-21T14:39:40.699Z",
+      "startedAt": "2026-11-21T14:50:43.249Z",
+      "endedAt": "2026-11-21T16:33:43.249Z",
       "input": 8524366,
       "cached": 7927660,
       "output": 102292,
@@ -1780,11 +2152,12 @@
       "id": "s46",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "landing-site",
       "branch": null,
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-19T18:56:40.699Z",
-      "endedAt": "2026-11-19T19:18:40.699Z",
+      "startedAt": "2026-11-19T20:50:43.249Z",
+      "endedAt": "2026-11-19T21:12:43.249Z",
       "input": 8060253,
       "cached": 7496035,
       "output": 96723,
@@ -1794,11 +2167,12 @@
       "id": "s81",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "landing-site",
       "branch": "nightly",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-11T00:56:40.699Z",
-      "endedAt": "2026-11-11T03:03:40.699Z",
+      "startedAt": "2026-11-11T02:50:43.249Z",
+      "endedAt": "2026-11-11T04:57:43.249Z",
       "input": 8007124,
       "cached": 7446625,
       "output": 96085,
@@ -1808,11 +2182,12 @@
       "id": "s115",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "revamp-relay",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-02T12:56:40.699Z",
-      "endedAt": "2026-11-02T13:21:40.699Z",
+      "startedAt": "2026-11-02T14:50:43.249Z",
+      "endedAt": "2026-11-02T15:15:43.249Z",
       "input": 7869582,
       "cached": 7318711,
       "output": 94435,
@@ -1822,11 +2197,12 @@
       "id": "s116",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "landing-site",
       "branch": "design-pass",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-02T06:56:40.699Z",
-      "endedAt": "2026-11-02T07:58:40.699Z",
+      "startedAt": "2026-11-02T08:50:43.249Z",
+      "endedAt": "2026-11-02T09:52:43.249Z",
       "input": 7820336,
       "cached": 7272912,
       "output": 93844,
@@ -1836,11 +2212,12 @@
       "id": "s11",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "landing-site",
       "branch": "tests",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-28T12:56:40.699Z",
-      "endedAt": "2026-11-28T14:23:40.699Z",
+      "startedAt": "2026-11-28T14:50:43.249Z",
+      "endedAt": "2026-11-28T16:17:43.249Z",
       "input": 7767704,
       "cached": 7223965,
       "output": 93212,
@@ -1850,11 +2227,12 @@
       "id": "s102",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "data-pipeline",
       "branch": "main",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-05T18:56:40.699Z",
-      "endedAt": "2026-11-05T19:50:40.699Z",
+      "startedAt": "2026-11-05T20:50:43.249Z",
+      "endedAt": "2026-11-05T21:44:43.249Z",
       "input": 7654127,
       "cached": 7118338,
       "output": 91850,
@@ -1864,11 +2242,12 @@
       "id": "s26",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "landing-site",
       "branch": "design-pass",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-24T18:56:40.699Z",
-      "endedAt": "2026-11-24T21:08:40.699Z",
+      "startedAt": "2026-11-24T20:50:43.249Z",
+      "endedAt": "2026-11-24T23:02:43.249Z",
       "input": 7634450,
       "cached": 7100039,
       "output": 91613,
@@ -1878,11 +2257,12 @@
       "id": "s89",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "blog",
       "branch": "tests",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-09T00:56:40.699Z",
-      "endedAt": "2026-11-09T02:19:40.699Z",
+      "startedAt": "2026-11-09T02:50:43.249Z",
+      "endedAt": "2026-11-09T04:13:43.249Z",
       "input": 7312370,
       "cached": 6800504,
       "output": 87748,
@@ -1892,11 +2272,12 @@
       "id": "s105",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "nightly",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-05T00:56:40.699Z",
-      "endedAt": "2026-11-05T03:41:40.699Z",
+      "startedAt": "2026-11-05T02:50:43.249Z",
+      "endedAt": "2026-11-05T05:35:43.249Z",
       "input": 7186780,
       "cached": 6683705,
       "output": 86241,
@@ -1906,11 +2287,12 @@
       "id": "s70",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "usage-harbor",
       "branch": null,
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-13T18:56:40.699Z",
-      "endedAt": "2026-11-13T19:56:40.699Z",
+      "startedAt": "2026-11-13T20:50:43.249Z",
+      "endedAt": "2026-11-13T21:50:43.249Z",
       "input": 6952055,
       "cached": 6465411,
       "output": 83425,
@@ -1918,13 +2300,14 @@
     },
     {
       "id": "s76",
-      "source": "claude-code",
-      "tool": "Claude Code",
+      "source": "gemini",
+      "tool": "Gemini CLI",
+      "account": null,
       "folder": "landing-site",
       "branch": null,
-      "model": "claude-opus-5-5",
-      "startedAt": "2026-11-12T06:56:40.699Z",
-      "endedAt": "2026-11-12T08:48:40.699Z",
+      "model": "gemini-3-pro",
+      "startedAt": "2026-11-12T08:50:43.249Z",
+      "endedAt": "2026-11-12T10:42:43.249Z",
       "input": 6806655,
       "cached": 6330189,
       "output": 81680,
@@ -1932,13 +2315,14 @@
     },
     {
       "id": "s94",
-      "source": "opencode",
-      "tool": "OpenCode",
+      "source": "cline",
+      "tool": "Roo Code",
+      "account": null,
       "folder": "blog",
       "branch": null,
-      "model": "gpt-6-luna",
-      "startedAt": "2026-11-07T18:56:40.699Z",
-      "endedAt": "2026-11-07T20:34:40.699Z",
+      "model": "kimi-k3",
+      "startedAt": "2026-11-07T20:50:43.249Z",
+      "endedAt": "2026-11-07T22:28:43.249Z",
       "input": 6303989,
       "cached": 5862710,
       "output": 75648,
@@ -1948,11 +2332,12 @@
       "id": "s35",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "tests",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-22T12:56:40.699Z",
-      "endedAt": "2026-11-22T15:01:40.699Z",
+      "startedAt": "2026-11-22T14:50:43.249Z",
+      "endedAt": "2026-11-22T16:55:43.249Z",
       "input": 6126137,
       "cached": 5697307,
       "output": 73514,
@@ -1962,11 +2347,12 @@
       "id": "s63",
       "source": "relay",
       "tool": "API via relay",
+      "account": null,
       "folder": "research-notes",
       "branch": "nightly",
       "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-15T12:56:40.699Z",
-      "endedAt": "2026-11-15T15:17:40.699Z",
+      "startedAt": "2026-11-15T14:50:43.249Z",
+      "endedAt": "2026-11-15T17:11:43.249Z",
       "input": 6076716,
       "cached": 5651346,
       "output": 72921,
@@ -1976,11 +2362,12 @@
       "id": "s113",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "research-notes",
       "branch": "tests",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-03T00:56:40.699Z",
-      "endedAt": "2026-11-03T02:57:40.699Z",
+      "startedAt": "2026-11-03T02:50:43.249Z",
+      "endedAt": "2026-11-03T04:51:43.249Z",
       "input": 6028557,
       "cached": 5606558,
       "output": 72343,
@@ -1988,13 +2375,14 @@
     },
     {
       "id": "s13",
-      "source": "codex",
-      "tool": "Codex",
+      "source": "copilot",
+      "tool": "Copilot CLI",
+      "account": null,
       "folder": "research-notes",
       "branch": "revamp-relay",
-      "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-28T00:56:40.699Z",
-      "endedAt": "2026-11-28T03:37:40.699Z",
+      "model": "claude-sonnet-5",
+      "startedAt": "2026-11-28T02:50:43.249Z",
+      "endedAt": "2026-11-28T05:31:43.249Z",
       "input": 5950422,
       "cached": 5533892,
       "output": 71405,
@@ -2004,11 +2392,12 @@
       "id": "s118",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "research-notes",
       "branch": null,
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-01T18:56:40.699Z",
-      "endedAt": "2026-11-01T21:12:40.699Z",
+      "startedAt": "2026-11-01T20:50:43.249Z",
+      "endedAt": "2026-11-01T23:06:43.249Z",
       "input": 5875448,
       "cached": 5464167,
       "output": 70505,
@@ -2018,11 +2407,12 @@
       "id": "s59",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "blog",
       "branch": "tests",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-16T12:56:40.699Z",
-      "endedAt": "2026-11-16T15:39:40.699Z",
+      "startedAt": "2026-11-16T14:50:43.249Z",
+      "endedAt": "2026-11-16T17:33:43.249Z",
       "input": 5477219,
       "cached": 5093814,
       "output": 65727,
@@ -2032,11 +2422,12 @@
       "id": "s100",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "usage-harbor",
       "branch": null,
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-06T06:56:40.699Z",
-      "endedAt": "2026-11-06T09:26:40.699Z",
+      "startedAt": "2026-11-06T08:50:43.249Z",
+      "endedAt": "2026-11-06T11:20:43.249Z",
       "input": 5466495,
       "cached": 5083840,
       "output": 65598,
@@ -2046,11 +2437,12 @@
       "id": "s83",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "research-notes",
       "branch": "tests",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-10T12:56:40.699Z",
-      "endedAt": "2026-11-10T13:27:40.699Z",
+      "startedAt": "2026-11-10T14:50:43.249Z",
+      "endedAt": "2026-11-10T15:21:43.249Z",
       "input": 5126291,
       "cached": 4767451,
       "output": 61515,
@@ -2060,11 +2452,12 @@
       "id": "s50",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "design-pass",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-18T18:56:40.699Z",
-      "endedAt": "2026-11-18T21:46:40.699Z",
+      "startedAt": "2026-11-18T20:50:43.249Z",
+      "endedAt": "2026-11-18T23:40:43.249Z",
       "input": 5018439,
       "cached": 4667148,
       "output": 60221,
@@ -2074,11 +2467,12 @@
       "id": "s107",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": "Work",
       "folder": "data-pipeline",
       "branch": "tests",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-04T12:56:40.699Z",
-      "endedAt": "2026-11-04T14:05:40.699Z",
+      "startedAt": "2026-11-04T14:50:43.249Z",
+      "endedAt": "2026-11-04T15:59:43.249Z",
       "input": 4903797,
       "cached": 4560531,
       "output": 58846,
@@ -2088,11 +2482,12 @@
       "id": "s87",
       "source": "relay",
       "tool": "API via relay",
+      "account": null,
       "folder": "data-pipeline",
       "branch": "nightly",
       "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-09T12:56:40.699Z",
-      "endedAt": "2026-11-09T15:55:40.699Z",
+      "startedAt": "2026-11-09T14:50:43.249Z",
+      "endedAt": "2026-11-09T17:49:43.249Z",
       "input": 4721838,
       "cached": 4391309,
       "output": 56662,
@@ -2102,11 +2497,12 @@
       "id": "s111",
       "source": "relay",
       "tool": "API via relay",
+      "account": null,
       "folder": "landing-site",
       "branch": "nightly",
       "model": "gpt-6.2-astra",
-      "startedAt": "2026-11-03T12:56:40.699Z",
-      "endedAt": "2026-11-03T13:43:40.699Z",
+      "startedAt": "2026-11-03T14:50:43.249Z",
+      "endedAt": "2026-11-03T15:37:43.249Z",
       "input": 3859722,
       "cached": 3589541,
       "output": 46317,
@@ -2116,11 +2512,12 @@
       "id": "s74",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "blog",
       "branch": "design-pass",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-12T18:56:40.699Z",
-      "endedAt": "2026-11-12T19:34:40.699Z",
+      "startedAt": "2026-11-12T20:50:43.249Z",
+      "endedAt": "2026-11-12T21:28:43.249Z",
       "input": 3734540,
       "cached": 3473122,
       "output": 44814,
@@ -2130,11 +2527,12 @@
       "id": "s96",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "landing-site",
       "branch": "main",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-07T06:56:40.699Z",
-      "endedAt": "2026-11-07T09:48:40.699Z",
+      "startedAt": "2026-11-07T08:50:43.249Z",
+      "endedAt": "2026-11-07T11:42:43.249Z",
       "input": 3676892,
       "cached": 3419510,
       "output": 44123,
@@ -2144,11 +2542,12 @@
       "id": "s72",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": "Work",
       "folder": "data-pipeline",
       "branch": "main",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-13T06:56:40.699Z",
-      "endedAt": "2026-11-13T09:10:40.699Z",
+      "startedAt": "2026-11-13T08:50:43.249Z",
+      "endedAt": "2026-11-13T11:04:43.249Z",
       "input": 3588829,
       "cached": 3337611,
       "output": 43066,
@@ -2158,11 +2557,12 @@
       "id": "s37",
       "source": "codex",
       "tool": "Codex",
+      "account": "Work",
       "folder": "data-pipeline",
       "branch": "revamp-relay",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-22T00:56:40.699Z",
-      "endedAt": "2026-11-22T01:25:40.699Z",
+      "startedAt": "2026-11-22T02:50:43.249Z",
+      "endedAt": "2026-11-22T03:19:43.249Z",
       "input": 3433562,
       "cached": 3193213,
       "output": 41203,
@@ -2172,11 +2572,12 @@
       "id": "s48",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "research-notes",
       "branch": "main",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-19T06:56:40.699Z",
-      "endedAt": "2026-11-19T08:32:40.699Z",
+      "startedAt": "2026-11-19T08:50:43.249Z",
+      "endedAt": "2026-11-19T10:26:43.249Z",
       "input": 3435043,
       "cached": 3194590,
       "output": 41221,
@@ -2186,11 +2587,12 @@
       "id": "s24",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "blog",
       "branch": "main",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-11-25T06:56:40.699Z",
-      "endedAt": "2026-11-25T07:54:40.699Z",
+      "startedAt": "2026-11-25T08:50:43.249Z",
+      "endedAt": "2026-11-25T09:48:43.249Z",
       "input": 3109816,
       "cached": 2892129,
       "output": 37318,
@@ -2200,11 +2602,12 @@
       "id": "s98",
       "source": "opencode",
       "tool": "OpenCode",
+      "account": null,
       "folder": "research-notes",
       "branch": "design-pass",
       "model": "gpt-6-luna",
-      "startedAt": "2026-11-06T18:56:40.699Z",
-      "endedAt": "2026-11-06T20:12:40.699Z",
+      "startedAt": "2026-11-06T20:50:43.249Z",
+      "endedAt": "2026-11-06T22:06:43.249Z",
       "input": 2970615,
       "cached": 2762672,
       "output": 35647,
@@ -2214,11 +2617,12 @@
       "id": "s109",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "blog",
       "branch": "revamp-relay",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-04T00:56:40.699Z",
-      "endedAt": "2026-11-04T03:19:40.699Z",
+      "startedAt": "2026-11-04T02:50:43.249Z",
+      "endedAt": "2026-11-04T05:13:43.249Z",
       "input": 2501771,
       "cached": 2326647,
       "output": 30021,
@@ -2228,11 +2632,12 @@
       "id": "s61",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "landing-site",
       "branch": "revamp-relay",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-16T00:56:40.699Z",
-      "endedAt": "2026-11-16T02:03:40.699Z",
+      "startedAt": "2026-11-16T02:50:43.249Z",
+      "endedAt": "2026-11-16T03:57:43.249Z",
       "input": 2406504,
       "cached": 2238049,
       "output": 28878,
@@ -2240,13 +2645,14 @@
     },
     {
       "id": "s85",
-      "source": "codex",
-      "tool": "Codex",
+      "source": "copilot",
+      "tool": "Copilot CLI",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "revamp-relay",
-      "model": "gpt-6.1-sol",
-      "startedAt": "2026-11-10T00:56:40.699Z",
-      "endedAt": "2026-11-10T02:41:40.699Z",
+      "model": "claude-sonnet-5",
+      "startedAt": "2026-11-10T02:50:43.249Z",
+      "endedAt": "2026-11-10T04:35:43.249Z",
       "input": 2151562,
       "cached": 2000953,
       "output": 25819,
@@ -2256,11 +2662,12 @@
       "id": "s0",
       "source": "claude-code",
       "tool": "Claude Code",
+      "account": null,
       "folder": "usage-harbor",
       "branch": "main",
       "model": "claude-opus-5-5",
-      "startedAt": "2026-12-01T06:56:40.699Z",
-      "endedAt": "2026-12-01T07:16:40.699Z",
+      "startedAt": "2026-12-01T08:50:43.249Z",
+      "endedAt": "2026-12-01T09:10:43.249Z",
       "input": 2000000,
       "cached": 1860000,
       "output": 24000,
@@ -2274,43 +2681,43 @@
     },
     {
       "day": "2026-06-04",
-      "cost": 8.47
+      "cost": 10.02
     },
     {
       "day": "2026-06-05",
-      "cost": 7.41
+      "cost": 8.52
     },
     {
       "day": "2026-06-06",
-      "cost": 3.25
+      "cost": 3.55
     },
     {
       "day": "2026-06-07",
-      "cost": 3.23
+      "cost": 3.53
     },
     {
       "day": "2026-06-08",
-      "cost": 5.6
+      "cost": 6.41
     },
     {
       "day": "2026-06-09",
-      "cost": 4.71
+      "cost": 5.7
     },
     {
       "day": "2026-06-10",
-      "cost": 4.5
+      "cost": 5.79
     },
     {
       "day": "2026-06-11",
-      "cost": 5.08
+      "cost": 6.54
     },
     {
       "day": "2026-06-12",
-      "cost": 8.28
+      "cost": 9.91
     },
     {
       "day": "2026-06-13",
-      "cost": 4.98
+      "cost": 5.86
     },
     {
       "day": "2026-06-14",
@@ -2318,43 +2725,43 @@
     },
     {
       "day": "2026-06-15",
-      "cost": 11.45
+      "cost": 12.62
     },
     {
       "day": "2026-06-16",
-      "cost": 12.08
+      "cost": 13.28
     },
     {
       "day": "2026-06-17",
-      "cost": 10.65
+      "cost": 12.38
     },
     {
       "day": "2026-06-18",
-      "cost": 9.14
+      "cost": 10.8
     },
     {
       "day": "2026-06-19",
-      "cost": 7.03
+      "cost": 8.36
     },
     {
       "day": "2026-06-20",
-      "cost": 2.62
+      "cost": 3.27
     },
     {
       "day": "2026-06-21",
-      "cost": 4.13
+      "cost": 4.87
     },
     {
       "day": "2026-06-22",
-      "cost": 12.75
+      "cost": 14.55
     },
     {
       "day": "2026-06-23",
-      "cost": 12.53
+      "cost": 14.59
     },
     {
       "day": "2026-06-24",
-      "cost": 11.91
+      "cost": 14.05
     },
     {
       "day": "2026-06-25",
@@ -2362,43 +2769,43 @@
     },
     {
       "day": "2026-06-26",
-      "cost": 11.38
+      "cost": 14.07
     },
     {
       "day": "2026-06-27",
-      "cost": 6.08
+      "cost": 7.3
     },
     {
       "day": "2026-06-28",
-      "cost": 6.09
+      "cost": 6.83
     },
     {
       "day": "2026-06-29",
-      "cost": 11.04
+      "cost": 12.01
     },
     {
       "day": "2026-06-30",
-      "cost": 13.09
+      "cost": 14.57
     },
     {
       "day": "2026-07-01",
-      "cost": 16.92
+      "cost": 18.84
     },
     {
       "day": "2026-07-02",
-      "cost": 17.35
+      "cost": 19.42
     },
     {
       "day": "2026-07-03",
-      "cost": 15.93
+      "cost": 18.66
     },
     {
       "day": "2026-07-04",
-      "cost": 5.46
+      "cost": 6.99
     },
     {
       "day": "2026-07-05",
-      "cost": 3.69
+      "cost": 5.27
     },
     {
       "day": "2026-07-06",
@@ -2406,43 +2813,43 @@
     },
     {
       "day": "2026-07-07",
-      "cost": 13.3
+      "cost": 15.66
     },
     {
       "day": "2026-07-08",
-      "cost": 13.8
+      "cost": 15.04
     },
     {
       "day": "2026-07-09",
-      "cost": 16.95
+      "cost": 18.37
     },
     {
       "day": "2026-07-10",
-      "cost": 20.86
+      "cost": 23.29
     },
     {
       "day": "2026-07-11",
-      "cost": 10.18
+      "cost": 11.34
     },
     {
       "day": "2026-07-12",
-      "cost": 10.56
+      "cost": 11.71
     },
     {
       "day": "2026-07-13",
-      "cost": 19.43
+      "cost": 22.94
     },
     {
       "day": "2026-07-14",
-      "cost": 13
+      "cost": 17.06
     },
     {
       "day": "2026-07-15",
-      "cost": 12.3
+      "cost": 15.71
     },
     {
       "day": "2026-07-16",
-      "cost": 13.25
+      "cost": 16.03
     },
     {
       "day": "2026-07-17",
@@ -2450,43 +2857,43 @@
     },
     {
       "day": "2026-07-18",
-      "cost": 6.54
+      "cost": 7.72
     },
     {
       "day": "2026-07-19",
-      "cost": 8.39
+      "cost": 9.78
     },
     {
       "day": "2026-07-20",
-      "cost": 22.24
+      "cost": 25.49
     },
     {
       "day": "2026-07-21",
-      "cost": 27.23
+      "cost": 29.69
     },
     {
       "day": "2026-07-22",
-      "cost": 25.52
+      "cost": 27.93
     },
     {
       "day": "2026-07-23",
-      "cost": 17.97
+      "cost": 21.5
     },
     {
       "day": "2026-07-24",
-      "cost": 16.41
+      "cost": 20.18
     },
     {
       "day": "2026-07-25",
-      "cost": 8.63
+      "cost": 10.07
     },
     {
       "day": "2026-07-26",
-      "cost": 9.19
+      "cost": 10.91
     },
     {
       "day": "2026-07-27",
-      "cost": 21.79
+      "cost": 26.61
     },
     {
       "day": "2026-07-28",
@@ -2494,43 +2901,43 @@
     },
     {
       "day": "2026-07-29",
-      "cost": 18.81
+      "cost": 22.23
     },
     {
       "day": "2026-07-30",
-      "cost": 23.1
+      "cost": 25.59
     },
     {
       "day": "2026-07-31",
-      "cost": 24.14
+      "cost": 25.98
     },
     {
       "day": "2026-08-01",
-      "cost": 8.32
+      "cost": 9.43
     },
     {
       "day": "2026-08-02",
-      "cost": 7.3
+      "cost": 9
     },
     {
       "day": "2026-08-03",
-      "cost": 17.93
+      "cost": 22.07
     },
     {
       "day": "2026-08-04",
-      "cost": 23.17
+      "cost": 27.65
     },
     {
       "day": "2026-08-05",
-      "cost": 31.79
+      "cost": 37.69
     },
     {
       "day": "2026-08-06",
-      "cost": 33.26
+      "cost": 39.28
     },
     {
       "day": "2026-08-07",
-      "cost": 27.79
+      "cost": 31.68
     },
     {
       "day": "2026-08-08",
@@ -2538,43 +2945,43 @@
     },
     {
       "day": "2026-08-09",
-      "cost": 11.38
+      "cost": 12.5
     },
     {
       "day": "2026-08-10",
-      "cost": 18.74
+      "cost": 21.65
     },
     {
       "day": "2026-08-11",
-      "cost": 15.88
+      "cost": 19.42
     },
     {
       "day": "2026-08-12",
-      "cost": 14.83
+      "cost": 19.27
     },
     {
       "day": "2026-08-13",
-      "cost": 17.57
+      "cost": 22.36
     },
     {
       "day": "2026-08-14",
-      "cost": 28.1
+      "cost": 33.4
     },
     {
       "day": "2026-08-15",
-      "cost": 15.51
+      "cost": 18.23
     },
     {
       "day": "2026-08-16",
-      "cost": 14.91
+      "cost": 17.17
     },
     {
       "day": "2026-08-17",
-      "cost": 34.45
+      "cost": 37.71
     },
     {
       "day": "2026-08-18",
-      "cost": 34.6
+      "cost": 38.33
     },
     {
       "day": "2026-08-19",
@@ -2582,43 +2989,43 @@
     },
     {
       "day": "2026-08-20",
-      "cost": 24.72
+      "cost": 29.19
     },
     {
       "day": "2026-08-21",
-      "cost": 18.09
+      "cost": 21.71
     },
     {
       "day": "2026-08-22",
-      "cost": 7.28
+      "cost": 9.08
     },
     {
       "day": "2026-08-23",
-      "cost": 11.93
+      "cost": 13.94
     },
     {
       "day": "2026-08-24",
-      "cost": 33.74
+      "cost": 38.51
     },
     {
       "day": "2026-08-25",
-      "cost": 31.66
+      "cost": 37.04
     },
     {
       "day": "2026-08-26",
-      "cost": 30.04
+      "cost": 35.44
     },
     {
       "day": "2026-08-27",
-      "cost": 28.5
+      "cost": 34.11
     },
     {
       "day": "2026-08-28",
-      "cost": 28.44
+      "cost": 35.25
     },
     {
       "day": "2026-08-29",
-      "cost": 15.04
+      "cost": 17.87
     },
     {
       "day": "2026-08-30",
@@ -2626,43 +3033,43 @@
     },
     {
       "day": "2026-08-31",
-      "cost": 25.91
+      "cost": 28.28
     },
     {
       "day": "2026-09-01",
-      "cost": 32.27
+      "cost": 35.98
     },
     {
       "day": "2026-09-02",
-      "cost": 39.71
+      "cost": 44.19
     },
     {
       "day": "2026-09-03",
-      "cost": 39.19
+      "cost": 44.07
     },
     {
       "day": "2026-09-04",
-      "cost": 34.88
+      "cost": 41.34
     },
     {
       "day": "2026-09-05",
-      "cost": 11.26
+      "cost": 14.73
     },
     {
       "day": "2026-09-06",
-      "cost": 8.09
+      "cost": 11.56
     },
     {
       "day": "2026-09-07",
-      "cost": 23.63
+      "cost": 30.52
     },
     {
       "day": "2026-09-08",
-      "cost": 29.07
+      "cost": 33.7
     },
     {
       "day": "2026-09-09",
-      "cost": 30.04
+      "cost": 32.51
     },
     {
       "day": "2026-09-10",
@@ -2670,43 +3077,43 @@
     },
     {
       "day": "2026-09-11",
-      "cost": 44.58
+      "cost": 49.91
     },
     {
       "day": "2026-09-12",
-      "cost": 21.19
+      "cost": 23.54
     },
     {
       "day": "2026-09-13",
-      "cost": 21.29
+      "cost": 23.71
     },
     {
       "day": "2026-09-14",
-      "cost": 36.45
+      "cost": 43.8
     },
     {
       "day": "2026-09-15",
-      "cost": 24.33
+      "cost": 32.22
     },
     {
       "day": "2026-09-16",
-      "cost": 24.32
+      "cost": 30.64
     },
     {
       "day": "2026-09-17",
-      "cost": 24.84
+      "cost": 30.05
     },
     {
       "day": "2026-09-18",
-      "cost": 22.58
+      "cost": 27.42
     },
     {
       "day": "2026-09-19",
-      "cost": 12.62
+      "cost": 14.83
     },
     {
       "day": "2026-09-20",
-      "cost": 15.72
+      "cost": 18.33
     },
     {
       "day": "2026-09-21",
@@ -2714,43 +3121,43 @@
     },
     {
       "day": "2026-09-22",
-      "cost": 48.67
+      "cost": 52.79
     },
     {
       "day": "2026-09-23",
-      "cost": 42.2
+      "cost": 46.63
     },
     {
       "day": "2026-09-24",
-      "cost": 29.24
+      "cost": 35.54
     },
     {
       "day": "2026-09-25",
-      "cost": 28.36
+      "cost": 34.54
     },
     {
       "day": "2026-09-26",
-      "cost": 14.54
+      "cost": 16.95
     },
     {
       "day": "2026-09-27",
-      "cost": 15.31
+      "cost": 18.29
     },
     {
       "day": "2026-09-28",
-      "cost": 35.47
+      "cost": 43.33
     },
     {
       "day": "2026-09-29",
-      "cost": 31.95
+      "cost": 38.78
     },
     {
       "day": "2026-09-30",
-      "cost": 30.19
+      "cost": 35.32
     },
     {
       "day": "2026-10-01",
-      "cost": 37.11
+      "cost": 40.75
     },
     {
       "day": "2026-10-02",
@@ -2758,43 +3165,43 @@
     },
     {
       "day": "2026-10-03",
-      "cost": 12.02
+      "cost": 13.85
     },
     {
       "day": "2026-10-04",
-      "cost": 11.1
+      "cost": 13.76
     },
     {
       "day": "2026-10-05",
-      "cost": 27.35
+      "cost": 33.45
     },
     {
       "day": "2026-10-06",
-      "cost": 35.87
+      "cost": 42.68
     },
     {
       "day": "2026-10-07",
-      "cost": 47.38
+      "cost": 56.17
     },
     {
       "day": "2026-10-08",
-      "cost": 46.29
+      "cost": 54.5
     },
     {
       "day": "2026-10-09",
-      "cost": 38.3
+      "cost": 43.25
     },
     {
       "day": "2026-10-10",
-      "cost": 16.94
+      "cost": 18.39
     },
     {
       "day": "2026-10-11",
-      "cost": 15.12
+      "cost": 16.72
     },
     {
       "day": "2026-10-12",
-      "cost": 24.4
+      "cost": 28.44
     },
     {
       "day": "2026-10-13",
@@ -2802,43 +3209,43 @@
     },
     {
       "day": "2026-10-14",
-      "cost": 19.67
+      "cost": 25.71
     },
     {
       "day": "2026-10-15",
-      "cost": 24.94
+      "cost": 31.3
     },
     {
       "day": "2026-10-16",
-      "cost": 38.82
+      "cost": 45.94
     },
     {
       "day": "2026-10-17",
-      "cost": 19.93
+      "cost": 23.42
     },
     {
       "day": "2026-10-18",
-      "cost": 19.02
+      "cost": 21.7
     },
     {
       "day": "2026-10-19",
-      "cost": 44
+      "cost": 47.97
     },
     {
       "day": "2026-10-20",
-      "cost": 42.34
+      "cost": 47.33
     },
     {
       "day": "2026-10-21",
-      "cost": 35.26
+      "cost": 41.52
     },
     {
       "day": "2026-10-22",
-      "cost": 29.11
+      "cost": 34.32
     },
     {
       "day": "2026-10-23",
-      "cost": 20.53
+      "cost": 24.9
     },
     {
       "day": "2026-10-24",
@@ -2846,43 +3253,43 @@
     },
     {
       "day": "2026-10-25",
-      "cost": 15.29
+      "cost": 17.68
     },
     {
       "day": "2026-10-26",
-      "cost": 39.74
+      "cost": 45.46
     },
     {
       "day": "2026-10-27",
-      "cost": 36.26
+      "cost": 42.57
     },
     {
       "day": "2026-10-28",
-      "cost": 34.46
+      "cost": 40.64
     },
     {
       "day": "2026-10-29",
-      "cost": 32.12
+      "cost": 38.72
     },
     {
       "day": "2026-10-30",
-      "cost": 32.86
+      "cost": 40.67
     },
     {
       "day": "2026-10-31",
-      "cost": 17.03
+      "cost": 19.99
     },
     {
       "day": "2026-11-01",
-      "cost": 15.18
+      "cost": 16.7
     },
     {
       "day": "2026-11-02",
-      "cost": 28.73
+      "cost": 31.48
     },
     {
       "day": "2026-11-03",
-      "cost": 36.99
+      "cost": 41.28
     },
     {
       "day": "2026-11-04",
@@ -2890,43 +3297,43 @@
     },
     {
       "day": "2026-11-05",
-      "cost": 41.42
+      "cost": 46.86
     },
     {
       "day": "2026-11-06",
-      "cost": 35.62
+      "cost": 42.77
     },
     {
       "day": "2026-11-07",
-      "cost": 10.9
+      "cost": 14.58
     },
     {
       "day": "2026-11-08",
-      "cost": 8.6
+      "cost": 12.19
     },
     {
       "day": "2026-11-09",
-      "cost": 25.93
+      "cost": 32.77
     },
     {
       "day": "2026-11-10",
-      "cost": 29.9
+      "cost": 34.16
     },
     {
       "day": "2026-11-11",
-      "cost": 31.27
+      "cost": 33.68
     },
     {
       "day": "2026-11-12",
-      "cost": 39.42
+      "cost": 43.2
     },
     {
       "day": "2026-11-13",
-      "cost": 45.07
+      "cost": 50.53
     },
     {
       "day": "2026-11-14",
-      "cost": 21.31
+      "cost": 23.62
     },
     {
       "day": "2026-11-15",
@@ -2934,67 +3341,67 @@
     },
     {
       "day": "2026-11-16",
-      "cost": 33.93
+      "cost": 41.56
     },
     {
       "day": "2026-11-17",
-      "cost": 23.52
+      "cost": 31.23
     },
     {
       "day": "2026-11-18",
-      "cost": 24.83
+      "cost": 30.89
     },
     {
       "day": "2026-11-19",
-      "cost": 24.31
+      "cost": 29.44
     },
     {
       "day": "2026-11-20",
-      "cost": 22.85
+      "cost": 27.66
     },
     {
       "day": "2026-11-21",
-      "cost": 13.19
+      "cost": 15.45
     },
     {
       "day": "2026-11-22",
-      "cost": 16.2
+      "cost": 18.85
     },
     {
       "day": "2026-11-23",
-      "cost": 42.82
+      "cost": 48.24
     },
     {
       "day": "2026-11-24",
-      "cost": 48.81
+      "cost": 52.79
     },
     {
       "day": "2026-11-25",
-      "cost": 39.81
+      "cost": 44.55
     },
     {
       "day": "2026-11-26",
-      "cost": 28.13
+      "cost": 34.59
     },
     {
       "day": "2026-11-27",
-      "cost": 29.06
+      "cost": 35.05
     },
     {
       "day": "2026-11-28",
-      "cost": 14.64
+      "cost": 17.07
     },
     {
       "day": "2026-11-29",
-      "cost": 15.55
+      "cost": 18.69
     },
     {
       "day": "2026-11-30",
-      "cost": 35.36
+      "cost": 43.19
     },
     {
       "day": "2026-12-01",
-      "cost": 31.06
+      "cost": 37.6
     }
   ],
   "rhythm": [
@@ -3183,16 +3590,17 @@
   ],
   "insights": {
     "cacheRate": 0.94,
-    "cacheSaved": 2676.66,
+    "cacheSaved": 3117.3,
     "priciestSession": {
       "id": "s1",
       "source": "codex",
       "tool": "Codex",
+      "account": null,
       "folder": "landing-site",
       "branch": "revamp-relay",
       "model": "gpt-6.1-sol",
-      "startedAt": "2026-12-01T00:56:40.699Z",
-      "endedAt": "2026-12-01T01:53:40.699Z",
+      "startedAt": "2026-12-01T02:50:43.249Z",
+      "endedAt": "2026-12-01T03:47:43.249Z",
       "input": 58666561,
       "cached": 54559902,
       "output": 703999,
@@ -3204,9 +3612,9 @@
       "share": 0.38
     },
     "forecast": {
-      "expected": 193.61,
-      "low": 151.02,
-      "high": 236.2
+      "expected": 230.74,
+      "low": 179.98,
+      "high": 281.5
     },
     "forecastDays": 56,
     "historyDays": 182,
@@ -3227,19 +3635,551 @@
     }
   },
   "limits": {
+    "claude": {
+      "kind": "actual",
+      "at": "2026-12-01T09:50:03.276Z",
+      "plan": "max",
+      "name": "5 hour",
+      "usedPercent": 62,
+      "windowMinutes": 300,
+      "resetsAt": "2026-12-01T12:14:43.276Z",
+      "start": "2026-12-01T07:14:43.276Z",
+      "runOutAt": "2026-12-01T10:56:43.276Z",
+      "windows": [
+        {
+          "name": "5 hour",
+          "usedPercent": 62,
+          "windowMinutes": 300,
+          "resetsAt": "2026-12-01T12:14:43.276Z",
+          "start": "2026-12-01T07:14:43.276Z",
+          "runOutAt": "2026-12-01T10:56:43.276Z"
+        },
+        {
+          "name": "weekly",
+          "usedPercent": 41,
+          "windowMinutes": 10080,
+          "resetsAt": "2026-12-05T14:38:43.276Z",
+          "start": "2026-11-28T14:38:43.276Z",
+          "runOutAt": null
+        }
+      ],
+      "end": null,
+      "cost": null,
+      "calls": null
+    },
     "codex": {
+      "kind": "actual",
+      "at": "2026-12-01T09:50:03.276Z",
+      "plan": "pro",
+      "name": "weekly",
       "usedPercent": 79,
       "windowMinutes": 10080,
-      "resetsAt": "2026-12-04T13:16:41.000Z",
-      "plan": "pro",
-      "at": "2026-12-01T07:46:40.699Z"
+      "resetsAt": "2026-12-04T09:50:43.276Z",
+      "start": "2026-11-27T09:50:43.276Z",
+      "runOutAt": "2026-12-03T12:14:43.276Z",
+      "windows": [
+        {
+          "name": "5 hour",
+          "usedPercent": 23,
+          "windowMinutes": 300,
+          "resetsAt": "2026-12-01T13:20:43.276Z",
+          "start": "2026-12-01T08:20:43.276Z",
+          "runOutAt": null
+        },
+        {
+          "name": "weekly",
+          "usedPercent": 79,
+          "windowMinutes": 10080,
+          "resetsAt": "2026-12-04T09:50:43.276Z",
+          "start": "2026-11-27T09:50:43.276Z",
+          "runOutAt": "2026-12-03T12:14:43.276Z"
+        }
+      ],
+      "end": null,
+      "cost": null,
+      "calls": null
     },
-    "claude": {
-      "start": "2026-12-01T05:20:40.699Z",
-      "end": "2026-12-01T10:20:40.699Z",
-      "cost": 6.2,
-      "calls": 84
+    "copilot": {
+      "kind": "actual",
+      "at": "2026-12-01T09:50:03.276Z",
+      "plan": "pro",
+      "name": "premium requests",
+      "usedPercent": 47,
+      "windowMinutes": null,
+      "resetsAt": "2026-12-13T09:50:43.276Z",
+      "start": null,
+      "runOutAt": null,
+      "windows": [
+        {
+          "name": "premium requests",
+          "usedPercent": 47,
+          "used": 141,
+          "entitlement": 300,
+          "windowMinutes": null,
+          "resetsAt": "2026-12-13T09:50:43.249Z",
+          "start": null,
+          "runOutAt": null,
+          "unlimited": false
+        }
+      ],
+      "end": null,
+      "cost": null,
+      "calls": null
     }
+  },
+  "limitHistory": {
+    "claude": [
+      {
+        "at": "2026-11-17T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 87
+      },
+      {
+        "at": "2026-11-18T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 78
+      },
+      {
+        "at": "2026-11-19T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 87
+      },
+      {
+        "at": "2026-11-20T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 86
+      },
+      {
+        "at": "2026-11-21T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 44
+      },
+      {
+        "at": "2026-11-22T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 87
+      },
+      {
+        "at": "2026-11-23T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 82
+      },
+      {
+        "at": "2026-11-24T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 86
+      },
+      {
+        "at": "2026-11-25T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 87
+      },
+      {
+        "at": "2026-11-26T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 87
+      },
+      {
+        "at": "2026-11-27T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 81
+      },
+      {
+        "at": "2026-11-28T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 43
+      },
+      {
+        "at": "2026-11-29T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 75
+      },
+      {
+        "at": "2026-11-30T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 87
+      },
+      {
+        "at": "2026-12-01T00:00:00.000Z",
+        "name": "5 hour",
+        "usedPercent": 79
+      }
+    ],
+    "codex": [
+      {
+        "at": "2026-11-17T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 66
+      },
+      {
+        "at": "2026-11-18T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 79
+      },
+      {
+        "at": "2026-11-19T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 9
+      },
+      {
+        "at": "2026-11-20T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 17
+      },
+      {
+        "at": "2026-11-21T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 16
+      },
+      {
+        "at": "2026-11-22T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 46
+      },
+      {
+        "at": "2026-11-23T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 48
+      },
+      {
+        "at": "2026-11-24T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 61
+      },
+      {
+        "at": "2026-11-25T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 76
+      },
+      {
+        "at": "2026-11-26T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 11
+      },
+      {
+        "at": "2026-11-27T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 15
+      },
+      {
+        "at": "2026-11-28T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 13
+      },
+      {
+        "at": "2026-11-29T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 40
+      },
+      {
+        "at": "2026-11-30T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 56
+      },
+      {
+        "at": "2026-12-01T00:00:00.000Z",
+        "name": "weekly",
+        "usedPercent": 55
+      }
+    ],
+    "copilot": [
+      {
+        "at": "2026-11-17T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 25
+      },
+      {
+        "at": "2026-11-18T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 26
+      },
+      {
+        "at": "2026-11-19T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 27
+      },
+      {
+        "at": "2026-11-20T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 29
+      },
+      {
+        "at": "2026-11-21T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 16
+      },
+      {
+        "at": "2026-11-22T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 33
+      },
+      {
+        "at": "2026-11-23T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 33
+      },
+      {
+        "at": "2026-11-24T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 36
+      },
+      {
+        "at": "2026-11-25T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 38
+      },
+      {
+        "at": "2026-11-26T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 40
+      },
+      {
+        "at": "2026-11-27T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 39
+      },
+      {
+        "at": "2026-11-28T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 21
+      },
+      {
+        "at": "2026-11-29T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 41
+      },
+      {
+        "at": "2026-11-30T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 46
+      },
+      {
+        "at": "2026-12-01T00:00:00.000Z",
+        "name": "premium requests",
+        "usedPercent": 45
+      }
+    ]
+  },
+  "windowUse": {
+    "claude": {
+      "name": "5 hour",
+      "start": "2026-12-01T07:14:43.249Z",
+      "end": "2026-12-01T09:50:43.278Z",
+      "cost": 14.62,
+      "calls": 212,
+      "bySession": [
+        {
+          "session": "s-0",
+          "folder": "usage-harbor",
+          "cost": 5.56,
+          "calls": 74
+        },
+        {
+          "session": "s-1",
+          "folder": "landing-site",
+          "cost": 2.49,
+          "calls": 31
+        },
+        {
+          "session": "t-0",
+          "folder": "usage-harbor",
+          "cost": 2.05,
+          "calls": 29
+        },
+        {
+          "session": "s-2",
+          "folder": "data-pipeline",
+          "cost": 1.32,
+          "calls": 18
+        },
+        {
+          "session": "t-1",
+          "folder": "landing-site",
+          "cost": 1.17,
+          "calls": 12
+        },
+        {
+          "session": "t-2",
+          "folder": "data-pipeline",
+          "cost": 0.58,
+          "calls": 7
+        }
+      ],
+      "byProject": [
+        {
+          "name": "usage-harbor",
+          "cost": 7.6
+        },
+        {
+          "name": "landing-site",
+          "cost": 4.53
+        },
+        {
+          "name": "data-pipeline",
+          "cost": 2.49
+        }
+      ],
+      "byModel": [
+        {
+          "name": "claude-opus-5-5",
+          "cost": 10.82
+        },
+        {
+          "name": "claude-sonnet-5",
+          "cost": 3.07
+        },
+        {
+          "name": "claude-haiku-5-5",
+          "cost": 0.73
+        }
+      ],
+      "byAgent": {
+        "main": 10.31,
+        "subagent": 4.31
+      },
+      "cacheMisses": [
+        {
+          "at": "2026-12-01T09:03:43.278Z",
+          "session": "s-0",
+          "folder": "usage-harbor",
+          "model": "claude-opus-5-5",
+          "input": 182400,
+          "cachedShare": 0.04,
+          "cost": 0.88
+        },
+        {
+          "at": "2026-12-01T08:15:43.278Z",
+          "session": "s-1",
+          "folder": "landing-site",
+          "model": "claude-opus-5-5",
+          "input": 141000,
+          "cachedShare": 0.12,
+          "cost": 0.58
+        },
+        {
+          "at": "2026-12-01T07:40:43.278Z",
+          "session": "t-0",
+          "folder": "usage-harbor",
+          "model": "claude-sonnet-5",
+          "input": 96200,
+          "cachedShare": 0.31,
+          "cost": 0.22
+        }
+      ]
+    },
+    "codex": {
+      "name": "weekly",
+      "start": "2026-11-27T12:14:43.249Z",
+      "end": "2026-12-01T09:50:43.278Z",
+      "cost": 96.4,
+      "calls": 1380,
+      "bySession": [
+        {
+          "session": "s-0",
+          "folder": "usage-harbor",
+          "cost": 36.63,
+          "calls": 74
+        },
+        {
+          "session": "s-1",
+          "folder": "research-notes",
+          "cost": 16.39,
+          "calls": 31
+        },
+        {
+          "session": "t-0",
+          "folder": "usage-harbor",
+          "cost": 13.5,
+          "calls": 29
+        },
+        {
+          "session": "s-2",
+          "folder": "blog",
+          "cost": 8.68,
+          "calls": 18
+        },
+        {
+          "session": "t-1",
+          "folder": "research-notes",
+          "cost": 7.71,
+          "calls": 12
+        },
+        {
+          "session": "t-2",
+          "folder": "blog",
+          "cost": 3.86,
+          "calls": 7
+        }
+      ],
+      "byProject": [
+        {
+          "name": "usage-harbor",
+          "cost": 50.13
+        },
+        {
+          "name": "research-notes",
+          "cost": 29.88
+        },
+        {
+          "name": "blog",
+          "cost": 16.39
+        }
+      ],
+      "byModel": [
+        {
+          "name": "gpt-6.1-sol",
+          "cost": 82.9
+        },
+        {
+          "name": "gpt-6-luna",
+          "cost": 13.5
+        }
+      ],
+      "byAgent": {
+        "main": 96.4,
+        "subagent": 0
+      },
+      "cacheMisses": [
+        {
+          "at": "2026-12-01T09:03:43.278Z",
+          "session": "s-0",
+          "folder": "usage-harbor",
+          "model": "gpt-6.1-sol",
+          "input": 182400,
+          "cachedShare": 0.04,
+          "cost": 5.78
+        },
+        {
+          "at": "2026-12-01T08:15:43.278Z",
+          "session": "s-1",
+          "folder": "research-notes",
+          "model": "gpt-6.1-sol",
+          "input": 141000,
+          "cachedShare": 0.12,
+          "cost": 3.86
+        },
+        {
+          "at": "2026-12-01T07:40:43.278Z",
+          "session": "t-0",
+          "folder": "usage-harbor",
+          "model": "gpt-6-luna",
+          "input": 96200,
+          "cachedShare": 0.31,
+          "cost": 1.45
+        }
+      ]
+    }
+  },
+  "statusline": {
+    "available": true,
+    "installed": true,
+    "previous": "~/bin/my-statusline.sh",
+    "lastSeenAt": "2026-12-01T09:50:03.249Z",
+    "error": null
+  },
+  "update": {
+    "version": "1.0.5",
+    "url": "https://example.invalid/releases/v1.0.5"
   },
   "budgets": [
     {
@@ -3282,9 +4222,9 @@
     },
     "recent": [
       {
-        "at": "2026-12-01T07:51:40.699Z",
+        "at": "2026-12-01T09:45:43.249Z",
         "client": "Python (OpenAI SDK)",
-        "keyHint": "…a1b2",
+        "keyHint": "\u2026a1b2",
         "endpoint": "/v1/responses",
         "model": "gpt-6.2-astra",
         "status": 200,
@@ -3292,9 +4232,9 @@
         "cost": 0.21
       },
       {
-        "at": "2026-12-01T07:22:40.699Z",
+        "at": "2026-12-01T09:16:43.249Z",
         "client": "Codex",
-        "keyHint": "…9f3c",
+        "keyHint": "\u20269f3c",
         "endpoint": "/v1/responses",
         "model": "gpt-6.1-sol",
         "status": 429,
@@ -3302,9 +4242,9 @@
         "cost": 0
       },
       {
-        "at": "2026-12-01T07:18:40.699Z",
+        "at": "2026-12-01T09:12:43.249Z",
         "client": "Codex",
-        "keyHint": "…9f3c",
+        "keyHint": "\u20269f3c",
         "endpoint": "/v1/responses",
         "model": "gpt-6.1-sol",
         "status": 200,
@@ -3312,9 +4252,9 @@
         "cost": 0.63
       },
       {
-        "at": "2026-12-01T07:00:40.699Z",
+        "at": "2026-12-01T08:54:43.249Z",
         "client": "Node (Anthropic SDK)",
-        "keyHint": "…77de",
+        "keyHint": "\u202677de",
         "endpoint": "/anthropic/v1/messages",
         "model": "claude-sonnet-5",
         "status": 200,
@@ -3322,20 +4262,20 @@
         "cost": 0.03
       },
       {
-        "at": "2026-12-01T06:32:40.699Z",
+        "at": "2026-12-01T08:26:43.249Z",
         "client": "Python (OpenAI SDK)",
-        "keyHint": "…a1b2",
+        "keyHint": "\u2026a1b2",
         "endpoint": "/v1/embeddings",
         "model": "text-embedding-4-small",
         "status": 200,
         "milliseconds": 310,
-        "cost": 0.00004
+        "cost": 4e-05
       }
     ]
   },
   "prices": {
     "source": "litellm",
-    "updatedAt": "2026-12-01T02:56:40.699Z",
+    "updatedAt": "2026-12-01T04:50:43.249Z",
     "models": 412,
     "autoUpdate": true,
     "overrides": [
@@ -3358,9 +4298,9 @@
     ]
   },
   "official": {
-    "checkedAt": "2026-12-01T05:56:40.699Z",
-    "start": "2026-11-24T07:56:40.699Z",
-    "end": "2026-12-01T07:56:40.699Z",
+    "checkedAt": "2026-12-01T07:50:43.249Z",
+    "start": "2026-11-24T09:50:43.249Z",
+    "end": "2026-12-01T09:50:43.249Z",
     "costs": [
       {
         "day": "2026-11-25",
@@ -3408,12 +4348,35 @@
     "sources": {
       "claude-code": true,
       "codex": true,
-      "opencode": true
+      "opencode": true,
+      "gemini": true,
+      "copilot": true,
+      "cline": true,
+      "qwen": true
     },
     "adminKeySaved": {
       "openai": true
     },
-    "loginItemSupported": true
+    "loginItemSupported": true,
+    "alertThresholds": [
+      80,
+      95
+    ],
+    "checkUpdates": true,
+    "extraFolders": [
+      {
+        "id": "f1",
+        "source": "claude-code",
+        "path": "~/.claude-work",
+        "label": "Work"
+      },
+      {
+        "id": "f2",
+        "source": "codex",
+        "path": "~/work/.codex",
+        "label": "Work"
+      }
+    ]
   },
   "issue": null
 }

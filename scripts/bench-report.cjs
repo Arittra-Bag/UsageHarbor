@@ -1,5 +1,5 @@
 "use strict";
-// Times ledger.report() and budget() on 500,000 rows over 180 days. Usage: node scripts/bench-report.cjs [rows]
+// Times ledger.report(), with limits and window use, and budget() on 500,000 rows over 180 days. Usage: node scripts/bench-report.cjs [rows]
 const { mkdtempSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
 const { tmpdir } = require("node:os");
@@ -45,7 +45,8 @@ while (made < ROWS) {
       model, client: kind.client, project: kind.source === "relay" ? null : project, branch: "main", session,
       endpoint: kind.source === "relay" ? "/v1/responses" : kind.source, status: 200, milliseconds: 800,
       input, cached: Math.floor(input * random()), cacheWrite: 0, cacheWrite1h: 0, output: Math.floor(random() * 4000),
-      reasoning: null, speed: null, geo: null, keyHint: null, knownCost: null });
+      reasoning: null, speed: null, geo: null, keyHint: null, knownCost: null,
+      agent: kind.source === "claude-code" ? (random() < 0.3 ? "subagent" : "main") : null });
   }
   ledger.insert(rows);
 }
@@ -66,6 +67,30 @@ function time(label, fn, runs = 5) {
 const timeZone = "America/New_York";
 console.log(`${made} rows inserted in ${(fillMs / 1000).toFixed(1)} s`);
 for (const days of [1, 7, 30, 90]) time(`report ${days} days`, () => ledger.report({ now, days, timeZone }));
+// Two weeks of readings every 5 minutes, then weekly binding windows, the widest window use reads.
+const iso = ms => new Date(ms).toISOString();
+const ms = now.getTime();
+for (let at = ms - 14 * 86400000, i = 0; at <= ms; at += 300000, i++) {
+  ledger.setLimit("claude", { at: iso(at), windows: [{ name: "5 hour", usedPercent: i % 100, resetsAt: iso(ms + 3600000), windowMinutes: 300 },
+    { name: "weekly", usedPercent: 95, resetsAt: iso(ms + 3600000), windowMinutes: 10080 }] });
+  ledger.setLimit("codex", { at: iso(at), plan: "pro", primary: { used_percent: i % 50, window_minutes: 300, resets_at: (ms + 3600000) / 1000 },
+    secondary: { used_percent: 90, window_minutes: 10080, resets_at: (ms + 3600000) / 1000 } });
+}
+// The generator above leaves the last week nearly empty, so window use gets a heavy week of its own: 40,000 calls.
+// Sessions of 200 calls keep one project and model each, as real ones mostly do.
+const week = Array.from({ length: 40000 }, (_, i) => {
+  const s = Math.floor(i / 200);
+  const kind = SOURCES[s % 4 === 0 ? 1 : 0];
+  const input = 2000 + Math.floor(random() * 150000);
+  return { source: kind.source, extId: "week:" + i, at: iso(ms - 1000 - i * 15000), provider: kind.provider, model: kind.models[s % kind.models.length],
+    client: kind.client, project: projects[s % projects.length], session: "w" + s, endpoint: kind.source, status: 200,
+    input, cached: Math.floor(input * random()), output: 500, agent: kind.source === "claude-code" ? (i % 3 ? "main" : "subagent") : null };
+});
+ledger.insert(week);
+ledger.setLimit("copilot", { at: iso(ms), windows: [{ name: "premium requests", usedPercent: 40, resetsAt: "2026-12-31T00:00:00Z" }] });
+const sample = ledger.report({ now, days: 7, timeZone });
+console.log(`window use: claude ${sample.windowUse.claude.calls} calls, codex ${sample.windowUse.codex.calls} calls; history ${sample.limitHistory.claude.length + sample.limitHistory.codex.length} daily points`);
+for (const days of [1, 7, 30, 90]) time(`report ${days} days, limits`, () => ledger.report({ now, days, timeZone }));
 // A new second each time, so the per-second cache never answers.
 let tick = 0;
 time("budget (uncached)", () => ledger.budget("Python (OpenAI SDK)", new Date(now.getTime() + 1000 * ++tick)));

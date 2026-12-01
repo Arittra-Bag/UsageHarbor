@@ -42,16 +42,21 @@ Without those variables the packages use a placeholder identity. They prove the 
 | Claude Code | `~/.claude/projects`, or each folder in `CLAUDE_CONFIG_DIR` | Each model call: model, tokens, 5 minute and 1 hour cache writes, folder, branch and session |
 | Codex | `sessions` and `archived_sessions` in `~/.codex` or `CODEX_HOME`, plain or `.zst` | Each response: model, tokens, folder and session, plus the weekly plan limit |
 | OpenCode | `opencode.db` in `~/.local/share/opencode` or `XDG_DATA_HOME`, read only | Each finished message: provider, model, tokens and OpenCode's own cost |
+| Gemini CLI | `chats` folders under `~/.gemini/tmp`, or `GEMINI_CLI_HOME` | Each response: model and tokens, thoughts counted as output |
+| Copilot CLI | `~/.copilot/session-state`, and `session-store.db` when present | Each call: model, tokens and its cost, plus the premium-request quota |
+| Cline, Roo Code, Kilo Code | Task logs in the `globalStorage` of VS Code, VS Code Insiders, VSCodium, Cursor and Windsurf | Each request: tokens, cache reads and writes, and the extension's own cost |
+| Qwen Code | `chats` folders under `~/.qwen/projects` | Each response: model and tokens |
 
-New lines are read every 20 seconds and whenever the window comes to the front. Only bytes added since the last read are read, in a background thread. The numbers stay in Usage Harbor's own database after Claude Code deletes its logs, which it does after 30 days by default. Each source can be turned off in **Sources and settings**.
+Usage Harbor watches these folders and reads changed files within about 20 seconds, and everything again every 10 minutes, so an idle app reads almost nothing. Only bytes added since the last read are read, in a background thread. The numbers stay in Usage Harbor's own database after Claude Code deletes its logs, which it does after 30 days by default. Each source can be turned off in **Sources and settings**, and **Add another folder** reads a second account, for example a work Claude config folder or a second Codex home.
 
 A call seen twice, for example by the relay and in a Claude Code log, is counted once by its message or response id.
 
 ## Understand the numbers
 
-- **Cost** is what the tokens cost at public API prices. Prices come from the [LiteLLM price list](https://github.com/BerriAI/litellm) (MIT), bundled with the app and refreshed daily from GitHub. That download is the only request the app makes on its own, and **Update daily** turns it off. The math covers uncached input, cache reads, 5 minute and 1 hour cache writes, output including reasoning, long prompt tiers, fast mode and US-only inference. Your own prices in **Sources and settings** win over the list. Models without a price are listed there.
+- **Cost** is what the tokens cost at public API prices. Prices come from the [LiteLLM price list](https://github.com/BerriAI/litellm) (MIT), bundled with the app and refreshed daily from GitHub. **Update daily** turns that download off. The math covers uncached input, cache reads, 5 minute and 1 hour cache writes, output including reasoning, long prompt tiers, fast mode and US-only inference. Your own prices in **Sources and settings** win over the list. Models without a price are listed there.
 - On a **subscription**, cost is the value you got, not a bill. **Plan value** divides the last 30 days of Claude Code and Codex cost by what you pay per month, which you enter in **Budgets**.
-- **Plan limits** show the Codex weekly limit from its own logs, with the reset time, and an estimate of the current Claude Code 5 hour window. A notification comes at 90% of the Codex limit.
+- **Plan limits** show the Codex windows from Codex's own logs, the Copilot premium-request quota, and Claude Code's 5 hour and weekly limits. Each is marked **Actual** when it comes from the tool itself, or **Estimate** when the Claude numbers are guessed from activity because the statusline bridge is off. Each window shows when it resets and, at the current pace, when it would run out. Notifications come at the levels you pick, 80% and 95% by default, once per window and level.
+- **What used this window** splits the current Claude or Codex window by session, project, model and subagent, and lists the costliest cache misses, which resend the whole conversation at full input price.
 - **Next 7 days** estimates spend from the previous 56 full days. The range is a distribution-free bound (Cantelli's inequality), so actual spend can still fall outside it.
 - **By model** marks the fewest models that make up 80% of cost. **Prompt cache** shows the share of input served from cache and what that saved.
 
@@ -91,11 +96,16 @@ Local `uh_` tokens are retired. The relay no longer stores an API key, so a tool
 
 An optional OpenAI organization Admin key lets Usage Harbor read official usage and spend for the last seven UTC days, for the whole organization or one project. Enter it in **Sources and settings**, or set `OPENAI_ADMIN_KEY` before starting the app. The key is saved in `secrets.json` in the app data folder, readable only by your user account, and sent only to `api.openai.com`. Usage Harbor never uses the OS keychain, because unsigned updates made macOS ask for the login password again and again. Anthropic billing sync waits for Anthropic's new analytics API.
 
+## Real Claude limits in your terminal
+
+Claude Code reports your real 5 hour and weekly limit use to its statusline command. **Show real Claude limits** in **Sources and settings** adds a small script to that statusline, with one click and your OK. The script saves the numbers for Usage Harbor and prints one line with today's spend and your limits. Your own statusline keeps running and prints first. Before the first change Usage Harbor backs up `settings.json` to `settings.json.usage-harbor-backup`, and **Undo** puts back the exact statusline you had. The script needs nothing installed, makes no network calls, and keeps working when the app is closed. Without it, Claude limits stay an estimate, because the only other source is an unofficial endpoint that needs your login token.
+
 ## Privacy and security
 
 - Logs are opened read only. Only token counts, model, time, folder name, branch and session id are stored, never prompts, answers, tool output or keys. The relay keeps the last four characters of a key to tell keys apart.
 - The relay listens on 127.0.0.1 only, refuses other host names and any browser origin, and blocks OpenAI organization endpoints. Do not expose its port on a network or through a tunnel.
 - The window loads only local files under a strict content policy.
+- Two requests go out on their own: the daily price list from GitHub, and a daily check of the latest release through the GitHub API, which only shows a notice and opens the release page when you click. **Update daily** and **Check for updates** turn them off.
 - App data lives in the operating system's app data folder. **Show folder** in **Sources and settings** opens it, and **Export CSV** saves every call.
 
 ## Build and test

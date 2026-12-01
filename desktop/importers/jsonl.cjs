@@ -21,6 +21,37 @@ function listFiles(root, suffixes) {
   }
 }
 
+// True when file sits somewhere below dir.
+function inside(dir, file) {
+  const rel = path.relative(dir, file);
+  return Boolean(rel) && !rel.startsWith('..') && !path.isAbsolute(rel);
+}
+
+// roots: [{ dir, account }]. Lists each root's files, or with `only` keeps the given files under it, so a quick run
+// skips folder discovery. A file under two roots belongs to the first, keeping one read position per file.
+// Returns a Map of file to account label (null for default folders).
+function collect(roots, suffixes, only) {
+  const accounts = new Map();
+  for (const { dir, account } of roots) {
+    const files = only ? only.filter((file) => inside(dir, file) && suffixes.some((suffix) => file.endsWith(suffix))) : listFiles(dir, suffixes);
+    for (const file of files) if (!accounts.has(file)) accounts.set(file, account ?? null);
+  }
+  return accounts;
+}
+
+// The extra folders the person added for one source. derive(folder) names the folders the tool keeps under its home;
+// a folder that has none of them is read as is.
+function extraRoots(extra, id, derive) {
+  const roots = [];
+  for (const root of extra || []) {
+    if (root?.source !== id || typeof root.path !== 'string' || !root.path) continue;
+    const base = path.resolve(root.path);
+    const dirs = derive(base).filter(exists);
+    for (const dir of dirs.length ? dirs : [base].filter(exists)) roots.push({ dir, account: typeof root.label === 'string' ? root.label : null });
+  }
+  return roots;
+}
+
 function exists(dir) {
   try {
     return fs.statSync(dir).isDirectory();
@@ -106,14 +137,44 @@ function project(cwd) {
   return typeof cwd === 'string' && cwd ? path.basename(cwd.replace(/[\\/]+$/, '')) || null : null;
 }
 
-function newSummary(id, name, roots) {
-  // keys lists the read position keys this run saw, so positions of deleted files can be forgotten.
-  return { id, name, found: false, roots, files: 0, rows: 0, bytes: 0, lastAt: null, error: null, skipped: 0, keys: [] };
+// Device and inode as BigInt strings tell a replaced file from an appended one without losing precision.
+function identityOf(file, stat) {
+  try {
+    const big = fs.statSync(file, { bigint: true });
+    return `${big.dev}:${big.ino}`;
+  } catch {
+    return `${stat.dev}:${stat.ino}`;
+  }
 }
 
-// Reads every file from its saved offset. source: { id, keyPrefix, wants(head), newCtx(), onLine(line, ctx, emit) }.
+// Keeps the newest limit reading seen this run and hands it to the next commit once, as { [id]: value }.
+function limitTracker(id) {
+  let newest = null;
+  let fresh = false;
+  return {
+    offer(value) {
+      if (!newest || value.at >= newest.at) {
+        newest = value;
+        fresh = true;
+      }
+    },
+    take() {
+      if (!fresh) return null;
+      fresh = false;
+      return { [id]: newest };
+    },
+  };
+}
+
+function newSummary(id, name, roots) {
+  // keys lists the read position keys this run saw, so positions of deleted files can be forgotten.
+  return { id, name, found: false, roots: [...new Set(roots)], files: 0, rows: 0, bytes: 0, lastAt: null, error: null, skipped: 0, keys: [] };
+}
+
+// Reads every file from its saved offset. source: { id, keyPrefix, wants(head), newCtx(), onLine(line, ctx, emit, file) }.
 // .jsonl.zst files cannot be resumed mid-stream, so they are read whole whenever their size or mtime changes.
-async function importFiles({ source, files, state, commit, summary, onProgress, limits }) {
+// accounts: optional Map of file to the label of the extra folder it came from.
+async function importFiles({ source, files, state, commit, summary, onProgress, limits, accounts }) {
   if (!files.length) return;
   const canUnzip = typeof zlib.createZstdDecompress === 'function';
   let done = 0;
@@ -131,12 +192,7 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
       summary.skipped++;
       continue;
     }
-    // Device and inode as BigInt strings tell a replaced file from an appended one without losing precision.
-    let identity = `${stat.dev}:${stat.ino}`;
-    try {
-      const big = fs.statSync(file, { bigint: true });
-      identity = `${big.dev}:${big.ino}`;
-    } catch { /* The number form above still tells files apart on this machine. */ }
+    const identity = identityOf(file, stat);
     const previous = state[key];
     // A saved position is trusted only for the same file. Without a matching identity the file is read again from the
     // start, and ids keep the calls it already gave from counting twice.
@@ -149,7 +205,9 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
       ctx = source.newCtx();
     }
     let rows = [];
+    const account = accounts?.get(file) ?? null;
     const emit = (row) => {
+      row.account = account;
       rows.push(row);
       summary.rows++;
       if (!summary.lastAt || row.at > summary.lastAt) summary.lastAt = row.at;
@@ -165,7 +223,7 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
     };
     const onLine = (text, end) => {
       try {
-        source.onLine(JSON.parse(text), ctx, emit);
+        source.onLine(JSON.parse(text), ctx, emit, file);
       } catch {
         summary.skipped++;
       }
@@ -188,4 +246,49 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
   }
 }
 
-module.exports = { HEAD, BATCH, MAX_LINE, listFiles, exists, scanLines, importFiles, iso, count, project, newSummary };
+// Reads whole JSON files that are rewritten in place, again whenever size, mtime or identity changes.
+// source: { id, keyPrefix, onFile(data, file, emit, skip) }. A file that does not parse yet (mid write) keeps its old
+// state and is tried again next run; the source skips bad entries one by one through skip().
+async function importJsonFiles({ source, files, state, commit, summary, onProgress, accounts }) {
+  let done = 0;
+  for (const file of files) {
+    done++;
+    const key = `${source.keyPrefix}:${file}`;
+    summary.keys.push(key);
+    summary.files++;
+    const rows = [];
+    let fileState = null;
+    try {
+      const stat = fs.statSync(file);
+      const identity = identityOf(file, stat);
+      const previous = state[key];
+      if (previous && previous.identity === identity && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs) continue;
+      const data = JSON.parse(fs.readFileSync(file, 'utf8'));
+      summary.bytes += stat.size;
+      const account = accounts?.get(file) ?? null;
+      source.onFile(data, file, (row) => {
+        row.account = account;
+        rows.push(row);
+      }, () => summary.skipped++);
+      fileState = { size: stat.size, mtimeMs: stat.mtimeMs, identity };
+    } catch {
+      summary.skipped++;
+      continue;
+    }
+    for (const row of rows) {
+      summary.rows++;
+      if (!summary.lastAt || row.at > summary.lastAt) summary.lastAt = row.at;
+    }
+    // The file's state goes with its last batch, so a stop part way reads the whole file again next run.
+    for (let at = 0; at === 0 || at < rows.length; at += BATCH) {
+      const last = at + BATCH >= rows.length;
+      await commit({ rows: rows.slice(at, at + BATCH), states: last ? { [key]: fileState } : {}, limits: null });
+    }
+    onProgress?.({ source: source.id, done, total: files.length, bytes: summary.bytes });
+  }
+}
+
+module.exports = {
+  HEAD, BATCH, MAX_LINE, listFiles, exists, inside, collect, extraRoots, scanLines, importFiles, importJsonFiles, iso, count, project,
+  newSummary, limitTracker,
+};

@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('node:path');
-const { listFiles, exists, importFiles, iso, count, project, newSummary } = require('./jsonl.cjs');
+const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary } = require('./jsonl.cjs');
 
 function claudeRoots(home, env) {
   const roots = [];
@@ -18,7 +18,12 @@ function wants(head) {
   return head.includes('"role":"assistant"') || head.includes('"type":"assistant"');
 }
 
-function toRow(line) {
+// Subagent transcripts are sidechain lines, kept in a subagents folder next to their session by current builds.
+function agentOf(line, file) {
+  return line.isSidechain === true || (typeof file === 'string' && file.split(/[\\/]/).includes('subagents')) ? 'subagent' : 'main';
+}
+
+function toRow(line, file) {
   const message = line.message;
   const usage = message?.usage;
   if (line.type !== 'assistant' || !usage || typeof message.id !== 'string' || !message.id) return null;
@@ -51,14 +56,18 @@ function toRow(line) {
     geo: usage.inference_geo === 'us' ? 'us' : null,
     keyHint: null,
     knownCost: null,
+    agent: agentOf(line, file),
   };
 }
 
-async function importClaude({ home, env, state, commit, onProgress }) {
-  const roots = claudeRoots(home, env).filter(exists);
-  const summary = newSummary('claude-code', 'Claude Code', roots);
+async function importClaude({ home, env, state, commit, onProgress, only, extra }) {
+  const roots = [
+    ...claudeRoots(home, env).filter(exists).map((dir) => ({ dir, account: null })),
+    ...extraRoots(extra, 'claude-code', (base) => [path.join(base, 'projects')]),
+  ];
+  const summary = newSummary('claude-code', 'Claude Code', roots.map((root) => root.dir));
   summary.found = roots.length > 0;
-  const files = [...new Set(roots.flatMap((root) => listFiles(root, ['.jsonl'])))];
+  const accounts = collect(roots, ['.jsonl'], only);
   // Claude Code writes one line per content block, each with the same message id and usage.
   const seen = new Set();
   const source = {
@@ -66,15 +75,15 @@ async function importClaude({ home, env, state, commit, onProgress }) {
     keyPrefix: 'claude',
     wants,
     newCtx: () => ({}),
-    onLine(line, ctx, emit) {
-      const row = toRow(line);
+    onLine(line, ctx, emit, file) {
+      const row = toRow(line, file);
       if (row && !seen.has(row.extId)) {
         seen.add(row.extId);
         emit(row);
       }
     },
   };
-  await importFiles({ source, files, state, commit, summary, onProgress });
+  await importFiles({ source, files: [...accounts.keys()], state, commit, summary, onProgress, accounts });
   return summary;
 }
 

@@ -67,18 +67,42 @@ function toRow(record, table) {
     geo: null,
     keyHint: null,
     knownCost: Number.isFinite(data.cost) && data.cost > 0 ? data.cost : null,
+    agent: null,
   };
 }
 
-async function importOpenCode({ home, env, state, commit, onProgress }) {
-  const file = databasePath(home, env);
-  const summary = newSummary('opencode', 'OpenCode', [path.dirname(file)]);
-  if (!fs.existsSync(file)) {
-    summary.roots = [];
-    return summary;
+function isFile(file) {
+  try {
+    return fs.statSync(file).isFile();
+  } catch {
+    return false;
   }
-  summary.found = true;
-  summary.files = 1;
+}
+
+// The default database and one per extra folder (a data folder, its opencode folder, or the .db itself).
+function databases(home, env, extra) {
+  const found = [{ file: databasePath(home, env), account: null }];
+  for (const root of extra || []) {
+    if (root?.source !== 'opencode' || typeof root.path !== 'string' || !root.path) continue;
+    const base = path.resolve(root.path);
+    const file = [path.join(base, 'opencode.db'), path.join(base, 'opencode', 'opencode.db'), base].find(isFile);
+    if (file) found.push({ file, account: typeof root.label === 'string' ? root.label : null });
+  }
+  return found.filter((db, index) => isFile(db.file) && found.findIndex((other) => other.file === db.file) === index);
+}
+
+async function importOpenCode({ home, env, state, commit, onProgress, only, extra }) {
+  let dbs = databases(home, env, extra);
+  const summary = newSummary('opencode', 'OpenCode', dbs.map((db) => path.dirname(db.file)));
+  summary.found = dbs.length > 0;
+  // A quick run reads a database only when it or its write-ahead log changed.
+  if (only) dbs = dbs.filter((db) => only.includes(db.file) || only.includes(`${db.file}-wal`));
+  for (const db of dbs) await importDatabase(db, { state, commit, onProgress, summary });
+  return summary;
+}
+
+async function importDatabase({ file, account }, { state, commit, onProgress, summary }) {
+  summary.files++;
   let db;
   let commitError = null;
   try {
@@ -100,6 +124,7 @@ async function importOpenCode({ home, env, state, commit, onProgress }) {
           try {
             const row = toRow(record, table);
             if (!row) continue;
+            row.account = account;
             rows.push(row);
             if (!summary.lastAt || row.at > summary.lastAt) summary.lastAt = row.at;
           } catch {
@@ -124,7 +149,6 @@ async function importOpenCode({ home, env, state, commit, onProgress }) {
   } finally {
     db?.close();
   }
-  return summary;
 }
 
 module.exports = { importOpenCode, databasePath, toRow };

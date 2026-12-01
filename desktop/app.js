@@ -63,9 +63,12 @@ function el(tag, className, content) {
   return node;
 }
 
-const TOOL_IDS = ["claude-code", "codex", "opencode", "relay"];
-const TOOL_NAMES = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", relay: "API via relay" };
-const toolId = name => Object.keys(TOOL_NAMES).find(id => TOOL_NAMES[id] === name) ?? "relay";
+const TOOL_IDS = ["claude-code", "codex", "opencode", "gemini", "copilot", "cline", "qwen", "relay"];
+const TOOL_NAMES = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", gemini: "Gemini CLI", copilot: "Copilot CLI",
+  cline: "Cline", qwen: "Qwen Code", relay: "API via relay" };
+// Cline forks report their own client name but share one source.
+const ALIASES = { "Roo Code": "cline", "Kilo Code": "cline" };
+const toolId = name => ALIASES[name] ?? Object.keys(TOOL_NAMES).find(id => TOOL_NAMES[id] === name) ?? "relay";
 const swatch = id => { const s = el("span", "swatch t-" + id); s.setAttribute("aria-hidden", "true"); return s; };
 
 let state;
@@ -73,6 +76,8 @@ let range = 30;
 let tool = "";
 let shown = 50;
 let projectEdited = false;
+let windowPick = "claude";
+const openFolderForms = new Set();
 const pendingPrices = new Set();
 
 function say(message, isError = false) {
@@ -116,6 +121,8 @@ function render() {
   if (firstRun) return renderOnboarding();
   get("issue").hidden = !state.issue;
   text("issue", state.issue || "");
+  get("update").hidden = !state.update;
+  if (state.update) text("update-text", `Usage Harbor ${state.update.version} is out.`);
   renderStatus();
   renderOverview();
   renderActivity();
@@ -203,51 +210,186 @@ function renderOverview() {
   renderInsights();
 }
 
-function meter(id, fillId, value, label) {
-  const bar = get(id);
+const LIMIT_TOOLS = [["claude", "claude-code", "Claude Code"], ["codex", "codex", "Codex"], ["copilot", "copilot", "Copilot CLI"]];
+
+function fillMeter(track, value, label, tone) {
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
-  bar.setAttribute("aria-valuenow", String(clamped));
-  bar.setAttribute("aria-valuetext", label);
-  get(fillId).style.width = clamped + "%";
+  track.setAttribute("role", "meter");
+  track.setAttribute("aria-valuemin", "0");
+  track.setAttribute("aria-valuemax", "100");
+  track.setAttribute("aria-valuenow", String(clamped));
+  track.setAttribute("aria-valuetext", label);
+  const fill = el("i", tone ? "fill-" + tone : "");
+  fill.style.width = clamped + "%";
+  track.replaceChildren(fill);
+  return track;
+}
+
+// Rounded for a sentence: "40 minutes", "2 hours", "3 days".
+function span(ms) {
+  const minutes = Math.round(ms / 60000);
+  if (minutes < 90) return plural(Math.max(1, minutes), "minute", "minutes");
+  if (minutes < 48 * 60) return plural(Math.round(minutes / 60), "hour", "hours");
+  return plural(Math.round(minutes / 1440), "day", "days");
+}
+
+function when(value) {
+  const date = new Date(value);
+  return date.toDateString() === new Date().toDateString() ? clock.format(date) : `${weekdayShort.format(date)} ${clock.format(date)}`;
+}
+
+const windowName = w => {
+  const name = String(w.name ?? "Limit");
+  return name.charAt(0).toUpperCase() + name.slice(1) + (w.windowMinutes ? " limit" : "");
+};
+
+function limitWindow(w, toolName) {
+  const box = el("div", "window");
+  const used = w.usedPercent;
+  const tone = used >= 90 ? "clay" : used >= 75 ? "amber" : "";
+  const row = el("div", "limit-row");
+  const label = el("span", null, windowName(w));
+  const amount = w.unlimited ? "Unlimited" : used == null ? "Not known" : `${Math.round(used)}% used`;
+  row.append(label, el("b", tone ? "c-" + tone : null, amount));
+  const track = fillMeter(el("div", "track"), w.unlimited ? 0 : used ?? 0, amount, tone);
+  track.setAttribute("aria-label", `${toolName} ${windowName(w).toLowerCase()}`);
+  const parts = [];
+  if (w.used != null && w.entitlement) parts.push(`${count(w.used)} of ${count(w.entitlement)} used.`);
+  if (w.resetsAt) parts.push(`Resets ${when(w.resetsAt)}.`);
+  if (w.runOutAt && w.resetsAt) parts.push(`At this pace you reach 100% at ${when(w.runOutAt)}, ${span(new Date(w.resetsAt) - new Date(w.runOutAt))} before it resets.`);
+  box.append(row, track, el("p", "note", parts.join(" ")));
+  return box;
+}
+
+function estimateWindow(limit) {
+  const box = el("div", "window");
+  const start = new Date(limit.start), end = new Date(limit.end);
+  const elapsed = (Date.now() - start) / (end - start) * 100;
+  const row = el("div", "limit-row");
+  row.append(el("span", null, "5 hour window"), el("b", null, `${money(limit.cost)} so far`));
+  const track = fillMeter(el("div", "track"), elapsed, `${Math.round(Math.min(100, Math.max(0, elapsed)))}% of the window has passed`);
+  track.setAttribute("aria-label", "Claude Code window elapsed");
+  box.append(row, track, el("p", "note", `Started ${clock.format(start)}, ends ${clock.format(end)}. ${plural(limit.calls ?? 0, "call", "calls")} so far.`));
+  return box;
+}
+
+// Highest reading of each of the last 14 local days, oldest first, null for days without one.
+function dailyPeaks(readings) {
+  const today = new Date().setHours(0, 0, 0, 0);
+  const peaks = Array(14).fill(null);
+  for (const r of readings) {
+    const day = 13 - Math.round((today - new Date(r.at).setHours(0, 0, 0, 0)) / 864e5);
+    if (day >= 0 && day < 14) peaks[day] = Math.max(peaks[day] ?? 0, Math.min(100, r.usedPercent));
+  }
+  return peaks;
+}
+
+// Drawn with DOM calls so nothing is parsed as markup.
+function sparkline(peaks, sourceId, label) {
+  const ns = "http://www.w3.org/2000/svg";
+  const svg = document.createElementNS(ns, "svg");
+  const width = 300, height = 28;
+  for (const [k, v] of Object.entries({ viewBox: `0 0 ${width} ${height}`, preserveAspectRatio: "none", class: "spark s-" + sourceId, role: "img", "aria-label": label })) svg.setAttribute(k, v);
+  const base = document.createElementNS(ns, "line");
+  for (const [k, v] of Object.entries({ x1: 0, x2: width, y1: height - 1, y2: height - 1, class: "base", "vector-effect": "non-scaling-stroke" })) base.setAttribute(k, v);
+  const line = document.createElementNS(ns, "polyline");
+  line.setAttribute("class", "line");
+  line.setAttribute("vector-effect", "non-scaling-stroke");
+  line.setAttribute("points", peaks.map((v, i) => v == null ? null : `${(i / 13 * width).toFixed(1)},${(height - 1 - v / 100 * (height - 2)).toFixed(1)}`).filter(Boolean).join(" "));
+  svg.append(base, line);
+  return svg;
 }
 
 function renderLimits() {
-  const { codex, claude } = state.limits ?? {};
-  const now = Date.now();
-  get("limits").hidden = !codex && !claude;
-  get("limit-codex").hidden = !codex;
-  if (codex) {
-    const minutes = codex.windowMinutes ?? 10080;
-    text("codex-label", `Codex ${minutes === 10080 ? "weekly" : minutes % 60 ? `${minutes} minute` : `${minutes / 60} hour`} limit`);
-    const resets = codex.resetsAt ? Date.parse(codex.resetsAt) : null;
-    const used = codex.usedPercent ?? 0;
-    const tone = used >= 90 ? "clay" : used >= 75 ? "amber" : "";
-    get("codex-used").className = tone ? "c-" + tone : "";
-    get("codex-fill").className = tone ? "fill-" + tone : "";
-    if (resets && resets < now) {
-      text("codex-used", "Reset");
-      meter("codex-meter", "codex-fill", 0, "Reset since Codex last wrote its log");
-      text("codex-note", `The window reset on ${weekdayDate.format(resets)}. Fresh numbers arrive with your next Codex session.`);
-    } else {
-      text("codex-used", `${Math.round(used)}% used`);
-      meter("codex-meter", "codex-fill", used, `${Math.round(used)}% used`);
-      let line = resets ? `Resets ${weekdayDate.format(resets)} at ${clock.format(resets)}.` : "";
-      const startAt = resets ? resets - minutes * 60000 : null;
-      if (startAt && used > 0 && used < 100 && now > startAt) {
-        const full = startAt + (now - startAt) * (100 / used);
-        line += full < resets ? ` At this pace you reach 100% on ${weekdayDate.format(full)} around ${clock.format(full)}.` : " At this pace you stay under the limit.";
-      }
-      text("codex-note", line.trim());
+  const limits = state.limits ?? {};
+  const present = LIMIT_TOOLS.filter(([key]) => limits[key]);
+  get("limits").hidden = !present.length;
+  get("limit-list").replaceChildren(...present.map(([key, sourceId, toolName]) => {
+    const limit = limits[key];
+    const item = el("div", "limit");
+    const head = el("div", "limit-head");
+    const tag = el("span", "tag");
+    const actual = limit.kind !== "estimate";
+    tag.append(swatch(sourceId), toolName, el("span", actual ? "chip" : "chip off", actual ? "Actual" : "Estimate"));
+    const meta = [limit.plan ? `${limit.plan.charAt(0).toUpperCase() + limit.plan.slice(1)} plan` : null, actual && limit.at ? `read ${ago(limit.at)}` : null].filter(Boolean).join(" · ");
+    head.append(tag, el("span", "note", meta));
+    item.append(head);
+
+    const windows = (limit.windows ?? []).filter(w => w.usedPercent != null || w.unlimited);
+    const grid = el("div", "windows");
+    if (windows.length) grid.append(...windows.map(w => limitWindow(w, toolName)));
+    else if (limit.start && limit.end) grid.append(estimateWindow(limit));
+    item.append(grid);
+    if (!actual) {
+      const why = el("p", "note", `${toolName} does not write its limits to its logs, so this is estimated from your activity. `);
+      const link = el("a", null, key === "claude" ? "Show real Claude limits" : "See Sources and settings");
+      link.href = "#settings";
+      why.append(link, key === "claude" ? " in Sources and settings." : "");
+      item.append(why);
     }
+
+    const peaks = dailyPeaks((state.limitHistory?.[key] ?? []).filter(p => p.name === limit.name && p.usedPercent != null));
+    if (peaks.filter(v => v != null).length > 1) {
+      const peak = Math.max(...peaks.filter(v => v != null));
+      const label = `${windowName(limit)}, highest reading each day for the last 14 days. Highest ${Math.round(peak)}%.`;
+      const row = el("div", "history");
+      row.append(el("span", "note", "Daily peak, 14 days"), sparkline(peaks, sourceId, label), el("span", "note", `top ${Math.round(peak)}%`));
+      item.append(row);
+    }
+    return item;
+  }));
+  renderWindowUse();
+}
+
+function renderWindowUse() {
+  const all = state.windowUse ?? {};
+  if (!all[windowPick]) windowPick = all.claude ? "claude" : all.codex ? "codex" : windowPick;
+  for (const button of document.querySelectorAll("[data-window]")) {
+    button.setAttribute("aria-pressed", String(button.dataset.window === windowPick));
+    button.disabled = !all[button.dataset.window];
   }
-  get("limit-claude").hidden = !claude;
-  if (claude) {
-    const start = new Date(claude.start), end = new Date(claude.end);
-    text("claude-cost", `${money(claude.cost)} so far`);
-    const elapsed = (now - start) / (end - start) * 100;
-    meter("claude-meter", "claude-fill", elapsed, `${Math.round(Math.min(100, Math.max(0, elapsed)))}% of the window has passed`);
-    text("claude-note", `Window started ${clock.format(start)} and ends ${clock.format(end)}. ${plural(claude.calls ?? 0, "call", "calls")} so far. Estimated from activity.`);
+  const use = all[windowPick];
+  get("window-use-empty").hidden = !!use;
+  get("window-use-body").hidden = !use;
+  get("window-switch").hidden = !all.claude && !all.codex;
+  if (!use) return text("window-use-note", "The current plan window, call by call");
+  const name = String(use.name ?? "").toLowerCase();
+  text("window-use-note", `${windowPick === "claude" ? "Claude Code" : "Codex"} ${name ? name + " window" : "window"}, ${when(use.start)} to ${when(use.end)}`);
+  text("window-cost", `${money(use.cost)} across ${plural(use.calls ?? 0, "call", "calls")}`);
+
+  const ranked = (rows, id, name, sub) => {
+    const top = Math.max(0, ...rows.map(r => r.cost)) || 1;
+    get(id).replaceChildren(...rows.map(r => rankItem(name(r), sub(r), r.cost, [["vital", Math.max(2, r.cost / top * 100)]])));
+    if (!rows.length) get(id).append(el("li", "note", "Nothing yet."));
+  };
+  ranked(use.bySession ?? [], "window-sessions", r => r.folder ?? "No folder", r => plural(r.calls ?? 0, "call", "calls"));
+  ranked(use.byProject ?? [], "window-projects", r => r.name ?? "No folder", () => null);
+  ranked(use.byModel ?? [], "window-models", r => r.name ?? "Unknown model", () => null);
+
+  const { main = 0, subagent = 0 } = use.byAgent ?? {};
+  const total = main + subagent;
+  get("agent-share").hidden = !(subagent > 0);
+  if (subagent > 0) {
+    const [mainBar, subBar] = get("agent-bar").children;
+    mainBar.style.width = (main / total * 100).toFixed(1) + "%";
+    subBar.style.width = (subagent / total * 100).toFixed(1) + "%";
+    const legend = get("agent-legend");
+    const k = cls => { const key = el("span", "key " + cls); key.setAttribute("aria-hidden", "true"); return key; };
+    const part = (cls, name, value) => { const item = el("span"); item.append(k(cls), `${name} ${money(value)} (${percent(value / total)})`); return item; };
+    legend.replaceChildren(part("main", "Main agent", main), part("sub", "Subagents", subagent));
   }
+
+  const misses = use.cacheMisses ?? [];
+  get("misses-empty").hidden = misses.length > 0;
+  get("misses-wrap").hidden = !misses.length;
+  get("misses").replaceChildren(...misses.map(m => {
+    const row = el("tr");
+    const where = el("td", "session");
+    where.append(el("b", null, m.folder ?? "No folder"));
+    row.append(el("td", "muted", clock.format(new Date(m.at))), where, el("td", null, m.model ?? "Unknown model"),
+      el("td", "num", compact(m.input)), el("td", "num muted", percent(m.cachedShare)), el("td", "num strong", money(m.cost)));
+    return row;
+  }));
 }
 
 function renderChart() {
@@ -461,6 +603,7 @@ function renderSessions() {
     const label = el("span", "tool");
     label.append(swatch(s.source), s.tool ?? TOOL_NAMES[s.source] ?? s.source);
     who.append(label);
+    if (s.account) who.append(el("span", "sub", s.account));
     const tokens = el("td", "num", compact((s.input ?? 0) + (s.output ?? 0)));
     if (s.input > 0) tokens.append(el("span", "sub", `${percent((s.cached ?? 0) / s.input)} cached`));
     row.append(where, who, el("td", null, s.model ?? "Unknown model"),
@@ -574,7 +717,13 @@ function renderSettings() {
   const settings = state.settings ?? {};
   const enabled = settings.sources ?? {};
   const relay = state.relay ?? {};
-  const items = (state.sources ?? []).map(source => {
+  renderStatusline();
+  renderThresholds();
+  get("check-updates").checked = settings.checkUpdates !== false;
+  // Redrawing would discard a folder name the user is typing.
+  if (document.activeElement?.matches("#sources input:not([type=checkbox])")) return renderPrices(settings);
+  const sources = state.sources ?? [];
+  const items = sources.filter(source => !source.account).map(source => {
     const item = el("li");
     const body = el("div", "body");
     const title = el("p", null, source.name);
@@ -589,6 +738,7 @@ function renderSettings() {
         : on ? "Not on this computer" : "Turned off");
     body.append(where);
     if (source.error) body.append(el("p", "error", source.error));
+    body.append(...folderParts(source, sources, settings));
     const label = el("label", "switch", "Read");
     const toggle = el("input");
     Object.assign(toggle, { type: "checkbox", checked: on });
@@ -611,7 +761,10 @@ function renderSettings() {
   relayBody.append(relayTitle, relayWhere);
   relayItem.append(swatch("relay"), relayBody);
   get("sources").replaceChildren(...items, relayItem);
+  renderPrices(settings);
+}
 
+function renderPrices(settings) {
   const prices = state.prices ?? {};
   const source = /litellm/i.test(prices.source ?? "") || !prices.source ? "the open LiteLLM price list" : prices.source;
   text("prices-meta", [`From ${source}`, prices.updatedAt ? `updated ${dateTime.format(new Date(prices.updatedAt))}` : null,
@@ -636,7 +789,10 @@ function renderSettings() {
     return item;
   }));
   renderOverrides();
+  renderGeneral(settings);
+}
 
+function renderGeneral(settings) {
   const saved = !!settings.adminKeySaved?.openai;
   get("admin-key").placeholder = saved ? "Saved. Paste a new key to replace it" : "sk-admin-…";
   if (!projectEdited) get("project-id").value = state.official?.project ?? "";
@@ -653,6 +809,79 @@ function renderSettings() {
   get("login-note").hidden = settings.loginItemSupported !== false;
   get("tray-title").checked = !!settings.trayTitle;
   text("version", `Usage Harbor ${state.version ?? ""} · no account, no telemetry, MIT license`);
+}
+
+// Extra folders of one source, each with its own read summary when the last read found it, and a form to add one.
+function folderParts(source, sources, settings) {
+  const extra = (settings.extraFolders ?? []).filter(f => f.source === source.id);
+  const parts = [];
+  if (extra.length) {
+    const list = el("ul", "folders");
+    list.append(...extra.map(folder => {
+      const read = sources.find(s => s.id === source.id && s.account === folder.label);
+      const item = el("li");
+      const what = el("span");
+      what.append(el("b", null, folder.label), " · ", el("code", null, folder.path));
+      if (read) what.append(el("span", read.error ? "error" : "muted", read.error ? ` · ${read.error}`
+        : ` · ${plural(read.files ?? 0, "file", "files")} · ${plural(read.rows ?? 0, "call", "calls")}`));
+      const remove = el("button", "btn small", "Remove");
+      remove.type = "button";
+      remove.setAttribute("aria-label", `Remove the ${folder.label} folder from ${source.name}`);
+      remove.addEventListener("click", () => void act(remove, () => harbor.removeFolder(folder.id),
+        `Stopped reading the ${folder.label} folder. Numbers already counted stay.`));
+      item.append(what, remove);
+      return item;
+    }));
+    parts.push(list);
+  }
+  const more = el("details", "add-folder");
+  more.open = openFolderForms.has(source.id);
+  more.addEventListener("toggle", () => { if (more.open) openFolderForms.add(source.id); else openFolderForms.delete(source.id); });
+  more.append(el("summary", null, "Add another folder"));
+  const form = el("form", "row-form");
+  form.autocomplete = "off";
+  const field = el("label", "field", "Name for this folder");
+  const input = el("input");
+  Object.assign(input, { required: true, maxLength: 40, placeholder: "Work account", spellcheck: false });
+  field.append(input);
+  const pick = el("button", "btn", "Choose folder");
+  pick.type = "submit";
+  form.append(field, pick);
+  form.addEventListener("submit", event => {
+    event.preventDefault();
+    const label = input.value.trim();
+    if (!label) return say("Give the folder a name first.", true);
+    void act(pick, async () => {
+      await harbor.addFolder(source.id, label);
+      openFolderForms.delete(source.id);
+      document.activeElement?.blur();
+    }, `Added the ${label} folder to ${source.name}.`);
+  });
+  more.append(form);
+  parts.push(more);
+  return parts;
+}
+
+function renderStatusline() {
+  const line = state.statusline ?? {};
+  const button = get("statusline-toggle");
+  button.textContent = line.installed ? "Undo" : "Show real limits";
+  button.className = line.installed ? "btn" : "btn primary";
+  button.disabled = !line.available && !line.installed;
+  const status = get("statusline-state");
+  status.className = "note" + (line.error ? " c-clay" : "");
+  status.textContent = line.error ? line.error
+    : !line.available && !line.installed ? "Claude Code was not found on this computer."
+    : !line.installed ? "Not installed. Plan limits for Claude are estimated from activity."
+    : line.lastSeenAt ? `Installed. Claude Code last shared its limits ${ago(line.lastSeenAt)}.${line.previous ? " Your own statusline still runs first." : ""}`
+    : `Installed. Limits appear after Claude Code next runs.${line.previous ? " Your own statusline still runs first." : ""}`;
+}
+
+const thresholdsOf = () => state.settings?.alertThresholds ?? [80, 95];
+function renderThresholds() {
+  const on = thresholdsOf();
+  for (const chip of document.querySelectorAll("[data-threshold]")) chip.setAttribute("aria-pressed", String(on.includes(Number(chip.dataset.threshold))));
+  text("thresholds-note", on.length ? `Alerts at ${on.map(n => n + "%").join(", ")} of any plan limit.` : "No alerts. Pick a mark to get one.");
 }
 
 function renderOverrides(force) {
@@ -806,6 +1035,25 @@ get("bill-form").addEventListener("submit", event => {
   }, "Synced with OpenAI.");
 });
 get("open-at-login").addEventListener("change", event => void act(null, () => harbor.setSetting("openAtLogin", event.target.checked)));
+get("check-updates").addEventListener("change", event => void act(null, () => harbor.setSetting("checkUpdates", event.target.checked),
+  event.target.checked ? "Usage Harbor looks for updates once a day." : "Usage Harbor no longer looks for updates."));
+get("open-release").addEventListener("click", event => void act(event.currentTarget, () => harbor.openRelease()));
+get("statusline-toggle").addEventListener("click", event => {
+  const on = !state.statusline?.installed;
+  void act(event.currentTarget, () => harbor.setStatusline(on),
+    on ? "Added the limits line to Claude Code. Real numbers arrive the next time it runs." : "Removed the limits line. Claude Code's statusline is back to how it was.");
+});
+for (const chip of document.querySelectorAll("[data-threshold]")) {
+  chip.addEventListener("click", () => {
+    const value = Number(chip.dataset.threshold);
+    const current = thresholdsOf();
+    const next = current.includes(value) ? current.filter(n => n !== value) : [...current, value].sort((a, b) => a - b);
+    void act(chip, () => harbor.setThresholds(next), next.length ? `Alerts at ${next.map(n => n + "%").join(", ")}.` : "Alerts are off.");
+  });
+}
+for (const button of document.querySelectorAll("[data-window]")) {
+  button.addEventListener("click", () => { windowPick = button.dataset.window; renderWindowUse(); });
+}
 get("tray-title").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked)));
 get("export-csv").addEventListener("click", event => void act(event.currentTarget, () => harbor.exportCsv()));
 get("show-folder").addEventListener("click", event => void act(event.currentTarget, () => harbor.showDataFolder()));

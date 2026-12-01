@@ -11,9 +11,16 @@ const FORECAST_DAYS = 56;
 const CALENDAR_DAYS = 182;
 const RHYTHM_DAYS = 90;
 const BLOCK = 5 * HOUR;
-const SOURCES = ["claude-code", "codex", "opencode", "relay"];
+const SOURCES = ["claude-code", "codex", "opencode", "gemini", "copilot", "cline", "qwen", "relay"];
 const SUBSCRIPTION = { anthropic: "claude-code", openai: "codex" };
-const SOURCE_NAMES = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", relay: "Relay" };
+const SOURCE_NAMES = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", gemini: "Gemini CLI",
+  copilot: "Copilot CLI", cline: "Cline", qwen: "Qwen Code", relay: "Relay" };
+// Limit sources and the calls source whose use counts against each.
+const LIMIT_SOURCES = { claude: "claude-code", codex: "codex", copilot: "copilot" };
+const MINUTE = 60000;
+const HISTORY_EVERY = 10 * MINUTE;
+const HISTORY_KEEP = 30 * DAY;
+const HISTORY_DAYS = 14;
 
 // Smallest set of rows, by cost, that reaches 80% of the total.
 function pareto(rows) {
@@ -73,12 +80,47 @@ const nonNegative = value => Number.isSafeInteger(value) && value >= 0 ? value :
 const text = (value, max = 512) => typeof value === "string" && value && value.length <= max ? value : null;
 const finite = value => typeof value === "number" && Number.isFinite(value) ? value : null;
 // Codex rate limit windows by length. An unknown length counts as weekly, as in the app window.
+// ISO time from an ISO string, epoch seconds or epoch ms.
+const toIso = value => {
+  const ms = typeof value === "number" ? (value < 1e12 ? value * 1000 : value) : typeof value === "string" ? Date.parse(value) : NaN;
+  return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+};
 const windowName = minutes => minutes === 300 ? "5 hour" : minutes === 10080 || minutes == null ? "weekly" : `${minutes / 60} hour`;
+
+const iso = ms => new Date(ms).toISOString();
+
+// A stored limit value's windows as { name, usedPercent, windowMinutes, resetsAt }, before any are dropped.
+function limitWindows(source, value) {
+  if (source === "codex") {
+    return [value.primary, value.secondary].filter(window => window && typeof window === "object").map(window => ({
+      name: windowName(finite(window.window_minutes)), usedPercent: finite(window.used_percent),
+      windowMinutes: finite(window.window_minutes), resetsAt: toIso(finite(window.resets_at)) }));
+  }
+  return (Array.isArray(value.windows) ? value.windows : []).filter(window => window && typeof window === "object").map(window => {
+    const resetsAt = toIso(window.resetsAt);
+    let windowMinutes = finite(window.windowMinutes);
+    // Copilot premium requests reset monthly, so the window runs from the same day a month before.
+    if (windowMinutes === null && source === "copilot" && resetsAt) {
+      const start = new Date(resetsAt);
+      start.setUTCMonth(start.getUTCMonth() - 1);
+      windowMinutes = (Date.parse(resetsAt) - start.getTime()) / MINUTE;
+    }
+    return { name: text(window.name, 64) ?? windowName(windowMinutes), usedPercent: finite(window.usedPercent), windowMinutes, resetsAt };
+  });
+}
+
+// When usedPercent reaches 100 at the pace from start to the reading, if that is before the reset.
+function runOut(window, start, measuredMs) {
+  const elapsed = measuredMs - Date.parse(start);
+  if (!start || !window.resetsAt || !(window.usedPercent > 0) || !(elapsed > 0)) return null;
+  const at = Date.parse(start) + elapsed * 100 / window.usedPercent;
+  return at < Date.parse(window.resetsAt) ? iso(at) : null;
+}
 
 const COLUMNS = `id INTEGER PRIMARY KEY, source TEXT NOT NULL, ext_id TEXT, at TEXT NOT NULL, provider TEXT, model TEXT,
   client TEXT, project TEXT, branch TEXT, session TEXT, endpoint TEXT NOT NULL, status INTEGER NOT NULL, milliseconds INTEGER,
   input INTEGER, cached INTEGER, cache_write INTEGER, cache_write_1h INTEGER, output INTEGER, reasoning INTEGER,
-  speed TEXT, geo TEXT, key_hint TEXT, known_cost REAL, cost REAL, saved REAL`;
+  speed TEXT, geo TEXT, key_hint TEXT, known_cost REAL, cost REAL, saved REAL, agent TEXT, account TEXT`;
 // Rows with usage, summed per UTC quarter hour and attribution. Keys hold '' for NULL so the unique index sees them.
 // Quarter hours keep local buckets exact for every time zone, including +05:30 and +05:45.
 const ROLLUP = `at TEXT NOT NULL, source TEXT NOT NULL, client TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
@@ -124,12 +166,20 @@ function openLedger(filename) {
       CREATE TABLE IF NOT EXISTS plans (provider TEXT PRIMARY KEY, monthly REAL NOT NULL);
       CREATE TABLE IF NOT EXISTS states (key TEXT PRIMARY KEY, value TEXT NOT NULL);
       CREATE TABLE IF NOT EXISTS limits (source TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS limit_history (source TEXT NOT NULL, name TEXT NOT NULL, at TEXT NOT NULL,
+        used_percent REAL, resets_at TEXT);
+      CREATE INDEX IF NOT EXISTS limit_history_key ON limit_history(source, name, at);
+      CREATE INDEX IF NOT EXISTS limit_history_at ON limit_history(at);
       CREATE INDEX IF NOT EXISTS calls_at ON calls(at);
       CREATE INDEX IF NOT EXISTS calls_client_at ON calls(client, at);
       CREATE INDEX IF NOT EXISTS calls_source_at ON calls(source, at);
       CREATE UNIQUE INDEX IF NOT EXISTS calls_ext_id ON calls(ext_id) WHERE ext_id IS NOT NULL;
       DROP INDEX IF EXISTS calls_model;
     `);
+    // 1.0.4 calls gain attribution columns in place. Old rows keep null, which reads as unknown.
+    for (const column of ["agent", "account"]) {
+      if (!columns("calls").includes(column)) db.exec(`ALTER TABLE calls ADD COLUMN ${column} TEXT`);
+    }
     // Recorded in the migration's own transaction and cleared by a full reprice, so an upgrade that stops before
     // pricing its old calls prices them on the next launch.
     if (migrated) db.prepare("INSERT OR REPLACE INTO saved (name, value) VALUES ('reprice', 'pending')").run();
@@ -155,7 +205,7 @@ function openLedger(filename) {
 
   const insertCall = db.prepare(`INSERT INTO calls (source, ext_id, at, provider, model, client, project, branch, session,
     endpoint, status, milliseconds, input, cached, cache_write, cache_write_1h, output, reasoning, speed, geo, key_hint,
-    known_cost, cost, saved) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    known_cost, cost, saved, agent, account) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT (ext_id) WHERE ext_id IS NOT NULL DO NOTHING`);
   const existingCall = db.prepare("SELECT * FROM calls WHERE ext_id = ?");
   const takeRelay = db.prepare(`UPDATE calls SET source = ?, client = ?, endpoint = ?, status = ?, milliseconds = ?, key_hint = ?,
@@ -207,6 +257,7 @@ function openLedger(filename) {
       cacheWrite1h: nonNegative(row.cacheWrite1h), output: nonNegative(row.output), reasoning: nonNegative(row.reasoning),
       speed: row.speed === "fast" ? "fast" : null, geo: row.geo === "us" ? "us" : null, keyHint: text(row.keyHint, 16),
       knownCost: finite(row.knownCost) !== null && row.knownCost >= 0 ? row.knownCost : null,
+      agent: row.agent === "main" || row.agent === "subagent" ? row.agent : null, account: text(row.account, 128),
     };
   }
 
@@ -218,7 +269,7 @@ function openLedger(filename) {
     const { cost, saved } = price(row);
     const result = insertCall.run(row.source, row.extId, row.at, row.provider, row.model, row.client, row.project, row.branch,
       row.session, row.endpoint, row.status, row.milliseconds, row.input, row.cached, row.cacheWrite, row.cacheWrite1h,
-      row.output, row.reasoning, row.speed, row.geo, row.keyHint, row.knownCost, cost, saved);
+      row.output, row.reasoning, row.speed, row.geo, row.keyHint, row.knownCost, cost, saved, row.agent, row.account);
     if (result.changes) {
       rollup({ ...row, cache_write: row.cacheWrite, cost, saved });
       budgets.clear();
@@ -255,7 +306,24 @@ function openLedger(filename) {
   }
 
   const setState = db.prepare("INSERT OR REPLACE INTO states (key, value) VALUES (?, ?)");
-  const setLimit = db.prepare("INSERT OR REPLACE INTO limits (source, value) VALUES (?, ?)");
+  const putLimit = db.prepare("INSERT OR REPLACE INTO limits (source, value) VALUES (?, ?)");
+  const lastReading = db.prepare("SELECT at, used_percent AS usedPercent FROM limit_history WHERE source = ? AND name = ? ORDER BY at DESC LIMIT 1");
+  const addReading = db.prepare("INSERT INTO limit_history (source, name, at, used_percent, resets_at) VALUES (?, ?, ?, ?, ?)");
+  const pruneReadings = db.prepare("DELETE FROM limit_history WHERE at < ?");
+
+  // Latest value per source, plus a history reading per window when its percent moved or 10 minutes passed.
+  function storeLimit(source, value) {
+    if (!(source in LIMIT_SOURCES)) throw new Error("Unknown limit source.");
+    if (!value || typeof value !== "object") throw new Error("A limit value is required.");
+    putLimit.run(source, JSON.stringify(value));
+    const at = toIso(value.at) ?? new Date().toISOString();
+    for (const window of limitWindows(source, value)) {
+      const last = lastReading.get(source, window.name);
+      if (last && (at < last.at || (at < iso(Date.parse(last.at) + HISTORY_EVERY) && last.usedPercent === window.usedPercent))) continue;
+      addReading.run(source, window.name, at, window.usedPercent, window.resetsAt);
+    }
+    pruneReadings.run(iso(Date.parse(at) - HISTORY_KEEP));
+  }
   const budgets = new Map();
   const capFor = db.prepare("SELECT daily FROM caps WHERE client = ?");
   const spendFor = db.prepare(`SELECT coalesce(sum(cost), 0) AS spent, count(input) - count(CASE WHEN input IS NOT NULL THEN cost END) AS unpriced
@@ -284,7 +352,8 @@ function openLedger(filename) {
   // shortcut: history starts 48 hours back, so a chain of calls without a 5 hour gap for longer than that may
   // misplace the block start. Read further back if that ever matters.
   function claudeBlock(now) {
-    const calls = db.prepare(`SELECT at, cost FROM calls WHERE source = 'claude-code' AND at >= ? AND at <= ? ORDER BY at`)
+    // The 5 hour block belongs to the default account. A second account added as a folder has its own.
+    const calls = db.prepare(`SELECT at, cost FROM calls WHERE source = 'claude-code' AND account IS NULL AND at >= ? AND at <= ? ORDER BY at`)
       .all(new Date(now - 48 * HOUR).toISOString(), new Date(now).toISOString());
     let block = null;
     let last = -Infinity;
@@ -302,21 +371,88 @@ function openLedger(filename) {
     return { start: new Date(block.start).toISOString(), end: new Date(block.end).toISOString(), cost: block.cost, calls: block.calls };
   }
 
-  function codexLimits(nowMs) {
-    const saved = db.prepare("SELECT value FROM limits WHERE source = 'codex'").get();
+  // A live limit in the shape of section 2: expired or stale windows dropped, the fullest live one binding.
+  function liveLimit(source, nowMs) {
+    const saved = db.prepare("SELECT value FROM limits WHERE source = ?").get(source);
     if (!saved) return null;
     const value = JSON.parse(saved.value);
-    // After a reset the stored percentage no longer applies, and nothing newer has been logged yet.
-    const windows = [value.primary ?? {}, value.secondary].filter(window => window && typeof window === "object"
-      && !(finite(window.resets_at) !== null && window.resets_at * 1000 <= nowMs)).map(window => ({
-      usedPercent: finite(window.used_percent), windowMinutes: finite(window.window_minutes),
-      resetsAt: finite(window.resets_at) === null ? null : new Date(window.resets_at * 1000).toISOString(),
-      name: windowName(finite(window.window_minutes)) }));
+    const atMs = Date.parse(toIso(value.at));
+    const measured = Number.isFinite(atMs) ? atMs : nowMs;
+    const windows = limitWindows(source, value).filter(window => !(window.resetsAt && Date.parse(window.resetsAt) <= nowMs)
+      && !(window.windowMinutes !== null && nowMs - measured > window.windowMinutes * MINUTE)).map(window => {
+      const start = window.resetsAt && window.windowMinutes !== null ? iso(Date.parse(window.resetsAt) - window.windowMinutes * MINUTE) : null;
+      return { ...window, start, runOutAt: runOut(window, start, measured) };
+    });
     if (!windows.length) return null;
-    // The binding window is the fullest one: either can stop Codex first.
+    // Either window can stop the tool first, so the fullest one binds.
     const binding = windows.reduce((best, window) => (window.usedPercent ?? -1) > (best.usedPercent ?? -1) ? window : best, windows[0]);
-    return { usedPercent: binding.usedPercent, windowMinutes: binding.windowMinutes, resetsAt: binding.resetsAt,
-      plan: value.plan ?? null, at: value.at ?? null, windows };
+    return { kind: "actual", at: toIso(value.at), plan: text(value.plan, 64), name: binding.name, usedPercent: binding.usedPercent,
+      windowMinutes: binding.windowMinutes, resetsAt: binding.resetsAt, runOutAt: binding.runOutAt, windows,
+      start: binding.start, end: binding.resetsAt, cost: null, calls: null };
+  }
+
+  // Live statusline windows when Claude Code sent them, else the 1.0.4 block estimate.
+  function claudeLimit(nowMs) {
+    const actual = liveLimit("claude", nowMs);
+    if (actual) return actual;
+    const block = claudeBlock(nowMs);
+    if (!block) return null;
+    const window = { name: "5 hour", usedPercent: null, windowMinutes: 300, resetsAt: block.end, start: block.start, runOutAt: null };
+    return { kind: "estimate", at: null, plan: null, ...window, windows: [window], ...block };
+  }
+
+  // The highest reading per window per local day over the last 14 local days, oldest first. The window draws daily
+  // maxima, and raw readings every 10 minutes would make each state refresh hundreds of KB.
+  function limitHistory(from, nowMs, localDay, midnight) {
+    const days = new Map();
+    for (const row of db.prepare(`SELECT source, name, at, used_percent AS usedPercent FROM limit_history WHERE at >= ? AND at <= ?
+      ORDER BY at, rowid`).all(iso(from), iso(nowMs))) {
+      const day = localDay(Date.parse(row.at));
+      const key = [row.source, row.name, day].join("\n");
+      const point = days.get(key);
+      if (!point) days.set(key, { source: row.source, at: iso(midnight(day)), name: row.name, usedPercent: row.usedPercent });
+      else if (row.usedPercent !== null && !(point.usedPercent >= row.usedPercent)) point.usedPercent = row.usedPercent;
+    }
+    const history = Object.fromEntries(Object.keys(LIMIT_SOURCES).map(source => [source, []]));
+    for (const { source, ...point } of days.values()) history[source]?.push(point);
+    return history;
+  }
+
+  // What the calls inside a limit's binding window cost, from its start (at most 7 days back) to now. One grouped
+  // scan feeds every split, so a heavy week stays one pass over its rows.
+  function windowUse(source, limit, nowMs) {
+    if (!limit?.start) return null;
+    const range = [source, iso(Math.max(Date.parse(limit.start), nowMs - 7 * DAY)), iso(nowMs)];
+    const from = `FROM calls WHERE source = ? AND account IS NULL AND at >= ? AND at <= ? AND ${HAS_USAGE}`;
+    const use = { name: limit.name, start: limit.start, end: limit.resetsAt ?? limit.end, cost: 0, calls: 0, bySession: [],
+      byProject: [], byModel: [], byAgent: { main: 0, subagent: 0 }, cacheMisses: [] };
+    const sessions = new Map();
+    const projects = new Map();
+    const models = new Map();
+    const add = (map, key, cost) => map.set(key, (map.get(key) ?? 0) + cost);
+    for (const row of db.prepare(`SELECT session, project, model, agent, coalesce(sum(cost), 0) AS cost, count(*) AS calls ${from}
+      GROUP BY session, project, model, agent`).all(...range)) {
+      use.cost += row.cost;
+      use.calls += row.calls;
+      use.byAgent[row.agent === "subagent" ? "subagent" : "main"] += row.cost;
+      if (row.project !== null) add(projects, row.project, row.cost);
+      if (row.model !== null) add(models, row.model, row.cost);
+      if (row.session === null) continue;
+      const session = sessions.get(row.session) ?? { session: row.session, folder: null, cost: 0, calls: 0 };
+      if (row.project !== null && (session.folder === null || row.project > session.folder)) session.folder = row.project;
+      session.cost += row.cost;
+      session.calls += row.calls;
+      sessions.set(row.session, session);
+    }
+    const ranked = map => [...map].map(([name, cost]) => ({ name, cost })).sort((a, b) => b.cost - a.cost || a.name.localeCompare(b.name));
+    use.bySession = [...sessions.values()].sort((a, b) => b.cost - a.cost).slice(0, 8);
+    use.byProject = ranked(projects);
+    use.byModel = ranked(models);
+    use.cacheMisses = db.prepare(`SELECT at, session, project AS folder, model, input, coalesce(cached, 0) AS cached, cost ${from}
+      AND input > 0 AND coalesce(cached, 0) * 2 < input AND cost IS NOT NULL ORDER BY cost DESC LIMIT 5`).all(...range)
+      .map(row => ({ at: row.at, session: row.session, folder: row.folder, model: row.model, input: row.input,
+        cachedShare: row.cached / row.input, cost: row.cost }));
+    return use;
   }
 
   function report({ now = new Date(), days = 7, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone } = {}) {
@@ -336,7 +472,6 @@ function openLedger(filename) {
     const rangeStart = midnight(rangeStartDay);
     const previousStart = midnight(addDays(rangeStartDay, -days));
     const nowISO = now.toISOString();
-    const iso = ms => new Date(ms).toISOString();
     const earliest = Math.min(previousStart, midnight(calendarStart));
 
     // One pass over quarter hour sums feeds the series, totals, calendar and rhythm in the local time zone.
@@ -461,6 +596,7 @@ function openLedger(filename) {
       value: db.prepare("SELECT coalesce(sum(cost), 0) AS value FROM rollup WHERE source = ? AND at >= ? AND at <= ?")
         .get(source, ...thirty).value,
     }]));
+    const limits = { claude: claudeLimit(nowMs), codex: liveLimit("codex", nowMs), copilot: liveLimit("copilot", nowMs) };
     const budgetRows = db.prepare("SELECT client FROM caps ORDER BY client").all().map(({ client }) => {
       const value = budget(client, now);
       return { client, cap: value.cap, spent: value.spent, unpriced: value.unpriced, stopped: value.spent >= value.cap };
@@ -491,7 +627,9 @@ function openLedger(filename) {
         biggestDay,
       },
       plans,
-      limits: { codex: codexLimits(nowMs), claude: claudeBlock(nowMs) },
+      limits,
+      limitHistory: limitHistory(midnight(addDays(today, 1 - HISTORY_DAYS)), nowMs, localDay, midnight),
+      windowUse: { claude: windowUse("claude-code", limits.claude, nowMs), codex: windowUse("codex", limits.codex, nowMs) },
       budgets: budgetRows,
       prices: {
         overrides: db.prepare("SELECT model, input, cached, output FROM prices ORDER BY model").all(),
@@ -513,7 +651,7 @@ function openLedger(filename) {
       return transaction(() => {
         const inserted = (rows ?? []).reduce((count, row) => count + insertOne(row), 0);
         for (const [key, value] of Object.entries(states ?? {})) setState.run(key, JSON.stringify(value));
-        for (const [source, value] of Object.entries(limits ?? {})) setLimit.run(source, JSON.stringify(value));
+        for (const [source, value] of Object.entries(limits ?? {})) if (value && source in LIMIT_SOURCES) storeLimit(source, value);
         return inserted;
       });
     },
@@ -526,6 +664,10 @@ function openLedger(filename) {
           if (prefixes.some(prefix => key.startsWith(prefix)) && !seen.has(key)) remove.run(key);
         }
       });
+    },
+    // A limit reading as section 2 of the contract describes, from the statusline bridge or an importer.
+    setLimit(source, value) {
+      transaction(() => storeLimit(source, value));
     },
     getStates() {
       return Object.fromEntries(db.prepare("SELECT key, value FROM states").all().map(row => [row.key, JSON.parse(row.value)]));
@@ -600,8 +742,14 @@ function openLedger(filename) {
       db.prepare("INSERT OR REPLACE INTO prices(model,input,cached,output) VALUES(?,?,?,?)").run(model, input, cached, output);
     },
     // Stored calls per source, for the sources list. The (source, at) index answers it without reading rows.
+    // Stored calls per source and account (null for the default folders), for the sources list.
+    // Only the limits, for alerts and the menu bar, without building a whole report.
+    limits(now = new Date()) {
+      const nowMs = now.getTime();
+      return { claude: claudeLimit(nowMs), codex: liveLimit("codex", nowMs), copilot: liveLimit("copilot", nowMs) };
+    },
     sources() {
-      return db.prepare("SELECT source, count(*) AS rows, max(at) AS lastAt FROM calls GROUP BY source").all();
+      return db.prepare("SELECT source, account, count(*) AS rows, max(at) AS lastAt FROM calls GROUP BY source, account").all();
     },
     recent(limit = 50) {
       return db.prepare(`SELECT at, client, key_hint AS keyHint, endpoint, model, status, milliseconds, cost FROM calls
@@ -618,7 +766,7 @@ function openLedger(filename) {
     // Every stored call as CSV, oldest first, streamed so a large ledger is never held in memory.
     exportCsv(file) {
       const columns = ["at", "source", "client", "provider", "model", "project", "branch", "session", "endpoint", "status",
-        "milliseconds", "input", "cached", "cache_write", "cache_write_1h", "output", "reasoning", "cost", "saved"];
+        "milliseconds", "input", "cached", "cache_write", "cache_write_1h", "output", "reasoning", "cost", "saved", "agent", "account"];
       // Text that starts like a formula is quoted so spreadsheets show it instead of running it.
       const cell = value => {
         if (value === null || value === undefined) return "";
