@@ -72,7 +72,7 @@ test('Claude Code lines dedupe by message id, skip synthetic messages and map us
     source: 'claude-code', extId: 'msg_fixture1', at: '2026-11-30T10:00:00.000Z', provider: 'anthropic', model: 'fixture-claude',
     client: 'Claude Code', project: 'harbor', branch: 'main', session: 'fixture-session', endpoint: 'claude-code', status: 200,
     milliseconds: null, input: 240, cached: 200, cacheWrite: 30, cacheWrite1h: 20, output: 7, reasoning: 3, speed: 'fast', geo: 'us',
-    keyHint: null, knownCost: null, agent: 'main', account: null,
+    keyHint: null, knownCost: null, agent: 'main', via: 'cli', account: null,
   });
   assert.equal(rows[1].agent, 'subagent');
   const claude = summary.sources.find((source) => source.id === 'claude-code');
