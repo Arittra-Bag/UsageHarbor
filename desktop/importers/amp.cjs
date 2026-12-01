@@ -69,6 +69,9 @@ async function importAmp({ home, env, state, commit, onProgress, only, extra }) 
   const summary = newSummary('amp', 'Amp', roots.map((root) => root.dir));
   summary.found = roots.length > 0;
   const accounts = collect(roots, ['.json'], only);
+  // Only thread files. An added folder without a threads folder must never lead to Amp's secrets.json.
+  const threadRoots = roots.filter((root) => path.basename(root.dir) === 'threads');
+  for (const file of accounts.keys()) if (!threadRoots.some((root) => file.startsWith(root.dir + path.sep))) accounts.delete(file);
   const source = {
     id: 'amp',
     keyPrefix: 'amp',
