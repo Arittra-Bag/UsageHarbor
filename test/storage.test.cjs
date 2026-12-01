@@ -82,6 +82,13 @@ test("migrates a 1.0.3 ledger in place without losing rows", t => {
   ledger.close();
   ledger = openLedger(filename);
   assert.equal(ledger.migrated, false);
+  // An upgrade that stopped before its first full reprice still owes one on the next launch.
+  assert.equal(ledger.needsReprice(), true);
+  ledger.setPricer(pricer);
+  ledger.reprice(["gpt-old"]);
+  assert.equal(ledger.needsReprice(), true);
+  ledger.reprice();
+  assert.equal(ledger.needsReprice(), false);
   const db = new DatabaseSync(filename, { readOnly: true });
   const stored = db.prepare(`SELECT id, source, provider, at, client, endpoint, model, status, milliseconds, input, cached, output,
     reasoning FROM calls ORDER BY id`).all().map(value => ({ ...value }));

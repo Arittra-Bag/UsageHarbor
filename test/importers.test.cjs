@@ -223,7 +223,9 @@ test('commit is awaited before reading on and offsets never run ahead of rows', 
   });
   assert.deepEqual(batches.map((batch) => batch.rows.length), [2000, 2000, 500]);
   const offsets = batches.map((batch) => batch.states[`claude:${file}`]);
-  assert.deepEqual(offsets[0], { size: null, mtimeMs: null, offset: Buffer.byteLength(lines.slice(0, 2000).join('')), ctx: {} });
+  const big = fs.statSync(file, { bigint: true });
+  assert.deepEqual(offsets[0], { size: null, mtimeMs: null, offset: Buffer.byteLength(lines.slice(0, 2000).join('')), ctx: {},
+    identity: `${big.dev}:${big.ino}` });
   assert.equal(offsets[2].offset, fs.statSync(file).size);
   assert.equal(offsets[2].size, fs.statSync(file).size);
   assert.equal(summary.sources[0].rows, 4500);
@@ -282,7 +284,7 @@ test('OpenCode reads both tables read only, skips unfinished messages and resume
   });
   assert.equal(d.knownCost, null);
   assert.deepEqual([e.provider, e.model, e.project], ['openai', 'fixture-gpt', 'oc-new']);
-  assert.deepEqual(first.state['opencode:message'], { time: 13, id: 'msg_d' });
+  assert.deepEqual(first.state[`opencode:${file}:message`], { time: 13, id: 'msg_d' });
 
   const quiet = await run(home, first.state);
   assert.equal(quiet.rows.length, 0);
@@ -334,5 +336,36 @@ test('each source summary lists the read position keys it saw', async (t) => {
   const { sources } = await importer.runOnce();
   const keys = Object.fromEntries(sources.map((source) => [source.id, source.keys]));
   assert.deepEqual(keys, { 'claude-code': [`claude:${claudeFile(home)}`], codex: [`codex:${codexFile(home, 'rollout-keys.jsonl')}`],
-    opencode: ['opencode:message', 'opencode:session_message'] });
+    opencode: ['message', 'session_message'].map((table) => `opencode:${join(home, '.local', 'share', 'opencode', 'opencode.db')}:${table}`) });
+});
+
+test('a log file replaced at the same path is read again from the start', async (t) => {
+  const home = tempHome(t);
+  const file = claudeFile(home);
+  write(file, [claudeLine('msg_fixture_old_a'), claudeLine('msg_fixture_old_b')]);
+  const first = await run(home);
+  assert.equal(first.rows.length, 2);
+  // A new file with a new inode and at least as many bytes must not resume at the old offset.
+  const next = file + '.next';
+  write(next, [claudeLine('msg_fixture_new_a'), claudeLine('msg_fixture_new_b'), claudeLine('msg_fixture_new_c')]);
+  fs.renameSync(next, file);
+  const second = await run(home, first.state);
+  assert.deepEqual(second.rows.map((row) => row.extId), ['msg_fixture_new_a', 'msg_fixture_new_b', 'msg_fixture_new_c']);
+});
+
+test('OpenCode reads a large history in pages and keeps one cursor per database file', async (t) => {
+  const home = tempHome(t);
+  const db = openCodeDb(home);
+  const add = db.prepare('INSERT INTO message (id, session_id, time_created, time_updated, data) VALUES (?, ?, ?, ?, ?)');
+  for (let i = 0; i < 2050; i++) add.run(`msg_page_${String(i).padStart(5, '0')}`, 'ses_fixture', i, i, legacy(true));
+  db.close();
+  const sizes = [];
+  const state = {};
+  const importer = createImporter({ home, env: {}, platform: process.platform, state,
+    commit: async (batch) => { sizes.push(batch.rows.length); Object.assign(state, batch.states); } });
+  await importer.runOnce();
+  assert.deepEqual(sizes, [2000, 50]);
+  const file = join(home, '.local', 'share', 'opencode', 'opencode.db');
+  assert.deepEqual(state[`opencode:${file}:message`], { time: 2049, id: 'msg_page_02049' });
+  assert.equal(Object.keys(state).some((key) => key === 'opencode:message'), false);
 });

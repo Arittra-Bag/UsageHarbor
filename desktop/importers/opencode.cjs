@@ -13,7 +13,7 @@ const TABLES = [
     name: 'message',
     sql: `SELECT m.id, m.session_id, m.time_updated, m.data, NULL AS directory FROM message m
       WHERE (m.time_updated > ? OR (m.time_updated = ? AND m.id > ?)) AND json_extract(m.data, '$.role') = 'assistant'
-      ORDER BY m.time_updated, m.id`,
+      ORDER BY m.time_updated, m.id LIMIT ?`,
     model: (data) => [data.providerID, data.modelID],
   },
   {
@@ -21,7 +21,7 @@ const TABLES = [
     sql: `SELECT m.id, m.session_id, m.time_updated, m.data, s.directory FROM session_message m
       LEFT JOIN session_v2 s ON s.id = m.session_id
       WHERE (m.time_updated > ? OR (m.time_updated = ? AND m.id > ?)) AND m.type = 'assistant'
-      ORDER BY m.time_updated, m.id`,
+      ORDER BY m.time_updated, m.id LIMIT ?`,
     model: (data) => [data.model?.providerID, data.model?.id],
   },
 ];
@@ -88,12 +88,13 @@ async function importOpenCode({ home, env, state, commit, onProgress }) {
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row.name));
     for (const table of TABLES) {
       if (!tables.has(table.name) || (table.name === 'session_message' && !tables.has('session_v2'))) continue;
-      const key = `opencode:${table.name}`;
+      // The cursor belongs to one database file, so pointing XDG_DATA_HOME elsewhere starts that file from the top.
+      const key = `opencode:${file}:${table.name}`;
       summary.keys.push(key);
-      const mark = state[key] || { time: 0, id: '' };
-      const records = db.prepare(table.sql).all(mark.time, mark.time, mark.id);
-      for (let start = 0; start < records.length; start += BATCH) {
-        const slice = records.slice(start, start + BATCH);
+      let mark = state[key] || { time: 0, id: '' };
+      const page = db.prepare(table.sql);
+      // Pages of BATCH rows keep a large first import from holding every message in memory at once.
+      for (let slice; (slice = page.all(mark.time, mark.time, mark.id, BATCH)).length;) {
         const rows = [];
         for (const record of slice) {
           try {
@@ -106,9 +107,10 @@ async function importOpenCode({ home, env, state, commit, onProgress }) {
           }
         }
         const last = slice.at(-1);
+        mark = { time: last.time_updated, id: last.id };
         summary.rows += rows.length;
         try {
-          await commit({ rows, states: { [key]: { time: last.time_updated, id: last.id } }, limits: null });
+          await commit({ rows, states: { [key]: mark }, limits: null });
         } catch (error) {
           commitError = error;
           throw error;

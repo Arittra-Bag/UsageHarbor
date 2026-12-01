@@ -131,11 +131,18 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
       summary.skipped++;
       continue;
     }
+    // Device and inode as BigInt strings tell a replaced file from an appended one without losing precision.
+    let identity = null;
+    try {
+      const big = fs.statSync(file, { bigint: true });
+      identity = `${big.dev}:${big.ino}`;
+    } catch { /* Keep the size and offset checks only. */ }
     const previous = state[key];
-    if (previous && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs) continue;
+    const replaced = Boolean(previous?.identity && identity && previous.identity !== identity);
+    if (!replaced && previous && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs) continue;
     let offset = Number.isSafeInteger(previous?.offset) ? previous.offset : 0;
     let ctx = previous?.ctx && typeof previous.ctx === 'object' ? previous.ctx : source.newCtx();
-    if (zst || offset > stat.size) {
+    if (zst || replaced || offset > stat.size) {
       offset = 0;
       ctx = source.newCtx();
     }
@@ -161,14 +168,14 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
         summary.skipped++;
       }
       // An unfinished file is saved with size null so the next run resumes it from this offset.
-      if (rows.length >= BATCH) return flush(zst ? null : { size: null, mtimeMs: null, offset: end, ctx: { ...ctx } });
+      if (rows.length >= BATCH) return flush(zst ? null : { size: null, mtimeMs: null, offset: end, ctx: { ...ctx }, identity });
       return null;
     };
     try {
       const result = await scanLines(openChunks(file, offset, stat.size), offset, source.wants, onLine);
       summary.bytes += zst ? stat.size : result.read;
       summary.skipped += result.tooLong;
-      await flush({ size: stat.size, mtimeMs: stat.mtimeMs, offset: zst ? 0 : result.end, ctx: zst ? null : { ...ctx } });
+      await flush({ size: stat.size, mtimeMs: stat.mtimeMs, offset: zst ? 0 : result.end, ctx: zst ? null : { ...ctx }, identity });
     } catch (error) {
       // A failed commit stops the run. After a read error the rows read so far are stored and the offset stays.
       if (commitError) throw commitError;

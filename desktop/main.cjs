@@ -281,7 +281,7 @@ async function initialize() {
   ledger = openLedger(join(directory, "usage.sqlite"));
   loadPrices();
   // An upgraded 1.0.3 ledger has calls without a stored cost, so price them all once.
-  usePrices(ledger.migrated ? null : []);
+  usePrices(ledger.needsReprice() ? null : []);
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
     { role: "editMenu" }, { role: "windowMenu" },

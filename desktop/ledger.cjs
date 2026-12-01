@@ -130,6 +130,9 @@ function openLedger(filename) {
       CREATE UNIQUE INDEX IF NOT EXISTS calls_ext_id ON calls(ext_id) WHERE ext_id IS NOT NULL;
       DROP INDEX IF EXISTS calls_model;
     `);
+    // Recorded in the migration's own transaction and cleared by a full reprice, so an upgrade that stops before
+    // pricing its old calls prices them on the next launch.
+    if (migrated) db.prepare("INSERT OR REPLACE INTO saved (name, value) VALUES ('reprice', 'pending')").run();
     if (!tables().has("rollup")) {
       db.exec(`CREATE TABLE rollup (${ROLLUP}); CREATE UNIQUE INDEX rollup_key ON rollup(${KEYS})`);
       rebuildRollup();
@@ -311,7 +314,7 @@ function openLedger(filename) {
       name: windowName(finite(window.window_minutes)) }));
     if (!windows.length) return null;
     // The binding window is the fullest one: either can stop Codex first.
-    const binding = windows.reduce((best, window) => (window.usedPercent ?? -1) > (best.usedPercent ?? -1) ? window : best);
+    const binding = windows.reduce((best, window) => (window.usedPercent ?? -1) > (best.usedPercent ?? -1) ? window : best, windows[0]);
     return { usedPercent: binding.usedPercent, windowMinutes: binding.windowMinutes, resetsAt: binding.resetsAt,
       plan: value.plan ?? null, at: value.at ?? null, windows };
   }
@@ -549,8 +552,13 @@ function openLedger(filename) {
           }
         }
         if (changed) rebuildRollup();
+        if (only === null) db.prepare("DELETE FROM saved WHERE name = 'reprice'").run();
       });
       budgets.clear();
+    },
+    // True when calls stored before an upgrade still wait for their first full reprice.
+    needsReprice() {
+      return Boolean(db.prepare("SELECT 1 FROM saved WHERE name = 'reprice'").get());
     },
     budget,
     caps() {

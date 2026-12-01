@@ -193,7 +193,7 @@ function renderOverview() {
   const weeks = Math.round((insights.forecastDays ?? 56) / 7);
   text("forecast", forecast ? money(forecast.expected) : "Not yet");
   text("forecast-note", forecast
-    ? `Likely between ${money(forecast.low)} and ${money(forecast.high)}, from your last ${weeks} weeks.`
+    ? `Likely between ${money(forecast.low)} and ${money(forecast.high)}, from your last ${weeks} weeks.${totals.unpriced ? " Calls without a price are left out." : ""}`
     : `A forecast needs ${weeks} weeks of history. You have ${plural(insights.historyDays ?? 0, "day", "days")} so far.`);
 
   renderLimits();
