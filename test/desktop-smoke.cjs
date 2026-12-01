@@ -157,6 +157,8 @@ async function main() {
     assert.notEqual(span[0], span[1], "A weekly window must not read as starting and ending at the same moment.");
     await page.locator("[name=window][value=claude]").check();
     // Chart numbers read out from the keyboard, not from a mouse-only tooltip.
+    // A bar under the resting mouse would take the readout from the keyboard, so the pointer leaves the chart first.
+    await page.mouse.move(1, 1);
     await page.locator("#chart").press("End");
     assert.match(await page.locator("#chart-readout").textContent(), /Claude Code \$.* · Codex \$/);
     assert.equal(await page.locator("details, summary, [title]:is(.bar, .calendar span, .rhythm i)").count(), 0);

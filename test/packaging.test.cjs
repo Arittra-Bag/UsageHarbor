@@ -9,7 +9,7 @@ const path = require('node:path');
 const root = path.join(__dirname, '..');
 
 test('every file the import worker requires outside its folder is unpacked from the asar', () => {
-  const yml = fs.readFileSync(path.join(root, 'electron-builder.yml'), 'utf8');
+  const yml = fs.readFileSync(path.join(root, 'electron-builder.yml'), 'utf8').replace(/\r\n/g, '\n');
   const unpack = /^asarUnpack:\n((?: {2}- .+\n)+)/m.exec(yml)[1].split('\n').filter(Boolean).map((line) => line.slice(4));
   const covered = (file) => unpack.some((entry) => (entry.endsWith('/**') ? file.startsWith(entry.slice(0, -2)) : file === entry));
   const folder = path.join(root, 'desktop', 'importers');
