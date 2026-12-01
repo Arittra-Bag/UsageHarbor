@@ -14,5 +14,10 @@ contextBridge.exposeInMainWorld("harbor", {
   finishOnboarding: () => ipcRenderer.invoke("harbor:finish-onboarding"),
   exportCsv: () => ipcRenderer.invoke("harbor:export-csv"),
   showDataFolder: () => ipcRenderer.invoke("harbor:show-data-folder"),
+  setStatusline: on => ipcRenderer.invoke("harbor:set-statusline", on),
+  addFolder: (source, label) => ipcRenderer.invoke("harbor:add-folder", source, label),
+  removeFolder: id => ipcRenderer.invoke("harbor:remove-folder", id),
+  setThresholds: thresholds => ipcRenderer.invoke("harbor:set-thresholds", thresholds),
+  openRelease: () => ipcRenderer.invoke("harbor:open-release"),
   onChange: listener => { ipcRenderer.on("harbor:changed", () => listener()); },
 });

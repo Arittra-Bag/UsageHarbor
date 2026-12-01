@@ -1,14 +1,17 @@
 "use strict";
-const { join } = require("node:path");
+const { join, dirname } = require("node:path");
 const { homedir } = require("node:os");
-const { chmodSync, mkdirSync, readFileSync, writeFileSync, renameSync } = require("node:fs");
+const { randomUUID } = require("node:crypto");
+const { chmodSync, existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, renameSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
 const { app, BrowserWindow, Menu, Notification, nativeTheme, ipcMain, dialog, shell } = require("electron");
-const { openLedger, windowName } = require("./ledger.cjs");
+const { openLedger } = require("./ledger.cjs");
 const { startRelay } = require("./relay.cjs");
 const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
 const { createTray } = require("./tray.cjs");
+const statusline = require("./statusline.cjs");
+const { alertsToSend, isNewer } = require("./alerts.cjs");
 const pricing = require("./pricing.cjs");
 const { runImport } = require("./importers/host.cjs");
 
@@ -16,20 +19,37 @@ const { runImport } = require("./importers/host.cjs");
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
 const port = Number(process.env.USAGE_HARBOR_PORT) || 8766;
 const scanHome = process.env.USAGE_HARBOR_SCAN_HOME || homedir();
-const IMPORT_EVERY = 20000;
-const STATE_PREFIXES = { "claude-code": "claude:", codex: "codex:", opencode: "opencode:" };
+const version = require("../package.json").version;
+// Changed files are read every 20 seconds, and everything every 10 minutes catches what a watcher missed.
+const QUICK_EVERY = 20000;
+const FULL_EVERY = 600000;
 const PRICES_EVERY = 86400000;
+const UPDATES_EVERY = 86400000;
+const RELEASES = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
+const SOURCES = [["claude-code", "Claude Code"], ["codex", "Codex"], ["opencode", "OpenCode"], ["gemini", "Gemini CLI"],
+  ["copilot", "Copilot CLI"], ["cline", "Cline, Roo Code, Kilo Code"], ["qwen", "Qwen Code"]];
+// Sources whose history lives in a folder the person can point to a second time, for a second account.
+const FOLDER_SOURCES = new Set(["claude-code", "codex", "gemini", "qwen", "copilot", "cline"]);
+// Each source's read position keys start with its prefix, so a clean read can forget them even when it saw no files.
+const STATE_PREFIXES = { "claude-code": "claude:", codex: "codex:", opencode: "opencode:", gemini: "gemini:", copilot: "copilot:",
+  cline: "cline:", qwen: "qwen:" };
+const LIMIT_LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
 const index = join(__dirname, "index.html");
 const localPage = pathToFileURL(index).href;
 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
 // Linux tray icons need a desktop extension on some systems, so there closing the window quits the app.
 const keepsRunning = process.platform !== "linux";
+// Recursive watching on Linux sets one inotify watch per folder and file, which can use up the user's limit for
+// every other tool, so Linux keeps the plain full read every 20 seconds.
+const canWatch = process.platform !== "linux";
 // Only installed builds register a login item, so a development run never adds Electron itself.
 const loginItemSupported = (process.platform === "darwin" || process.platform === "win32") && app.isPackaged;
 const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, autoPrices: true, relayPaused: false,
-  sources: { "claude-code": true, codex: true, opencode: true }, pricesCheckedAt: 0, codexWarnedFor: null };
+  sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
+  alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null };
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const money = value => dollars.format(value || 0);
+const when = new Intl.DateTimeFormat(undefined, { weekday: "long", hour: "2-digit", minute: "2-digit" });
 
 let directory;
 let window;
@@ -42,16 +62,24 @@ let settings;
 let catalog;
 let reportRequest;
 let importRun;
+let importFull = false;
+let fullAfter = null;
 let importSummary = null;
 let importProgress = null;
 let importError = null;
+let lastFullImport = 0;
 let pricesError = null;
 let lastUpdate = null;
 let ledgerIssue = null;
 let notice;
-let trayNotice;
+let summaryNotice;
 let quitting = false;
+let statuslineSeen = null;
+let statuslineNote = null;
+let storedSources = { at: 0, rows: [] };
 const capped = new Set();
+const watchers = new Map();
+const changed = new Set();
 
 function readSettings() {
   try {
@@ -88,9 +116,9 @@ function notify() {
     notice = null;
     if (window && !window.isDestroyed()) window.webContents.send("harbor:changed");
   }, 1000).unref();
-  trayNotice ??= setTimeout(() => {
-    trayNotice = null;
-    updateTray();
+  summaryNotice ??= setTimeout(() => {
+    summaryNotice = null;
+    refreshSummary();
   }, 5000).unref();
 }
 
@@ -111,8 +139,8 @@ function usePrices(models = null) {
 
 function changedModels(before, after) {
   const ids = new Set([...Object.keys(before.models), ...Object.keys(after.models)]);
-  const changed = [...ids].filter(id => JSON.stringify(before.models[id]) !== JSON.stringify(after.models[id]));
-  return changed.length > 200 ? null : changed;
+  const changedIds = [...ids].filter(id => JSON.stringify(before.models[id]) !== JSON.stringify(after.models[id]));
+  return changedIds.length > 200 ? null : changedIds;
 }
 
 async function refreshPrices(force) {
@@ -135,49 +163,169 @@ async function refreshPrices(force) {
   }
 }
 
-function importNow() {
-  importRun ??= runImport({
+// Only tells the person and opens the release page. Nothing is downloaded or run by the app.
+async function checkForUpdate() {
+  if (!settings.checkUpdates || Date.now() - settings.updatesCheckedAt < UPDATES_EVERY) return;
+  saveSettings({ updatesCheckedAt: Date.now() });
+  try {
+    const response = await fetch("https://api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest", {
+      headers: { accept: "application/vnd.github+json", "user-agent": "UsageHarbor" }, signal: AbortSignal.timeout(15000),
+    });
+    if (!response.ok) return;
+    const release = await response.json();
+    // Turning checks off while this waited clears the notice, which this answer must not bring back.
+    if (!settings.checkUpdates) return;
+    const latest = String(release.tag_name || "").replace(/^v/, "");
+    const url = String(release.html_url || "");
+    saveSettings({ latestRelease: isNewer(latest, version) && url.startsWith(RELEASES) ? { version: latest, url } : null });
+    notify();
+  } catch { /* Offline or rate limited. The next daily check tries again. */ }
+}
+
+// Watching each folder means a quiet app reads nothing, instead of checking thousands of files every 20 seconds.
+function watchRoots(summary) {
+  if (!canWatch) return;
+  const roots = new Set(summary.sources.flatMap(source => (!source.disabled && source.found ? source.roots ?? [] : [])));
+  for (const [root, watcher] of watchers) {
+    if (!roots.has(root)) { watcher.close(); watchers.delete(root); }
+  }
+  for (const root of roots) {
+    if (watchers.has(root)) continue;
+    try {
+      const file = statSync(root).isFile();
+      const folder = file ? dirname(root) : root;
+      const watcher = watch(folder, { recursive: !file, persistent: false }, (_event, name) => {
+        // A database file changes through its -wal and -shm companions, which still mean the database changed.
+        if (name) changed.add(file ? root : join(folder, String(name)));
+      });
+      watcher.on("error", () => { watcher.close(); watchers.delete(root); });
+      watchers.set(root, watcher);
+    } catch { /* The full read every 10 minutes still picks changes up. */ }
+  }
+}
+
+function runImporter(only) {
+  const full = !only;
+  importFull = full;
+  importRun = runImport({
     home: scanHome, env: process.env, platform: process.platform, state: ledger.getStates(), enabled: settings.sources,
+    extraRoots: settings.extraFolders.filter(folder => settings.sources[folder.source] !== false)
+      .map(({ source, path, label }) => ({ source, path, label })),
+    ...(only && { only }),
     onBatch: batch => {
       ledger.commitImport(batch);
       if (batch.rows.length) lastUpdate = new Date().toISOString();
       notify();
     },
-    onProgress: progress => { importProgress = progress; notify(); },
+    onProgress: progress => { if (full) { importProgress = progress; notify(); } },
   }).then(summary => {
+    if (!full) return;
+    lastFullImport = Date.now();
     // Only a clean read of a source proves a missing file is gone, so only then are its read positions forgotten.
     for (const source of summary.sources) {
-      if (!source.disabled && source.found && !source.error && Array.isArray(source.keys)) {
-        ledger.pruneStates([STATE_PREFIXES[source.id]], source.keys);
-      }
+      const prefix = STATE_PREFIXES[source.id];
+      if (prefix && !source.disabled && source.found && !source.error && Array.isArray(source.keys)) ledger.pruneStates([prefix], source.keys);
     }
     // The key lists can hold thousands of paths, so they stay out of what the window is sent.
     importSummary = { ...summary, sources: summary.sources.map(({ keys, ...source }) => source) };
     importError = null;
-    warnAboutLimits();
+    watchRoots(summary);
   }).catch(error => {
     importError = "Reading logs failed: " + error.message;
   }).finally(() => {
     importRun = null;
     importProgress = null;
+    // Counts taken during a read are stale once it ends.
+    storedSources.at = 0;
+    checkAlerts();
     notify();
   });
   return importRun;
 }
 
-function warnAboutLimits() {
-  const codex = ledger.report({ now: new Date(), days: 1, timeZone }).limits?.codex;
-  if (!codex || codex.usedPercent < 90 || settings.codexWarnedFor === codex.resetsAt) return;
-  saveSettings({ codexWarnedFor: codex.resetsAt });
-  tell("Codex " + windowName(codex.windowMinutes) + " limit at " + Math.round(codex.usedPercent) + "%",
-    "Your Codex plan limit resets " + new Date(codex.resetsAt).toLocaleString() + ".");
+// A full read asked for during a quick one runs right after it, instead of being answered by the quick one.
+function importNow() {
+  if (!importRun) return runImporter();
+  if (importFull) return importRun;
+  fullAfter ??= importRun.then(() => {
+    fullAfter = null;
+    return importNow();
+  });
+  return fullAfter;
 }
 
-function updateTray() {
-  if (!tray) return;
+function importChanged() {
+  readStatusline();
+  if (!canWatch) {
+    if (!importRun) void importNow();
+    return;
+  }
+  if (importRun || !changed.size) return;
+  const only = [...changed];
+  changed.clear();
+  runImporter(only);
+}
+
+function claudeDir() {
+  const dirs = (process.env.CLAUDE_CONFIG_DIR || "").split(",").map(dir => dir.trim()).filter(Boolean);
+  return dirs[0] || join(scanHome, ".claude");
+}
+
+// The statusline script saves what Claude Code reports, so the real limit numbers need no token or network call.
+function readStatusline() {
+  let latest;
+  try { latest = statusline.readLatest(directory); } catch { return; }
+  if (!latest) return;
+  const key = JSON.stringify(latest);
+  if (key === statuslineSeen) return;
+  statuslineSeen = key;
+  statuslineNote = latest.hasRateLimits === false && latest.costUsd > 0
+    ? "Your latest Claude Code session reported no plan limits, so it may be billed to an API key. Check whether ANTHROPIC_API_KEY is set where you start Claude Code."
+    : null;
+  if (latest.windows?.length) {
+    ledger.setLimit("claude", latest);
+    checkAlerts();
+  }
+  notify();
+}
+
+function statuslineView() {
+  try {
+    const current = statusline.status({ claudeDir: claudeDir(), dataDir: directory });
+    let lastSeenAt = null;
+    try { lastSeenAt = statSync(join(directory, "statusline", "latest.json")).mtime.toISOString(); } catch { /* Not seen yet. */ }
+    // lastSeenAt is when Claude Code last ran. Sessions billed to an API key share no limits, so the last reading that
+    // carried limits has its own time.
+    return { available: existsSync(claudeDir()), installed: current.installed, previous: current.previous ?? null,
+      lastSeenAt, limitsSeenAt: ledger.limitAt("claude"), error: current.error ?? null, note: statuslineNote };
+  } catch (error) {
+    return { available: false, installed: false, previous: null, lastSeenAt: null, limitsSeenAt: null, error: error.message, note: null };
+  }
+}
+
+function checkAlerts() {
+  const { send, alerted } = alertsToSend(ledger.limits(new Date()), settings.alertThresholds, settings.alerted, LIMIT_LABELS);
+  for (const { label, window: limit } of send) {
+    tell(`${label} ${limit.name} limit at ${Math.round(limit.usedPercent)}%`, limit.runOutAt
+      ? `At this pace it runs out ${when.format(new Date(limit.runOutAt))}, before it resets ${when.format(new Date(limit.resetsAt))}.`
+      : `It resets ${when.format(new Date(limit.resetsAt))}.`);
+  }
+  if (JSON.stringify(alerted) !== JSON.stringify(settings.alerted)) saveSettings({ alerted });
+}
+
+// Today's line for the menu bar and the statusline script.
+function refreshSummary() {
   const today = ledger.report({ now: new Date(), days: 1, timeZone });
-  tray.update({ today: today.totals.cost, tools: today.tools, limits: today.limits,
-    relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle });
+  if (tray) {
+    tray.update({ today: today.totals.cost, tools: today.tools, limits: today.limits,
+      relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle });
+  }
+  const parts = [`Today ${money(today.totals.cost)}`];
+  for (const [source, label] of LIMIT_LABELS) {
+    const limit = today.limits?.[source];
+    if (limit?.kind === "actual" && limit.usedPercent != null) parts.push(`${label} ${limit.name} ${Math.round(limit.usedPercent)}%`);
+  }
+  try { statusline.writeLine(directory, parts.join(" · ")); } catch { /* The script falls back to its own numbers. */ }
 }
 
 function showWindow() {
@@ -203,7 +351,10 @@ function showWindow() {
       window.hide();
     }
   });
-  window.on("focus", () => { importNow(); });
+  window.on("focus", () => {
+    importChanged();
+    if (Date.now() - lastFullImport > 120000) void importNow();
+  });
   window.loadFile(index);
 }
 
@@ -216,14 +367,23 @@ function handler(name, fn) {
   });
 }
 
-// Files, folders and errors come from the last read. Call counts come from the ledger, which keeps every call.
+// Files, folders and errors come from the last full read. Call counts come from the ledger, which keeps every call.
+// Counting means a pass over every call, so the counts are reused for 10 seconds.
 function sourcesView() {
+  if (Date.now() - storedSources.at > 10000) storedSources = { at: Date.now(), rows: ledger.sources() };
+  const count = (id, account) => storedSources.rows.find(row => row.source === id && (row.account ?? null) === account);
   const found = new Map((importSummary?.sources ?? []).map(source => [source.id, source]));
-  const stored = new Map(ledger.sources().map(source => [source.source, source]));
-  return [["claude-code", "Claude Code"], ["codex", "Codex"], ["opencode", "OpenCode"]].map(([id, name]) => ({
+  const defaults = SOURCES.map(([id, name]) => ({
     id, name, enabled: settings.sources[id] !== false, reading: !importSummary, ...found.get(id),
-    rows: stored.get(id)?.rows ?? 0, lastAt: stored.get(id)?.lastAt ?? null,
+    rows: count(id, null)?.rows ?? 0, lastAt: count(id, null)?.lastAt ?? null,
   }));
+  // One entry per extra folder, so the window can show what each second account holds.
+  const extras = settings.extraFolders.map(folder => ({
+    id: folder.source, name: SOURCES.find(([id]) => id === folder.source)?.[1] ?? folder.source, account: folder.label,
+    folderId: folder.id, path: folder.path, enabled: settings.sources[folder.source] !== false, found: existsSync(folder.path),
+    rows: count(folder.source, folder.label)?.rows ?? 0, lastAt: count(folder.source, folder.label)?.lastAt ?? null,
+  }));
+  return [...defaults, ...extras];
 }
 
 function state(range) {
@@ -231,7 +391,7 @@ function state(range) {
   const report = ledger.report({ now: new Date(), days, timeZone });
   return {
     ...report,
-    version: require("../package.json").version,
+    version,
     firstRun: !settings.onboarded,
     range: days,
     updatedAt: lastUpdate,
@@ -245,9 +405,12 @@ function state(range) {
       ...report.prices, source: "LiteLLM", updatedAt: catalog.fetchedAt, models: Object.keys(catalog.models).length,
       autoUpdate: settings.autoPrices, error: pricesError,
     },
+    statusline: statuslineView(),
+    update: settings.latestRelease && isNewer(settings.latestRelease.version, version) ? settings.latestRelease : null,
     settings: {
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle, autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
+      alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
     },
     issue: ledgerIssue || importError,
   };
@@ -259,17 +422,19 @@ function setSetting(name, value) {
     const id = name.slice(7);
     if (!(id in DEFAULTS.sources)) throw new Error("Unknown source.");
     saveSettings({ sources: { ...settings.sources, [id]: value } });
-    if (value) importNow();
-  } else if (["openAtLogin", "trayTitle", "autoPrices", "relayPaused"].includes(name)) {
+    if (value) void importNow();
+  } else if (["openAtLogin", "trayTitle", "autoPrices", "relayPaused", "checkUpdates"].includes(name)) {
     saveSettings({ [name]: value });
     if (name === "openAtLogin" && settings.onboarded) applyLoginItem();
     if (name === "autoPrices" && value) void refreshPrices(false);
+    if (name === "checkUpdates") saveSettings(value ? { updatesCheckedAt: 0 } : { latestRelease: null });
+    if (name === "checkUpdates" && value) void checkForUpdate();
     if (name === "relayPaused") capped.clear();
   } else {
     throw new Error("Unknown setting.");
   }
   notify();
-  updateTray();
+  refreshSummary();
 }
 
 async function initialize() {
@@ -355,6 +520,54 @@ async function initialize() {
     return filePath;
   });
   handler("show-data-folder", () => shell.openPath(directory).then(() => undefined));
+  // The person asked for this in the window: it changes Claude Code's own settings, with a backup and an undo.
+  handler("set-statusline", on => {
+    if (typeof on !== "boolean") throw new Error("Unknown statusline choice.");
+    const options = { claudeDir: claudeDir(), dataDir: directory, platform: process.platform };
+    const result = on ? statusline.install(options) : statusline.uninstall(options);
+    refreshSummary();
+    notify();
+    // The module reports a refused change instead of throwing, so the window must not show it as done.
+    if (result.error) throw new Error(result.error);
+    return result;
+  });
+  handler("add-folder", async (source, label) => {
+    if (!FOLDER_SOURCES.has(source)) throw new Error("This source does not take extra folders.");
+    const name = typeof label === "string" ? label.trim() : "";
+    if (!name || name.length > 40) throw new Error("Give the folder a short name, up to 40 characters.");
+    // The name is the account its calls are grouped under, so two folders of one tool cannot share it.
+    if (settings.extraFolders.some(folder => folder.source === source && folder.label.toLowerCase() === name.toLowerCase())) {
+      throw new Error("Another folder for this tool already has that name.");
+    }
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: "Choose the folder", properties: ["openDirectory", "showHiddenFiles"],
+    });
+    if (canceled || !filePaths?.[0]) return null;
+    if (settings.extraFolders.some(folder => folder.source === source && folder.path === filePaths[0])) {
+      throw new Error("That folder is already added.");
+    }
+    const folder = { id: randomUUID(), source, path: filePaths[0], label: name };
+    saveSettings({ extraFolders: [...settings.extraFolders, folder] });
+    void importNow();
+    notify();
+    return folder;
+  });
+  handler("remove-folder", id => {
+    saveSettings({ extraFolders: settings.extraFolders.filter(folder => folder.id !== id) });
+    notify();
+  });
+  handler("set-thresholds", levels => {
+    if (!Array.isArray(levels) || levels.length > 6 || !levels.every(level => Number.isInteger(level) && level >= 1 && level <= 100)) {
+      throw new Error("Choose alert levels between 1% and 100%.");
+    }
+    saveSettings({ alertThresholds: [...new Set(levels)].sort((a, b) => a - b) });
+    notify();
+  });
+  handler("open-release", () => {
+    const url = settings.latestRelease?.url;
+    if (typeof url === "string" && url.startsWith(RELEASES)) return shell.openExternal(url);
+    throw new Error("No newer version is known.");
+  });
 
   if (keepsRunning) {
     try {
@@ -364,16 +577,19 @@ async function initialize() {
         importNow,
         quit: () => app.quit(),
       });
-      updateTray();
     } catch { /* The app still works from its window without a tray icon. */ }
   }
+  refreshSummary();
   if (!settings.onboarded || !openedAtLogin()) showWindow();
-  importNow();
-  setInterval(importNow, IMPORT_EVERY).unref();
-  // refreshPrices records its own failures, so these runs need no handler.
+  void importNow();
+  setInterval(importChanged, QUICK_EVERY).unref();
+  setInterval(() => void importNow(), FULL_EVERY).unref();
+  // refreshPrices and checkForUpdate record their own failures, so these runs need no handler.
   void refreshPrices(false);
   setInterval(() => void refreshPrices(false), 3600000).unref();
-  setInterval(updateTray, 60000).unref();
+  void checkForUpdate();
+  setInterval(() => void checkForUpdate(), 3600000).unref();
+  setInterval(refreshSummary, 60000).unref();
 }
 
 if (!app.requestSingleInstanceLock()) app.quit();
@@ -387,6 +603,7 @@ else {
   app.on("before-quit", () => { quitting = true; });
   app.on("window-all-closed", () => { if (!keepsRunning) app.quit(); });
   app.on("will-quit", () => {
+    for (const watcher of watchers.values()) watcher.close();
     relay?.close();
     relay?.closeAllConnections();
     tray?.destroy();

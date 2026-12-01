@@ -29,6 +29,7 @@
       <div class="page">
         <p id="issue" class="banner warn" role="alert" hidden></p>
         <p id="status" class="toast" role="status" aria-live="polite"></p>
+        <div id="update" class="banner" hidden><p id="update-text"></p><button type="button" class="btn small" id="open-release">See what is new</button></div>
 
         <!-- Overview -->
         <section id="view-overview" class="view" aria-labelledby="overview-title">
@@ -42,7 +43,7 @@
             </div>
           </header>
           <div id="no-sources" class="banner" hidden>
-            <p><b>No AI tool logs found on this computer yet.</b> Usage Harbor looks for Claude Code, Codex and OpenCode. Use one of them and its numbers appear here.</p>
+            <p><b>No AI tool logs found on this computer yet.</b> Usage Harbor looks for Claude Code, Codex, OpenCode, Gemini CLI, Copilot CLI, Cline, Roo Code, Kilo Code and Qwen Code. Use one of them and its numbers appear here.</p>
             <p><a href="#settings">See where it looks</a></p>
           </div>
 
@@ -51,7 +52,7 @@
               <h2 id="cost-title">At API prices</h2>
               <p class="big" id="cost">$0.00</p>
               <p class="note" id="cost-note"></p>
-              <p class="note" id="unpriced-note" hidden><span id="unpriced-text"></span> <a href="#settings">Add a price</a></p>
+              <p class="note" id="unpriced-note" hidden><span id="unpriced-text"></span> <a href="#settings" id="unpriced-link">Add a price</a></p>
             </article>
             <article class="card stat">
               <h2>Plan value</h2>
@@ -67,17 +68,41 @@
           </section>
 
           <section class="card" id="limits" aria-labelledby="limits-title">
-            <div class="card-head"><h2 id="limits-title">Plan limits</h2><span class="note">Read from your tools' own logs</span></div>
-            <div class="limits">
-              <div class="limit" id="limit-codex">
-                <div class="limit-row"><span class="tag"><span class="swatch t-codex" aria-hidden="true"></span><span id="codex-label">Codex weekly limit</span></span><b id="codex-used"></b></div>
-                <div class="track" id="codex-meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-labelledby="codex-label"><i id="codex-fill"></i></div>
-                <p class="note" id="codex-note"></p>
+            <div class="card-head"><h2 id="limits-title">Plan limits</h2><span class="note">Actual where a tool shares its limits, an estimate where it does not</span></div>
+            <div class="limit-list" id="limit-list"></div>
+          </section>
+
+          <section class="card" id="window-use" aria-labelledby="window-use-title">
+            <div class="card-head center">
+              <div><h2 id="window-use-title">What used this window</h2><p class="note" id="window-use-note"></p></div>
+              <div class="segmented" role="group" aria-label="Plan window" id="window-switch">
+                <button type="button" data-window="claude">Claude</button>
+                <button type="button" data-window="codex">Codex</button>
               </div>
-              <div class="limit" id="limit-claude">
-                <div class="limit-row"><span class="tag"><span class="swatch t-claude-code" aria-hidden="true"></span><span id="claude-label">Claude Code 5 hour window</span></span><b id="claude-cost"></b></div>
-                <div class="track" id="claude-meter" role="meter" aria-valuemin="0" aria-valuemax="100" aria-label="Claude Code window elapsed"><i id="claude-fill" class="fill-harbor"></i></div>
-                <p class="note" id="claude-note"></p>
+            </div>
+            <p class="empty" id="window-use-empty" hidden>Nothing has used a plan window yet. After your next Claude Code or Codex session, the sessions, projects and models that used it show up here.</p>
+            <div id="window-use-body" class="window-use">
+              <p class="mid" id="window-cost"></p>
+              <div class="trio">
+                <div><h3>Top sessions</h3><ol class="rank" id="window-sessions"></ol></div>
+                <div><h3>Projects</h3><ol class="rank" id="window-projects"></ol></div>
+                <div><h3>Models</h3><ol class="rank" id="window-models"></ol></div>
+              </div>
+              <div id="agent-share" class="agent-share">
+                <h3 id="agent-title">Main agent and subagents</h3>
+                <div class="split" id="agent-bar" role="img" aria-labelledby="agent-title agent-legend"><i class="main"></i><i class="sub"></i></div>
+                <p class="note" id="agent-legend"></p>
+              </div>
+              <div>
+                <h3>Costly cache misses</h3>
+                <p class="note">A cache miss sends the whole conversation again at the full input price, up to ten times what the cached copy costs, which usually happens after a pause of more than a few minutes or a change of model.</p>
+                <div class="scroll" id="misses-wrap">
+                  <table>
+                    <thead><tr><th scope="col">Time</th><th scope="col">Session</th><th scope="col">Model</th><th scope="col" class="num">Input</th><th scope="col" class="num">From cache</th><th scope="col" class="num">Cost</th></tr></thead>
+                    <tbody id="misses"></tbody>
+                  </table>
+                </div>
+                <p class="empty" id="misses-empty" hidden>No costly cache misses in this window.</p>
               </div>
             </div>
           </section>
@@ -120,6 +145,10 @@
               <button type="button" data-tool="claude-code">Claude Code</button>
               <button type="button" data-tool="codex">Codex</button>
               <button type="button" data-tool="opencode">OpenCode</button>
+              <button type="button" data-tool="gemini">Gemini CLI</button>
+              <button type="button" data-tool="copilot">Copilot CLI</button>
+              <button type="button" data-tool="cline">Cline, Roo, Kilo</button>
+              <button type="button" data-tool="qwen">Qwen Code</button>
               <button type="button" data-tool="relay">API</button>
             </div>
           </header>
@@ -156,7 +185,16 @@
 
         <!-- Budgets -->
         <section id="view-budgets" class="view" aria-labelledby="budgets-title" hidden>
-          <header class="head"><div><p class="kicker">For apps that use an API key</p><h1 id="budgets-title">Budgets</h1></div></header>
+          <header class="head"><div><p class="kicker">Plans and daily limits</p><h1 id="budgets-title">Budgets</h1></div></header>
+
+          <section class="card" aria-labelledby="plans-title">
+            <div><h2 id="plans-title">What your plans cost</h2><p class="note">Used only for the plan value on the overview. Leave blank if you pay per token.</p></div>
+            <form id="plans-form" class="row-form" autocomplete="off">
+              <label class="field">Claude, per month<span class="dollar">$<input type="number" id="plan-anthropic" min="0" max="100000" step="1" placeholder="None"></span></label>
+              <label class="field">ChatGPT, per month<span class="dollar">$<input type="number" id="plan-openai" min="0" max="100000" step="1" placeholder="None"></span></label>
+              <button type="submit" class="btn">Save</button>
+            </form>
+          </section>
 
           <section class="card" aria-labelledby="relay-title">
             <div class="card-head top">
@@ -184,14 +222,6 @@
             <p class="empty" id="caps-empty" hidden>No app has used the relay yet. Point one at an address above and it shows up here, ready for a limit.</p>
           </section>
 
-          <section class="card" aria-labelledby="plans-title">
-            <div><h2 id="plans-title">What your plans cost</h2><p class="note">Used only for the plan value on the overview. Leave blank if you pay per token.</p></div>
-            <form id="plans-form" class="row-form" autocomplete="off">
-              <label class="field">Claude, per month<span class="dollar">$<input type="number" id="plan-anthropic" min="0" max="100000" step="1" placeholder="None"></span></label>
-              <label class="field">ChatGPT, per month<span class="dollar">$<input type="number" id="plan-openai" min="0" max="100000" step="1" placeholder="None"></span></label>
-              <button type="submit" class="btn">Save</button>
-            </form>
-          </section>
 
           <section class="card" aria-labelledby="calls-title">
             <h2 id="calls-title">Recent relay calls</h2>
@@ -215,6 +245,29 @@
           <section class="card" aria-labelledby="sources-title">
             <div><h2 id="sources-title">Sources</h2><p class="note">Claude Code deletes its logs after 30 days. Usage Harbor keeps the numbers, never the conversations.</p></div>
             <ul class="list" id="sources"></ul>
+          </section>
+
+          <section class="card" aria-labelledby="statusline-title">
+            <div class="card-head top">
+              <div class="prose">
+                <h2 id="statusline-title">Show real Claude limits</h2>
+                <p class="note">Claude Code knows your real 5 hour and weekly limits but does not write them to its logs. This adds a small line to Claude Code's statusline that shares those numbers with Usage Harbor, your own statusline keeps running, and one click here undoes it.</p>
+              </div>
+              <button type="button" class="btn primary" id="statusline-toggle"></button>
+            </div>
+            <p class="note" id="statusline-state"></p>
+          </section>
+
+          <section class="card" aria-labelledby="alerts-title">
+            <div><h2 id="alerts-title">Alerts</h2><p class="note">Usage Harbor tells you when a plan limit passes each mark you pick.</p></div>
+            <div class="chips" role="group" aria-labelledby="alerts-title" id="thresholds">
+              <button type="button" data-threshold="50">50%</button>
+              <button type="button" data-threshold="75">75%</button>
+              <button type="button" data-threshold="80">80%</button>
+              <button type="button" data-threshold="90">90%</button>
+              <button type="button" data-threshold="95">95%</button>
+            </div>
+            <p class="note" id="thresholds-note"></p>
           </section>
 
           <section class="card" aria-labelledby="prices-title">
@@ -255,6 +308,7 @@
             <div class="rows">
               <label class="line"><span>Open Usage Harbor when I log in<span class="note block" id="login-note" hidden>Not available on this system.</span></span><input type="checkbox" role="switch" id="open-at-login"></label>
               <label class="line"><span>Show today's spend in the menu bar</span><input type="checkbox" role="switch" id="tray-title"></label>
+              <label class="line"><span>Check for updates<span class="note block">Looks once a day for a newer release. Nothing about your usage is sent.</span></span><input type="checkbox" role="switch" id="check-updates"></label>
               <div class="line"><span>Your data</span><span class="actions"><button type="button" class="btn" id="export-csv">Export CSV</button><button type="button" class="btn" id="show-folder">Show folder</button></span></div>
               <p class="line note" id="version"></p>
             </div>
@@ -278,6 +332,7 @@
     <div class="checks">
       <label><input type="checkbox" id="ob-login">Open Usage Harbor when I log in</label>
       <label><input type="checkbox" id="ob-tray">Show today's spend in the menu bar</label>
+      <label id="ob-statusline-row" hidden><input type="checkbox" id="ob-statusline">Show real Claude limits and alerts. Adds a line to Claude Code's statusline, undo any time in Settings</label>
     </div>
     <div class="go"><button type="button" class="btn primary large" id="finish">Show me the numbers</button><span class="note">Reading continues in the background.</span></div>
     <p class="note fine">Costs are what the same tokens cost at public API prices, from the open LiteLLM price list, refreshed daily. On a subscription that is the value you got, not a bill.</p>

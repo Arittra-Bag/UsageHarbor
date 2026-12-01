@@ -1,7 +1,6 @@
 "use strict";
 const { join } = require("node:path");
 const { Tray, Menu, nativeImage } = require("electron");
-const { windowName } = require("./ledger.cjs");
 
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const money = value => dollars.format(value || 0);
@@ -36,15 +35,26 @@ function createTray({ open, toggleRelay, importNow, quit }) {
         ...tools.filter(tool => tool.cost > 0).map(tool => ({ label: `${tool.name}   ${money(tool.cost)}`, enabled: false })),
         { type: "separator" },
       ];
-      if (limits.codex) {
-        items.push({ label: `Codex ${windowName(limits.codex.windowMinutes)} limit: ${Math.round(limits.codex.usedPercent)}% used`, enabled: false,
-          sublabel: limits.codex.resetsAt ? `Resets ${time.format(new Date(limits.codex.resetsAt))}` : undefined });
+      let anyLimit = false;
+      for (const [source, label] of [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]]) {
+        const limit = limits?.[source];
+        if (!limit) continue;
+        anyLimit = true;
+        const unlimited = limit.windows?.some(window => window.name === limit.name && window.unlimited);
+        if (limit.kind === "estimate") {
+          items.push({ label: `${label} window: ${money(limit.cost)} so far`, enabled: false,
+            sublabel: limit.end ? `Ends ${clock.format(new Date(limit.end))}, estimated` : undefined });
+        } else if (unlimited || limit.usedPercent == null) {
+          // An unlimited plan or a real reading without a percent: say which, with its real reset time, as the window does.
+          items.push({ label: `${label} ${limit.name} limit: ${unlimited ? "unlimited" : "usage not known"}`, enabled: false,
+            sublabel: limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined });
+        } else {
+          items.push({ label: `${label} ${limit.name} limit: ${Math.round(limit.usedPercent)}% used`, enabled: false,
+            sublabel: limit.runOutAt ? `Runs out ${time.format(new Date(limit.runOutAt))} at this pace`
+              : limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined });
+        }
       }
-      if (limits.claude) {
-        items.push({ label: `Claude Code window: ${money(limits.claude.cost)} so far`, enabled: false,
-          sublabel: `Ends ${clock.format(new Date(limits.claude.end))}` });
-      }
-      if (limits.codex || limits.claude) items.push({ type: "separator" });
+      if (anyLimit) items.push({ type: "separator" });
       items.push(relay.running
         ? { label: "Relay on", type: "checkbox", checked: !relay.paused, click: toggleRelay }
         : { label: "Relay off: its port is busy", enabled: false });

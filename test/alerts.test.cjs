@@ -1,0 +1,47 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { alertsToSend, isNewer } = require("../desktop/alerts.cjs");
+
+const LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
+const weekly = (usedPercent, resetsAt = "2026-12-04T15:00:20.000Z") =>
+  ({ codex: { windows: [{ name: "weekly", usedPercent, resetsAt, runOutAt: null }] } });
+
+test("an alert is sent once per window and level, and again only for a higher level", () => {
+  let alerted = {};
+  let result = alertsToSend(weekly(50), [80, 95], alerted, LABELS);
+  assert.deepEqual(result.send, []);
+  result = alertsToSend(weekly(82), [80, 95], result.alerted, LABELS);
+  assert.deepEqual(result.send.map(({ label, level }) => [label, level]), [["Codex", 80]]);
+  alerted = result.alerted;
+  assert.deepEqual(alertsToSend(weekly(90), [80, 95], alerted, LABELS).send, []);
+  // A reset time that drifts by seconds is the same window, so nothing repeats, even across an hour boundary.
+  assert.deepEqual(alertsToSend(weekly(90, "2026-12-04T15:00:59.000Z"), [80, 95], alerted, LABELS).send, []);
+  result = alertsToSend(weekly(90, "2026-12-04T14:59:59.000Z"), [80, 95], alerted, LABELS);
+  assert.deepEqual(result.send, []);
+  result = alertsToSend(weekly(90, "2026-12-04T15:00:01.000Z"), [80, 95], result.alerted, LABELS);
+  assert.deepEqual(result.send, []);
+  alerted = result.alerted;
+  // Jumping past both levels sends only the highest.
+  result = alertsToSend(weekly(97), [95, 80], alerted, LABELS);
+  assert.deepEqual(result.send.map(({ level }) => level), [95]);
+  // A new window starts again, and the old one drops out of what is saved.
+  result = alertsToSend(weekly(85, "2026-12-11T15:00:00.000Z"), [80, 95], result.alerted, LABELS);
+  assert.deepEqual(result.send.map(({ level }) => level), [80]);
+  assert.equal(Object.keys(result.alerted).length, 1);
+});
+
+test("windows without a percent or a reset time never alert", () => {
+  const limits = { claude: { windows: [{ name: "5 hour", usedPercent: null, resetsAt: "2026-12-01T18:00:00.000Z" }] },
+    copilot: { windows: [{ name: "premium requests", usedPercent: 99, resetsAt: null }] } };
+  assert.deepEqual(alertsToSend(limits, [80], {}, LABELS), { send: [], alerted: {} });
+});
+
+test("isNewer compares versions part by part", () => {
+  assert.equal(isNewer("1.0.10", "1.0.9"), true);
+  assert.equal(isNewer("1.1.0", "1.0.4"), true);
+  assert.equal(isNewer("1.0.4", "1.0.4"), false);
+  assert.equal(isNewer("1.0.3", "1.0.4"), false);
+  assert.equal(isNewer("v1.0.5", "1.0.4"), false);
+  assert.equal(isNewer("1.0", "1.0.4"), false);
+});

@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('node:path');
-const { listFiles, exists, importFiles, iso, count, project, newSummary } = require('./jsonl.cjs');
+const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, NO_LIMITS } = require('./jsonl.cjs');
 
 const LINE_TYPE = /"type":"([a-z_]+)"/;
 const WANTED = new Set(['session_meta', 'turn_context', 'token_usage_record']);
@@ -41,6 +41,7 @@ function toRow(ctx, at, extId, usage) {
     geo: null,
     keyHint: null,
     knownCost: null,
+    agent: null,
   };
 }
 
@@ -93,35 +94,23 @@ function onLine(line, ctx, emit, limits) {
   emit(toRow(ctx, at, `codex:${ctx.session}:${totals.total_tokens}`, delta));
 }
 
-// Keeps the newest rate limits seen this run and hands them to the next commit once.
-function limitTracker() {
-  let newest = null;
-  let fresh = false;
-  return {
-    offer(value) {
-      if (!newest || value.at >= newest.at) {
-        newest = value;
-        fresh = true;
-      }
-    },
-    take() {
-      if (!fresh) return null;
-      fresh = false;
-      return { codex: newest };
-    },
-  };
-}
+const homeDirs = (root) => [path.join(root, 'sessions'), path.join(root, 'archived_sessions')];
 
-async function importCodex({ home, env, state, commit, onProgress }) {
-  const root = path.resolve(env.CODEX_HOME || path.join(home, '.codex'));
-  const dirs = [path.join(root, 'sessions'), path.join(root, 'archived_sessions')].filter(exists);
-  const summary = newSummary('codex', 'Codex', dirs);
-  summary.found = dirs.length > 0;
+async function importCodex({ home, env, state, commit, onProgress, only, extra }) {
+  const roots = [
+    ...homeDirs(path.resolve(env.CODEX_HOME || path.join(home, '.codex'))).filter(exists).map((dir) => ({ dir, account: null })),
+    ...extraRoots(extra, 'codex', homeDirs),
+  ];
+  const summary = newSummary('codex', 'Codex', roots.map((root) => root.dir));
+  summary.found = roots.length > 0;
   // Codex compresses older rollouts to .jsonl.zst, which hold most of a long-time user's history.
-  const files = dirs.flatMap((dir) => listFiles(dir, ['.jsonl', '.jsonl.zst']));
-  const limits = limitTracker();
-  const source = { id: 'codex', keyPrefix: 'codex', wants, newCtx, onLine: (line, ctx, emit) => onLine(line, ctx, emit, limits) };
-  await importFiles({ source, files, state, commit, summary, onProgress, limits });
+  const accounts = collect(roots, ['.jsonl', '.jsonl.zst'], only);
+  const limits = limitTracker('codex');
+  const source = {
+    id: 'codex', keyPrefix: 'codex', wants, newCtx,
+    onLine: (line, ctx, emit, file) => onLine(line, ctx, emit, accounts.get(file) === null ? limits : NO_LIMITS),
+  };
+  await importFiles({ source, files: [...accounts.keys()], state, commit, summary, onProgress, limits, accounts });
   const last = limits.take();
   if (last) await commit({ rows: [], states: {}, limits: last });
   return summary;

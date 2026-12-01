@@ -1,0 +1,230 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { execFileSync } = require("node:child_process");
+const { existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, rmSync, utimesSync, writeFileSync } = require("node:fs");
+const { join } = require("node:path");
+const { tmpdir } = require("node:os");
+const statusline = require("../desktop/statusline.cjs");
+
+const posix = { skip: process.platform === "win32" && "POSIX script" };
+const NOW = Date.parse("2026-03-01T12:00:00Z");
+const epoch = iso => Date.parse(iso) / 1000;
+
+function folders(t, name = "harbor statusline ") {
+  const root = mkdtempSync(join(tmpdir(), name));
+  t.after(() => rmSync(root, { recursive: true, force: true }));
+  const claudeDir = join(root, "claude config");
+  const dataDir = join(root, "Application Support", "Usage Harbor");
+  return { root, claudeDir, dataDir, settingsFile: join(claudeDir, "settings.json") };
+}
+
+const readJson = file => JSON.parse(readFileSync(file, "utf8"));
+const payload = (rateLimits) => JSON.stringify({
+  session_id: "session-fixture", cost: { total_cost_usd: 1.25 }, model: { display_name: "Fixture" },
+  ...(rateLimits ? { rate_limits: rateLimits } : {}),
+}, null, 2);
+
+function run(settingsFile, input) {
+  return execFileSync("sh", ["-c", readJson(settingsFile).statusLine.command], { input, encoding: "utf8", timeout: 5000 });
+}
+
+test("install creates a missing settings file and uninstall removes only the key", t => {
+  const f = folders(t);
+  const result = statusline.install({ ...f, platform: "darwin" });
+  assert.deepEqual(result, { installed: true, previous: null, settingsFile: f.settingsFile, error: null });
+  const settings = readJson(f.settingsFile);
+  assert.equal(settings.statusLine.type, "command");
+  // The test host's own separator appears in the path, so either slash is accepted.
+  assert.match(settings.statusLine.command, /^sh '.*Application Support[\\/]Usage Harbor[\\/]statusline[\\/]usage-harbor-statusline\.sh' [0-9a-f]{12}$/);
+  assert.equal(existsSync(f.settingsFile + ".usage-harbor-backup"), false);
+
+  assert.deepEqual(statusline.uninstall(f), { installed: false, previous: null, settingsFile: f.settingsFile, error: null });
+  assert.deepEqual(readJson(f.settingsFile), {});
+});
+
+test("install keeps other keys, indentation and the previous status line, uninstall restores it exactly", t => {
+  const f = folders(t);
+  mkdirSync(f.claudeDir, { recursive: true });
+  const previous = { type: "command", command: "printf 'theirs %s' \"$(cat | wc -c | tr -d ' ')\"", padding: 1 };
+  const original = JSON.stringify({ model: "fixture-model", statusLine: previous, permissions: { allow: ["Bash(ls)"] } }, null, "\t") + "\n";
+  writeFileSync(f.settingsFile, original);
+
+  assert.deepEqual(statusline.status(f), { installed: false, previous, settingsFile: f.settingsFile, error: null });
+  const result = statusline.install({ ...f, platform: "linux" });
+  assert.equal(result.installed, true);
+  assert.deepEqual(result.previous, previous);
+  assert.equal(readFileSync(f.settingsFile + ".usage-harbor-backup", "utf8"), original);
+  const text = readFileSync(f.settingsFile, "utf8");
+  assert.match(text, /^\{\n\t"model"/);
+  assert.ok(text.endsWith("}\n"));
+  const settings = JSON.parse(text);
+  assert.deepEqual(Object.keys(settings), ["model", "statusLine", "permissions"]);
+  assert.equal(settings.statusLine.padding, 1);
+  assert.match(settings.statusLine.command, /usage-harbor-statusline/);
+
+  // The user changes another key while installed; uninstall keeps that change.
+  writeFileSync(f.settingsFile, JSON.stringify({ ...settings, model: "changed" }, null, "\t") + "\n");
+  statusline.uninstall(f);
+  assert.deepEqual(readJson(f.settingsFile), { model: "changed", statusLine: previous, permissions: { allow: ["Bash(ls)"] } });
+  assert.equal(readdirSync(join(f.dataDir, "statusline")).some(name => /^(state|previous)-/.test(name)), false);
+});
+
+test("install twice changes nothing and never wraps itself; only a fresh install takes a backup", t => {
+  const f = folders(t);
+  mkdirSync(f.claudeDir, { recursive: true });
+  writeFileSync(f.settingsFile, JSON.stringify({ statusLine: { type: "command", command: "echo theirs" } }));
+  statusline.install({ ...f, platform: "darwin" });
+  const once = readFileSync(f.settingsFile, "utf8");
+  const again = statusline.install({ ...f, platform: "darwin" });
+  assert.equal(readFileSync(f.settingsFile, "utf8"), once);
+  assert.deepEqual(again.previous, { type: "command", command: "echo theirs" });
+
+  statusline.uninstall(f);
+  writeFileSync(f.settingsFile, JSON.stringify({ statusLine: { type: "command", command: "echo newer" } }));
+  statusline.install({ ...f, platform: "darwin" });
+  assert.deepEqual(readJson(f.settingsFile + ".usage-harbor-backup"), { statusLine: { type: "command", command: "echo newer" } });
+  statusline.uninstall(f);
+  assert.deepEqual(readJson(f.settingsFile), { statusLine: { type: "command", command: "echo newer" } });
+});
+
+test("invalid JSON or a non-object is refused and nothing changes", t => {
+  const f = folders(t);
+  mkdirSync(f.claudeDir, { recursive: true });
+  for (const bad of ['{ "model": "x", }', "[]", "null"]) {
+    writeFileSync(f.settingsFile, bad);
+    const result = statusline.install({ ...f, platform: "darwin" });
+    assert.equal(result.installed, false);
+    assert.match(result.error, /nothing was changed/);
+    assert.equal(readFileSync(f.settingsFile, "utf8"), bad);
+    assert.equal(existsSync(f.settingsFile + ".usage-harbor-backup"), false);
+    assert.match(statusline.uninstall(f).error, /nothing was changed/);
+    assert.equal(readFileSync(f.settingsFile, "utf8"), bad);
+  }
+  assert.equal(existsSync(f.dataDir), false);
+});
+
+test("uninstall leaves a status line the user set after installing", t => {
+  const f = folders(t);
+  statusline.install({ ...f, platform: "darwin" });
+  const theirs = { statusLine: { type: "command", command: "echo mine now" }, theme: "dark" };
+  writeFileSync(f.settingsFile, JSON.stringify(theirs));
+  statusline.uninstall(f);
+  assert.deepEqual(readJson(f.settingsFile), theirs);
+});
+
+test("windows command uses PowerShell with a quoted forward slash path", t => {
+  const f = folders(t);
+  statusline.install({ ...f, platform: "win32" });
+  const { command } = readJson(f.settingsFile).statusLine;
+  assert.match(command, /^powershell -NoProfile -ExecutionPolicy Bypass -File ".*usage-harbor-statusline\.ps1" [0-9a-f]{12}$/);
+  assert.ok(!command.includes("\\"));
+  assert.match(readFileSync(join(f.dataDir, "statusline", "usage-harbor-statusline.ps1"), "utf8"), /usage-harbor-statusline/);
+});
+
+test("the POSIX script saves the payload and prints the percentages, chaining the previous status line", posix, t => {
+  const f = folders(t, "harbor it's spaced ");
+  mkdirSync(f.claudeDir, { recursive: true });
+  writeFileSync(f.settingsFile, JSON.stringify({ statusLine: { type: "command", command: "printf 'theirs:'; grep -c session_id" } }));
+  statusline.install({ ...f, platform: "linux" });
+  const input = payload({ five_hour: { used_percentage: 23.4, resets_at: 1 }, seven_day: { resets_at: 2, used_percentage: 41.6 } });
+
+  assert.equal(run(f.settingsFile, input), "theirs:1\n5h 23% | week 42%\n");
+  const dir = join(f.dataDir, "statusline");
+  assert.equal(readFileSync(join(dir, "latest.json"), "utf8"), input);
+  assert.deepEqual(readdirSync(dir).filter(name => name.startsWith("latest.json.")), []);
+
+  statusline.uninstall(f);
+  writeFileSync(f.settingsFile, JSON.stringify({}));
+  statusline.install({ ...f, platform: "linux" });
+  assert.equal(run(f.settingsFile, payload()), "");
+  assert.equal(readJson(join(dir, "latest.json")).rate_limits, undefined);
+  assert.equal(run(f.settingsFile, payload({ seven_day: { used_percentage: 5, resets_at: 9 } })), "week 5%\n");
+});
+
+test("the POSIX script prints line.txt while it is fresh", posix, t => {
+  const f = folders(t);
+  statusline.install({ ...f, platform: "darwin" });
+  const input = payload({ five_hour: { used_percentage: 50, resets_at: 1 } });
+  statusline.writeLine(f.dataDir, "today $4.20\n5h 50%");
+  assert.equal(run(f.settingsFile, input), "today $4.20 5h 50%\n");
+
+  const old = new Date(Date.now() - 16 * 60000);
+  utimesSync(join(f.dataDir, "statusline", "line.txt"), old, old);
+  assert.equal(run(f.settingsFile, input), "5h 50%\n");
+  statusline.writeLine(f.dataDir, "");
+  assert.equal(existsSync(join(f.dataDir, "statusline", "line.txt")), false);
+});
+
+test("normalizePayload keeps live windows and drops expired or missing ones", () => {
+  const at = new Date(NOW - 60000).toISOString();
+  const value = statusline.normalizePayload({
+    session_id: "session-fixture", cost: { total_cost_usd: 0.5 },
+    rate_limits: {
+      five_hour: { used_percentage: 12.5, resets_at: epoch("2026-03-01T14:00:00Z") },
+      seven_day: { used_percentage: 70, resets_at: epoch("2026-03-01T11:00:00Z") },
+    },
+  }, at, NOW);
+  assert.deepEqual(value, {
+    at, session: "session-fixture", costUsd: 0.5, hasRateLimits: true,
+    windows: [{ name: "5 hour", usedPercent: 12.5, resetsAt: "2026-03-01T14:00:00.000Z", windowMinutes: 300 }],
+  });
+
+  const weekly = statusline.normalizePayload({ rate_limits: { seven_day: { used_percentage: 3, resets_at: epoch("2026-03-05T00:00:00Z") } } }, at, NOW);
+  assert.deepEqual(weekly.windows.map(window => window.name), ["weekly"]);
+  assert.equal(weekly.session, null);
+
+  const none = statusline.normalizePayload({ cost: {} }, at, NOW);
+  assert.deepEqual(none, { at, windows: [], session: null, costUsd: null, hasRateLimits: false });
+
+  // A six hour old reading is too old for the 5 hour window but still fine for the weekly one.
+  const stale = statusline.normalizePayload({ rate_limits: {
+    five_hour: { used_percentage: 9, resets_at: epoch("2026-03-01T15:00:00Z") },
+    seven_day: { used_percentage: 9, resets_at: epoch("2026-03-05T00:00:00Z") },
+  } }, new Date(NOW - 6 * 3600000).toISOString(), NOW);
+  assert.deepEqual(stale.windows.map(window => window.name), ["weekly"]);
+  assert.equal(statusline.normalizePayload(null, at, NOW), null);
+});
+
+test("readLatest reads the saved payload and returns null without one", t => {
+  const f = folders(t);
+  assert.equal(statusline.readLatest(f.dataDir), null);
+  mkdirSync(join(f.dataDir, "statusline"), { recursive: true });
+  const resets = Math.floor(Date.now() / 1000) + 3600;
+  writeFileSync(join(f.dataDir, "statusline", "latest.json"), payload({ five_hour: { used_percentage: 33, resets_at: resets } }));
+  const value = statusline.readLatest(f.dataDir);
+  assert.equal(value.hasRateLimits, true);
+  assert.equal(value.costUsd, 1.25);
+  assert.deepEqual(value.windows, [{ name: "5 hour", usedPercent: 33, resetsAt: new Date(resets * 1000).toISOString(), windowMinutes: 300 }]);
+  writeFileSync(join(f.dataDir, "statusline", "latest.json"), "{ broken");
+  assert.equal(statusline.readLatest(f.dataDir), null);
+});
+
+test("installing again repairs an entry that points at another data folder and keeps undo working", t => {
+  const f = folders(t);
+  mkdirSync(f.claudeDir, { recursive: true });
+  writeFileSync(f.settingsFile, JSON.stringify({ statusLine: { type: "command", command: "echo mine" } }));
+  const old = join(f.root, "old data");
+  statusline.install({ claudeDir: f.claudeDir, dataDir: old, platform: "darwin" });
+  // The app moved to a new data folder: the stale entry is ours by marker but runs the old script.
+  const result = statusline.install({ ...f, platform: "darwin" });
+  assert.equal(result.installed, true);
+  assert.match(readJson(f.settingsFile).statusLine.command, /Application Support[\\/]Usage Harbor[\\/]statusline/);
+  statusline.uninstall(f);
+  assert.deepEqual(readJson(f.settingsFile).statusLine, { type: "command", command: "echo mine" });
+});
+
+test("a fresh install after an undo takes a fresh backup", t => {
+  const f = folders(t);
+  mkdirSync(f.claudeDir, { recursive: true });
+  writeFileSync(f.settingsFile, JSON.stringify({ statusLine: { type: "command", command: "echo first" } }));
+  statusline.install({ ...f, platform: "darwin" });
+  statusline.uninstall(f);
+  writeFileSync(f.settingsFile, JSON.stringify({ statusLine: { type: "command", command: "echo second" } }));
+  statusline.install({ ...f, platform: "darwin" });
+  assert.deepEqual(readJson(f.settingsFile + ".usage-harbor-backup").statusLine, { type: "command", command: "echo second" });
+  // Without the saved state, undo falls back to the fresh backup, never the first statusline.
+  rmSync(f.dataDir, { recursive: true, force: true });
+  statusline.uninstall(f);
+  assert.deepEqual(readJson(f.settingsFile).statusLine, { type: "command", command: "echo second" });
+});

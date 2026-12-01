@@ -1,7 +1,8 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = require("node:fs");
+const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } = require("node:fs");
+const { execFileSync } = require("node:child_process");
 const net = require("node:net");
 const path = require("node:path");
 const { tmpdir } = require("node:os");
@@ -82,13 +83,38 @@ async function main() {
     await page.getByRole("heading", { name: "Your AI usage, already counted." }).waitFor();
     await page.locator("#found").getByText(/2 model calls/).waitFor();
     await page.locator("#found").getByText(/1 model call\b/).waitFor();
+    // Claude Code was found, so first launch offers real Claude limits, unticked until the person chooses.
+    await page.locator("#ob-statusline-row").waitFor();
+    assert.equal(await page.locator("#ob-statusline").isChecked(), false);
     if (shots) await page.screenshot({ path: path.join(shots, "onboarding.png") });
     await page.locator("#finish").click();
 
     await page.locator("#overview-title").waitFor();
     await page.waitForFunction(text => document.getElementById("cost").textContent === text, money(expected));
-    assert.match(await page.locator("#codex-used").innerText(), /42%/);
+    await page.locator("#limit-list").getByText("42% used").waitFor();
     if (shots) await page.screenshot({ path: path.join(shots, "overview.png"), fullPage: true });
+
+    // The opt-in statusline bridge: install into the fixture home, feed the real script a payload, see actual limits,
+    // then undo and find the settings as they were.
+    if (process.platform !== "win32") {
+      const settingsFile = path.join(home, ".claude", "settings.json");
+      await page.evaluate(() => harbor.setStatusline(true));
+      const command = JSON.parse(readFileSync(settingsFile, "utf8")).statusLine.command;
+      assert.match(command, /usage-harbor-statusline/);
+      const now = Math.floor(Date.now() / 1000);
+      execFileSync("/bin/sh", ["-c", command], { input: JSON.stringify({ session_id: "smoke", cost: { total_cost_usd: 1.25 },
+        rate_limits: { five_hour: { used_percentage: 37, resets_at: now + 3 * 3600 },
+          seven_day: { used_percentage: 12, resets_at: now + 4 * 86400 } } }) });
+      await page.locator("#limit-list").getByText("37% used").waitFor({ timeout: 45000 });
+      const card = text => document.getElementById("statusline-state").textContent.includes(text);
+      await page.waitForFunction(card, "last shared its limits");
+      // A session billed to an API key shares no limits, so the card warns instead of claiming fresh ones.
+      execFileSync("/bin/sh", ["-c", command], { input: JSON.stringify({ session_id: "smoke-key", cost: { total_cost_usd: 0.5 } }) });
+      await page.waitForFunction(card, "ANTHROPIC_API_KEY", { timeout: 45000 });
+      await page.locator("#limit-list").getByText("37% used").waitFor();
+      await page.evaluate(() => harbor.setStatusline(false));
+      assert.equal(JSON.parse(readFileSync(settingsFile, "utf8")).statusLine, undefined);
+    }
 
     // The relay asks for credentials and explains retired 1.0.3 tokens.
     assert.equal((await fetch(relay)).status, 401);
@@ -122,7 +148,7 @@ async function main() {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
       assert.equal((await fetch(relay)).status, 401);
     }
-    console.log("PASS Electron first launch, log import, cost, plan limit, relay credentials, every view at two widths");
+    console.log("PASS Electron first launch, log import, cost, plan limits, statusline bridge, relay credentials, every view at two widths");
   } finally {
     await app.close();
     rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
