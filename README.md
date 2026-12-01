@@ -66,7 +66,7 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 | **Menu bar and tray** | Today's spend, plan limits, a relay switch and quick actions. It keeps running when you close the window on macOS and Windows. |
 | **More than one account** | Usage Harbor offers the other Claude and Codex folders it finds, like `~/.claude-work`. **Add folder** follows any other folder. |
 | **Optional daily caps** | A local relay that forwards each tool's own key and stops an app at its daily limit. |
-| **Update notice** | A daily check tells you when a newer release is out. It never downloads anything by itself. |
+| **Update notice** | A daily check tells you when a newer release is out: a notice in the window, an item at the top of the menu bar or tray menu, and one notification per version. **Download** opens the installer for your computer in your browser. The app never downloads or runs anything by itself. |
 | **Smaller download** | macOS disk images use lzma compression, about 23% smaller than before, and the app ships with English locale files only. |
 | **Looks at home** | System, Light and Dark appearance, native window chrome, real switches and radio buttons, and icons for tools and model makers. |
 
@@ -205,7 +205,7 @@ When an account passes your first alert mark and you have another folder for the
 - No account, no telemetry and no keychain prompts. Usage Harbor never uses the OS keychain and never opens a tool's `auth.json` or other login file. A key that sits inside `.claude.json` is dropped in memory and never stored or sent.
 - The relay listens on 127.0.0.1 only, refuses other host names and any browser origin, and blocks OpenAI organization endpoints. Do not expose its port on a network or through a tunnel.
 - The window loads only local files under a strict content policy, with the spellchecker off so it never downloads dictionaries.
-- Two requests go out on their own: the daily price list from GitHub, and a daily check of the latest release through the GitHub API, which only shows a notice and opens the release page when you click. **Update daily** and **Check for updates** turn them off.
+- Two requests go out on their own: the daily price list from GitHub, and a daily check of the latest release through the GitHub API, which only shows a notice and, when you click, opens the installer for your computer or the release notes in your browser. **Update daily** and **Check for updates** turn them off.
 - App data lives in the operating system's app data folder. **Show folder** in **Sources and settings** opens it, and **Export CSV** saves every call.
 
 ## Optional: hard daily limits with the relay

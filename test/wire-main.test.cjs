@@ -159,7 +159,9 @@ test("the main process wiring", async t => {
   // Windows only ever runs a plain codex.exe, so the stub carries the name each system looks for.
   const codexName = process.platform === "win32" ? "codex.exe" : "codex";
   put(join(bin, codexName), "");
-  put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false,
+  const releases = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
+  const latestRelease = { version: "99.0.0", url: releases + "tag/v99.0.0", download: releases + "download/v99.0.0/UsageHarbor-99.0.0-macOS-arm64.dmg" };
+  put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false, latestRelease,
     extraFolders: [{ id: "f1", source: "claude-code", path: join(root, "elsewhere"), label: "side" }] });
   mkdirSync(join(root, "elsewhere"));
   const port = await new Promise(done => {
@@ -174,6 +176,7 @@ test("the main process wiring", async t => {
   const notices = [];
   const checks = [];
   const options = [];
+  const opened = [];
   const paths = {};
   const webContents = { send() {}, setWindowOpenHandler() {}, on() {}, session: { setPermissionRequestHandler() {} } };
   const electron = {
@@ -189,7 +192,7 @@ test("the main process wiring", async t => {
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on() {} },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); } },
-    shell: {},
+    shell: { openExternal: async url => { opened.push(url); } },
   };
   const reading = () => ({ origin: "codex-check", observedAt: new Date().toISOString(), planType: "pro", credits: null,
     windows: [{ name: "weekly", usedPercent: 30, resetsAt: iso(Date.now() + 72 * HOUR), windowMinutes: 10080 }],
@@ -256,6 +259,13 @@ test("the main process wiring", async t => {
     // Only the usage key and the approved account fields are kept. Raw ids are stored as hashes.
     for (const secret of ["sk-never-kept", "org-home", "org-work", "acct-org-home"]) assert.ok(!stored().includes(secret), secret);
     assert.ok(!JSON.stringify(state).includes("org-home"));
+  });
+
+  await t.test("a known newer release downloads this system's installer and keeps its notes one click away", async () => {
+    assert.deepEqual((await call("state", 7)).update, latestRelease);
+    await call("open-release");
+    await call("open-release-notes");
+    assert.deepEqual(opened, [latestRelease.download, latestRelease.url]);
   });
 
   await t.test("the Codex check is off until the setting turns it on", async () => {

@@ -110,7 +110,7 @@ Usage Harbor sends two requests on its own, each at most once a day. Both are on
 | Request | Where it goes | What it sends | Setting |
 | --- | --- | --- | --- |
 | Price list | `raw.githubusercontent.com`, the LiteLLM `model_prices_and_context_window.json` file | A plain download. Nothing about your usage. | **Update daily** under Prices in **Sources and settings** |
-| Release check | `api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest` | A plain request with the user agent `UsageHarbor`. Nothing about your usage. It only shows a notice, and the release page opens in your browser only when you click. | **Check for updates** under General in **Sources and settings** |
+| Release check | `api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest` | A plain request with the user agent `UsageHarbor`. Nothing about your usage. It shows a notice, a menu item and one notification per version. Only when you click does your browser open the installer for your computer or the release notes, both on GitHub. The app downloads and runs nothing. | **Check for updates** under General in **Sources and settings** |
 
 Three more features can reach the network, and only after you set them up.
 

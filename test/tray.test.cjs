@@ -83,3 +83,17 @@ test("an unlimited plan reads as unlimited, a run-out time comes before the rese
   assert.deepEqual(shown(menus.at(-1)), ["Today $0.00", "separator", "Relay on", "Open Usage Harbor", "Read logs now", "separator", "Quit Usage Harbor"]);
   assert.equal(byLabel(menus.at(-1))["Relay on"].checked, false);
 });
+
+test("a newer release leads the menu with a download item until it is installed", () => {
+  const { createTray, menus } = loadTray();
+  let opened = 0;
+  const tray = createTray({ ...actions, openUpdate: () => { opened++; } });
+  const state = { today: 0, tools: [], limits: {}, relay: { running: true, paused: false }, showTitle: false };
+  tray.update({ ...state, update: "2.0.1" });
+  const menu = menus.at(-1);
+  assert.deepEqual(shown(menu).slice(0, 2), ["Download Usage Harbor 2.0.1", "separator"]);
+  menu[0].click();
+  assert.equal(opened, 1);
+  tray.update({ ...state, update: null });
+  assert.ok(!shown(menus.at(-1)).some(label => String(label).startsWith("Download")));
+});

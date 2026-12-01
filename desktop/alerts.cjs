@@ -43,4 +43,18 @@ function isNewer(candidate, current) {
   return false;
 }
 
-module.exports = { alertsToSend, isNewer };
+// The installer for this system in a GitHub release, named the way the release workflow names them
+// (UsageHarbor-<version>-macOS-arm64.dmg, -Windows-x64.exe, -Ubuntu-amd64.deb). Only a download from this
+// repository's releases is returned, so a release can never send the person somewhere else.
+const DOWNLOADS = "https://github.com/Arittra-Bag/UsageHarbor/releases/download/";
+const SYSTEMS = { darwin: ["macOS", ".dmg"], win32: ["Windows", ".exe"], linux: ["Ubuntu", ".deb"] };
+function installerFor(assets, platform, arch) {
+  const system = SYSTEMS[platform];
+  if (!system || !Array.isArray(assets)) return null;
+  const cpu = platform === "linux" && arch === "x64" ? "amd64" : arch;
+  const asset = assets.find(item => typeof item?.name === "string" && item.name.endsWith(`-${system[0]}-${cpu}${system[1]}`));
+  const url = typeof asset?.browser_download_url === "string" ? asset.browser_download_url : "";
+  return url.startsWith(DOWNLOADS) && !url.includes("..") ? url : null;
+}
+
+module.exports = { alertsToSend, isNewer, installerFor };
