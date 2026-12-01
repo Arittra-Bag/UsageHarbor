@@ -123,6 +123,9 @@ test('Vibe never counts a session twice after its read position is forgotten', a
   // The ledger keeps the first row of an id, so the same id again adds nothing.
   assert.deepEqual(back.rows.map((row) => row.extId), first.rows.map((row) => row.extId));
   writeFiles(dir, { 'meta.json': stats(2000) });
+  // 1500 and 2000 have the same length, so the file's time moves on to tell the runs apart on clocks with coarse ticks.
+  const later = new Date(Date.now() + 2000);
+  fs.utimesSync(join(dir, 'meta.json'), later, later);
   const grown = await run(home, back.state);
   assert.deepEqual(grown.rows.map((row) => row.input), [500]);
   assert.equal(first.rows.some((row) => row.extId === grown.rows[0].extId), false);
