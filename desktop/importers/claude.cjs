@@ -14,9 +14,12 @@ function claudeRoots(home, env) {
 
 // "type":"assistant" sits after the message in current lines, and "role":"assistant" opens the message.
 // Checked on 218k real lines: every usage line matches one of them in its first 300 bytes.
+// The organization marker is an attachment line. Checked on 140 real markers: all name their type in the first 300 bytes.
 function wants(head) {
-  return head.includes('"role":"assistant"') || head.includes('"type":"assistant"');
+  return head.includes('"role":"assistant"') || head.includes('"type":"assistant"') || head.includes('"type":"credential_org"');
 }
+
+const VIA = new Map([['claude-vscode', 'vscode'], ['claude-desktop', 'desktop'], ['sdk-cli', 'sdk'], ['sdk-ts', 'sdk']]);
 
 // Subagent transcripts are sidechain lines, kept in a subagents folder next to their session by current builds.
 function agentOf(line, file) {
@@ -57,6 +60,7 @@ function toRow(line, file) {
     keyHint: null,
     knownCost: null,
     agent: agentOf(line, file),
+    via: typeof line.entrypoint === 'string' && line.entrypoint ? VIA.get(line.entrypoint) ?? line.entrypoint : null,
   };
 }
 
@@ -76,8 +80,16 @@ async function importClaude({ home, env, state, commit, onProgress, only, extra 
     wants,
     newCtx: () => ({}),
     onLine(line, ctx, emit, file) {
+      // A marker names the organization for the lines below it, until the next marker. ctx carries it across runs.
+      if (line.type === 'attachment' && line.attachment?.type === 'credential_org') {
+        const org = line.attachment.organizationUuid;
+        ctx.org = typeof org === 'string' && org ? org : null;
+        return;
+      }
       const row = toRow(line, file);
       if (row && !seen.has(row.extId)) {
+        // Rows above the first marker carry no seat at all.
+        if (ctx.org) row.seat = ctx.org;
         seen.add(row.extId);
         emit(row);
       }
