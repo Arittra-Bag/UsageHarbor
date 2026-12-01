@@ -319,6 +319,10 @@ async function main() {
     assert.match(await page.locator("#codex-check-state").textContent(), /^Off\./);
     assert.ok(await page.locator("#codex-check-now").isDisabled());
     if (shots) await shootThemes(page, shots, "settings", "#accounts");
+    // A refresh that changes no account keeps the list, so keyboard focus stays on Add.
+    await accounts.getByRole("button", { name: /Add the work/ }).focus();
+    await page.evaluate(() => refresh());
+    assert.match(await page.evaluate(() => document.activeElement.getAttribute("aria-label")), /^Add the work/, "A refresh must not take focus off Add.");
     await accounts.getByRole("button", { name: /Add the work/ }).click();
     await accounts.locator("li", { hasText: "Acme" }).getByText("Read", { exact: true }).waitFor();
     // The Add folder sheet lists every tool the main process takes folders for.

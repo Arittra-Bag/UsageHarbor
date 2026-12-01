@@ -1203,8 +1203,19 @@ const CODEX_ERRORS = { "codex-missing": `Codex was not found on this ${/Mac/.tes
   timeout: "Codex did not answer in time.", "codex-error": "Codex could not report its limits." };
 
 // Every Claude Code and Codex folder found, with the account it is signed in to. The email shows here and nowhere else.
+// Redrawn only when the accounts change, so a refresh never takes keyboard focus off Add.
+let accountsKey = null;
 function renderAccounts() {
+  const check = state.codexCheck ?? {};
+  get("codex-check").checked = !!check.enabled;
+  get("codex-check-now").disabled = !check.enabled;
+  text("codex-check-state", !check.enabled ? "Off. Codex limits come from its logs."
+    : check.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"]
+    : check.lastAt ? `Codex answered ${ago(check.lastAt)}.` : "Checking soon.");
   const accounts = state.accounts ?? [];
+  const key = JSON.stringify(accounts);
+  if (key === accountsKey) return;
+  accountsKey = key;
   get("account-list").replaceChildren(...accounts.map(home => {
     const item = el("li");
     const body = el("div", "body");
@@ -1229,12 +1240,6 @@ function renderAccounts() {
     return item;
   }));
   if (!accounts.length) get("account-list").append(el("li", "note", "No Claude Code or Codex folder was found on this computer."));
-  const check = state.codexCheck ?? {};
-  get("codex-check").checked = !!check.enabled;
-  get("codex-check-now").disabled = !check.enabled;
-  text("codex-check-state", !check.enabled ? "Off. Codex limits come from its logs."
-    : check.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"]
-    : check.lastAt ? `Codex answered ${ago(check.lastAt)}.` : "Checking soon.");
 }
 
 // The tools the main process takes extra folders for. Redrawn only when they change, so an open sheet keeps its choice.
