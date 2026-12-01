@@ -206,6 +206,10 @@ function render() {
     // With this system's installer known, the button downloads it and the notes sit beside it. Without, it opens the notes.
     text("open-release", state.update.download ? `Download ${state.update.version}` : "See what is new");
     get("open-release-notes").hidden = !state.update.download;
+    // The install script is the other way to update, so the line names this system's shell and command.
+    const windows = /Win/.test(navigator.platform);
+    text("install-note", `No prompt: run this in ${windows ? "PowerShell" : "Terminal"} to install or update.`);
+    text("install-command", windows ? "irm https://usage-harbor.vercel.app/install.ps1 | iex" : "curl -fsSL https://usage-harbor.vercel.app/install.sh | sh");
   }
   renderStatus();
   renderOverview();

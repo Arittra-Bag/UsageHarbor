@@ -133,6 +133,11 @@ async function main() {
     await page.locator("#update").getByRole("button", { name: "Download 99.0.0" }).waitFor();
     assert.ok(await page.locator("#open-release-notes").isVisible(), "The notes button sits beside the download.");
     if (shots) await page.locator("#update").screenshot({ path: path.join(shots, "update-banner.png") });
+    // Under the buttons sits the install command for this system, with its own Copy button.
+    assert.equal(await page.locator("#install-command").textContent(), process.platform === "win32"
+      ? "irm https://usage-harbor.vercel.app/install.ps1 | iex" : "curl -fsSL https://usage-harbor.vercel.app/install.sh | sh");
+    assert.match(await page.locator("#install-note").textContent(), process.platform === "win32" ? /in PowerShell/ : /in Terminal/);
+    assert.ok(await page.locator("#update [data-copy=install-command]").isVisible(), "The install command has a Copy button.");
     await page.waitForFunction(text => document.getElementById("cost").textContent === text, money(expected));
     await page.locator("#limit-list").getByText("42% used").waitFor();
     // Only the work seat has a reading, so it gets its own row, named without the email, with its source and age.
@@ -384,6 +389,8 @@ async function main() {
       }
       await page.evaluate(() => harbor.setSetting("theme", "system"));
     }
+    // Shot last, so its theme changes touch no check above.
+    if (shots) await shootThemes(page, shots, "update-banner", "#update", true);
     assert.deepEqual(problems, []);
 
     // On macOS and Windows, closing the window keeps the app and its relay running in the menu bar or tray.
