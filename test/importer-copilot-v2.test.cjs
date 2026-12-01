@@ -100,3 +100,12 @@ test('a session read before the calls key existed does not count its rollup agai
   fs.appendFileSync(file, JSON.stringify(shutdown(3, 900, 40, 1e8)) + '\n');
   assert.equal((await run(home, first.state)).rows.length, 0);
 });
+
+test('a hostile workspace.yaml is read in linear time', async (t) => {
+  const home = tempHome(t);
+  session(home, 'fixture-hostile', `client_name: x${' '.repeat(200000)}x`, [start('fixture-hostile'), shutdown(4, 100, 5, 0)]);
+  const began = Date.now();
+  const { rows } = await run(home);
+  assert.ok(Date.now() - began < 1000);
+  assert.equal(rows[0].via, `x${' '.repeat(200000)}x`);
+});

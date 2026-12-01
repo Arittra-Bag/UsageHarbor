@@ -133,7 +133,7 @@ async function importDatabase({ file, account }, { state, commit, onProgress, su
       if (typeof session !== 'string' || !session) continue;
       const carry = (sessions[session] ??= { seq: -1, model: null, provider: null, n: 0 });
       if (last <= carry.seq) continue;
-      for (let slice; (slice = page.all(session, carry.seq, BATCH)).length;) {
+      for (let slice = page.all(session, carry.seq, BATCH); slice.length; slice = page.all(session, carry.seq, BATCH)) {
         for (const record of slice) {
           carry.seq = Number(record.seq);
           try {
@@ -155,7 +155,8 @@ async function importDatabase({ file, account }, { state, commit, onProgress, su
     }
     await flush();
     onProgress?.({ source: 'openclaw', done: 1, total: 1, bytes: 0 });
-  } catch (error) {
+  } catch {
+    // A commit failure is rethrown, a read failure only marks this source as unreadable.
     if (commitError) throw commitError;
     summary.error = 'Could not read the OpenClaw database.';
     return state[key] || {};

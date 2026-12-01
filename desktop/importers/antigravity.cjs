@@ -41,7 +41,9 @@ function fields(buf) {
     if (!key) break;
     const wire = key[0] % 8;
     pos = key[1];
-    let size = wire === 1 ? 8 : wire === 5 ? 4 : null;
+    let size = null;
+    if (wire === 1) size = 8;
+    else if (wire === 5) size = 4;
     if (wire === 0 || wire === 2) {
       const next = varint(buf, pos);
       if (!next) break;
@@ -113,7 +115,7 @@ function modelOf(chat) {
 function projectOf(db) {
   try {
     const blob = db.prepare('SELECT data FROM trajectory_metadata_blob').all().map((row) => Buffer.from(row.data ?? '').toString('utf8')).join(' ');
-    const address = /file:\/\/\/[^\x00-\x1f\x7f"'\s]+/i.exec(blob)?.[0];
+    const address = /file:\/\/\/[^\x00-\x08\x0e-\x1f\x7f"'\s]+/i.exec(blob)?.[0];
     return address ? project(decodeURIComponent(new URL(address).pathname)) : null;
   } catch {
     return null;
@@ -137,7 +139,9 @@ function toRow(record, ctx) {
   const response = text(usage, 11);
   // The standalone app leaves the call's own time out. Its first step (root field 2 lists the step numbers) has it.
   const steps = get(root, 2);
-  const first = typeof steps === 'number' ? steps : Buffer.isBuffer(steps) ? varint(steps, 0)?.[0] : undefined;
+  let first;
+  if (typeof steps === 'number') first = steps;
+  else if (Buffer.isBuffer(steps)) first = varint(steps, 0)?.[0];
   const at = time(fields(get(chat, 9)), 4) ?? (first === undefined ? null : ctx.stepTime(first)) ?? ctx.mtime;
   return {
     source: 'antigravity', extId: `antigravity:${ctx.session}:${response && /^\S+$/.test(response) ? response : record.idx}`, at,
@@ -173,11 +177,14 @@ async function importDatabase(file, account, { state, commit, summary }) {
       session: path.basename(file, '.db'), client, via,
       // shortcut: a call with no time of its own or of its first step is dated by the file's last change, upgrade if such calls turn out common.
       mtime: iso(stat.mtimeMs),
-      project: () => (workspace === undefined ? (workspace = projectOf(db)) : workspace),
+      project: () => {
+        if (workspace === undefined) workspace = projectOf(db);
+        return workspace;
+      },
       stepTime: (idx) => time(fields(Buffer.from(step?.get(idx)?.metadata ?? '')), 1),
     };
     const page = db.prepare('SELECT idx, data FROM gen_metadata WHERE idx > ? ORDER BY idx LIMIT ?');
-    for (let slice; (slice = page.all(mark, BATCH)).length;) {
+    for (let slice = page.all(mark, BATCH); slice.length; slice = page.all(mark, BATCH)) {
       const rows = [];
       for (const record of slice) {
         try {
@@ -199,7 +206,7 @@ async function importDatabase(file, account, { state, commit, summary }) {
         throw error;
       }
     }
-  } catch (error) {
+  } catch {
     if (commitError) throw commitError;
     // One locked or broken conversation is tried again next run and does not fail the others.
     summary.skipped++;
