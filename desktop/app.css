@@ -110,7 +110,7 @@ input[role="switch"]::before { content: ""; position: absolute; top: 1px; left: 
 input[role="switch"]:checked { border-color: var(--harbor); background: var(--harbor); }
 input[role="switch"]:checked::before { transform: translateX(14px); background: var(--on-harbor); }
 input[role="switch"]:disabled { opacity: 0.5; cursor: default; }
-@media (prefers-reduced-motion: no-preference) { input[role="switch"]::before { transition: transform 160ms cubic-bezier(0.2, 0, 0, 1); } }
+@media (prefers-reduced-motion: no-preference) { input[role="switch"]::before { transition: transform var(--t-quick) var(--ease); } }
 .switch { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }
 .field input[type="search"] { width: 240px; max-width: 100%; }
@@ -147,7 +147,7 @@ input[role="switch"]:disabled { opacity: 0.5; cursor: default; }
 .less { color: var(--harbor); }
 .insight { display: flex; flex-direction: column; gap: 6px; padding: 18px 20px; border-radius: 16px; background: var(--pale); }
 .insight h2 { color: var(--harbor); }
-.mid { font: 26px/1.15 var(--serif); }
+.mid { font: 26px/1.15 var(--serif); font-variant-numeric: lining-nums tabular-nums; }
 .pair { display: grid; grid-template-columns: repeat(auto-fit, minmax(340px, 1fr)); gap: 16px; }
 @media (max-width: 760px) { .pair { grid-template-columns: minmax(0, 1fr); } .big { font-size: 40px; } }
 .optional { font: 600 13px var(--sans); color: var(--muted); }
@@ -352,9 +352,7 @@ label.line { cursor: pointer; }
 .facts dt { color: var(--muted); }
 .facts dd { margin: 0; font-weight: 600; font-variant-numeric: tabular-nums; overflow-wrap: anywhere; }
 @keyframes sheet-slide { from { transform: translateX(100%); } }
-@keyframes sheet-fade { from { opacity: 0; } }
-@media (prefers-reduced-motion: no-preference) { .slide-over[open] { animation: sheet-slide 280ms cubic-bezier(0.2, 0, 0, 1); } }
-@media (prefers-reduced-motion: reduce) { .slide-over[open] { animation: sheet-fade 280ms ease-out; } }
+@media (prefers-reduced-motion: no-preference) { .slide-over[open] { animation: sheet-slide 280ms var(--ease); } }
 
 /* Onboarding */
 .onboarding { max-width: 620px; margin: 0 auto; padding: 56px 24px; display: flex; flex-direction: column; gap: 24px; }
@@ -375,12 +373,12 @@ label.line { cursor: pointer; }
 .fine { padding-top: 16px; border-top: 1px solid var(--line); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .btn, .segmented label, .chips button, .links a { transition: background-color 120ms ease, color 120ms ease; }
-  .track i, .bar i { transition: width 300ms ease, height 300ms ease; }
+  .btn, .segmented label, .chips button, .links a { transition: background-color var(--t-quick) var(--ease), color var(--t-quick) var(--ease); }
 }
 
 /* Window chrome and motion. macOS reports its traffic light area through env(titlebar-area-*), elsewhere it is 0 and nothing moves. */
-:root { --quick: 160ms; --move: 220ms; --sheet: 240ms; --ease: cubic-bezier(0.2, 0, 0, 1); }
+/* One curve everywhere: quick for tabs and chips, morph for a scope change, roll for numbers, then the route and its token. */
+:root { --ease: cubic-bezier(0.2, 0, 0, 1); --t-quick: 160ms; --t-morph: 220ms; --t-roll: 240ms; --t-draw: 200ms; --t-travel: 240ms; --sheet: 240ms; }
 .side { padding-top: max(20px, calc(env(titlebar-area-height, 0px) + 8px)); -webkit-app-region: drag; }
 .head { -webkit-app-region: drag; }
 .side .links, .side .status-block, .head :is(a, button, input, label, select) { -webkit-app-region: no-drag; }
@@ -399,14 +397,56 @@ label.line { cursor: pointer; }
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes sheet-in { from { opacity: 0; translate: 24px 0; } }
 @media (prefers-reduced-motion: no-preference) {
-  .track i, .bar i, .split i, .rank .meter i { transition: width var(--move) var(--ease), height var(--move) var(--ease); }
-  .view:not([hidden]) { animation: fade-in var(--quick) var(--ease); }
+  .track i, .bar i, .split i, .rank .meter i { transition: width var(--t-morph) var(--ease), height var(--t-morph) var(--ease); }
   dialog[open] { animation: sheet-in var(--sheet) var(--ease); }
   dialog[open]::backdrop { animation: fade-in var(--sheet) var(--ease); }
 }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after, ::backdrop { animation: none !important; transition: none !important; }
+  ::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation: none !important; }
 }
+
+/* Scope morph: what persists keeps a name and glides to its new place, the rest cross-fades. Bars take their names in app.js. */
+::view-transition-group(*), ::view-transition-old(*), ::view-transition-new(*) { animation-duration: var(--t-morph); animation-timing-function: var(--ease); }
+::view-transition-group(.quick), ::view-transition-old(.quick), ::view-transition-new(.quick) { animation-duration: var(--t-quick); }
+#cost { view-transition-name: cost; }
+#window-cost { view-transition-name: window-cost; }
+#chart { view-transition-name: chart; }
+.links a[aria-current="page"] { view-transition-name: tab; }
+#range label:has(:checked) { view-transition-name: range-pick; }
+#window-switch label:has(:checked) { view-transition-name: window-pick; }
+#tool-chips [aria-pressed="true"] { view-transition-name: tool-chip; }
+#app-chips [aria-pressed="true"] { view-transition-name: app-chip; }
+:is(.links a, .segmented label, .chips button) { view-transition-class: quick; }
+
+/* Handoff strip: the route is dashed until a folder is picked, then draws. The token moves only after a copy went through. */
+.flow { display: grid; grid-template-columns: minmax(0, 148px) 112px minmax(0, 148px); justify-content: center; align-items: center; height: 88px; }
+.node { position: relative; display: flex; align-items: center; gap: 10px; min-width: 0; height: 56px; padding: 0 12px; border: 1px solid var(--line); border-radius: 10px;
+  background: var(--surface); box-shadow: 0 1px 2px var(--shadow); transition: opacity var(--t-quick) var(--ease), box-shadow var(--t-quick) var(--ease); }
+.nd { display: flex; flex-direction: column; min-width: 0; line-height: 1.25; }
+.nd > * { white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.nd b { font-size: 13px; }
+.nd span { color: var(--muted); font-size: 11.5px; }
+.link { position: relative; height: 88px; }
+.route { display: block; overflow: visible; }
+.r-base { fill: none; stroke: var(--line-strong); stroke-width: 1.5; stroke-dasharray: 3 5; }
+.r-draw { fill: none; stroke: var(--harbor); stroke-width: 2.25; stroke-linecap: round; stroke-dasharray: 1;
+  transition: stroke-dashoffset var(--t-draw) var(--ease), stroke var(--t-quick) var(--ease); }
+/* No transition into the dashed state, so a changed folder clears at once and draws again. */
+.phase-open .r-draw { stroke-dashoffset: 1; transition: none; }
+.phase-fail .r-draw { stroke: var(--clay); }
+.phase-open .node.to { opacity: 0.55; }
+.glyph { fill: none; stroke: currentColor; stroke-width: 1.8; stroke-linecap: round; stroke-linejoin: round; }
+.tok { position: absolute; top: 0; left: 0; display: grid; place-items: center; width: 24px; height: 24px; border-radius: 50%; background: var(--harbor); color: var(--on-harbor);
+  box-shadow: 0 2px 6px var(--shadow); offset-path: path("M4 44C38 6 74 6 108 44"); offset-rotate: 0deg;
+  transition: opacity var(--t-quick) var(--ease), background-color var(--t-quick) var(--ease); }
+.phase-fail .tok { background: var(--clay); }
+.ok { position: absolute; top: -8px; right: -8px; display: grid; place-items: center; width: 20px; height: 20px; border-radius: 50%; background: var(--harbor); color: var(--on-harbor);
+  opacity: 0; transform: scale(0.6); transition: opacity var(--t-quick) var(--ease), transform var(--t-quick) var(--ease); }
+/* One class change after the copy: the token travels, then the folder takes its check and the token fades. */
+.phase-done .tok { offset-distance: 100%; opacity: 0; transition: offset-distance var(--t-travel) var(--ease), opacity var(--t-quick) var(--ease) var(--t-travel); }
+.phase-done .ok { opacity: 1; transform: none; transition-delay: var(--t-travel); }
+.phase-done .node.to { box-shadow: 0 0 0 1.5px var(--harbor), 0 1px 2px var(--shadow); transition-delay: var(--t-travel); }
 
 /* Tool and maker marks beside their names, never larger than the text. Masks draw in the text colour. */
 .logo { flex: none; display: inline-block; width: 16px; height: 16px; vertical-align: -3px; }
