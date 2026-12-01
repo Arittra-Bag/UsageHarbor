@@ -151,7 +151,10 @@ async function main() {
     // The copy runs only on this click. The session lives in the default folder, so the work folder has none to copy.
     await page.locator("#switch-copy").click();
     // Prose names the tool and starts paths at ~, never the raw tool id or the full home path.
-    await page.waitForFunction(() => document.getElementById("switch-copied").textContent === "No Claude Code session smoke-session in ~/.claude-work.").catch(showCard);
+    // Windows writes the same short path with its own separator.
+    const workFolder = process.platform === "win32" ? "~\\.claude-work" : "~/.claude-work";
+    await page.waitForFunction(text => document.getElementById("switch-copied").textContent === text,
+      `No Claude Code session smoke-session in ${workFolder}.`).catch(showCard);
     // The Codex window is weekly, so its start and end fall on the same weekday and must show different dates.
     await page.locator("[name=window][value=codex]").check();
     const span = (await page.locator("#window-use-note").textContent()).split(", ").slice(1).join(", ").split(" to ");
