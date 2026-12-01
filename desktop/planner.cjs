@@ -19,7 +19,7 @@ const TOOL_NAMES = { "claude-code": "Claude Code", codex: "Codex", opencode: "Op
 const SAME_WINDOW = HOUR;
 // Limit use tracks cost when a single points per dollar figure explains each day's rise to within this share.
 const MAX_SPREAD = 0.35;
-const NEEDS = "Usage Harbor needs a few hours of use with limit readings to compare plans. Claude limits need the statusline bridge.";
+const NEEDS = "Usage Harbor needs a few hours of use with limit readings to compare plans.";
 
 const sum = (list, of) => list.reduce((total, item) => total + of(item), 0);
 const median = list => [...list].sort((a, b) => a - b)[Math.floor((list.length - 1) / 2)];

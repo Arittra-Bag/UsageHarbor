@@ -1303,10 +1303,13 @@ function renderStatusline() {
   const status = get("statusline-state");
   status.className = "note" + (line.error ? " c-clay" : line.note ? " c-amber" : "");
   const own = line.previous ? " Your own statusline still runs first." : "";
+  // Without the bridge Claude limits come from the reading Claude Code saves, and only without one are they estimated.
+  const unset = state.limits?.claude?.kind === "estimate" ? "Not installed. Plan limits for Claude are estimated from activity."
+    : "Not installed. Claude limits come from the reading Claude Code saves, which can be a few minutes old.";
   // A session billed to an API key runs Claude Code without sharing limits, so running and sharing are told apart.
   status.textContent = line.error ? line.error
     : !line.available && !line.installed ? "Claude Code was not found on this computer."
-    : !line.installed ? "Not installed. Plan limits for Claude are estimated from activity."
+    : !line.installed ? unset
     : line.note ? `Installed. ${line.note}${own}`
     : line.limitsSeenAt ? `Installed. Claude Code last shared its limits ${ago(line.limitsSeenAt)}.${own}`
     : line.lastSeenAt ? `Installed. Claude Code last ran ${ago(line.lastSeenAt)} without sharing plan limits.${own}`
