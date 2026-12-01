@@ -84,7 +84,8 @@ test('Kimi Code and Kimi CLI wires map per call usage at the macOS paths', async
   assert.equal(main.project, 'harbor');
   assert.equal(main.at, new Date(1796000000200).toISOString());
   assert.equal(main.via, null);
-  assert.deepEqual([main.input, main.cached, main.cacheWrite, main.output], [100, 25, 10, 40]);
+  // input is the whole prompt: inputOther plus cache reads and writes.
+  assert.deepEqual([main.input, main.cached, main.cacheWrite, main.output], [135, 25, 10, 40]);
   assert.equal(rows.filter((row) => row.client === 'Kimi Code' && row.agent === 'subagent').length, 2);
   assert.equal(rows.find((row) => row.session === 'conv-1' && row.agent === 'main').via, 'desktop');
 
@@ -95,7 +96,7 @@ test('Kimi Code and Kimi CLI wires map per call usage at the macOS paths', async
   assert.equal(legacy.model, 'kimi-for-coding');
   assert.equal(legacy.project, 'legacy');
   assert.equal(legacy.at, new Date(1796000003500).toISOString());
-  assert.deepEqual([legacy.input, legacy.cached, legacy.cacheWrite, legacy.output], [200, 50, 0, 70]);
+  assert.deepEqual([legacy.input, legacy.cached, legacy.cacheWrite, legacy.output], [250, 50, 0, 70]);
   assert.equal(cli.find((row) => row.agent === 'subagent').session, 'cli-session');
 
   const again = await run({ home, state: first.state });

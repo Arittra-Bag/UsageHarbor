@@ -15,7 +15,7 @@ function wants(head) {
 }
 
 function ticks(value) {
-  return typeof value === 'number' && Number.isFinite(value) && value >= 0 ? value / TICKS_PER_DOLLAR : null;
+  return typeof value === 'number' && Number.isFinite(value) && value > 0 ? value / TICKS_PER_DOLLAR : null;
 }
 
 function decode(name) {
@@ -63,7 +63,7 @@ function toRows(line, ctx, file) {
       endpoint: 'grok',
       status: 200,
       milliseconds: null,
-      input: Math.max(0, input - cached - cacheWrite),
+      input,
       cached,
       cacheWrite,
       cacheWrite1h: 0,

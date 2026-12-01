@@ -45,7 +45,8 @@ test('Command Code assistant lines map usage per call and are read incrementally
   assert.deepEqual(first.rows.map((row) => [row.extId, row.session, row.input, row.cached, row.cacheWrite, row.output, row.knownCost]), [
     ['command-code:uuid-a1', 'fixture-fork', 1000, 600, 0, 50, null],
     ['command-code:uuid-a1', 'fixture-session', 1100, 600, 100, 50, 0.004],
-    ['command-code:uuid-a3', 'fixture-session', 200, 0, 0, 5, 0],
+    // A reported cost of 0 is unknown, so the row is priced like any other.
+    ['command-code:uuid-a3', 'fixture-session', 200, 0, 0, 5, null],
   ]);
   assert.deepEqual([first.rows[1].provider, first.rows[1].model, first.rows[1].project, first.rows[1].client, first.rows[2].model],
     ['fixture-vendor', 'fixture-vendor/fixture-model', 'cc-app', 'Command Code', null]);
