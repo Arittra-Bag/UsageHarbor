@@ -822,5 +822,7 @@ else {
     relay?.close();
     relay?.closeAllConnections();
     tray?.destroy();
+    // Closing the database flushes its write-ahead log and frees the file, which Windows needs before it can be removed.
+    ledger?.close();
   });
 }
