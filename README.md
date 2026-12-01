@@ -163,7 +163,7 @@ A call seen twice, for example by the relay and in a Claude Code log, is counted
 Each limit says where its reading came from and how long ago it was taken:
 
 - **Logs**: Codex writes its limits to its own session logs, so Codex limits need no setup.
-- **Cached by Claude Code**: Claude Code keeps its last usage answer in its `.claude.json` file. Usage Harbor reads only that part of the file, every 5 minutes.
+- **Cached by Claude Code**: Claude Code keeps its last usage answer in its `.claude.json` file. Every 5 minutes Usage Harbor parses that file in memory and keeps only the usage answer.
 - **Claude app**: the Claude desktop app keeps a short history of plan use. Usage Harbor reads the newest sample.
 - **Statusline**: the opt-in statusline bridge below. It updates each time Claude Code redraws its statusline.
 - **Codex check**: the opt-in Codex check below.
@@ -182,7 +182,7 @@ The script saves the numbers for Usage Harbor and prints one line with today's s
 
 ### Accounts and switching
 
-Usage Harbor looks in your home folder for other Claude Code and Codex folders, such as `~/.claude-work` or `~/.codex-personal`, and offers each one. For each Claude Code folder it reads the account fields from that folder's `.claude.json`: organization, seat tier, role and email. It never reads the login itself. The email shows only in **Sources and settings**.
+Usage Harbor looks in your home folder for other Claude Code and Codex folders, such as `~/.claude-work` or `~/.codex-personal`, and offers each one. For each Claude Code folder it keeps the account fields from that folder's `.claude.json`: organization, seat tier, role and email. That file can also hold an API key, so it is parsed in memory and every other key is dropped. It never opens a login file. The email shows only in **Sources and settings**.
 
 When an account passes your first alert mark and you have another folder for the same tool, the overview shows **Continue on another folder**. It gives a ready command for macOS and Linux or for Windows that resumes your latest session in the other folder. It warns you when the move crosses from a work account to a personal one or between organizations. **Copy the session file first** copies that one session file into the other folder and never overwrites a file. Usage Harbor runs nothing. You run the command yourself.
 
@@ -201,7 +201,7 @@ When an account passes your first alert mark and you have another folder for the
 [docs/privacy.md](docs/privacy.md) lists every file Usage Harbor reads, everything it keeps and every request it can make.
 
 - Logs and databases are opened read only. Only token counts, model, time, folder name, branch and session id are stored, never prompts, answers, tool output or keys. The organization or account id a call was billed to is kept only as a short hash. The relay keeps the last four characters of a key to tell keys apart.
-- No account, no telemetry and no keychain prompts. Usage Harbor never uses the OS keychain, never reads a login token, and never opens a tool's `auth.json` or other login file.
+- No account, no telemetry and no keychain prompts. Usage Harbor never uses the OS keychain and never opens a tool's `auth.json` or other login file. A key that sits inside `.claude.json` is dropped in memory and never stored or sent.
 - The relay listens on 127.0.0.1 only, refuses other host names and any browser origin, and blocks OpenAI organization endpoints. Do not expose its port on a network or through a tunnel.
 - The window loads only local files under a strict content policy, with the spellchecker off so it never downloads dictionaries.
 - Two requests go out on their own: the daily price list from GitHub, and a daily check of the latest release through the GitHub API, which only shows a notice and opens the release page when you click. **Update daily** and **Check for updates** turn them off.
