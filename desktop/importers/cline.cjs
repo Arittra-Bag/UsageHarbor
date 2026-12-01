@@ -139,11 +139,12 @@ function cliRow(metrics, model, info) {
     keyHint: null,
     knownCost: Number.isFinite(cost) && cost > 0 ? cost : null,
     agent: null,
-    ...(info.id === 'rollup' ? { granularity: 'session' } : {}),
+    ...(info.rollup ? { granularity: 'session' } : {}),
   };
 }
 
-function onCliFile(data, file, emit, skip) {
+// Returns the rollup's running totals for the file's state, or undefined when no rollup was read.
+function onCliFile(data, file, emit, skip, before) {
   const dir = path.dirname(file);
   const meta = readJson(path.join(dir, `${path.basename(file).slice(0, -'.messages.json'.length)}.json`)) || {};
   const session = [meta.session_id, data?.sessionId].find((id) => typeof id === 'string' && id) || path.basename(dir);
@@ -162,9 +163,18 @@ function onCliFile(data, file, emit, skip) {
   });
   // usage, not aggregateUsage, which adds subagents that have their own session folders.
   if (metered || !meta.metadata?.usage) return;
+  // The rollup is a running total, so each run emits only what grew since the totals the run before saved, as droid.cjs does.
+  const usage = meta.metadata.usage;
+  const cost = usage.cost ?? usage.totalCost;
+  const totals = [...['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheWriteTokens'].map((name) => count(usage[name]) ?? 0),
+    Number.isFinite(cost) && cost > 0 ? cost : 0];
+  const [inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, grown] = totals.map((total, index) => Math.max(0, total - (before?.[index] ?? 0)));
   try {
-    const row = cliRow(meta.metadata.usage, meta.model, { meta, session, id: 'rollup', ts: meta.ended_at, provider: meta.provider });
+    // The first read keeps the old rollup id, so a session stored before totals were saved is not counted twice.
+    const row = cliRow({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, cost: grown }, meta.model,
+      { meta, session, id: before ? totals.join('-') : 'rollup', rollup: true, ts: meta.ended_at, provider: meta.provider });
     if (row) emit(row);
+    return totals;
   } catch {
     skip();
   }
@@ -180,11 +190,20 @@ async function importCline({ home, env, platform, state, commit, onProgress, onl
   const summary = newSummary('cline', 'Cline, Cline CLI, Roo Code, Kilo Code, Zoo Code', roots.map((root) => root.dir));
   summary.found = roots.length > 0;
   const accounts = collect(roots, [`${path.sep}ui_messages.json`, '/ui_messages.json', '.messages.json'], only);
+  // Rollup totals by state key, saved with the file's state when it is committed.
+  const rollups = {};
+  const save = (batch) => {
+    for (const key of Object.keys(batch.states)) if (rollups[key]) batch.states[key].totals = rollups[key];
+    return commit(batch);
+  };
   const source = {
     id: 'cline',
     keyPrefix: 'cline',
     onFile(data, file, emit, skip) {
-      if (file.endsWith('.messages.json')) return onCliFile(data, file, emit, skip);
+      if (file.endsWith('.messages.json')) {
+        rollups[`cline:${file}`] = onCliFile(data, file, emit, skip, state[`cline:${file}`]?.totals);
+        return;
+      }
       let model;
       const info = {
         extension: extensionOf(file),
@@ -201,7 +220,7 @@ async function importCline({ home, env, platform, state, commit, onProgress, onl
       }
     },
   };
-  await importJsonFiles({ source, files: [...accounts.keys()], state, commit, summary, onProgress, accounts });
+  await importJsonFiles({ source, files: [...accounts.keys()], state, commit: save, summary, onProgress, accounts });
   return summary;
 }
 

@@ -23,6 +23,10 @@ function toRow(turn, index, info) {
   if (!at) throw new Error('finishedAt');
   const request = text(exchange.request_id);
   const sequence = turn.sequenceId === null || turn.sequenceId === undefined ? '' : String(turn.sequenceId);
+  // The ledger's input is the whole prompt, so the disjoint cache buckets are added back.
+  const input = count(usage.input_tokens);
+  const cached = count(usage.cache_read_input_tokens) ?? 0;
+  const cacheWrite = count(usage.cache_creation_input_tokens) ?? 0;
   return {
     source: 'augment',
     extId: `augment:${info.session}:${request ? `req:${request}` : sequence ? `seq:${sequence}` : `turn:${index}`}`,
@@ -36,9 +40,9 @@ function toRow(turn, index, info) {
     endpoint: 'augment',
     status: 200,
     milliseconds: null,
-    input: count(usage.input_tokens),
-    cached: count(usage.cache_read_input_tokens) ?? 0,
-    cacheWrite: count(usage.cache_creation_input_tokens) ?? 0,
+    input: input === null ? null : input + cached + cacheWrite,
+    cached,
+    cacheWrite,
     cacheWrite1h: 0,
     output: count(usage.output_tokens),
     reasoning: null,

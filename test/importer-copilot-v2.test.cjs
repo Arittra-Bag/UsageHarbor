@@ -86,3 +86,17 @@ test('CLI sessions skip the rollup, keep quota readings and map client_name to v
   assert.equal(new Set(rows.map((row) => row.extId)).size, rows.length);
   assert.equal(limits.at(-1).copilot.windows[0].usedPercent, 25);
 });
+
+test('a session read before the calls key existed does not count its rollup again', async (t) => {
+  const home = tempHome(t);
+  const file = session(home, 'fixture-upgrade', 'client_name: github/cli', [
+    start('fixture-upgrade'),
+    event('session.usage_record', 1, { usage: { model: 'fixture-mini', inputTokens: 900, outputTokens: 40, serviceRequestId: 'svc-fixture-upgrade' } }),
+  ]);
+  const first = await run(home);
+  assert.equal(first.rows.length, 1);
+  // The saved ctx of an older build has no calls key.
+  for (const saved of Object.values(first.state)) delete saved.ctx?.calls;
+  fs.appendFileSync(file, JSON.stringify(shutdown(3, 900, 40, 1e8)) + '\n');
+  assert.equal((await run(home, first.state)).rows.length, 0);
+});

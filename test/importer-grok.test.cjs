@@ -49,10 +49,11 @@ test('Grok Build turn_completed updates become rows, once', async (t) => {
   const [row, plain] = first.rows;
   assert.deepEqual(
     { source: row.source, model: row.model, session: row.session, project: row.project, at: row.at, input: row.input, cached: row.cached, cacheWrite: row.cacheWrite, output: row.output, reasoning: row.reasoning },
-    { source: 'grok-build', model: 'grok-4.5-build', session: 'session-a', project: 'harbor', at: '2026-08-10T14:36:06.485Z', input: 9000, cached: 11264, cacheWrite: 8, output: 272, reasoning: 180 },
+    { source: 'grok-build', model: 'grok-4.5-build', session: 'session-a', project: 'harbor', at: '2026-08-10T14:36:06.485Z', input: 20272, cached: 11264, cacheWrite: 8, output: 272, reasoning: 180 },
   );
   assert.ok(Math.abs(row.knownCost - 0.0230272) < 1e-12);
-  assert.deepEqual([plain.model, plain.input, plain.output, plain.knownCost], [null, 100, 10, 0]);
+  // A cost of 0 ticks is unknown, so the row is priced like any other.
+  assert.deepEqual([plain.model, plain.input, plain.output, plain.knownCost], [null, 100, 10, null]);
 
   const second = await run({ home, state: first.state });
   assert.equal(second.rows.length, 0);

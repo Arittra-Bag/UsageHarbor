@@ -50,15 +50,16 @@ test('augment reads one row per completed turn and adds nothing on a second run'
   const first = await run(home);
   assert.equal(first.summary.found, true);
   assert.equal(first.summary.skipped, 1);
+  // input is the whole prompt, so the disjoint cache reads and writes are added back.
   assert.deepEqual(first.rows.map((row) => [row.extId, row.model, row.input, row.cached, row.cacheWrite, row.output, row.at]), [
-    ['augment:fixture-session:req:req-1', 'fixture-model', 1000, 200, 0, 50, '2026-11-30T10:01:00.000Z'],
-    ['augment:fixture-session:seq:seq-a', 'fixture-default', 400, 800, 25, 100, '2026-11-30T10:02:00.000Z'],
+    ['augment:fixture-session:req:req-1', 'fixture-model', 1200, 200, 0, 50, '2026-11-30T10:01:00.000Z'],
+    ['augment:fixture-session:seq:seq-a', 'fixture-default', 1225, 800, 25, 100, '2026-11-30T10:02:00.000Z'],
     ['augment:fixture-session:turn:5', 'fixture-default', 7, 0, 0, 3, '2026-11-30T10:05:00.000Z'],
   ]);
   assert.equal(new Set(first.rows.map((row) => row.extId)).size, first.rows.length);
   assert.deepEqual({ ...first.rows[0], extId: null, at: null, model: null }, {
     source: 'augment', extId: null, at: null, provider: 'augment', model: null, client: 'Augment', project: null, branch: null,
-    session: 'fixture-session', endpoint: 'augment', status: 200, milliseconds: null, input: 1000, cached: 200, cacheWrite: 0, cacheWrite1h: 0,
+    session: 'fixture-session', endpoint: 'augment', status: 200, milliseconds: null, input: 1200, cached: 200, cacheWrite: 0, cacheWrite1h: 0,
     output: 50, reasoning: null, speed: null, geo: null, keyHint: null, knownCost: null, agent: null, via: 'cli', seat: null, account: null,
   });
 
