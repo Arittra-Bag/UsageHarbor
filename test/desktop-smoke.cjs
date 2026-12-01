@@ -124,9 +124,11 @@ async function main() {
 
     await page.locator('a[href="#activity"]').first().click();
     await page.locator("#sessions").getByText("smoke-project").first().waitFor();
+    if (shots) await page.screenshot({ path: path.join(shots, "activity.png"), fullPage: true });
     await page.locator('a[href="#budgets"]').first().click();
     await page.locator("#plan-anthropic").fill("100");
     await page.locator("#plans-form button[type=submit]").click();
+    if (shots) await page.screenshot({ path: path.join(shots, "budgets.png"), fullPage: true });
     await page.locator('a[href="#overview"]').first().click();
     await page.waitForFunction(() => document.getElementById("plan-ratio").textContent.trim() !== "");
     await page.locator('a[href="#settings"]').first().click();
@@ -139,8 +141,8 @@ async function main() {
       await page.locator(`a[href="#${view}"]`).first().click();
       await page.locator(`#view-${view}`).waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${view} overflows at 420 px`);
+      if (shots) await page.screenshot({ path: path.join(shots, `narrow-${view}.png`), fullPage: true });
     }
-    if (shots) await page.screenshot({ path: path.join(shots, "narrow.png"), fullPage: true });
     assert.deepEqual(problems, []);
 
     // On macOS and Windows, closing the window keeps the app and its relay running in the menu bar or tray.
