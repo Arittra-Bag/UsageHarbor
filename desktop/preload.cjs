@@ -19,5 +19,9 @@ contextBridge.exposeInMainWorld("harbor", {
   removeFolder: id => ipcRenderer.invoke("harbor:remove-folder", id),
   setThresholds: thresholds => ipcRenderer.invoke("harbor:set-thresholds", thresholds),
   openRelease: () => ipcRenderer.invoke("harbor:open-release"),
+  checkCodexNow: () => ipcRenderer.invoke("harbor:check-codex-now"),
+  switchCommand: input => ipcRenderer.invoke("harbor:switch-command", input),
+  copySession: input => ipcRenderer.invoke("harbor:copy-session", input),
+  projectPlan: project => ipcRenderer.invoke("harbor:project-plan", project),
   onChange: listener => { ipcRenderer.on("harbor:changed", () => listener()); },
 });
