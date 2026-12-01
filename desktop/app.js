@@ -770,7 +770,6 @@ function renderProjects() {
     return item;
   }));
   if (!projects.length) get("projects").append(el("li", "note", "Projects appear here after their first priced session."));
-  projectTip(projects[0]?.name);
 }
 
 // The planner's cards in the order main.cjs builds them. A card with nothing to say yet is left out there, so it is named here.
@@ -804,24 +803,6 @@ async function showProject(name) {
   } catch (error) {
     if (wait.isConnected) get("sheet-body").replaceChildren(el("p", "error", errorText(error)));
   }
-}
-
-// One line on the overview from the top project's strongest card: amber first, then the suggestion. The planner reads
-// 30 days of calls, so it runs at most once every 10 minutes and off the refresh.
-let tipAt = -Infinity;
-let tip = null;
-function projectTip(project) {
-  if (project && Date.now() - tipAt >= 600000) {
-    tipAt = Date.now();
-    harbor.projectPlan(project).then(plan => {
-      const card = (plan.cards ?? []).find(c => c.tone === "amber" && c.lines?.length) ?? (plan.pick?.tone === "ok" ? plan.pick : null);
-      tip = card ? { project, line: card.lines[0] } : null;
-      projectTip(state.projects?.find(p => p.cost > 0)?.name);
-    }, () => {});
-  }
-  const line = get("project-tip");
-  line.hidden = !(tip && tip.project === project);
-  if (!line.hidden) line.replaceChildren(el("b", null, project), ` ${tip.line}`);
 }
 
 function renderInsights() {
