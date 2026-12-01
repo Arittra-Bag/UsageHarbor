@@ -26,7 +26,7 @@ const FULL = {
   'openai/fixture-gpt': { litellm_provider: 'openai', mode: 'chat', input_cost_per_token: 99 * M, output_cost_per_token: 99 * M },
   'anthropic/fixture-prefixed': { litellm_provider: 'anthropic', mode: 'chat', input_cost_per_token: 1 * M, output_cost_per_token: 2 * M },
   'fixture-image': { litellm_provider: 'openai', mode: 'image_generation', input_cost_per_token: 1 * M, output_cost_per_token: 1 * M },
-  'fixture-other': { litellm_provider: 'vertex_ai', mode: 'chat', input_cost_per_token: 1 * M, output_cost_per_token: 1 * M },
+  'fixture-other': { litellm_provider: 'cohere_chat', mode: 'chat', input_cost_per_token: 1 * M, output_cost_per_token: 1 * M },
 };
 
 function row(fields) {
@@ -35,7 +35,7 @@ function row(fields) {
 
 const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-12, `${actual} != ${expected}`);
 
-test('trimCatalog keeps priced Anthropic and OpenAI models in USD per 1M with tiers', () => {
+test('trimCatalog keeps priced models of supported providers in USD per 1M with tiers', () => {
   const models = trimCatalog(FULL);
   assert.deepEqual(Object.keys(models), ['fixture-claude', 'fixture-gpt', 'fixture-prefixed', 'fixture-small']);
   assert.deepEqual(models['fixture-claude'], {
@@ -161,4 +161,53 @@ test('a prefixed, dotted and dated id finds a dated-only catalog entry', () => {
   const price = createPricer({ catalog: { models: { 'claude-sonnet-4-5-20250929': { input: 3, output: 15 } } } });
   const row = { model: 'anthropic/claude-sonnet-4.5-20250929', input: 1_000_000, cached: 0, cacheWrite: 0, cacheWrite1h: 0, output: 0 };
   assert.equal(price(row).cost, 3);
+});
+
+test('trimCatalog keeps the 2.0 providers, prefers first-party prices and reads ranged tiers', () => {
+  const models = trimCatalog({
+    'gemini/fixture-gemini': { litellm_provider: 'gemini', mode: 'chat', input_cost_per_token: 1 * M, output_cost_per_token: 4 * M },
+    'fixture-gemini': { litellm_provider: 'vertex_ai-language-models', mode: 'chat', input_cost_per_token: 9 * M, output_cost_per_token: 9 * M },
+    'openrouter/x-ai/fixture-grok': { litellm_provider: 'openrouter', mode: 'chat', input_cost_per_token: 9 * M, output_cost_per_token: 9 * M },
+    'xai/fixture-grok': { litellm_provider: 'xai', mode: 'chat', input_cost_per_token: 3 * M, output_cost_per_token: 15 * M },
+    'us.anthropic.fixture-claude-v1:0': { litellm_provider: 'bedrock_converse', mode: 'chat', input_cost_per_token: 3 * M, output_cost_per_token: 15 * M },
+    'dashscope/fixture-qwen': {
+      litellm_provider: 'dashscope', mode: 'chat', tiered_pricing: [
+        { input_cost_per_token: 1 * M, output_cost_per_token: 5 * M, cache_read_input_token_cost: 0.1 * M, range: [0, 32000] },
+        { input_cost_per_token: 2 * M, output_cost_per_token: 9 * M, range: [32000, 128000] },
+      ],
+    },
+    'fixture-unpriced': { litellm_provider: 'groq', mode: 'chat' },
+  });
+  assert.deepEqual(Object.keys(models), ['fixture-claude-v1:0', 'fixture-gemini', 'fixture-grok', 'fixture-qwen']);
+  assert.equal(models['fixture-gemini'].provider, 'gemini');
+  assert.equal(models['fixture-grok'].provider, 'xai');
+  assert.deepEqual(models['fixture-qwen'], {
+    provider: 'dashscope', mode: 'chat', input: 1, output: 5, cacheRead: 0.1, tiers: [{ above: 32000, input: 2, output: 9 }],
+  });
+});
+
+test('the bundled catalog prices a model from each 2.0 provider', () => {
+  const { models } = loadCatalog();
+  const expected = {
+    'gemini-2.5-pro': 'gemini', 'vertex_ai/claude-sonnet-4-5@20250929': 'vertex_ai-anthropic_models', 'x-ai/grok-code-fast-1': 'xai',
+    'deepseek-chat': 'deepseek', 'moonshotai/kimi-k2.5': 'moonshot', 'qwen3-coder-plus': 'dashscope', 'devstral-medium-latest': 'mistral',
+    'z-ai/glm-5': 'zai', 'groq/openai/gpt-oss-120b': 'groq', 'accounts/fireworks/models/deepseek-v3': 'fireworks_ai',
+    'meta-llama/Llama-3.3-70B-Instruct-Turbo': 'together_ai', 'openrouter/deepseek/deepseek-v4-pro': 'deepseek',
+    'us.anthropic.claude-sonnet-4-5-20250929-v1:0': 'bedrock_converse',
+  };
+  for (const [id, provider] of Object.entries(expected)) {
+    const entry = lookup(models, id);
+    assert.equal(entry?.provider, provider, id);
+    assert.ok(entry.input > 0 && entry.output > 0, id);
+  }
+});
+
+test('effort and mode suffixes fall back only when the exact id has no price', () => {
+  const models = { 'fixture-gpt': { input: 1, output: 2 }, 'fixture-gpt-high': { input: 5, output: 6 }, 'fixture-claude': { input: 3, output: 4 } };
+  assert.equal(lookup(models, 'fixture-gpt-high'), models['fixture-gpt-high']);
+  for (const id of ['fixture-gpt-low', 'fixture-gpt-medium', 'fixture-gpt-xhigh', 'Fixture-GPT-Minimal']) assert.equal(lookup(models, id), models['fixture-gpt'], id);
+  assert.equal(lookup(models, 'anthropic/fixture-claude-thinking'), models['fixture-claude']);
+  assert.equal(lookup(models, 'fixture-claude-20261101-thinking-high'), models['fixture-claude']);
+  for (const id of ['fixture-gpt-turbo', 'fixture-gpt-highest', 'fixture-unknown-high']) assert.equal(lookup(models, id), null, id);
+  assert.deepEqual(createPricer({ catalog: { models } })({ model: 'fixture-unknown-high', input: 10, output: 1 }), { cost: null, saved: null });
 });
