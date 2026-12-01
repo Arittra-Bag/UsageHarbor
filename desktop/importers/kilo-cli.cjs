@@ -44,6 +44,7 @@ async function importKiloCli({ home, env, state, commit, onProgress, only, extra
   summary.found = dbs.length > 0;
   // A quick run reads a database only when it or its write-ahead log changed.
   if (only) dbs = dbs.filter((db) => only.includes(db.file) || only.includes(`${db.file}-wal`));
+  // One database at a time on purpose, so memory stays flat and commits land in order.
   for (const db of dbs) await importDatabase(db, { state, commit, onProgress, summary });
   return summary;
 }
@@ -61,7 +62,7 @@ async function importDatabase({ file, account }, { state, commit, onProgress, su
     summary.keys.push(key);
     let mark = state[key] || { time: 0, id: '' };
     const page = db.prepare(SQL);
-    for (let slice; (slice = page.all(mark.time, mark.time, mark.id, BATCH)).length;) {
+    for (let slice = page.all(mark.time, mark.time, mark.id, BATCH); slice.length; slice = page.all(mark.time, mark.time, mark.id, BATCH)) {
       const rows = [];
       for (const record of slice) {
         try {
@@ -85,7 +86,8 @@ async function importDatabase({ file, account }, { state, commit, onProgress, su
       }
     }
     onProgress?.({ source: 'kilo-cli', done: 1, total: 1, bytes: 0 });
-  } catch (error) {
+  } catch {
+    // A commit failure is rethrown, a read failure only marks this source as unreadable.
     if (commitError) throw commitError;
     summary.error = 'Could not read the Kilo CLI database.';
   } finally {

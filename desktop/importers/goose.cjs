@@ -27,7 +27,10 @@ function isFile(file) {
 }
 
 // SQLite CURRENT_TIMESTAMP text is UTC without a zone.
-const utc = (value) => (typeof value === 'string' && value ? iso(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value.replace(' ', 'T')}Z`) : null);
+function utc(value) {
+  if (typeof value !== 'string' || !value) return null;
+  return iso(/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value.replace(' ', 'T')}Z`);
+}
 
 function modelOf(json) {
   try {
@@ -91,6 +94,7 @@ async function importGoose({ home, env, platform, state, commit, onProgress, onl
   const summary = newSummary('goose', 'Goose', roots.map((root) => root.dir));
   summary.found = dbs.length > 0;
   if (only) dbs = dbs.filter((db) => only.includes(db.file) || only.includes(`${db.file}-wal`));
+  // One database at a time on purpose, so memory stays flat and commits land in order.
   for (const db of dbs) await importDatabase(db, { state, commit, summary });
   onProgress?.({ source: 'goose', done: 1, total: 1, bytes: 0 });
   return summary;
@@ -128,7 +132,8 @@ async function importDatabase({ file, account }, { state, commit, summary }) {
       commitError = error;
       throw error;
     }
-  } catch (error) {
+  } catch {
+    // A commit failure is rethrown, a read failure only marks this source as unreadable.
     if (commitError) throw commitError;
     summary.error = 'Could not read the Goose database.';
   } finally {

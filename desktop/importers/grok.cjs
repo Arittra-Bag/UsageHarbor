@@ -34,7 +34,10 @@ function toRows(line, ctx, file) {
   const usage = update?.usage;
   if (update?.sessionUpdate !== 'turn_completed' || !usage || typeof usage !== 'object') return [];
   const ms = params._meta?.agentTimestampMs;
-  const at = iso(Number.isFinite(ms) ? ms : Number.isFinite(line.timestamp) ? (line.timestamp > 1e12 ? line.timestamp : line.timestamp * 1000) : NaN);
+  let stamp = Number.NaN;
+  if (Number.isFinite(ms)) stamp = ms;
+  else if (Number.isFinite(line.timestamp)) stamp = line.timestamp > 1e12 ? line.timestamp : line.timestamp * 1000;
+  const at = iso(stamp);
   if (!at) throw new Error('timestamp');
   const dir = path.dirname(file);
   const session = typeof params.sessionId === 'string' && params.sessionId ? params.sessionId : path.basename(dir);

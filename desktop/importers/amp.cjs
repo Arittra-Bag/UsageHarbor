@@ -31,7 +31,9 @@ function toRow(event, index, thread, cache) {
   const { read, write } = cache.get(event.toMessageId) ?? { read: 0, write: 0 };
   // Whatever tokens.total holds beyond the parts is billed as output, as the CodeBurn and ccusage parsers count it.
   const output = (count(tokens.output) ?? 0) + Math.max(0, (count(tokens.total) ?? 0) - fresh - (count(tokens.output) ?? 0) - read - write);
-  const id = typeof event.id === 'string' && event.id ? event.id : Number.isFinite(event.id) ? String(event.id) : `#${index}`;
+  let id = `#${index}`;
+  if (typeof event.id === 'string' && event.id) id = event.id;
+  else if (Number.isFinite(event.id)) id = String(event.id);
   return {
     source: 'amp',
     extId: `amp:${thread}:${id}`,

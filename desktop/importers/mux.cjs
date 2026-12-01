@@ -20,8 +20,12 @@ function projectNames(sessionsDir) {
     const { projects } = JSON.parse(fs.readFileSync(path.join(path.dirname(sessionsDir), 'config.json'), 'utf8'));
     for (const [dir, entry] of Array.isArray(projects) ? projects : []) {
       if (typeof dir !== 'string') continue;
+      // Trailing slashes trimmed in a loop, since /[\\/]+$/ backtracks on a long run of them.
+      let end = dir.length;
+      while (end > 0 && '\\/'.includes(dir[end - 1])) end--;
+      const name = path.basename(dir.slice(0, end)) || null;
       for (const ws of Array.isArray(entry?.workspaces) ? entry.workspaces : []) {
-        if (typeof ws?.id === 'string') names.set(ws.id, path.basename(dir.replace(/[\\/]+$/, '')) || null);
+        if (typeof ws?.id === 'string') names.set(ws.id, name);
       }
     }
   } catch {
@@ -48,7 +52,7 @@ function toRow(line, ctx, file, names) {
   ctx.n = (ctx.n ?? 0) + 1;
   return {
     source: 'mux',
-    extId: `mux:${session}:${typeof line.id === 'string' && line.id ? line.id : `#${ctx.n}`}`,
+    extId: `mux:${session}:${typeof line.id === 'string' && line.id ? line.id : '#' + ctx.n}`,
     at,
     provider: colon > 0 ? raw.slice(0, colon) : null,
     model: raw ? raw.slice(colon + 1) : null,

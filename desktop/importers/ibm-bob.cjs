@@ -7,9 +7,9 @@ const { exists, collect, extraRoots, importJsonFiles, iso, count, newSummary } =
 // IBM Bob keeps Cline-format task history under <app data>/IBM Bob/User/globalStorage/ibm.bob-code/tasks/<task>/.
 // Preview builds used the Bob-IDE folder name (CodeBurn docs/providers/ibm-bob.md).
 function taskRoots(home, env, platform) {
-  const base = platform === 'darwin' ? path.join(home, 'Library', 'Application Support')
-    : platform === 'win32' ? env.APPDATA || path.join(home, 'AppData', 'Roaming')
-      : env.XDG_CONFIG_HOME || path.join(home, '.config');
+  let base = env.XDG_CONFIG_HOME || path.join(home, '.config');
+  if (platform === 'darwin') base = path.join(home, 'Library', 'Application Support');
+  else if (platform === 'win32') base = env.APPDATA || path.join(home, 'AppData', 'Roaming');
   return ['IBM Bob', 'Bob-IDE'].map((app) => path.join(base, app, 'User', 'globalStorage', 'ibm.bob-code', 'tasks'));
 }
 
@@ -84,7 +84,10 @@ async function importIbmBob({ home, env, platform, state, commit, onProgress, on
       let model;
       const info = {
         task: path.basename(path.dirname(file)),
-        model: () => (model === undefined ? (model = historyModel(file)) : model),
+        model: () => {
+          if (model === undefined) model = historyModel(file);
+          return model;
+        },
       };
       for (const entry of Array.isArray(data) ? data : []) {
         try {

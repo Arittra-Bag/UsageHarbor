@@ -70,7 +70,8 @@ function onLine(line, ctx, emit, limits) {
       ctx.meta = true;
       ctx.branch = text(payload.git?.branch);
       // source is a string for a thread the person started and { subagent } for one Codex started. Without it the kind is unknown.
-      ctx.agent = payload.source == null ? null : payload.source.subagent != null ? 'subagent' : 'main';
+      if (payload.source == null) ctx.agent = null;
+      else ctx.agent = payload.source.subagent == null ? 'main' : 'subagent';
       const originator = text(payload.originator);
       ctx.via = originator && (VIA.get(originator) ?? originator);
       // The raw workspace id. The ledger hashes it.
