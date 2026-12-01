@@ -73,8 +73,8 @@ function writeFixtureAccounts(home, now) {
   return { [`claude|${seat}|5 hour|${Date.parse(resetsAt)}`]: 95 };
 }
 
-// Overview and settings in both themes, for the design record.
-async function shootThemes(page, shots, name, anchor) {
+// Overview and settings in both themes, for the design record. With card set, only the anchor element is shot.
+async function shootThemes(page, shots, name, anchor, card = false) {
   for (const theme of ["light", "dark"]) {
     // The setting drives the window chrome. Under Playwright the page's media query needs emulating as well.
     await page.evaluate(value => harbor.setSetting("theme", value), theme);
@@ -82,7 +82,8 @@ async function shootThemes(page, shots, name, anchor) {
     await page.waitForFunction(dark => matchMedia("(prefers-color-scheme: dark)").matches === dark, theme === "dark");
     await page.locator(anchor).evaluate(node => node.scrollIntoView({ block: "start" }));
     await page.waitForTimeout(400);
-    await page.screenshot({ path: path.join(shots, `${name}-${theme}.png`) });
+    const file = path.join(shots, `${name}-${theme}.png`);
+    await (card ? page.locator(anchor).screenshot({ path: file }) : page.screenshot({ path: file }));
   }
   await page.evaluate(() => harbor.setSetting("theme", "system"));
   await page.emulateMedia({ colorScheme: null });
@@ -150,6 +151,12 @@ async function main() {
     await page.locator("[name=switch-shell][value=windows]").check();
     assert.equal(await page.locator("#switch-command").textContent(), powershell);
     await page.locator("[name=switch-shell][value=posix]").check();
+    // The handoff strip: the route stays dashed until a folder is picked, then draws toward it.
+    const flow = page.locator("#switch-flow");
+    assert.match(await flow.getAttribute("class"), /phase-open/);
+    await page.locator("#switch-to").selectOption({ index: 0 });
+    await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector("#switch-flow .r-draw")).strokeDashoffset) === 0);
+    assert.match(await flow.getAttribute("class"), /phase-picked/);
     // The copy runs only on this click. The session lives in the default folder, so the work folder has none to copy.
     await page.locator("#switch-copy").click();
     // Prose names the tool and starts paths at ~, never the raw tool id or the full home path.
@@ -157,14 +164,57 @@ async function main() {
     const workFolder = process.platform === "win32" ? "~\\.claude-work" : "~/.claude-work";
     await page.waitForFunction(text => document.getElementById("switch-copied").textContent === text,
       `No Claude Code session smoke-session in ${workFolder}.`).catch(showCard);
+    // A failed copy turns the route clay and nothing travels.
+    assert.match(await flow.getAttribute("class"), /phase-fail/);
+    assert.equal(await flow.locator(".ok").evaluate(node => getComputedStyle(node).opacity), "0");
+    // With the session in the work folder the copy goes through: the token travels and the default folder takes a check.
+    writeLines(path.join(home, ".claude-work", "projects", "smoke", "smoke-session.jsonl"), [{ type: "user", sessionId: "smoke-session" }]);
+    await page.locator("#switch-copy").click();
+    await page.waitForFunction(() => getComputedStyle(document.querySelector("#switch-flow .ok")).opacity === "1").catch(showCard);
+    assert.match(await page.locator("#switch-copied").textContent(), /^Copied the session file to ~/);
+    assert.match(await switchCard.textContent(), /Usage Harbor runs nothing/);
+    if (shots) await shootThemes(page, shots, "switch-flow", "#switch", true);
     // The shell choice is shared with the relay snippet, so this platform's default goes back before that check.
     await page.locator(`[name=switch-shell][value=${process.platform === "win32" ? "windows" : "posix"}]`).check();
     // The Codex window is weekly, so its start and end fall on the same weekday and must show different dates.
     await page.locator("[name=window][value=codex]").check();
+    await page.waitForFunction(() => document.getElementById("window-use-note").textContent.startsWith("Codex"));
     const span = (await page.locator("#window-use-note").textContent()).split(", ").slice(1).join(", ").split(" to ");
     assert.equal(span.length, 2, "The window note names a start and an end.");
     assert.notEqual(span[0], span[1], "A weekly window must not read as starting and ending at the same moment.");
     await page.locator("[name=window][value=claude]").check();
+    await page.waitForFunction(() => document.getElementById("window-use-note").textContent.startsWith("Claude Code"));
+    // A scope change the person makes morphs through a view transition. A background refresh never does.
+    await page.evaluate(() => {
+      window.morphs = 0;
+      const start = document.startViewTransition.bind(document);
+      document.startViewTransition = update => { window.morphs++; return start(update); };
+    });
+    await page.locator("[name=range][value='7']").check();
+    await page.waitForFunction(() => window.morphs === 1 && document.getElementById("cost-title").textContent.startsWith("Last 7 days"));
+    await page.evaluate(() => refresh());
+    assert.equal(await page.evaluate(() => window.morphs), 1, "A background refresh must not morph.");
+    // Under reduced motion nothing morphs and the total lands on its final value in the same task as the click.
+    await page.emulateMedia({ reducedMotion: "reduce" });
+    // What shows must be the final value for the state the window holds. A refresh may change the data meanwhile, so
+    // each check reads the state in the same task as the text, and a roll would show a value in between.
+    const windowCost = value => page.evaluate(value => {
+      if (value) document.querySelector(`[name=window][value=${value}]`).click();
+      const use = state.windowUse?.[windowPick] ?? {};
+      return { shown: document.getElementById("window-cost").textContent, final: `${money(use.cost ?? 0)} across ${plural(use.calls ?? 0, "call", "calls")}` };
+    }, value);
+    const codex = await windowCost("codex");
+    assert.equal(codex.shown, codex.final);
+    await page.waitForTimeout(400);
+    const settled = await windowCost(null);
+    assert.equal(settled.shown, settled.final);
+    const claude = await windowCost("claude");
+    assert.equal(claude.shown, claude.final);
+    assert.notEqual(codex.final, claude.final);
+    await page.locator("[name=range][value='30']").check();
+    await page.waitForFunction(() => document.getElementById("cost-title").textContent.startsWith("Last 30 days"));
+    assert.equal(await page.evaluate(() => window.morphs), 1, "Reduced motion must not morph.");
+    await page.emulateMedia({ reducedMotion: null });
     // Chart numbers read out from the keyboard, not from a mouse-only tooltip.
     // A bar under the resting mouse would take the readout from the keyboard, so the pointer leaves the chart first.
     await page.mouse.move(1, 1);
@@ -240,9 +290,11 @@ async function main() {
     await page.locator("#sessions .chip.via", { hasText: "CLI" }).waitFor();
     const all = await page.locator("#sessions tr").count();
     await page.locator("#app-chips").getByRole("button", { name: "VS Code" }).click();
+    await page.locator("#app-chips").getByRole("button", { name: "VS Code", pressed: true }).waitFor();
     const picked = await page.locator("#sessions tr").allTextContents();
     assert.ok(picked.length > 0 && picked.length < all && picked.every(row => row.includes("VS Code")));
     await page.locator("#app-chips").getByRole("button", { name: "All apps" }).click();
+    await page.locator("#app-chips").getByRole("button", { name: "All apps", pressed: true }).waitFor();
     assert.equal(await page.locator("#sessions tr").count(), all);
     assert.equal(await page.locator("#sessions img.logo[src$='claude-code.svg']").count() > 0, true);
     if (shots) await page.screenshot({ path: path.join(shots, "activity.png"), fullPage: true });
@@ -294,7 +346,11 @@ async function main() {
     }
     // Overview, Activity and a project's plan in both themes, in a viewport tall enough to hold each view.
     if (shots) {
-      const shot = name => page.screenshot({ path: path.join(shots, name + ".png"), animations: "disabled" });
+      // A tab change morphs, so each shot waits for its view.
+      const shot = async (name, view) => {
+        await page.locator(`#view-${view}`).waitFor();
+        await page.screenshot({ path: path.join(shots, name + ".png"), animations: "disabled" });
+      };
       for (const theme of ["light", "dark"]) {
         await page.evaluate(value => harbor.setSetting("theme", value), theme);
         // Playwright pins Electron pages to light, so the page follows the setting through its emulation.
@@ -304,14 +360,14 @@ async function main() {
         await page.waitForTimeout(1000);
         await page.setViewportSize({ width: 1240, height: 1900 });
         await page.locator('a[href="#overview"]').first().click();
-        await shot(`overview-${theme}`);
+        await shot(`overview-${theme}`, "overview");
         await page.locator('a[href="#activity"]').first().click();
-        await shot(`activity-${theme}`);
+        await shot(`activity-${theme}`, "activity");
         await page.setViewportSize({ width: 1240, height: 860 });
         await page.locator('a[href="#overview"]').first().click();
         await page.locator("#projects .row-link").first().click();
         await page.locator("#sheet .plan-card").first().waitFor();
-        await shot(`project-${theme}`);
+        await shot(`project-${theme}`, "overview");
         await page.keyboard.press("Escape");
         await page.locator("#sheet").waitFor({ state: "hidden" });
       }
@@ -324,7 +380,7 @@ async function main() {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
       assert.equal((await fetch(relay)).status, 401);
     }
-    console.log("PASS Electron first launch, log import, cost, plan limits per seat, switch card, accounts, statusline bridge, relay credentials, via chips, app filter, project plan sheet, tool icons, every view at two widths");
+    console.log("PASS Electron first launch, log import, cost, plan limits per seat, switch card, accounts, statusline bridge, relay credentials, via chips, app filter, project plan sheet, tool icons, scope morph, handoff strip, every view at two widths");
   } finally {
     await app.close();
     rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

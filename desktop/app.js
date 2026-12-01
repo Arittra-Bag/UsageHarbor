@@ -132,8 +132,50 @@ async function act(button, fn, done) {
   await refresh();
 }
 
+// Motion. Only a scope change the person makes morphs. Background redraws, a hidden window and reduced motion land at once.
+const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+let morphing = false;
+function morph(update) {
+  if (!document.startViewTransition || document.hidden || reducedMotion.matches) return update();
+  // A newer morph or a duplicate name skips this one, and the update still runs, so the rejection is expected.
+  document.startViewTransition(() => {
+    morphing = true;
+    try { update(); } finally { morphing = false; }
+  }).ready.catch(() => {});
+}
+
+// cubic-bezier(0.2, 0, 0, 1), the --ease curve. Its x climbs steadily with t, so halving finds t for a given x.
+function ease(x) {
+  let lo = 0, hi = 1, t = x;
+  for (let i = 0; i < 24; i++) {
+    t = (lo + hi) / 2;
+    if (0.6 * t * (1 - t) ** 2 + t ** 3 < x) lo = t; else hi = t;
+  }
+  return t * t * (3 - 2 * t);
+}
+
+// Inside a morph a total or a percentage rolls from what it showed to its new value. Anywhere else it is set at once.
+const rolled = new Map();
+function roll(node, key, value, format) {
+  const from = rolled.get(key);
+  rolled.set(key, value);
+  node.textContent = format(value);
+  if (!morphing || from == null || from === value) return;
+  const ms = parseFloat(getComputedStyle(document.documentElement).getPropertyValue("--t-roll"));
+  const start = performance.now();
+  const step = now => {
+    // A newer value or a redraw owns the number from here.
+    if (!node.isConnected || rolled.get(key) !== value) return;
+    const p = Math.min(1, (now - start) / ms);
+    node.textContent = format(p < 1 ? from + (value - from) * ease(p) : value);
+    if (p < 1) requestAnimationFrame(step);
+  };
+  node.textContent = format(from);
+  requestAnimationFrame(step);
+}
+
 let latest = 0;
-async function refresh() {
+async function refresh(moved = false) {
   const ticket = ++latest;
   try {
     const next = await harbor.state(range);
@@ -141,7 +183,8 @@ async function refresh() {
     state = next;
     for (const source of next.sources ?? []) if (!source.account) TOOL_NAMES[source.id] = source.name;
     TOOL_IDS = [...Object.keys(TOOL_NAMES).filter(id => id !== "relay"), "relay"];
-    render();
+    // The new scope's data is already here, so the transition freezes the page only for the synchronous redraw.
+    if (moved) morph(render); else render();
   } catch (error) {
     if (!state) get("shell").hidden = false;
     say(errorText(error), true);
@@ -206,7 +249,7 @@ function renderOverview() {
 
   const span = range === 1 ? "Today" : `Last ${range} days`;
   text("cost-title", `${span} at API prices`);
-  text("cost", money(totals.cost));
+  roll(get("cost"), "cost", totals.cost ?? 0, money);
   const note = get("cost-note");
   note.replaceChildren();
   if (totals.previousCost > 0) {
@@ -288,15 +331,20 @@ const windowName = w => {
   return name.charAt(0).toUpperCase() + name.slice(1) + (w.windowMinutes ? " limit" : "");
 };
 
-function limitWindow(w, toolName) {
+// id names the tool and seat, so each bar keeps one view transition name across redraws.
+function limitWindow(w, toolName, id) {
   const box = el("div", "window");
   const used = w.usedPercent;
   const tone = used >= 90 ? "clay" : used >= 75 ? "amber" : "";
   const row = el("div", "limit-row");
   const label = el("span", null, windowName(w));
   const amount = w.unlimited ? "Unlimited" : used == null ? "Not known" : `${Math.round(used)}% used`;
-  row.append(label, el("b", tone ? "c-" + tone : null, amount));
+  const name = `limit-${id}-${w.name}`.replace(/[^\w-]/g, "_");
+  const figure = el("b", tone ? "c-" + tone : null, amount);
+  if (!w.unlimited && used != null) roll(figure, name, used, v => `${Math.round(v)}% used`);
+  row.append(label, figure);
   const track = fillMeter(el("div", "track"), w.unlimited ? 0 : used ?? 0, amount, tone);
+  track.style.viewTransitionName = name;
   track.setAttribute("aria-label", `${toolName} ${windowName(w).toLowerCase()}`);
   const parts = [];
   if (w.used != null && w.entitlement) parts.push(`${count(w.used)} of ${count(w.entitlement)} used.`);
@@ -369,7 +417,8 @@ const seatHome = (kind, seat) => (state.accounts ?? []).find(a => a.kind === kin
 const homeName = home => home.isDefault ? "Default folder" : home.label;
 
 // Folder label, organization and seat tier. Never the email, which only Sources and settings shows.
-const homeTitle = (home, info = home.seats[0]) => [homeName(home), info?.orgName, capital(info?.seatTier)].filter(Boolean).join(" · ");
+const seatInfo = (home, info = home.seats[0]) => [info?.orgName, capital(info?.seatTier)].filter(Boolean).join(" · ");
+const homeTitle = (home, info) => [homeName(home), seatInfo(home, info)].filter(Boolean).join(" · ");
 function seatName(kind, seat) {
   const home = seatHome(kind, seat);
   return home ? homeTitle(home, home.seats.find(s => s.seat === seat)) : "Another account";
@@ -381,7 +430,7 @@ function seatRow(kind, reading, toolName) {
   const tag = el("span", "tag");
   tag.append(name, sourceChip(reading));
   const grid = el("div", "windows");
-  grid.append(...reading.windows.filter(w => w.usedPercent != null || w.unlimited).map(w => limitWindow(w, `${toolName} ${name}`)));
+  grid.append(...reading.windows.filter(w => w.usedPercent != null || w.unlimited).map(w => limitWindow(w, `${toolName} ${name}`, `${kind}-${reading.seat ?? "default"}`)));
   row.append(tag, grid);
   return row;
 }
@@ -408,7 +457,7 @@ function renderLimits() {
     if (!perSeat || limit.kind === "estimate") {
       const windows = (limit.windows ?? []).filter(w => w.usedPercent != null || w.unlimited);
       const grid = el("div", "windows");
-      if (windows.length) grid.append(...windows.map(w => limitWindow(w, toolName)));
+      if (windows.length) grid.append(...windows.map(w => limitWindow(w, toolName, key)));
       else if (limit.start && limit.end) grid.append(estimateWindow(limit));
       item.append(grid);
     }
@@ -440,6 +489,8 @@ let switchTo = null;
 let switchAsk = null;
 let switchNow = null;
 let switchCopied = "";
+// The handoff strip: open (dashed), picked (drawn), done (the copy went through) or fail.
+let switchFlow = "open";
 
 // The first Claude Code or Codex seat at or above the first alert mark that has another folder of its tool to go to.
 function switchOffer() {
@@ -506,21 +557,31 @@ function renderSwitch() {
     select.value = switchTo;
   }
   for (const radio of document.querySelectorAll("[name=switch-shell]")) radio.checked = radio.value === shell;
+  // The strip's nodes carry the tool's mark and the same seat and folder names as the card, never an email.
+  const node = (id, home, info) => {
+    const [mark, label] = get(id).children;
+    mark.replaceWith(logo(SESSION_SOURCES[kind], toolName));
+    label.replaceChildren(el("b", null, home ? homeName(home) : "Another account"), el("span", null, home ? seatInfo(home, info) : ""));
+  };
+  node("flow-from", from, from?.seats.find(s => s.seat === reading.seat));
+  node("flow-to", to);
 
   const session = latestSession(kind);
   text("switch-session", session
     ? `Your latest ${toolName} session: ${tilde(session.folder) ?? "no folder"}${session.endedAt ? `, ${ago(session.endedAt)}` : ""}.`
     : `No ${toolName} session is known in this range, so there is no command to show yet. Pick a longer range or start a session first.`);
-  get("switch-body").hidden = !session;
+  get("switch-body").hidden = get("switch-flow").hidden = !session;
   if (!session) return;
   const input = { tool: kind, fromSeat: reading.seat ?? from?.seats[0]?.seat ?? null, toId: to.id, sessionId: session.id };
   const key = JSON.stringify(input);
   if (switchAsk?.key !== key) {
     switchAsk = { key, result: null };
     switchCopied = "";
+    if (switchFlow !== "open") switchFlow = "picked";
     const answer = result => { if (switchAsk.key === key) { switchAsk.result = result; renderSwitch(); } };
     harbor.switchCommand(input).then(answer, error => answer({ error: errorText(error) }));
   }
+  get("switch-flow").className = "flow phase-" + switchFlow;
   switchNow = { tool: kind, toolName, fromId: from?.id, toId: to.id, sessionId: session.id };
   const result = switchAsk.result ?? {};
   text("switch-command", result.error ? switchProse(result.error, toolName) : (shell === "windows" ? result.powershell : result.posix && shortCommand(result.posix)) ?? "");
@@ -547,7 +608,7 @@ function renderWindowUse() {
   const long = Date.parse(use.end) - Date.parse(use.start) >= 86400000;
   const at = value => (long ? started.format(new Date(value)) : when(value));
   text("window-use-note", `${windowPick === "claude" ? "Claude Code" : "Codex"} ${name ? name + " window" : "window"}, ${at(use.start)} to ${at(use.end)}`);
-  text("window-cost", `${money(use.cost)} across ${plural(use.calls ?? 0, "call", "calls")}`);
+  roll(get("window-cost"), "window-cost", use.cost ?? 0, v => `${money(v)} across ${plural(use.calls ?? 0, "call", "calls")}`);
 
   const ranked = (rows, id, name, sub, mark = () => null, chip = () => null) => {
     const top = Math.max(0, ...rows.map(r => r.cost)) || 1;
@@ -1371,9 +1432,9 @@ function renderOnboarding() {
 
 // Events
 
-window.addEventListener("hashchange", () => route(true));
+window.addEventListener("hashchange", () => morph(() => route(true)));
 for (const radio of document.querySelectorAll("[name=range]")) {
-  radio.addEventListener("change", () => { range = Number(radio.value); shown = 50; void refresh(); });
+  radio.addEventListener("change", () => { range = Number(radio.value); shown = 50; void refresh(true); });
 }
 for (const id of ["models", "projects"]) {
   get(id + "-more").addEventListener("click", () => {
@@ -1399,11 +1460,11 @@ for (const [id, across, down] of [["chart", 1, 0], ["calendar", 7, 1], ["rhythm"
   });
 }
 for (const chip of document.querySelectorAll("[data-tool]")) {
-  chip.addEventListener("click", () => { tool = chip.dataset.tool; shown = 50; renderActivity(); });
+  chip.addEventListener("click", () => { tool = chip.dataset.tool; shown = 50; morph(renderActivity); });
 }
 get("app-chips").addEventListener("click", event => {
   const chip = event.target.closest("[data-app]");
-  if (chip) { app = chip.dataset.app; shown = 50; renderSessions(); }
+  if (chip) { app = chip.dataset.app; shown = 50; morph(renderSessions); }
 });
 get("session-search").addEventListener("input", () => { shown = 50; renderSessions(); });
 get("more-sessions").addEventListener("click", () => { shown += 50; renderSessions(); });
@@ -1466,7 +1527,7 @@ for (const chip of document.querySelectorAll("[data-threshold]")) {
   });
 }
 for (const radio of document.querySelectorAll("[name=window]")) {
-  radio.addEventListener("change", () => { windowPick = radio.value; renderWindowUse(); });
+  radio.addEventListener("change", () => { windowPick = radio.value; morph(renderWindowUse); });
   radio.after(logo(radio.value === "claude" ? "claude-code" : "codex"));
 }
 get("add-folder").addEventListener("click", () => {
@@ -1492,7 +1553,14 @@ get("folder-form").addEventListener("submit", async event => {
     button.disabled = false;
   }
 });
-get("switch-to").addEventListener("change", event => { switchTo = event.target.value; renderSwitch(); });
+get("switch-to").addEventListener("change", event => {
+  switchTo = event.target.value;
+  // Dashed for one style pass, so the route draws again toward the folder just picked.
+  get("switch-flow").className = "flow phase-open";
+  void get("switch-flow").offsetWidth;
+  switchFlow = "picked";
+  renderSwitch();
+});
 for (const radio of document.querySelectorAll("[name=switch-shell]")) radio.addEventListener("change", () => { shell = radio.value; renderSwitch(); renderBudgets(); });
 // Only on the person's click: the file is copied, never moved, and the result is said in place.
 get("switch-copy").addEventListener("click", async event => {
@@ -1509,7 +1577,8 @@ get("switch-copy").addEventListener("click", async event => {
     switchCopied = switchProse(errorText(error), switchNow.toolName);
   }
   button.disabled = false;
-  if (switchAsk?.key === key) text("switch-copied", switchCopied);
+  // The token travels only now, after the copy resolved, and only if it went through.
+  if (switchAsk?.key === key) { switchFlow = copied ? "done" : "fail"; renderSwitch(); }
   say(switchCopied, !copied);
 });
 get("codex-check").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheck", event.target.checked),
