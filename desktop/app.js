@@ -206,7 +206,13 @@ function render() {
     // With this system's installer known, the button downloads it and the notes sit beside it. Without, it opens the notes.
     text("open-release", state.update.download ? `Download ${state.update.version}` : "See what is new");
     get("open-release-notes").hidden = !state.update.download;
+    // The install script is the other way to update, so the line names this system's shell and command.
+    const windows = /Win/.test(navigator.platform);
+    text("install-note", `No prompt: run this in ${windows ? "PowerShell" : "Terminal"} to install or update.`);
+    text("install-command", windows ? "irm https://usage-harbor.vercel.app/install.ps1 | iex" : "curl -fsSL https://usage-harbor.vercel.app/install.sh | sh");
   }
+  // One banner at a time: the survey prompt waits while a newer release is on offer.
+  get("survey").hidden = !state.survey || !!state.update;
   renderStatus();
   renderOverview();
   renderActivity();
@@ -1508,6 +1514,8 @@ get("check-updates").addEventListener("change", event => void act(null, () => ha
   event.target.checked ? "Usage Harbor looks for updates once a day." : "Usage Harbor no longer looks for updates."));
 get("open-release").addEventListener("click", event => void act(event.currentTarget, () => harbor.openRelease()));
 get("open-release-notes").addEventListener("click", event => void act(event.currentTarget, () => harbor.openReleaseNotes()));
+for (const id of ["survey-answer", "settings-survey"]) get(id).addEventListener("click", event => void act(event.currentTarget, () => harbor.openSurvey()));
+get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
 get("statusline-toggle").addEventListener("click", event => {
   const on = !state.statusline?.installed;
   void act(event.currentTarget, () => harbor.setStatusline(on),
