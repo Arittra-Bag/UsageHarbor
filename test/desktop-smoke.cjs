@@ -155,6 +155,8 @@ async function main() {
     const workFolder = process.platform === "win32" ? "~\\.claude-work" : "~/.claude-work";
     await page.waitForFunction(text => document.getElementById("switch-copied").textContent === text,
       `No Claude Code session smoke-session in ${workFolder}.`).catch(showCard);
+    // The shell choice is shared with the relay snippet, so this platform's default goes back before that check.
+    await page.locator(`[name=switch-shell][value=${process.platform === "win32" ? "windows" : "posix"}]`).check();
     // The Codex window is weekly, so its start and end fall on the same weekday and must show different dates.
     await page.locator("[name=window][value=codex]").check();
     const span = (await page.locator("#window-use-note").textContent()).split(", ").slice(1).join(", ").split(" to ");
