@@ -85,6 +85,12 @@ jobs:
       - name: Install the package and open it as an ordinary user
         run: |
           apt-get install -y ./deb/*.deb
+          # Any library the app needs that the package did not pull in.
+          ldd "/opt/Usage Harbor/usage-harbor" | grep "not found" || echo "No missing libraries."
           useradd --create-home tester
           install -m 0644 test/packaged-relay.cjs /tmp/packaged-relay.cjs
-          su tester -c "HARBOR_VERIFY_WINDOW_ICON=1 xvfb-run -a '$(command -v node)' /tmp/packaged-relay.cjs /usr/bin/usage-harbor"
+          if ! su tester -c "HARBOR_VERIFY_WINDOW_ICON=1 xvfb-run -a '$(command -v node)' /tmp/packaged-relay.cjs /usr/bin/usage-harbor"; then
+            echo "The app's own output from a direct launch, to show why it stopped:"
+            su tester -c "USAGE_HARBOR_PORT=18766 timeout 15 xvfb-run -a /usr/bin/usage-harbor --user-data-dir=/tmp/why --password-store=basic" 2>&1 | tail -40 || true
+            exit 1
+          fi
