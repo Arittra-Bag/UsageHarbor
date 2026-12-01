@@ -102,3 +102,30 @@ test('MiMo Code honours XDG_DATA_HOME and an added folder, and reports a missing
   const result = await run(home, {}, { env: { XDG_DATA_HOME: join(home, 'xdg') }, extra: [{ source: 'mimo-code', path: join(home, 'extra'), label: 'work' }] });
   assert.deepEqual(result.rows.map((row) => [row.extId, row.account]), [['mimo-code:msg_x', null], ['mimo-code:msg_e', 'work']]);
 });
+
+test('a changed MiMo Code database sends only its new or changed rows, by time_updated or else by rowid', async (t) => {
+  const T = 1796000000000;
+  for (const timed of [true, false]) {
+    const home = fs.mkdtempSync(join(tmpdir(), 'harbor-mimo-'));
+    t.after(() => fs.rmSync(home, { force: true, recursive: true }));
+    const file = join(home, '.local', 'share', 'mimocode', 'mimocode.db');
+    fs.mkdirSync(join(file, '..'), { recursive: true });
+    const db = new DatabaseSync(file);
+    db.exec(`CREATE TABLE message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, ${timed ? 'time_updated INTEGER NOT NULL, ' : ''}data TEXT NOT NULL)`);
+    const insert = timed ? db.prepare('INSERT INTO message VALUES (?, ?, ?, ?)') : db.prepare('INSERT INTO message VALUES (?, ?, ?)');
+    const add = (id, data, time) => (timed ? insert.run(id, 'ses', time, data) : insert.run(id, 'ses', data));
+    add('msg_1', message(T), 1);
+    add('msg_2', message(T), 2);
+    add('msg_3', message(T, { time: { created: T } }), 3);
+    const state = {};
+    const first = await run(home, state);
+    assert.deepEqual(first.rows.map((row) => row.extId), ['mimo-code:msg_1', 'mimo-code:msg_2'], `timed ${timed}`);
+    // A new message and the unfinished one completing are all a second run sends.
+    add('msg_4', message(T), 4);
+    db.prepare(`UPDATE message SET data = ?${timed ? ', time_updated = 5' : ''} WHERE id = 'msg_3'`).run(message(T));
+    const second = await run(home, state, { only: [`${file}-wal`] });
+    assert.deepEqual(second.rows.map((row) => row.extId).sort(), ['mimo-code:msg_3', 'mimo-code:msg_4'], `timed ${timed}`);
+    assert.equal((await run(home, state)).rows.length, 0);
+    db.close();
+  }
+});

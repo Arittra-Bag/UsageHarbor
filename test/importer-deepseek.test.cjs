@@ -107,3 +107,46 @@ test('DeepSeek Harness honours DSH_HOME and skips unknown versions', async (t) =
   assert.deepEqual(rows.map((row) => [row.extId, row.output]), [['dsh:a:1:1', 2]]);
   assert.equal(summary.skipped, 1);
 });
+
+test('a DeepSeek Harness log that grows is parsed from where the last run stopped', async (t) => {
+  const home = tempHome(t);
+  const dir = join(home, '.dsh', 'sessions', '--work-harbor--', 'grow');
+  const plain = join(dir, 'session.v3.jsonl');
+  write(plain, jsonl([head(3, 'grow'), { type: 'turn/start', seq: 0, data: { turn: 1 } }, request(1, 'deepseek-v4-flash'),
+    { type: 'assistant/attempt', seq: 2, time: 1786707340002, data: { turn: 1, step: 1, stream: [{ type: 'chunk', chunk: { type: 'usage', usage: usage(10, 4) } }] } }]));
+  const first = await run({ home });
+  assert.deepEqual(first.rows.map((row) => row.extId), ['dsh:grow:1:1']);
+
+  // A retry whose start is in the last run keeps its attempt number, and a torn last line waits for the next run.
+  const added = jsonl([{ type: 'llm/retry-started', seq: 3, data: { turn: 1, step: 1 } }, message(4, 1, 1, usage(100, 20))]);
+  const torn = JSON.stringify(message(5, 1, 2, usage(7, 3)));
+  fs.appendFileSync(plain, added + torn.slice(0, 20));
+  const second = await run({ home, state: first.state });
+  assert.deepEqual(second.rows.map((row) => [row.extId, row.input, row.model, row.project]), [['dsh:grow:1:1:attempt:2', 100, 'deepseek-v4-flash', 'harbor']]);
+  assert.equal(second.summary.bytes, Buffer.byteLength(added));
+  assert.equal(second.summary.skipped, 0);
+
+  fs.appendFileSync(plain, torn.slice(20) + '\n');
+  const third = await run({ home, state: second.state });
+  assert.deepEqual(third.rows.map((row) => [row.extId, row.output]), [['dsh:grow:1:2', 3]]);
+  assert.equal(third.summary.bytes, Buffer.byteLength(torn) + 1);
+
+  // A zstd log resumes after its last whole frame.
+  const zipped = join(home, '.dsh', 'sessions', '--work-harbor--', 'zipped', 'session.v4.jsonl.zstd');
+  write(zipped, zlib.zstdCompressSync(jsonl([head(4, 'zipped'), message(1, 1, 1, usage(50, 10))])));
+  const fourth = await run({ home, state: third.state });
+  assert.deepEqual(fourth.rows.map((row) => row.extId), ['dsh:zipped:1:1']);
+  const frame = zlib.zstdCompressSync(jsonl([message(2, 1, 2, usage(60, 11))]));
+  fs.appendFileSync(zipped, frame);
+  const fifth = await run({ home, state: fourth.state });
+  assert.deepEqual(fifth.rows.map((row) => row.extId), ['dsh:zipped:1:2']);
+  assert.equal(fifth.summary.bytes, frame.length);
+
+  // A fork whose end-seed marker was read in an earlier run keeps reading its own calls.
+  const fork = join(home, '.dsh', 'sessions', '--work-harbor--', 'fork', 'session.v2.jsonl');
+  write(fork, jsonl([head(2, 'fork', { isSeeded: true }), message(1, 1, 1, usage(100, 20)), { type: 'session/end-seed', seq: 2, data: { inherited: true } }]));
+  const sixth = await run({ home, state: fifth.state });
+  assert.equal(sixth.rows.length, 0);
+  fs.appendFileSync(fork, jsonl([{ type: 'turn/start', seq: 3, data: { turn: 2 } }, message(4, 2, 1, usage(7, 3))]));
+  assert.deepEqual((await run({ home, state: sixth.state })).rows.map((row) => row.extId), ['dsh:fork:2:1']);
+});

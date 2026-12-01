@@ -172,6 +172,8 @@ async function main() {
     assert.match(await page.locator("#switch-copied").textContent(), /^Copied the session file to ~/);
     assert.match(await switchCard.textContent(), /Usage Harbor runs nothing/);
     if (shots) await shootThemes(page, shots, "switch-flow", "#switch", true);
+    // The shell choice is shared with the relay snippet, so this platform's default goes back before that check.
+    await page.locator(`[name=switch-shell][value=${process.platform === "win32" ? "windows" : "posix"}]`).check();
     // The Codex window is weekly, so its start and end fall on the same weekday and must show different dates.
     await page.locator("[name=window][value=codex]").check();
     await page.waitForFunction(() => document.getElementById("window-use-note").textContent.startsWith("Codex"));
