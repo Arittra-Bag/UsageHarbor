@@ -80,7 +80,7 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 
 ### One line, no prompt
 
-Paste one line into a terminal. It downloads the latest release from GitHub, checks it against the release's `SHA256SUMS.txt`, installs it and opens it. A file fetched this way is not marked as a browser download, so macOS and Windows do not show the first launch prompt. Run the same line again to update the app. Your settings and history are kept.
+Paste one line into a terminal. It downloads the latest release from GitHub, checks it against the release's `SHA256SUMS.txt`, installs it, and on macOS and Windows opens it. A file fetched this way is not marked as a browser download, so macOS and Windows do not show the first launch prompt. Run the same line again to update the app. Your settings and history are kept.
 
 macOS, Ubuntu and Debian:
 
