@@ -350,4 +350,21 @@ test("the main process wiring", async t => {
     assert.deepEqual(opened.slice(2), ["https://github.com/Arittra-Bag/UsageHarbor/issues/new?template=fit-survey.yml"]);
     assert.deepEqual([saved().surveyDismissed, (await call("state", 7)).survey], [true, false]);
   });
+
+  // This one comes last: it quits the app above and starts it again over a second profile, so the seeded settings stay as they were.
+  await t.test("the survey prompt stays off until onboarding is done, even a week after the first run", async () => {
+    const fresh = join(root, "fresh");
+    const survey = async onboarded => {
+      events.get("will-quit")();
+      put(join(fresh, "settings.json"), { onboarded, autoPrices: false, checkUpdates: false, firstRunAt: Date.now() - 8 * 24 * HOUR });
+      process.env.USAGE_HARBOR_HOME = fresh;
+      delete require.cache[main];
+      handlers.clear();
+      require(main);
+      while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
+      return (await call("state", 7)).survey;
+    };
+    // The same first-run time shows the prompt once onboarding is done, so only the onboarding check keeps it off.
+    assert.deepEqual([await survey(false), await survey(true)], [false, true]);
+  });
 });
