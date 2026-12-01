@@ -34,11 +34,12 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci
+      # No dependency needs an install script here: Electron fetches its binary the first time it is used.
+      - run: npm ci --ignore-scripts
       - name: Install Playwright and its Chromium
         shell: bash
         run: |
-          npm install --no-save playwright@1.65.1
+          npm install --no-save --ignore-scripts playwright@1.65.1
           npx playwright install ${{ matrix.os == 'ubuntu' && '--with-deps' || '' }} chromium
       - name: Walk every view
         shell: bash
