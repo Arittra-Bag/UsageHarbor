@@ -325,7 +325,7 @@ test("report ranks models, tools, projects and sessions and forecasts from 56 fu
   assert.deepEqual(report.tools.map(tool => [tool.id, tool.name, tool.cost]), [["claude-code", "Claude Code", 7], ["codex", "Codex", 2], ["relay:Claude Code", "Claude Code", 1]]);
   assert.deepEqual(report.projects.map(project => [project.name, project.sessions, project.cost]), [["a", 1, 7], ["b", 1, 2]]);
   assert.deepEqual({ ...report.sessions[0] }, { id: "s1", source: "claude-code", tool: "Claude Code", folder: "a", branch: null, model: "opus",
-    startedAt: "2026-11-30T09:00:00.000Z", endedAt: "2026-11-30T09:05:00.000Z", input: 7_000_000, cached: 0, output: 0, cost: 7 });
+    startedAt: "2026-11-30T09:00:00.000Z", endedAt: "2026-11-30T09:05:00.000Z", input: 7_000_000, cached: 0, output: 0, cost: 7, via: null });
   assert.equal(report.insights.priciestSession.id, "s1");
   assert.equal(report.insights.forecast, null);
   assert.equal(report.firstRun, false);
@@ -610,7 +610,7 @@ test("window use splits the binding window's calls and lists costly cache misses
   assert.equal(windowUse.codex, null);
   const use = windowUse.claude;
   assert.deepEqual([use.name, use.start, use.end, use.cost, use.calls], ["5 hour", "2026-11-30T10:00:00.000Z", "2026-11-30T15:00:00.000Z", 4, 3]);
-  assert.deepEqual(use.bySession, [{ session: "s1", folder: "a", cost: 3, calls: 2 }, { session: "s2", folder: "b", cost: 1, calls: 1 }]);
+  assert.deepEqual(use.bySession, [{ session: "s1", folder: "a", via: null, cost: 3, calls: 2 }, { session: "s2", folder: "b", via: null, cost: 1, calls: 1 }]);
   assert.deepEqual(use.byProject, [{ name: "a", cost: 3 }, { name: "b", cost: 1 }]);
   assert.deepEqual(use.byModel, [{ name: "haiku", cost: 2 }, { name: "opus", cost: 2 }]);
   // Codex and older rows carry no agent, which counts as the main agent.

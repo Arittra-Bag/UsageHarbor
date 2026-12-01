@@ -144,7 +144,8 @@ test("a ledger written by the released version opens with its data intact and th
   assert.deepEqual(ledger.getStates(), { "codex:/a.jsonl": { offset: 9 } });
   const after = ledger.report({ now, days: 7, timeZone: "UTC" });
   assert.deepEqual(after.totals, before.totals);
-  assert.deepEqual(after.sessions, before.sessions);
+  // 2.0 sessions name the app that started them, unknown for calls stored before.
+  assert.deepEqual(after.sessions, before.sessions.map(session => ({ ...session, via: null })));
   const { origin, observedAt, seat, bySeat, ...codex } = after.limits.codex;
   assert.deepEqual(codex, before.limits.codex);
   assert.deepEqual([origin, observedAt, seat], ["log", limit.at, null]);
