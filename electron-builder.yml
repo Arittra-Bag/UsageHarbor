@@ -7,12 +7,16 @@ files:
   - desktop/**/*.html
   - desktop/**/*.css
   - desktop/**/*.{png,svg,ico,icns,woff,woff2}
+  - desktop/prices.json
   - '!desktop/**/{test,tests,__tests__,fixtures}/**'
   - '!desktop/**/.*'
   - '!desktop/**/*.test.*'
   - '!desktop/**/*.spec.*'
-  - '!desktop/**/{credentials,settings,secrets}.*'
+  - '!desktop/**/{credentials,settings,secrets}.json'
   - package.json
+# Worker threads load their script from disk, so the importers live outside the asar archive.
+asarUnpack:
+  - desktop/importers/**
 mac:
   target: dmg
   icon: build/UsageHarbor.icns

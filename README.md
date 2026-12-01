@@ -1,6 +1,8 @@
 # Usage Harbor
 
-Usage Harbor is a desktop ledger for OpenAI API traffic. It meters requests from local clients that support an OpenAI-compatible HTTP endpoint and a custom bearer token. The app keeps the upstream API key in local, OS-encrypted storage and records request metadata and reported token counts in SQLite.
+Usage Harbor shows what your AI coding tools cost, with nothing to set up. It reads the usage logs that Claude Code, Codex and OpenCode already keep on your computer, prices every call from an open price list, and shows where the money and your plan limits go. An optional local relay forwards API calls with your own key and stops an app at a daily limit.
+
+Everything stays on your computer. Usage Harbor reads token counts, never prompts or answers, and has no account and no telemetry.
 
 ## Install
 
@@ -12,7 +14,7 @@ Installer availability and checksums are listed under [GitHub Releases](https://
 | Windows | NSIS setup (.exe) | Arm64 and x64 |
 | Ubuntu 22.04 or later | Debian package (.deb) | Arm64 and amd64 |
 
-End users install the appropriate package without Homebrew, Node.js, or Python. Ubuntu needs a running GNOME libsecret or KWallet-compatible credential store to save API keys. The app declines to save keys when Electron selects its unencrypted Linux fallback. CI artifacts are for testing.
+End users install the appropriate package without Homebrew, Node.js, or Python. CI artifacts are for testing.
 
 ### First launch
 
@@ -33,76 +35,68 @@ CI also builds Store packages (`UsageHarbor-<version>-Windows-Store-<arch>.appx`
 
 Without those variables the packages use a placeholder identity. They prove the build works but the Store rejects them.
 
-## Connect a client
+## What it reads
 
-1. Open **Settings**, paste an OpenAI project API key, and save.
-2. In **Connected clients**, create a named token. Copy it immediately, or revoke it and create another.
-3. Use the app's displayed base URL as the client endpoint and the local client token as its API key. Keep the desktop app running.
+| Tool | Where | What |
+| --- | --- | --- |
+| Claude Code | `~/.claude/projects`, or each folder in `CLAUDE_CONFIG_DIR` | Each model call: model, tokens, 5 minute and 1 hour cache writes, folder, branch and session |
+| Codex | `sessions` and `archived_sessions` in `~/.codex` or `CODEX_HOME`, plain or `.zst` | Each response: model, tokens, folder and session, plus the weekly plan limit |
+| OpenCode | `opencode.db` in `~/.local/share/opencode` or `XDG_DATA_HOME`, read only | Each finished message: provider, model, tokens and OpenCode's own cost |
 
-For clients using the OpenAI Python or Node SDK, set these variables for that client process:
+New lines are read every 20 seconds and whenever the window comes to the front. Only bytes added since the last read are read, in a background thread. The numbers stay in Usage Harbor's own database after Claude Code deletes its logs, which it does after 30 days by default. Each source can be turned off in **Sources and settings**.
+
+A call seen twice, for example by the relay and in a Claude Code log, is counted once by its message or response id.
+
+## Understand the numbers
+
+- **Cost** is what the tokens cost at public API prices. Prices come from the [LiteLLM price list](https://github.com/BerriAI/litellm) (MIT), bundled with the app and refreshed daily from GitHub. That download is the only request the app makes on its own, and **Update daily** turns it off. The math covers uncached input, cache reads, 5 minute and 1 hour cache writes, output including reasoning, long prompt tiers, fast mode and US-only inference. Your own prices in **Sources and settings** win over the list. Models without a price are listed there.
+- On a **subscription**, cost is the value you got, not a bill. **Plan value** divides the last 30 days of Claude Code and Codex cost by what you pay per month, which you enter in **Budgets**.
+- **Plan limits** show the Codex weekly limit from its own logs, with the reset time, and an estimate of the current Claude Code 5 hour window. A notification comes at 90% of the Codex limit.
+- **Next 7 days** estimates spend from the previous 56 full days. The range is a distribution-free bound (Cantelli's inequality), so actual spend can still fall outside it.
+- **By model** marks the fewest models that make up 80% of cost. **Prompt cache** shows the share of input served from cache and what that saved.
+
+## Hard daily limits with the relay
+
+Logs show spend after the fact. To stop an app that uses an API key, route it through the local relay. It forwards the app's own key to OpenAI or Anthropic, records the call, and answers 429 once the app's daily limit is spent.
 
 ```sh
 export OPENAI_BASE_URL=http://127.0.0.1:8766/v1
-export OPENAI_API_KEY='your-local-client-token'
+export ANTHROPIC_BASE_URL=http://127.0.0.1:8766/anthropic
 ```
 
-Replace the token placeholder and quote its value. Use your normal client command after setting the variables. The project key belongs in Usage Harbor only. Windows PowerShell uses `$env:OPENAI_BASE_URL` and `$env:OPENAI_API_KEY`.
+Keep your API key where it is and set a limit per app in **Budgets**. Apps are named from their User-Agent, so Codex, Claude Code, OpenCode, the OpenAI and Anthropic SDKs and LiteLLM are recognized. Any other app can name itself with an `x-usage-harbor-client` header. Windows PowerShell uses `$env:OPENAI_BASE_URL` and `$env:ANTHROPIC_BASE_URL`.
 
-OpenCode v2 can use a named OpenAI provider with a local credential sourced from an environment variable. Set `USAGE_HARBOR_TOKEN` before launching its service and select the configured model. Preserve existing providers and settings when merging this example. [OpenCode provider configuration](https://opencode.ai/docs/providers/)
-
-```json
-{
-  "providers": {
-    "usage-harbor": {
-      "name": "Usage Harbor",
-      "package": "@opencode/ai/providers/openai",
-      "env": ["USAGE_HARBOR_TOKEN"],
-      "settings": {
-        "baseURL": "http://127.0.0.1:8766/v1",
-        "transport": "http",
-        "encoding": "none"
-      },
-      "models": {
-        "gpt-6-luna": { "name": "GPT-6 Luna" }
-      }
-    }
-  }
-}
-```
-
-Codex reads custom providers from the user-level `~/.codex/config.toml`. It ignores provider settings in a project-local `.codex/config.toml`. Set `USAGE_HARBOR_TOKEN` in the shell that starts Codex, then add or merge this provider. Keep `supports_websockets = false`, because the relay accepts HTTP and server-sent events only. [Codex configuration reference](https://developers.openai.com/codex/config-reference)
+Codex with an API key reads providers from `~/.codex/config.toml`. Keep `supports_websockets = false`, because the relay speaks HTTP and server-sent events.
 
 ```toml
-model = "gpt-6-luna"
 model_provider = "usage-harbor"
 
 [model_providers.usage-harbor]
 name = "Usage Harbor"
 base_url = "http://127.0.0.1:8766/v1"
-env_key = "USAGE_HARBOR_TOKEN"
+env_key = "OPENAI_API_KEY"
 wire_api = "responses"
 supports_websockets = false
 ```
 
-Codex CLI 0.171.0 and OpenCode 2.4.2 were checked against the relay with a stubbed upstream. Each run sent `POST /v1/responses` over HTTP and produced a ledger row with token counts.
+Codex signed in with ChatGPT and Claude Code signed in with a Claude plan need no relay. Their usage is read from logs, and a plan has no per-token bill to cap. If you route them anyway, each call still counts once.
 
-Select a model available to your OpenAI project. This relay supports HTTP model discovery, Responses creation, Chat Completions and Embeddings, including server-sent events. Streaming Chat Completions needs `stream_options.include_usage` for token counts. Requests with missing counts show unknown usage. Clients with a locked endpoint, hosted execution, subscription sign-in, or WebSocket transport can fall outside this capture.
+The relay meters Responses, Chat Completions, Embeddings and Anthropic Messages, streaming included. Other calls under `/v1` and `/anthropic/v1` pass through unmetered. Streaming Chat Completions needs `stream_options.include_usage` for token counts. A limit refuses calls with HTTP 429 in the provider's own error format and `x-should-retry: false`, so the SDKs do not retry. The relay switch in the menu bar stops all relay traffic at once. A call already running can finish past the limit, and only priced calls count toward it.
 
-Other `GET`, `POST` and `DELETE` calls under `/v1`, such as retrieving a stored response, files, batches or model details, pass through to OpenAI unmetered. The ledger records their path, status and duration without token counts, so retrieving a response never counts its tokens twice. Query strings are forwarded but not stored. Organization endpoints stay blocked because they need an Admin key. Uploads larger than 10 MB are rejected.
+### Upgrading from 1.0.3
 
-Any local client token can reach every `/v1` endpoint your project key allows. To narrow that, give Usage Harbor a restricted project key with only the permissions your clients need. [Choose key permissions](https://help.openai.com/en/articles/9186755-managing-projects-in-the-api-platform)
+Local `uh_` tokens are retired. The relay no longer stores an API key, so a tool that still sends a `uh_` token gets a 401 that says what to change: set its API key back to your own key and keep the base URL. Your history, prices and daily limits are kept. Daily limits set in 1.0.3 belong to the old token names. To keep one, send the header `x-usage-harbor-client` with the old client name.
 
-## Understand the numbers
+## Match your OpenAI bill
 
-- Local activity counts requests sent through this relay by client and model. The ledger stores timestamps, model and endpoint, status, duration and token counts. It does not store prompts, completions, tool payloads, response headers, or upstream keys.
-- An optional organization Admin key lets **Refresh now** retrieve official usage and spend for the last seven UTC calendar days. You can scope the report to a project. The official totals and local calls cover different populations and periods. The app cannot allocate an invoice charge to each captured request.
-- **Settings → Model prices** lists every model the ledger has seen. Enter USD per 1M input, cached input and output tokens from your OpenAI pricing page to see estimated cost per request, per client and for the last seven days. Cost is computed when the ledger is read, so changing a price re-prices past calls. Models without a price show unknown cost.
-- **Insights** use the same prices over the last seven days. Top 80% marks the fewest models and clients that make up 80% of priced cost (Pareto). Prompt caching shows the cached share of input and the amount saved against full input prices. Same tokens, other prices re-prices the costliest model's recorded tokens at each other priced model. It does not measure output length or answer quality on that model, so it is not a switch recommendation. Routing research such as FrugalGPT and RouteLLM needs prompts and quality labels, which this app never stores.
-- **Next 7 days** estimates spend from the previous 56 full UTC days, starting with priced activity. Calls with usage in that window must all have enough token and price data to calculate cost. Idle days count as zero. The range is an estimate, and actual spend may fall outside it.
-- **Daily caps** can be set per client in **Connected clients**. Before forwarding a Responses, Chat Completions or Embeddings call, the relay adds up that client's priced spend over the last 24 hours. At or above the cap it refuses the call with HTTP 429 (`type: insufficient_quota`, `code: usage_harbor_budget`, and `x-should-retry: false` so the OpenAI SDKs do not retry). The app shows a desktop notification once per breach. Calls to models without a price are not counted. A call already running can finish past the cap, and the check reuses each client's spend for up to a second, so the cap can act up to a second late. Other `/v1` calls are not capped. Measured on loopback with 100,000 recorded calls and a cap set, the relay adds about 0.16 ms at p50 and 0.24 ms at p95.
-- OpenAI Billing remains the source of truth for available API credit. This app does not automate logged-in billing pages or set an account-wide spending limit. Clients configured for the relay make real billable OpenAI requests.
+An optional OpenAI organization Admin key lets Usage Harbor read official usage and spend for the last seven UTC days, for the whole organization or one project. Enter it in **Sources and settings**, or set `OPENAI_ADMIN_KEY` before starting the app. The key is saved in `secrets.json` in the app data folder, readable only by your user account, and sent only to `api.openai.com`. Usage Harbor never uses the OS keychain, because unsigned updates made macOS ask for the login password again and again. Anthropic billing sync waits for Anthropic's new analytics API.
 
-The relay binds to IPv4 loopback. Do not expose port 8766 on a network or through a tunnel. Revoke a client token if shared accidentally. App data is stored under the operating system's application data directory.
+## Privacy and security
+
+- Logs are opened read only. Only token counts, model, time, folder name, branch and session id are stored, never prompts, answers, tool output or keys. The relay keeps the last four characters of a key to tell keys apart.
+- The relay listens on 127.0.0.1 only, refuses other host names and any browser origin, and blocks OpenAI organization endpoints. Do not expose its port on a network or through a tunnel.
+- The window loads only local files under a strict content policy.
+- App data lives in the operating system's app data folder. **Show folder** in **Sources and settings** opens it, and **Export CSV** saves every call.
 
 ## Build and test
 
@@ -112,6 +106,7 @@ Development requires Node 22.12 or newer. Users of packaged installers do not ne
 npm ci
 npm test
 npm start
+npm run prices
 npm run package -- --publish never
 ```
 
@@ -126,4 +121,4 @@ The installer workflow runs on native runners for each platform and architecture
 
 ## Related work
 
-[Meterline](https://github.com/apolonuss/meterline) and [LLM Meter](https://github.com/ChenMiaoi/llm-meter) also meter local LLM API traffic. [Token Monitor](https://github.com/Javis603/token-monitor) reads the local logs of AI coding tools instead, so it needs no setup but sees only tools that write usage logs. Usage Harbor meters scripts, SDKs and any client you route through it. [LiteLLM](https://github.com/BerriAI/litellm) and [Helicone](https://github.com/Helicone/helicone) provide broader gateway and observability options. Usage Harbor focuses on native desktop installation, per-client tokens and a prompt-free metadata ledger.
+[ccusage](https://github.com/ccusage/ccusage) reports usage from the same logs in the terminal. [CodexBar](https://github.com/steipete/CodexBar) shows plan limits in the macOS menu bar. [LiteLLM](https://github.com/BerriAI/litellm) and [Helicone](https://github.com/Helicone/helicone) are gateways with budgets that run as a server or in the cloud. Usage Harbor puts log import, API-priced cost with cache detail, and a local budget relay in one desktop app for macOS, Windows and Linux.

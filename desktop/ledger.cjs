@@ -1,15 +1,19 @@
 "use strict";
 const { DatabaseSync } = require("node:sqlite");
-const { randomBytes, createHash } = require("node:crypto");
+const { openSync, writeSync, closeSync } = require("node:fs");
 
-function digest(token) {
-  return createHash("sha256").update(token).digest("hex");
-}
-
+const HOUR = 3600000;
 const DAY = 86400000;
+const QUARTER = 900000;
 // Cantelli's inequality: P(X - mean >= k*sd) <= 1 / (1 + k^2). k = sqrt(39) bounds each tail at 2.5%.
 const CANTELLI_K = Math.sqrt(39);
 const FORECAST_DAYS = 56;
+const CALENDAR_DAYS = 182;
+const RHYTHM_DAYS = 90;
+const BLOCK = 5 * HOUR;
+const SOURCES = ["claude-code", "codex", "opencode", "relay"];
+const SUBSCRIPTION = { anthropic: "claude-code", openai: "codex" };
+const SOURCE_NAMES = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", relay: "Relay" };
 
 // Smallest set of rows, by cost, that reaches 80% of the total.
 function pareto(rows) {
@@ -22,7 +26,7 @@ function pareto(rows) {
   });
 }
 
-// Next-7-day spend from 56 full UTC days. With 56 days, simulated coverage of the range stayed at or above 95%
+// Next-7-day spend from 56 full days. With 56 days, simulated coverage of the range stayed at or above 95%
 // for steady, heavy-tailed, idle-heavy and multi-week bursty usage.
 function forecast(daily) {
   if (daily.length < FORECAST_DAYS) return null;
@@ -33,175 +37,560 @@ function forecast(daily) {
   return { expected: 7 * mean, low: Math.max(0, 7 * mean - spread), high: 7 * mean + spread };
 }
 
+// offset(ms) is the time zone's UTC offset in ms at that instant. Intl takes microseconds per call, so offsets are
+// probed every 6 hours and a change between probes is located to the quarter hour by bisection.
+function zoneOffset(timeZone) {
+  const format = new Intl.DateTimeFormat("en-US", { timeZone, hourCycle: "h23", year: "numeric", month: "numeric",
+    day: "numeric", hour: "numeric", minute: "numeric" });
+  const exact = new Map();
+  const probe = ms => {
+    let value = exact.get(ms);
+    if (value === undefined) {
+      const p = Object.fromEntries(format.formatToParts(new Date(ms)).map(part => [part.type, part.value]));
+      value = Date.UTC(p.year, p.month - 1, p.day, p.hour, p.minute) - ms;
+      exact.set(ms, value);
+    }
+    return value;
+  };
+  const STEP = 6 * HOUR;
+  return ms => {
+    const quarter = Math.floor(ms / QUARTER) * QUARTER;
+    let low = Math.floor(quarter / STEP) * STEP;
+    let high = low + STEP;
+    const before = probe(low);
+    if (before === probe(high)) return before;
+    while (high - low > QUARTER) {
+      const middle = low + Math.floor((high - low) / 2 / QUARTER) * QUARTER;
+      if (probe(middle) === before) low = middle; else high = middle;
+    }
+    return quarter >= high ? probe(high) : before;
+  };
+}
+
+const dayString = ms => new Date(ms).toISOString().slice(0, 10);
+const addDays = (day, n) => dayString(Date.parse(day) + n * DAY);
+const nonNegative = value => Number.isSafeInteger(value) && value >= 0 ? value : null;
+const text = (value, max = 512) => typeof value === "string" && value && value.length <= max ? value : null;
+const finite = value => typeof value === "number" && Number.isFinite(value) ? value : null;
+// Codex rate limit windows by length. An unknown length counts as weekly, as in the app window.
+const windowName = minutes => minutes === 300 ? "5 hour" : minutes === 10080 || minutes == null ? "weekly" : `${minutes / 60} hour`;
+
+const COLUMNS = `id INTEGER PRIMARY KEY, source TEXT NOT NULL, ext_id TEXT, at TEXT NOT NULL, provider TEXT, model TEXT,
+  client TEXT, project TEXT, branch TEXT, session TEXT, endpoint TEXT NOT NULL, status INTEGER NOT NULL, milliseconds INTEGER,
+  input INTEGER, cached INTEGER, cache_write INTEGER, cache_write_1h INTEGER, output INTEGER, reasoning INTEGER,
+  speed TEXT, geo TEXT, key_hint TEXT, known_cost REAL, cost REAL, saved REAL`;
+// Rows with usage, summed per UTC quarter hour and attribution. Keys hold '' for NULL so the unique index sees them.
+// Quarter hours keep local buckets exact for every time zone, including +05:30 and +05:45.
+const ROLLUP = `at TEXT NOT NULL, source TEXT NOT NULL, client TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
+  project TEXT NOT NULL, branch TEXT NOT NULL, session TEXT NOT NULL, calls INTEGER NOT NULL, input INTEGER NOT NULL,
+  cached INTEGER NOT NULL, cache_write INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL NOT NULL, saved REAL NOT NULL,
+  unpriced INTEGER NOT NULL, first_at TEXT NOT NULL, last_at TEXT NOT NULL`;
+const KEYS = "at, source, client, provider, model, project, branch, session";
+const QUARTER_SQL = `substr(at, 1, 14) || CASE WHEN substr(at, 15, 2) < '15' THEN '00' WHEN substr(at, 15, 2) < '30' THEN '15'
+  WHEN substr(at, 15, 2) < '45' THEN '30' ELSE '45' END || ':00.000Z'`;
+const HAS_USAGE = "(input IS NOT NULL OR output IS NOT NULL OR cost IS NOT NULL)";
+const COUNTED_ENDPOINT = "endpoint != '/v1/models' AND endpoint NOT LIKE '/v1/models/%'";
+
 function openLedger(filename) {
   const db = new DatabaseSync(filename);
-  db.exec(`
-    PRAGMA journal_mode = WAL;
-    CREATE TABLE IF NOT EXISTS clients (id INTEGER PRIMARY KEY, name TEXT NOT NULL UNIQUE,
-      digest TEXT NOT NULL UNIQUE);
-    CREATE TABLE IF NOT EXISTS calls (id INTEGER PRIMARY KEY, at TEXT NOT NULL, client TEXT,
-      endpoint TEXT NOT NULL, model TEXT, status INTEGER NOT NULL, milliseconds INTEGER NOT NULL,
-      input INTEGER, cached INTEGER, output INTEGER, reasoning INTEGER);
-    CREATE TABLE IF NOT EXISTS saved (name TEXT PRIMARY KEY, value TEXT NOT NULL);
-    CREATE TABLE IF NOT EXISTS prices (model TEXT PRIMARY KEY, input REAL NOT NULL,
-      cached REAL, output REAL NOT NULL);
-    CREATE INDEX IF NOT EXISTS calls_at ON calls(at);
-    CREATE INDEX IF NOT EXISTS calls_model ON calls(model) WHERE input IS NOT NULL;
-    CREATE INDEX IF NOT EXISTS calls_client_at ON calls(client, at);
-  `);
-  // Ledgers created before budgets have no daily_cap column.
-  if (!db.prepare("PRAGMA table_info(clients)").all().some(column => column.name === "daily_cap")) {
-    db.exec("ALTER TABLE clients ADD COLUMN daily_cap REAL");
-  }
-  // USD per 1M tokens. Cached tokens are part of input, and reasoning tokens are part of output.
-  // Embeddings report input only, including calls already stored with NULL output.
-  const BILLABLE_OUTPUT = `CASE WHEN c.endpoint = '/v1/embeddings' THEN 0 ELSE c.output END`;
-  const COST = `CASE WHEN p.model IS NULL OR c.input IS NULL THEN NULL ELSE
-    ((c.input - coalesce(c.cached, 0)) * p.input + coalesce(c.cached, 0) * coalesce(p.cached, p.input)
-    + (${BILLABLE_OUTPUT}) * p.output) / 1000000.0 END`;
-  const COUNTED_ENDPOINT = "c.endpoint != '/v1/models' AND c.endpoint NOT LIKE '/v1/models/%'";
-  const record = db.prepare(`
-    INSERT INTO calls (at,client,endpoint,model,status,milliseconds,input,cached,output,reasoning)
-    VALUES (?,?,?,?,?,?,?,?,?,?)
-  `);
-  const tokens = (price, row) => ((row.input - row.cached) * price.input
-    + row.cached * (price.cached ?? price.input) + row.output * price.output) / 1000000;
-
-  function insights(since, now) {
-    const byModel = db.prepare(`SELECT c.model AS name, sum(${COST}) AS cost, sum(c.input) AS input,
-      sum(coalesce(c.cached, 0)) AS cached, sum(${BILLABLE_OUTPUT}) AS output FROM calls c JOIN prices p ON p.model = c.model
-      WHERE c.at >= ? AND (${COST}) IS NOT NULL GROUP BY c.model ORDER BY cost DESC`).all(since);
-    const byClient = db.prepare(`SELECT coalesce(c.client, 'Unknown') AS name, sum(${COST}) AS cost FROM calls c
-      JOIN prices p ON p.model = c.model WHERE c.at >= ? AND (${COST}) IS NOT NULL
-      GROUP BY c.client ORDER BY cost DESC`).all(since);
-    const cache = db.prepare(`SELECT sum(c.input) AS input, sum(c.cached) AS cached,
-      sum(coalesce(c.cached, 0) * (p.input - coalesce(p.cached, p.input))) / 1000000.0 AS saved
-      FROM calls c JOIN prices p ON p.model = c.model WHERE c.at >= ? AND (${COST}) IS NOT NULL`).get(since);
-    const prices = db.prepare("SELECT model, input, cached, output FROM prices").all();
-    const top = byModel[0];
-    const whatIf = top ? prices.filter(price => price.model !== top.name)
-      .map(price => ({ model: price.model, cost: tokens(price, top) }))
-      .map(row => ({ ...row, change: top.cost > 0 ? row.cost / top.cost - 1 : null }))
-      .sort((a, b) => a.cost - b.cost) : [];
-    const today = Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate());
-    return { models: pareto(byModel.map(({ name, cost }) => ({ name, cost }))), clients: pareto(byClient),
-      cache: { rate: cache.input ? (cache.cached ?? 0) / cache.input : null, saved: cache.saved },
-      whatIf: top ? { model: top.name, cost: top.cost, alternatives: whatIf } : null,
-      ...forecastFor(today, prices), forecastDays: FORECAST_DAYS };
+  const tables = () => new Set(db.prepare("SELECT name FROM sqlite_master").all().map(row => row.name));
+  const columns = table => db.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name);
+  // NORMAL is safe with WAL: a power cut can lose the last commits but never corrupts the ledger.
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
+  let migrated = false;
+  db.exec("BEGIN IMMEDIATE");
+  try {
+    const existing = tables();
+    // 1.0.3 calls had NOT NULL milliseconds and no attribution, so the table is rebuilt with every row kept.
+    if (existing.has("calls") && !columns("calls").includes("source")) {
+      db.exec(`ALTER TABLE calls RENAME TO calls_103;
+        CREATE TABLE calls (${COLUMNS});
+        INSERT INTO calls (id, source, at, provider, model, client, endpoint, status, milliseconds, input, cached, output, reasoning)
+          SELECT id, 'relay', at, 'openai', model, client, endpoint, status, milliseconds, input, cached, output, reasoning FROM calls_103;
+        DROP TABLE calls_103;`);
+      migrated = true;
+    }
+    if (!existing.has("caps")) {
+      db.exec("CREATE TABLE caps (client TEXT PRIMARY KEY, daily REAL NOT NULL)");
+      // The token clients table stays for a downgrade, but its caps now live under the client name.
+      if (existing.has("clients") && columns("clients").includes("daily_cap")) {
+        db.exec("INSERT OR IGNORE INTO caps (client, daily) SELECT name, daily_cap FROM clients WHERE daily_cap IS NOT NULL");
+      }
+    }
+    db.exec(`
+      CREATE TABLE IF NOT EXISTS calls (${COLUMNS});
+      CREATE TABLE IF NOT EXISTS saved (name TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS prices (model TEXT PRIMARY KEY, input REAL NOT NULL, cached REAL, output REAL NOT NULL);
+      CREATE TABLE IF NOT EXISTS plans (provider TEXT PRIMARY KEY, monthly REAL NOT NULL);
+      CREATE TABLE IF NOT EXISTS states (key TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE TABLE IF NOT EXISTS limits (source TEXT PRIMARY KEY, value TEXT NOT NULL);
+      CREATE INDEX IF NOT EXISTS calls_at ON calls(at);
+      CREATE INDEX IF NOT EXISTS calls_client_at ON calls(client, at);
+      CREATE INDEX IF NOT EXISTS calls_source_at ON calls(source, at);
+      CREATE UNIQUE INDEX IF NOT EXISTS calls_ext_id ON calls(ext_id) WHERE ext_id IS NOT NULL;
+      DROP INDEX IF EXISTS calls_model;
+    `);
+    // Recorded in the migration's own transaction and cleared by a full reprice, so an upgrade that stops before
+    // pricing its old calls prices them on the next launch.
+    if (migrated) db.prepare("INSERT OR REPLACE INTO saved (name, value) VALUES ('reprice', 'pending')").run();
+    if (!tables().has("rollup")) {
+      db.exec(`CREATE TABLE rollup (${ROLLUP}); CREATE UNIQUE INDEX rollup_key ON rollup(${KEYS})`);
+      rebuildRollup();
+    }
+    db.exec("COMMIT");
+  } catch (error) {
+    db.exec("ROLLBACK");
+    db.close();
+    throw error;
   }
 
-  // The forecast reads only complete UTC days, so it changes only when the day rolls over, a price changes
-  // or a call lands before today (a backdated row or a clock moved back), which record() checks.
-  let forecastCache = { key: null, todayISO: null, value: null };
+  function rebuildRollup() {
+    db.exec(`DELETE FROM rollup;
+      INSERT INTO rollup SELECT ${QUARTER_SQL} AS q, source, coalesce(client, ''), coalesce(provider, ''), coalesce(model, ''),
+        coalesce(project, ''), coalesce(branch, ''), coalesce(session, ''), count(*), coalesce(sum(input), 0),
+        coalesce(sum(cached), 0), coalesce(sum(cache_write), 0), coalesce(sum(output), 0), coalesce(sum(cost), 0),
+        coalesce(sum(saved), 0), count(input) - count(CASE WHEN input IS NOT NULL THEN cost END), min(at), max(at)
+      FROM calls WHERE ${HAS_USAGE} GROUP BY q, source, client, provider, model, project, branch, session`);
+  }
+
+  const insertCall = db.prepare(`INSERT INTO calls (source, ext_id, at, provider, model, client, project, branch, session,
+    endpoint, status, milliseconds, input, cached, cache_write, cache_write_1h, output, reasoning, speed, geo, key_hint,
+    known_cost, cost, saved) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT (ext_id) WHERE ext_id IS NOT NULL DO NOTHING`);
+  const existingCall = db.prepare("SELECT * FROM calls WHERE ext_id = ?");
+  const takeRelay = db.prepare(`UPDATE calls SET source = ?, client = ?, endpoint = ?, status = ?, milliseconds = ?, key_hint = ?,
+    input = ?, cached = ?, cache_write = ?, cache_write_1h = ?, output = ?, reasoning = ?, speed = ?, geo = ?, known_cost = ?,
+    cost = ?, saved = ?, project = coalesce(?, project), branch = coalesce(?, branch), session = coalesce(?, session) WHERE id = ?`);
+  const fillCall = db.prepare(`UPDATE calls SET project = coalesce(project, ?), branch = coalesce(branch, ?),
+    session = coalesce(session, ?) WHERE id = ?`);
+  const addRollup = db.prepare(`INSERT INTO rollup VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
+    ON CONFLICT (${KEYS}) DO UPDATE SET calls = calls + excluded.calls, input = input + excluded.input,
+    cached = cached + excluded.cached, cache_write = cache_write + excluded.cache_write, output = output + excluded.output,
+    cost = cost + excluded.cost, saved = saved + excluded.saved, unpriced = unpriced + excluded.unpriced,
+    first_at = min(first_at, excluded.first_at), last_at = max(last_at, excluded.last_at)`);
+  const dropEmptyRollup = db.prepare(`DELETE FROM rollup WHERE ${KEYS.split(", ").map(key => `${key} = ?`).join(" AND ")} AND calls <= 0`);
+
+  // row uses ledger column names. sign -1 removes a row's share, for an upsert that moves it to a filled project.
+  function rollup(row, sign = 1) {
+    if (row.input === null && row.output === null && row.cost === null) return;
+    const quarter = new Date(Math.floor(Date.parse(row.at) / QUARTER) * QUARTER).toISOString();
+    // shortcut: a removed share leaves first_at and last_at of the old key as they were. They only feed session times.
+    const key = [quarter, row.source, row.client ?? "", row.provider ?? "", row.model ?? "", row.project ?? "",
+      row.branch ?? "", row.session ?? ""];
+    addRollup.run(...key, sign, sign * (row.input ?? 0), sign * (row.cached ?? 0), sign * (row.cache_write ?? 0),
+      sign * (row.output ?? 0), sign * (row.cost ?? 0), sign * (row.saved ?? 0),
+      sign * (row.input !== null && row.cost === null ? 1 : 0), row.at, row.at);
+    if (sign < 0) dropEmptyRollup.run(...key);
+  }
+
+  let pricer = row => ({ cost: row.knownCost ?? null, saved: null });
+  function price(row) {
+    try {
+      const result = pricer(row);
+      return { cost: finite(result?.cost), saved: finite(result?.saved) };
+    } catch {
+      return { cost: row.knownCost ?? null, saved: null };
+    }
+  }
+
+  // Rows come from log files and the relay, so each field is checked and anything malformed is dropped or nulled.
+  function clean(row) {
+    if (!row || typeof row !== "object" || !SOURCES.includes(row.source)) return null;
+    const time = typeof row.at === "string" ? Date.parse(row.at) : NaN;
+    if (!Number.isFinite(time)) return null;
+    return {
+      source: row.source, extId: text(row.extId), at: new Date(time).toISOString(), provider: text(row.provider, 128),
+      model: text(row.model, 256), client: text(row.client, 128) ?? SOURCE_NAMES[row.source], project: text(row.project),
+      branch: text(row.branch), session: text(row.session, 256), endpoint: text(row.endpoint) ?? row.source,
+      status: Number.isSafeInteger(row.status) ? row.status : 200, milliseconds: nonNegative(row.milliseconds),
+      input: nonNegative(row.input), cached: nonNegative(row.cached), cacheWrite: nonNegative(row.cacheWrite),
+      cacheWrite1h: nonNegative(row.cacheWrite1h), output: nonNegative(row.output), reasoning: nonNegative(row.reasoning),
+      speed: row.speed === "fast" ? "fast" : null, geo: row.geo === "us" ? "us" : null, keyHint: text(row.keyHint, 16),
+      knownCost: finite(row.knownCost) !== null && row.knownCost >= 0 ? row.knownCost : null,
+    };
+  }
+
+  // The first row with an ext_id keeps its tokens and cost. Later copies only fill a missing project, branch or session,
+  // except a relay row, which replaces an imported one so daily caps, which count relay rows only, see the call.
+  function insertOne(input) {
+    const row = clean(input);
+    if (!row) return 0;
+    const { cost, saved } = price(row);
+    const result = insertCall.run(row.source, row.extId, row.at, row.provider, row.model, row.client, row.project, row.branch,
+      row.session, row.endpoint, row.status, row.milliseconds, row.input, row.cached, row.cacheWrite, row.cacheWrite1h,
+      row.output, row.reasoning, row.speed, row.geo, row.keyHint, row.knownCost, cost, saved);
+    if (result.changes) {
+      rollup({ ...row, cache_write: row.cacheWrite, cost, saved });
+      budgets.clear();
+      return 1;
+    }
+    const old = existingCall.get(row.extId);
+    if (row.source === "relay" && old.source !== "relay") {
+      takeRelay.run(row.source, row.client, row.endpoint, row.status, row.milliseconds, row.keyHint, row.input, row.cached,
+        row.cacheWrite, row.cacheWrite1h, row.output, row.reasoning, row.speed, row.geo, row.knownCost, cost, saved,
+        row.project, row.branch, row.session, old.id);
+      rollup(old, -1);
+      rollup(existingCall.get(row.extId));
+      budgets.clear();
+      return 0;
+    }
+    if ((old.project === null && row.project) || (old.branch === null && row.branch) || (old.session === null && row.session)) {
+      fillCall.run(row.project, row.branch, row.session, old.id);
+      rollup(old, -1);
+      rollup({ ...old, project: old.project ?? row.project, branch: old.branch ?? row.branch, session: old.session ?? row.session });
+    }
+    return 0;
+  }
+
+  function transaction(fn) {
+    db.exec("BEGIN IMMEDIATE");
+    try {
+      const result = fn();
+      db.exec("COMMIT");
+      return result;
+    } catch (error) {
+      db.exec("ROLLBACK");
+      throw error;
+    }
+  }
+
+  const setState = db.prepare("INSERT OR REPLACE INTO states (key, value) VALUES (?, ?)");
+  const setLimit = db.prepare("INSERT OR REPLACE INTO limits (source, value) VALUES (?, ?)");
   const budgets = new Map();
-  function forecastFor(today, prices) {
-    const key = today + JSON.stringify(prices);
-    if (forecastCache.key === key) return forecastCache.value;
-    const start = today - FORECAST_DAYS * DAY;
-    const todayISO = new Date(today).toISOString();
-    const first = db.prepare(`SELECT min(c.at) AS at FROM calls c JOIN prices p ON p.model = c.model
-      WHERE c.at < ? AND (${COST}) IS NOT NULL`).get(todayISO).at;
-    const days = db.prepare(`SELECT substr(c.at, 1, 10) AS day, sum(${COST}) AS cost,
-      count(*) - count(${COST}) AS unpriced FROM calls c LEFT JOIN prices p ON p.model = c.model
-      WHERE c.at >= ? AND c.at < ? AND (c.input IS NOT NULL OR c.output IS NOT NULL) GROUP BY day`)
-      .all(new Date(start).toISOString(), todayISO);
-    const forecastUnpriced = days.reduce((total, day) => total + day.unpriced, 0);
-    const costs = new Map(days.map(row => [row.day, row.cost]));
-    const historyDays = first ? Math.max(0, Math.floor((today - Date.parse(first.slice(0, 10))) / DAY)) : 0;
-    const daily = historyDays >= FORECAST_DAYS && forecastUnpriced === 0 ? Array.from({ length: FORECAST_DAYS },
-      (_, i) => costs.get(new Date(start + i * DAY).toISOString().slice(0, 10)) ?? 0) : [];
-    const value = { forecast: forecast(daily), forecastUnpriced, historyDays: Math.min(historyDays, FORECAST_DAYS) };
-    forecastCache = { key, todayISO, value };
+  const capFor = db.prepare("SELECT daily FROM caps WHERE client = ?");
+  const spendFor = db.prepare(`SELECT coalesce(sum(cost), 0) AS spent, count(input) - count(CASE WHEN input IS NOT NULL THEN cost END) AS unpriced
+    FROM calls WHERE client = ? AND at >= ? AND source = 'relay' AND ${COUNTED_ENDPOINT}`);
+
+  function measureBudget(client, now) {
+    const cap = capFor.get(client)?.daily ?? null;
+    if (cap === null) return null;
+    const spend = spendFor.get(client, new Date(now.getTime() - DAY).toISOString());
+    return { cap, spent: spend.spent, unpriced: spend.unpriced };
+  }
+
+  // Spend over the last 24 hours against the client's daily cap. Only priced calls can be counted.
+  // The relay calls this before every billable call. Summing a busy client's day takes tens of ms on a
+  // synchronous database, so each client's result is reused within the same second.
+  function budget(client, now = new Date()) {
+    const second = Math.floor(now.getTime() / 1000);
+    const hit = budgets.get(client);
+    if (hit?.second === second) return hit.value;
+    const value = measureBudget(client, now);
+    budgets.set(client, { second, value });
     return value;
   }
 
+  // A Claude block starts at the hour of the first Claude Code call after a 5 hour gap and lasts 5 hours.
+  // shortcut: history starts 48 hours back, so a chain of calls without a 5 hour gap for longer than that may
+  // misplace the block start. Read further back if that ever matters.
+  function claudeBlock(now) {
+    const calls = db.prepare(`SELECT at, cost FROM calls WHERE source = 'claude-code' AND at >= ? AND at <= ? ORDER BY at`)
+      .all(new Date(now - 48 * HOUR).toISOString(), new Date(now).toISOString());
+    let block = null;
+    let last = -Infinity;
+    for (const call of calls) {
+      const at = Date.parse(call.at);
+      if (!block || at >= block.end || at - last >= BLOCK) {
+        const start = Math.floor(at / HOUR) * HOUR;
+        block = { start, end: start + BLOCK, cost: 0, calls: 0 };
+      }
+      block.cost += call.cost ?? 0;
+      block.calls++;
+      last = at;
+    }
+    if (!block || now >= block.end) return null;
+    return { start: new Date(block.start).toISOString(), end: new Date(block.end).toISOString(), cost: block.cost, calls: block.calls };
+  }
+
+  function codexLimits(nowMs) {
+    const saved = db.prepare("SELECT value FROM limits WHERE source = 'codex'").get();
+    if (!saved) return null;
+    const value = JSON.parse(saved.value);
+    // After a reset the stored percentage no longer applies, and nothing newer has been logged yet.
+    const windows = [value.primary ?? {}, value.secondary].filter(window => window && typeof window === "object"
+      && !(finite(window.resets_at) !== null && window.resets_at * 1000 <= nowMs)).map(window => ({
+      usedPercent: finite(window.used_percent), windowMinutes: finite(window.window_minutes),
+      resetsAt: finite(window.resets_at) === null ? null : new Date(window.resets_at * 1000).toISOString(),
+      name: windowName(finite(window.window_minutes)) }));
+    if (!windows.length) return null;
+    // The binding window is the fullest one: either can stop Codex first.
+    const binding = windows.reduce((best, window) => (window.usedPercent ?? -1) > (best.usedPercent ?? -1) ? window : best, windows[0]);
+    return { usedPercent: binding.usedPercent, windowMinutes: binding.windowMinutes, resetsAt: binding.resetsAt,
+      plan: value.plan ?? null, at: value.at ?? null, windows };
+  }
+
+  function report({ now = new Date(), days = 7, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone } = {}) {
+    if (![1, 7, 30, 90].includes(days)) throw new Error("Unknown range.");
+    const nowMs = now.getTime();
+    const offset = zoneOffset(timeZone);
+    const localDay = ms => dayString(ms + offset(ms));
+    // UTC instant of a local day's midnight. Two passes settle the offset around a change.
+    const midnight = day => {
+      const wall = Date.parse(day);
+      const guess = wall - offset(wall);
+      return wall - offset(guess);
+    };
+    const today = localDay(nowMs);
+    const calendarStart = addDays(today, 1 - CALENDAR_DAYS);
+    const rangeStartDay = addDays(today, 1 - days);
+    const rangeStart = midnight(rangeStartDay);
+    const previousStart = midnight(addDays(rangeStartDay, -days));
+    const nowISO = now.toISOString();
+    const iso = ms => new Date(ms).toISOString();
+    const earliest = Math.min(previousStart, midnight(calendarStart));
+
+    // One pass over quarter hour sums feeds the series, totals, calendar and rhythm in the local time zone.
+    const quarters = db.prepare(`SELECT at, source, sum(cost) AS cost FROM rollup WHERE at >= ? AND at <= ?
+      GROUP BY at, source`).all(iso(earliest), nowISO);
+    const hourly = days === 1;
+    const buckets = [];
+    if (hourly) {
+      for (let start = rangeStart; localDay(start) === today; start += HOUR) {
+        buckets.push({ label: new Date(start + offset(start)).toISOString().slice(11, 16), start: iso(start) });
+      }
+    } else {
+      for (let i = 0; i < days; i++) {
+        const day = addDays(rangeStartDay, i);
+        buckets.push({ label: day, start: iso(midnight(day)) });
+      }
+    }
+    for (const bucket of buckets) { bucket.bySource = Object.fromEntries(SOURCES.map(source => [source, 0])); bucket.total = 0; }
+    const byDay = new Map(buckets.map(bucket => [bucket.label, bucket]));
+    const calendar = new Map();
+    const rhythm = Array.from({ length: 7 }, () => Array(24).fill(0));
+    const rhythmStart = midnight(addDays(today, 1 - RHYTHM_DAYS));
+    let previousCost = 0;
+    for (const row of quarters) {
+      const ms = Date.parse(row.at);
+      const wall = new Date(ms + offset(ms));
+      const day = wall.toISOString().slice(0, 10);
+      const cost = row.cost;
+      calendar.set(day, (calendar.get(day) ?? 0) + cost);
+      if (ms >= rhythmStart) rhythm[(wall.getUTCDay() + 6) % 7][wall.getUTCHours()] += cost;
+      if (ms < rangeStart) { if (ms >= previousStart) previousCost += cost; continue; }
+      const bucket = hourly ? buckets[Math.floor((ms - rangeStart) / HOUR)] : byDay.get(day);
+      if (!bucket) continue;
+      bucket.bySource[row.source] = (bucket.bySource[row.source] ?? 0) + cost;
+      bucket.total += cost;
+    }
+    const rhythmTotal = rhythm.flat().reduce((sum, value) => sum + value, 0);
+    const calendarDays = Array.from({ length: CALENDAR_DAYS }, (_, i) => {
+      const day = addDays(calendarStart, i);
+      return { day, cost: calendar.get(day) ?? 0 };
+    });
+
+    const range = [iso(rangeStart), nowISO];
+    const totals = db.prepare(`SELECT coalesce(sum(cost), 0) AS cost, coalesce(sum(calls), 0) AS calls,
+      coalesce(sum(input), 0) AS input, coalesce(sum(cached), 0) AS cached, coalesce(sum(cache_write), 0) AS cacheWrite,
+      coalesce(sum(output), 0) AS output, coalesce(sum(saved), 0) AS saved, coalesce(sum(unpriced), 0) AS unpriced
+      FROM rollup WHERE at >= ? AND at <= ?`).get(...range);
+    totals.previousCost = previousCost;
+    const tools = db.prepare(`SELECT source, client, sum(cost) AS cost, sum(calls) AS calls FROM rollup
+      WHERE at >= ? AND at <= ? GROUP BY source, client ORDER BY cost DESC`).all(...range)
+      .map(row => ({ id: row.source === "relay" ? "relay:" + row.client : row.source, name: row.client, cost: row.cost, calls: row.calls }));
+    const models = new Map();
+    for (const row of db.prepare(`SELECT model, client, sum(cost) AS cost FROM rollup WHERE at >= ? AND at <= ? AND model != ''
+      GROUP BY model, client`).all(...range)) {
+      const model = models.get(row.model) ?? { name: row.model, tools: [], cost: 0 };
+      model.tools.push(row.client);
+      model.cost += row.cost;
+      models.set(row.model, model);
+    }
+    const projects = new Map();
+    for (const row of db.prepare(`SELECT project, source, sum(cost) AS cost, count(DISTINCT nullif(session, '')) AS sessions
+      FROM rollup WHERE at >= ? AND at <= ? AND project != '' GROUP BY project, source`).all(...range)) {
+      const project = projects.get(row.project) ?? { name: row.project, sessions: 0, cost: 0, bySource: {} };
+      project.sessions += row.sessions;
+      project.cost += row.cost;
+      project.bySource[row.source] = row.cost;
+      projects.set(row.project, project);
+    }
+    // A session shows the model it spent most on.
+    const sessionMap = new Map();
+    for (const row of db.prepare(`SELECT session, source, client, project, branch, model, sum(cost) AS cost,
+      min(first_at) AS startedAt, max(last_at) AS endedAt, sum(input) AS input, sum(cached) AS cached, sum(output) AS output
+      FROM rollup WHERE at >= ? AND at <= ? AND session != '' GROUP BY session, source, client, project, branch, model`).all(...range)) {
+      const key = row.source + "\n" + row.session;
+      let session = sessionMap.get(key);
+      if (!session) {
+        session = { id: row.session, source: row.source, tool: row.client, folder: null, branch: null, model: null,
+          startedAt: row.startedAt, endedAt: row.endedAt, input: 0, cached: 0, output: 0, cost: 0, top: -1 };
+        sessionMap.set(key, session);
+      }
+      session.folder ||= row.project || null;
+      session.branch ||= row.branch || null;
+      if (row.cost > session.top) { session.top = row.cost; session.model = row.model || null; }
+      if (row.startedAt < session.startedAt) session.startedAt = row.startedAt;
+      if (row.endedAt > session.endedAt) session.endedAt = row.endedAt;
+      session.input += row.input;
+      session.cached += row.cached;
+      session.output += row.output;
+      session.cost += row.cost;
+    }
+    const sessions = [...sessionMap.values()].sort((a, b) => b.cost - a.cost).slice(0, 100).map(({ top: _, ...row }) => row);
+
+    // Forecast from the complete local days before today, from the calendar sums.
+    const firstPriced = db.prepare("SELECT min(at) AS at FROM rollup WHERE cost > 0").get().at;
+    const historyDays = firstPriced ? Math.max(0, Math.round((Date.parse(today) - Date.parse(localDay(Date.parse(firstPriced)))) / DAY)) : 0;
+    const daily = historyDays >= FORECAST_DAYS ? calendarDays.slice(-1 - FORECAST_DAYS, -1).map(day => day.cost) : [];
+    // Unpriced calls in the forecast's own 56 days, so the window can say when the forecast leaves some out.
+    const forecastUnpriced = daily.length ? db.prepare("SELECT coalesce(sum(unpriced), 0) AS n FROM rollup WHERE at >= ? AND at < ?")
+      .get(iso(midnight(calendarDays.at(-1 - FORECAST_DAYS).day)), iso(midnight(today))).n : 0;
+    let longestStreak = 0;
+    let streak = 0;
+    let biggestDay = null;
+    for (const day of calendarDays) {
+      streak = day.cost > 0 ? streak + 1 : 0;
+      longestStreak = Math.max(longestStreak, streak);
+      if (day.cost > 0 && (!biggestDay || day.cost > biggestDay.cost)) biggestDay = day;
+    }
+    // Busiest 4 consecutive local hours, wrapping past midnight, by share of cost over the rhythm window.
+    const byHour = Array.from({ length: 24 }, (_, hour) => rhythm.reduce((sum, day) => sum + day[hour], 0));
+    let busiest = null;
+    if (rhythmTotal > 0) {
+      for (let from = 0; from < 24; from++) {
+        const share = [0, 1, 2, 3].reduce((sum, i) => sum + byHour[(from + i) % 24], 0) / rhythmTotal;
+        if (!busiest || share > busiest.share) busiest = { from, to: (from + 4) % 24, share };
+      }
+    }
+
+    const thirty = [iso(nowMs - 30 * DAY), nowISO];
+    const planRows = new Map(db.prepare("SELECT provider, monthly FROM plans").all().map(row => [row.provider, row.monthly]));
+    const plans = Object.fromEntries(Object.entries(SUBSCRIPTION).map(([provider, source]) => [provider, {
+      monthly: planRows.get(provider) ?? null,
+      value: db.prepare("SELECT coalesce(sum(cost), 0) AS value FROM rollup WHERE source = ? AND at >= ? AND at <= ?")
+        .get(source, ...thirty).value,
+    }]));
+    const budgetRows = db.prepare("SELECT client FROM caps ORDER BY client").all().map(({ client }) => {
+      const value = budget(client, now);
+      return { client, cap: value.cap, spent: value.spent, unpriced: value.unpriced, stopped: value.spent >= value.cap };
+    });
+
+    return {
+      range: days,
+      updatedAt: nowISO,
+      firstRun: !db.prepare("SELECT 1 FROM calls LIMIT 1").get(),
+      totals,
+      series: { unit: hourly ? "hour" : "day", buckets },
+      tools,
+      models: pareto([...models.values()].sort((a, b) => b.cost - a.cost)),
+      projects: [...projects.values()].sort((a, b) => b.cost - a.cost),
+      sessions,
+      calendar: calendarDays,
+      rhythm: rhythm.map(day => day.map(value => rhythmTotal > 0 ? value / rhythmTotal : 0)),
+      insights: {
+        cacheRate: totals.input > 0 ? totals.cached / totals.input : null,
+        cacheSaved: totals.saved,
+        priciestSession: sessions[0] ?? null,
+        busiest,
+        forecast: forecast(daily),
+        forecastDays: FORECAST_DAYS,
+        forecastUnpriced,
+        historyDays: Math.min(historyDays, FORECAST_DAYS),
+        longestStreak,
+        biggestDay,
+      },
+      plans,
+      limits: { codex: codexLimits(nowMs), claude: claudeBlock(nowMs) },
+      budgets: budgetRows,
+      prices: {
+        overrides: db.prepare("SELECT model, input, cached, output FROM prices ORDER BY model").all(),
+        unpriced: db.prepare(`SELECT model, sum(unpriced) AS calls FROM rollup WHERE model != '' GROUP BY model
+          HAVING sum(unpriced) > 0 ORDER BY calls DESC`).all(),
+      },
+    };
+  }
+
   return {
-    addClient(name) {
-      if (typeof name !== "string" || !name.trim() || name.trim().length > 48) {
-        throw new Error("Use a client name between 1 and 48 characters.");
-      }
-      name = name.trim();
-      if (db.prepare("SELECT 1 FROM clients WHERE name = ?").get(name)) {
-        throw new Error("A client already uses this name.");
-      }
-      const token = "uh_" + randomBytes(32).toString("base64url");
-      db.prepare("INSERT INTO clients(name,digest) VALUES(?,?)").run(name, digest(token));
-      return { name, token };
+    migrated,
+    // Stores rows in one transaction and returns how many were new.
+    insert(rows) {
+      return transaction(() => rows.reduce((count, row) => count + insertOne(row), 0));
     },
-    lookupClient(token) {
-      if (typeof token !== "string" || !/^uh_[A-Za-z0-9_-]{43}$/.test(token)) return null;
-      return db.prepare("SELECT name FROM clients WHERE digest = ?").get(digest(token))?.name ?? null;
+    // An import run's rows, per file read positions and rate limits land together or not at all.
+    // Importers send null for parts a batch does not have.
+    commitImport({ rows, states, limits } = {}) {
+      return transaction(() => {
+        const inserted = (rows ?? []).reduce((count, row) => count + insertOne(row), 0);
+        for (const [key, value] of Object.entries(states ?? {})) setState.run(key, JSON.stringify(value));
+        for (const [source, value] of Object.entries(limits ?? {})) setLimit.run(source, JSON.stringify(value));
+        return inserted;
+      });
     },
-    removeClient(id) {
-      if (!Number.isSafeInteger(id) || id < 1) throw new Error("Unknown client.");
-      db.prepare("DELETE FROM clients WHERE id = ?").run(id);
+    // Forgets read positions under these key prefixes that the last import run did not see, as for deleted log files.
+    pruneStates(prefixes, keep) {
+      const seen = new Set(keep);
+      const remove = db.prepare("DELETE FROM states WHERE key = ?");
+      transaction(() => {
+        for (const { key } of db.prepare("SELECT key FROM states").all()) {
+          if (prefixes.some(prefix => key.startsWith(prefix)) && !seen.has(key)) remove.run(key);
+        }
+      });
+    },
+    getStates() {
+      return Object.fromEntries(db.prepare("SELECT key, value FROM states").all().map(row => [row.key, JSON.parse(row.value)]));
+    },
+    // fn(row) returns { cost, saved } in USD for a row in the import shape. Call reprice() to apply it to stored rows.
+    setPricer(fn) {
+      if (typeof fn !== "function") throw new TypeError("A pricer function is required.");
+      pricer = fn;
+    },
+    // Recomputes cost and saved in one transaction, in batches to bound memory. A pricer sees the fields that set a
+    // price, and only changed rows are written. models limits the pass to rows whose model contains one of those ids,
+    // so one changed price does not reprice every call: a full pass over 500,000 calls blocks for seconds.
+    reprice(models = null) {
+      if (Array.isArray(models) && !models.length) return;
+      // Dots and dashes match each other, as in claude-sonnet-4.5 and claude-sonnet-4-5.
+      const only = Array.isArray(models) ? JSON.stringify(models.map(model => String(model).toLowerCase().replaceAll(".", "-"))) : null;
+      const page = db.prepare(`SELECT id, source, at, provider, model, endpoint, input, cached, cache_write AS cacheWrite,
+        cache_write_1h AS cacheWrite1h, output, reasoning, speed, geo, known_cost AS knownCost, cost AS oldCost, saved AS oldSaved
+        FROM calls WHERE id > ? AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(?) WHERE instr(replace(lower(calls.model), '.', '-'), value) > 0))
+        ORDER BY id LIMIT 5000`);
+      const update = db.prepare("UPDATE calls SET cost = ?, saved = ? WHERE id = ?");
+      transaction(() => {
+        let changed = 0;
+        for (let last = 0, rows; (rows = page.all(last, only, only)).length; last = rows.at(-1).id) {
+          for (const { id, oldCost, oldSaved, ...row } of rows) {
+            const { cost, saved } = price(row);
+            if (cost !== oldCost || saved !== oldSaved) { update.run(cost, saved, id); changed++; }
+          }
+        }
+        if (changed) rebuildRollup();
+        if (only === null) db.prepare("DELETE FROM saved WHERE name = 'reprice'").run();
+      });
       budgets.clear();
     },
-    record(entry) {
-      if (forecastCache.todayISO !== null && entry.at < forecastCache.todayISO) forecastCache = { key: null, todayISO: null, value: null };
-      record.run(entry.at, entry.client, entry.endpoint, entry.model, entry.status, entry.milliseconds,
-        entry.input, entry.cached, entry.output, entry.reasoning);
+    // True when calls stored before an upgrade still wait for their first full reprice.
+    needsReprice() {
+      return Boolean(db.prepare("SELECT 1 FROM saved WHERE name = 'reprice'").get());
     },
-    // Spend over the last 24 hours against the client's daily cap. Only priced calls can be counted.
-    // The relay calls this before every billable call. Summing a busy client's day takes tens of ms on a
-    // synchronous database, so each client's result is reused within the same second.
-    budget(client, now = new Date()) {
-      const second = Math.floor(now.getTime() / 1000);
-      const hit = budgets.get(client);
-      if (hit?.second === second) return hit.value;
-      const value = this.measureBudget(client, now);
-      budgets.set(client, { second, value });
-      return value;
+    budget,
+    caps() {
+      return db.prepare("SELECT client, daily FROM caps ORDER BY client").all();
     },
-    measureBudget(client, now) {
-      const cap = db.prepare("SELECT daily_cap FROM clients WHERE name = ?").get(client)?.daily_cap ?? null;
-      if (cap === null) return null;
-      const spend = db.prepare(`SELECT coalesce(sum(${COST}), 0) AS spent, count(c.input) - count(${COST}) AS unpriced
-        FROM calls c LEFT JOIN prices p ON p.model = c.model WHERE c.client = ? AND c.at >= ? AND ${COUNTED_ENDPOINT}`)
-        .get(client, new Date(now.getTime() - DAY).toISOString());
-      return { cap, spent: spend.spent, unpriced: spend.unpriced };
-    },
-    setCap(id, value) {
-      if (!Number.isSafeInteger(id) || id < 1) throw new Error("Unknown client.");
-      if (value !== null && !(typeof value === "number" && Number.isFinite(value) && value >= 0.01 && value <= 100000)) {
-        throw new Error("Enter a daily cap between $0.01 and $100,000, or leave it blank for no cap.");
-      }
-      db.prepare("UPDATE clients SET daily_cap = ? WHERE id = ?").run(value, id);
+    setCap(client, value) {
+      if (typeof client !== "string" || !client.trim() || client.length > 128) throw new Error("Unknown client.");
+      if (value === null) db.prepare("DELETE FROM caps WHERE client = ?").run(client);
+      else if (typeof value === "number" && Number.isFinite(value) && value >= 0.01 && value <= 100000) {
+        db.prepare("INSERT OR REPLACE INTO caps (client, daily) VALUES (?, ?)").run(client, value);
+      } else throw new Error("Enter a daily cap between $0.01 and $100,000, or leave it blank for no cap.");
       budgets.clear();
     },
-    report(now = new Date()) {
-      // Same window as the OpenAI report: today's UTC day so far plus the six full UTC days before it.
-      const since = new Date(Date.UTC(now.getUTCFullYear(), now.getUTCMonth(), now.getUTCDate()) - 6 * DAY).toISOString();
-      const totals = db.prepare(`SELECT count(*) AS requests, sum(c.input) AS input,
-        sum(c.cached) AS cached, sum(c.output) AS output, sum(c.reasoning) AS reasoning,
-        count(c.input) AS metered, sum(${COST}) AS cost, count(c.input) - count(${COST}) AS unpriced
-        FROM calls c LEFT JOIN prices p ON p.model = c.model WHERE c.at >= ? AND ${COUNTED_ENDPOINT}`).get(since);
-      return {
-        totals,
-        clients: db.prepare(`SELECT k.id, k.name, count(c.id) AS requests, sum(${COST}) AS cost
-          FROM clients k LEFT JOIN calls c ON c.client = k.name AND c.at >= ? AND ${COUNTED_ENDPOINT}
-          LEFT JOIN prices p ON p.model = c.model GROUP BY k.id ORDER BY k.name`).all(since),
-        calls: db.prepare(`SELECT c.at,c.client,c.endpoint,c.model,c.status,c.milliseconds,c.input,c.cached,
-          c.output,c.reasoning,${COST} AS cost FROM calls c LEFT JOIN prices p ON p.model = c.model
-          ORDER BY c.id DESC LIMIT 100`).all(),
-        prices: db.prepare(`SELECT m.model, p.input, p.cached, p.output FROM
-          (SELECT DISTINCT model FROM calls WHERE model IS NOT NULL AND input IS NOT NULL UNION SELECT model FROM prices) m
-          LEFT JOIN prices p ON p.model = m.model ORDER BY m.model`).all(),
-        insights: insights(since, now),
-        budgets: Object.fromEntries(db.prepare("SELECT name FROM clients WHERE daily_cap IS NOT NULL").all()
-          .map(({ name }) => [name, this.budget(name, now)])),
-        official: JSON.parse(db.prepare("SELECT value FROM saved WHERE name = 'report'").get()?.value ?? "null"),
-      };
+    setPlan(provider, monthly) {
+      if (!(provider in SUBSCRIPTION)) throw new Error("Unknown provider.");
+      if (monthly === null) db.prepare("DELETE FROM plans WHERE provider = ?").run(provider);
+      else if (typeof monthly === "number" && Number.isFinite(monthly) && monthly >= 0 && monthly <= 100000) {
+        db.prepare("INSERT OR REPLACE INTO plans (provider, monthly) VALUES (?, ?)").run(provider, monthly);
+      } else throw new Error("Enter a monthly plan price between $0 and $100,000, or leave it blank.");
     },
-    saveReport(report) {
-      db.prepare("INSERT OR REPLACE INTO saved(name,value) VALUES('report',?)").run(JSON.stringify(report));
+    prices() {
+      return db.prepare("SELECT model, input, cached, output FROM prices ORDER BY model").all();
     },
-    clearReport() { db.prepare("DELETE FROM saved WHERE name = 'report'").run(); },
+    // A user override in USD per 1M tokens. The caller updates its pricer and calls reprice() afterwards.
     savePrice(model, input, cached, output) {
-      if (typeof model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_:.-]{0,127}$/.test(model)) throw new Error("Unknown model.");
+      if (typeof model !== "string" || !/^[A-Za-z0-9][A-Za-z0-9_:./@-]{0,127}$/.test(model)) throw new Error("Unknown model.");
       if (input === null && output === null && cached === null) {
         db.prepare("DELETE FROM prices WHERE model = ?").run(model);
-        budgets.clear();
         return;
       }
       const valid = value => typeof value === "number" && Number.isFinite(value) && value >= 0 && value <= 10000;
@@ -209,10 +598,48 @@ function openLedger(filename) {
         throw new Error("Enter prices between 0 and 10,000 USD per 1M tokens. Cached input is optional.");
       }
       db.prepare("INSERT OR REPLACE INTO prices(model,input,cached,output) VALUES(?,?,?,?)").run(model, input, cached, output);
-      budgets.clear();
+    },
+    // Stored calls per source, for the sources list. The (source, at) index answers it without reading rows.
+    sources() {
+      return db.prepare("SELECT source, count(*) AS rows, max(at) AS lastAt FROM calls GROUP BY source").all();
+    },
+    recent(limit = 50) {
+      return db.prepare(`SELECT at, client, key_hint AS keyHint, endpoint, model, status, milliseconds, cost FROM calls
+        WHERE source = 'relay' ORDER BY at DESC, id DESC LIMIT ?`).all(limit);
+    },
+    report,
+    saveReport(value) {
+      db.prepare("INSERT OR REPLACE INTO saved(name,value) VALUES('report',?)").run(JSON.stringify(value));
+    },
+    official() {
+      return JSON.parse(db.prepare("SELECT value FROM saved WHERE name = 'report'").get()?.value ?? "null");
+    },
+    clearReport() { db.prepare("DELETE FROM saved WHERE name = 'report'").run(); },
+    // Every stored call as CSV, oldest first, streamed so a large ledger is never held in memory.
+    exportCsv(file) {
+      const columns = ["at", "source", "client", "provider", "model", "project", "branch", "session", "endpoint", "status",
+        "milliseconds", "input", "cached", "cache_write", "cache_write_1h", "output", "reasoning", "cost", "saved"];
+      // Text that starts like a formula is quoted so spreadsheets show it instead of running it.
+      const cell = value => {
+        if (value === null || value === undefined) return "";
+        let text = String(value);
+        if (typeof value === "string" && /^[=+\-@\t\r]/.test(text)) text = "'" + text;
+        return /[",\r\n]/.test(text) ? `"${text.replaceAll('"', '""')}"` : text;
+      };
+      const out = openSync(file, "w");
+      try {
+        let chunk = columns.join(",") + "\n";
+        for (const row of db.prepare(`SELECT ${columns.join(",")} FROM calls ORDER BY at, id`).iterate()) {
+          chunk += columns.map(column => cell(row[column])).join(",") + "\n";
+          if (chunk.length > 65536) { writeSync(out, chunk); chunk = ""; }
+        }
+        writeSync(out, chunk);
+      } finally {
+        closeSync(out);
+      }
     },
     close() { db.close(); },
   };
 }
 
-module.exports = { openLedger, forecast, pareto };
+module.exports = { openLedger, forecast, pareto, windowName };
