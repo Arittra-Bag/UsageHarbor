@@ -466,13 +466,15 @@ function openLedger(filename) {
     return { kind: "estimate", at: null, plan: null, ...window, windows: [window], ...block };
   }
 
-  // One source's limit in its 1.x shape for the default account, plus bySeat with every seat's live reading.
+  // One source's limit in its 1.x shape for the default account, plus bySeat with one live reading per account.
   function sourceLimit(source, nowMs) {
     const live = storedLimits(source).map(row => ({ ...row, limit: liveLimit(source, nowMs, row.value) })).filter(row => row.limit);
     // The desktop app's samples carry no reset times, so a reading that has them comes first. Then the freshest wins.
     const rank = limit => (limit.windows.some(window => window.resetsAt) ? "1" : "0") + (limit.at ?? "");
     const top = live.filter(row => row.isDefault).map(row => row.limit).reduce((best, limit) => !best || rank(limit) > rank(best) ? limit : best, null);
-    const bySeat = live.map(({ limit }) => ({ seat: limit.seat, windows: limit.windows, origin: limit.origin, observedAt: limit.observedAt, kind: limit.kind }));
+    // The default account can hold a reading with a seat and one without: a log beside a live check, or a reading
+    // stored by 1.x. Only the winner stands for it, so one account never shows or alerts twice.
+    const bySeat = live.filter(row => !row.isDefault || row.limit === top).map(({ limit }) => ({ seat: limit.seat, windows: limit.windows, origin: limit.origin, observedAt: limit.observedAt, kind: limit.kind }));
     // Only other seats have readings: the default account's part is empty and kind says so.
     const limit = top ?? (source === "claude" ? claudeEstimate(nowMs) : null)
       ?? (bySeat.length ? { kind: "none", at: null, plan: null, name: null, usedPercent: null, windows: [] } : null);

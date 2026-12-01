@@ -78,3 +78,35 @@ test("the raw organization and account ids never reach the ledger file", async t
   const bytes = readdirSync(folder).filter(name => name.startsWith("ledger.sqlite")).map(name => readFileSync(join(folder, name)).toString("latin1")).join("");
   for (const raw of [org, workspace]) assert.ok(!bytes.includes(raw));
 });
+
+const LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
+const window5h = (now, usedPercent) => [{ name: "5 hour", usedPercent, resetsAt: iso(now + HOUR), windowMinutes: 300 }];
+
+test("a reading with a seat and one without are one default account: one row and one alert", t => {
+  const { alertsToSend } = require("../desktop/alerts.cjs");
+  const { ledger } = open(t);
+  const now = Date.now() - 60000;
+  // Case A: the Codex log reading names no seat and the Codex check reading does.
+  ledger.commitImport({ limits: { codex: { at: iso(now), primary: { used_percent: 82, window_minutes: 300, resets_at: (now + HOUR) / 1000 } } } });
+  ledger.setLimit("codex", { at: iso(now + 1000), origin: "codex-check", seat: "acct-raw", windows: window5h(now, 83) });
+  const { codex } = ledger.limits(new Date(now + 2000));
+  assert.deepEqual(codex.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]), [[hash("acct-raw"), "codex-check", 83]]);
+  assert.deepEqual(alertsToSend({ codex }, [80, 95], {}, LABELS).send.map(({ source, level }) => [source, level]), [["codex", 80]]);
+});
+
+test("an alert sent by 1.x is not sent again once the reading names a seat, and other seats still alert", t => {
+  const { alertsToSend } = require("../desktop/alerts.cjs");
+  const { ledger } = open(t);
+  const now = Date.now() - 60000;
+  // Case B: the 1.0.5 statusline reading has no seat, and its alert is saved under the key without one.
+  ledger.setLimit("claude", { at: iso(now), windows: window5h(now, 82) });
+  const before = alertsToSend(ledger.limits(new Date(now)), [80, 95], {}, LABELS);
+  assert.deepEqual(Object.keys(before.alerted), [`claude|5 hour|${now + HOUR}`]);
+  ledger.setLimit("claude", { at: iso(now + 1000), seat: "org-home", windows: window5h(now, 84) });
+  ledger.setLimit("claude", { at: iso(now + 1000), seat: "org-work", isDefault: false, windows: window5h(now, 96) });
+  const { claude } = ledger.limits(new Date(now + 2000));
+  assert.deepEqual(claude.bySeat.map(seat => [seat.seat, seat.windows[0].usedPercent]).sort(), [[hash("org-home"), 84], [hash("org-work"), 96]].sort());
+  const after = alertsToSend({ claude }, [80, 95], before.alerted, LABELS);
+  assert.deepEqual(after.send.map(({ seat, level }) => [seat, level]), [[hash("org-work"), 95]]);
+  assert.deepEqual(Object.keys(after.alerted).sort(), [`claude|${hash("org-work")}|5 hour|${now + HOUR}`, `claude|5 hour|${now + HOUR}`].sort());
+});

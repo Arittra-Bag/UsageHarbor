@@ -64,7 +64,8 @@ test("a reading with reset times beats a fresher one without, and other seats al
     windows: [{ name: "weekly", usedPercent: 30, resetsAt: iso(now + 48 * HOUR), windowMinutes: 10080 }] });
   ledger.setLimit("claude", { at: iso(now + 60000), origin: "claude-app", windows: [{ name: "weekly", usedPercent: 33, resetsAt: null, windowMinutes: 10080 }] });
   const { claude } = ledger.limits(new Date(now + 120000));
-  assert.deepEqual([claude.origin, claude.usedPercent, claude.bySeat.length], ["claude-cache", 30, 2]);
+  // Both readings are the default account's, so only the winner is listed.
+  assert.deepEqual([claude.origin, claude.usedPercent, claude.bySeat.map(seat => seat.origin)], ["claude-cache", 30, ["claude-cache"]]);
   // The live Codex check sends a windows list, where rollout logs send primary and secondary.
   ledger.setLimit("codex", { at: iso(now), origin: "codex-check", seat: "acct-work", isDefault: false, plan: "pro",
     windows: [{ name: "weekly", usedPercent: 70, resetsAt: iso(now + 48 * HOUR), windowMinutes: 10080 }] });
@@ -94,7 +95,7 @@ test("readings in the shape the Codex check and the Claude cache return are stor
   const { codex } = ledger.limits(new Date(now));
   assert.deepEqual([codex.origin, codex.at, codex.plan, codex.seat, codex.windows.map(window => [window.name, window.usedPercent, window.windowMinutes])],
     ["codex-check", iso(now), "pro", hash("acct-1"), [["5 hour", 35, 300], ["weekly", 10, 10080]]]);
-  assert.deepEqual(codex.bySeat.map(seat => [seat.seat, seat.origin]), [[null, "log"], [hash("acct-1"), "codex-check"]]);
+  assert.deepEqual(codex.bySeat.map(seat => [seat.seat, seat.origin]), [[hash("acct-1"), "codex-check"]]);
 });
 
 test("a ledger from before 2.0 reprices every call once after the upgrade", t => {
