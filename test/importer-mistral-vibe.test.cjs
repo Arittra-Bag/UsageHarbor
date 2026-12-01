@@ -96,3 +96,17 @@ test('a unified generation outside the store is not followed', async (t) => {
   const result = await run(home);
   assert.deepEqual([result.rows.length, result.summary.skipped], [0, 1]);
 });
+
+test('config.toml names the model for unpinned sessions, and a hostile one is read in linear time', async (t) => {
+  const home = tempHome(t);
+  const root = join(home, '.vibe', 'logs', 'session');
+  writeFiles(join(root, 'session_a'), { 'meta.json': meta({ config: {} }) });
+  fs.writeFileSync(join(home, '.vibe', 'config.toml'), '# fixture\n  active_model = "fixture-vibe"\n[models]\nactive_model = "nested"\n');
+  assert.equal((await run(home)).rows[0].model, 'fixture-vibe');
+
+  fs.writeFileSync(join(home, '.vibe', 'config.toml'), `${' \n'.repeat(200000)}x`);
+  const began = Date.now();
+  const { rows } = await run(home);
+  assert.ok(Date.now() - began < 1000);
+  assert.equal(rows[0].model, 'mistral-medium-3.5');
+});

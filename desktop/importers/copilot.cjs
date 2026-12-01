@@ -23,8 +23,10 @@ function newCtx() {
 // workspace.yaml beside events.jsonl names the front end in a top-level `client_name:` line.
 function viaOf(file) {
   try {
-    const raw = fs.readFileSync(path.join(path.dirname(file), 'workspace.yaml'), 'utf8').match(/^client_name:[ \t]*(.*)$/m)?.[1];
-    const name = raw?.replace(/\s+#.*$/, '').trim().replace(/^(['"])(.*)\1$/, '$2');
+    const raw = fs.readFileSync(path.join(path.dirname(file), 'workspace.yaml'), 'utf8').match(/^client_name:(.*)$/m)?.[1].replace(/^[ \t]+/, '') ?? '';
+    // A comment starts at the first # after whitespace. Found with search, since /\s+#.*$/ backtracks on long blank runs.
+    const comment = raw.search(/\s#/);
+    const name = (comment < 0 ? raw : raw.slice(0, comment)).trim().replace(/^(['"])(.*)\1$/, '$2');
     return name ? VIA[name] ?? name : null;
   } catch {
     return null;

@@ -15,7 +15,10 @@ const SQL = (by) => `SELECT id, session_id, data, ${by} AS mark, json_extract(da
   AND json_extract(data, '$.tokens') IS NOT NULL ORDER BY ${by}, id LIMIT ?`;
 
 // Some builds write epoch seconds where OpenCode writes milliseconds.
-const ms = (value) => (Number.isFinite(value) && value > 0 ? (value > 1e12 ? value : value * 1000) : null);
+function ms(value) {
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return value > 1e12 ? value : value * 1000;
+}
 
 // Tokens follow OpenCode: tokens.input leaves out cache reads and writes, tokens.output leaves out reasoning.
 function toRow(record, session) {
@@ -36,6 +39,8 @@ function toRow(record, session) {
   const output = count(tokens.output);
   const reasoning = count(tokens.reasoning);
   const version = typeof session?.version === 'string' ? session.version.trim().toLowerCase() : null;
+  let via = null;
+  if (version !== null) via = version.startsWith('desktop-') ? 'desktop' : 'cli';
   return {
     source: 'mimo-code',
     extId: `mimo-code:${record.id}`,
@@ -60,7 +65,7 @@ function toRow(record, session) {
     keyHint: null,
     knownCost: Number.isFinite(data.cost) && data.cost > 0 ? data.cost : null,
     agent: null,
-    via: version === null ? null : version.startsWith('desktop-') ? 'desktop' : 'cli',
+    via,
   };
 }
 
@@ -138,7 +143,8 @@ async function importDatabase(file, account, { state, commit, onProgress, summar
       }
     }
     onProgress?.({ source: 'mimo-code', done: 1, total: 1, bytes: 0 });
-  } catch (error) {
+  } catch {
+    // A commit failure is rethrown, a read failure only marks this source as unreadable.
     if (commitError) throw commitError;
     summary.error = 'Could not read the MiMo Code database.';
   } finally {

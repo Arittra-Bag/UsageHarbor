@@ -12,14 +12,14 @@ const { exists, collect, extraRoots, scanLines, iso, count, project, newSummary,
 const SESSION_DIRS = new Set(['chatSessions', 'emptyWindowChatSessions']);
 const FIELDS = 'requestId|timestamp|modelId|modelState|result|promptTokens|completionTokens|copilotCredits|modelTotals|elapsedMs';
 // Most journal lines stream response text into one request. They are dropped unparsed, which keeps a long session cheap.
-const SKIP = new RegExp(`^\\{"kind":[123],"k":\\["requests",\\d+,"(?!(?:${FIELDS})")`);
+const SKIP = new RegExp(String.raw`^\{"kind":[123],"k":\["requests",\d+,"(?!(?:${FIELDS})")`);
 
 const text = (value) => (typeof value === 'string' && value ? value : null);
 
 function userDirs(home, env, platform) {
-  const base = platform === 'darwin' ? path.join(home, 'Library', 'Application Support')
-    : platform === 'win32' ? env.APPDATA || path.join(home, 'AppData', 'Roaming')
-      : env.XDG_CONFIG_HOME || path.join(home, '.config');
+  let base = env.XDG_CONFIG_HOME || path.join(home, '.config');
+  if (platform === 'darwin') base = path.join(home, 'Library', 'Application Support');
+  else if (platform === 'win32') base = env.APPDATA || path.join(home, 'AppData', 'Roaming');
   return [path.join(base, 'Code'), path.join(base, 'Code - Insiders'), path.join(home, '.vscode-server', 'data'), path.join(home, '.vscode-server-insiders', 'data')]
     .map((dir) => path.join(dir, 'User'));
 }
@@ -58,7 +58,8 @@ function apply(root, { kind, k, v, i }) {
   if (kind === 1) at[last] = v;
   else if (kind === 3) delete at[last];
   else if (kind === 2) {
-    const list = Array.isArray(at[last]) ? at[last] : (at[last] = []);
+    if (!Array.isArray(at[last])) at[last] = [];
+    const list = at[last];
     if (Number.isSafeInteger(i) && i >= 0 && i < list.length) list.length = i;
     for (const item of Array.isArray(v) ? v : []) list.push(item);
   }
@@ -107,7 +108,7 @@ function toRow(req, index, session, created, projectName) {
   const thinking = (Array.isArray(meta.toolCallRounds) ? meta.toolCallRounds : []).reduce((all, round) => all + (count(round?.thinking?.tokens) ?? 0), 0);
   return {
     source: 'copilot-chat',
-    extId: `copilot-chat:${session}:${text(req.requestId) ?? `#${index}`}`,
+    extId: `copilot-chat:${session}:${text(req.requestId) ?? '#' + index}`,
     at,
     provider: slash > 0 ? modelId.slice(0, slash) : 'copilot',
     model: text(meta.resolvedModel) ?? (totals.length === 1 ? text(totals[0].model) : null) ?? (modelId.slice(slash + 1) || null),
@@ -162,7 +163,7 @@ async function importCopilotChat({ home, env, platform, state, commit, onProgres
       const stat = fs.statSync(file);
       const identity = identityOf(file, stat);
       const previous = state[key];
-      if (previous && previous.identity === identity && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs) continue;
+      if (previous?.identity === identity && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs) continue;
       const root = await readSession(file);
       summary.bytes += stat.size;
       const session = text(root?.sessionId) ?? path.basename(file).replace(/\.jsonl?$/, '');

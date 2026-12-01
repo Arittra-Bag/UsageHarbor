@@ -10,10 +10,26 @@ const SUFFIX = '.settings.json';
 const ROUTERS = new Set(['auto', 'agent_review']);
 
 // "custom:GLM-5.1-[Proxy]-0" is a bring-your-own model with a provider tag and an index, so both come off.
+// Plain string code, since bracket and dash regexes backtrack for seconds on a hostile settings file.
+function customModel(name) {
+  let out = '';
+  let from = 0;
+  for (let open = name.indexOf('['); open >= 0; open = name.indexOf('[', from)) {
+    const close = name.indexOf(']', open);
+    if (close < 0) break;
+    out += name.slice(from, open);
+    from = close + 1;
+  }
+  out = (out + name.slice(from)).replace(/-\d+$/, '');
+  let end = out.length;
+  while (out[end - 1] === '-') end--;
+  return out.slice(0, end);
+}
+
 function modelOf(settings) {
   const raw = ROUTERS.has(String(settings.model).toLowerCase()) ? settings.effectiveFactoryRouterModel?.modelId ?? settings.model : settings.model;
   if (typeof raw !== 'string' || !raw) return null;
-  return raw.startsWith('custom:') ? raw.slice(7).replace(/\[.*?\]/g, '').replace(/-\d+$/, '').replace(/-+$/, '') : raw;
+  return raw.startsWith('custom:') ? customModel(raw.slice(7)) : raw;
 }
 
 // The transcript next to the settings starts with a session_start line that names the working folder.

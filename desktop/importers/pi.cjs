@@ -33,12 +33,19 @@ function wants(head) {
   return !type || TYPES.has(type);
 }
 
+// A folder named after a parent session's file, `<digit>...T...Z_<id>`, checked without a backtracking regex.
+function sessionFolder(name) {
+  const zone = name.lastIndexOf('Z_');
+  const t = name.indexOf('T', 1);
+  return /^\d/.test(name) && t > 0 && t < zone && /^[0-9a-f-]{8,36}$/.test(name.slice(zone + 2));
+}
+
 // A file outside every known folder (an added folder read as is) counts as Pi.
 function about(file) {
   return {
     tool: TOOLS.find((tool) => tool.dirs.some((rel) => file.includes(path.sep + rel + path.sep))) ?? TOOLS[0],
     // Senpi task children, and OMP subagents kept in a folder named after the parent session's file.
-    sub: file.includes(`${path.sep}senpi-task${path.sep}`) || /^\d.*T.*Z_[0-9a-f-]{8,36}$/.test(path.basename(path.dirname(file))),
+    sub: file.includes(`${path.sep}senpi-task${path.sep}`) || sessionFolder(path.basename(path.dirname(file))),
   };
 }
 
@@ -84,7 +91,9 @@ function onLine(line, ctx, emit, { tool, sub }) {
   // summaries without one stay in the bucket Pi itself shows as tools and summaries.
   const named = text(from.model);
   const model = named ?? (USAGE.has(type) ? ctx.model ?? null : 'tools/summaries');
-  const provider = named ? text(from.provider) : USAGE.has(type) ? ctx.provider ?? null : null;
+  let provider = null;
+  if (named) provider = text(from.provider);
+  else if (USAGE.has(type)) provider = ctx.provider ?? null;
   // A fork or branch copies earlier records into a new session file, so the id must not depend on the session.
   // OMP reuses a response id on replies that did not finish, so only a finished reply is keyed by it.
   // shortcut: a Prime Agent fork can save a parent reply with its children's usage folded in, and those children count
@@ -92,11 +101,12 @@ function onLine(line, ctx, emit, { tool, sub }) {
   const response = text(message?.responseId);
   const done = tool.ns !== 'pi:omp' || DONE.has(String(message?.stopReason).trim().toLowerCase());
   const id = text(line.id);
+  let extId = `${tool.ns}:${ctx.session}:${at}:${model}:${fresh}-${output}-${read}-${write}`;
+  if (response && done) extId = `${tool.ns}:r:${response}`;
+  else if (id) extId = `${tool.ns}:${type}:${id}:${at}`;
   emit({
     source: 'pi',
-    extId: response && done ? `${tool.ns}:r:${response}`
-      : id ? `${tool.ns}:${type}:${id}:${at}`
-        : `${tool.ns}:${ctx.session}:${at}:${model}:${fresh}-${output}-${read}-${write}`,
+    extId,
     at,
     provider,
     model,

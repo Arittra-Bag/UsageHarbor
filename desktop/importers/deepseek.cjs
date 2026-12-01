@@ -19,6 +19,12 @@ const generation = (name) => {
 };
 const text = (value) => (typeof value === 'string' && value ? value : null);
 
+// Delegation depth 0 is the main agent and deeper is a subagent. Logs without a depth leave it unknown.
+function agentOf(depth) {
+  if (!Number.isSafeInteger(depth)) return null;
+  return depth > 0 ? 'subagent' : 'main';
+}
+
 // Complete zstd frames in buf (RFC 8878 frame and block headers). DSH appends one frame per write and Node decodes one
 // frame per call. A torn last frame from a crashed write is left out.
 function frames(buf) {
@@ -28,7 +34,10 @@ function frames(buf) {
     if (buf.readUInt32LE(at) !== 0xfd2fb528) throw new Error('zstd magic');
     const fhd = buf[at + 4];
     const single = fhd & 32;
-    let pos = at + 5 + (single ? 0 : 1) + [0, 1, 2, 4][fhd & 3] + (fhd >> 6 ? 1 << (fhd >> 6) : single ? 1 : 0);
+    // Frame content size field: 1 << (fhd >> 6) bytes, or one byte for a single segment frame that leaves the flag at 0.
+    let fcs = single ? 1 : 0;
+    if (fhd >> 6) fcs = 1 << (fhd >> 6);
+    let pos = at + 5 + (single ? 0 : 1) + [0, 1, 2, 4][fhd & 3] + fcs;
     for (;;) {
       if (pos + 3 > buf.length) return out;
       const block = buf.readUIntLE(pos, 3);
@@ -102,7 +111,7 @@ function parse(data, file, skip, saved) {
       session: text(header.id) ?? path.basename(path.dirname(file)),
       project: project(header.cwd),
       createdAt: header.createdAt ?? null,
-      agent: Number.isSafeInteger(header.delegationDepth) ? (header.delegationDepth > 0 ? 'subagent' : 'main') : null,
+      agent: agentOf(header.delegationDepth),
       requested: { model: null, provider: null },
       context: null,
       turn: 0,
@@ -182,7 +191,7 @@ function parse(data, file, skip, saved) {
       if (!at) return skip();
       rows.push({
         source: 'deepseek-harness',
-        extId: `dsh:${ctx.session}:${key}${attempt ? `:attempt:${attempt + 1}` : ''}`,
+        extId: `dsh:${ctx.session}:${key}${attempt ? ':attempt:' + (attempt + 1) : ''}`,
         at,
         provider: route.provider ?? 'deepseek',
         model: route.model,
@@ -250,7 +259,7 @@ async function importDeepSeek({ home, env, state, commit, onProgress, only, extr
       const stat = fs.statSync(file);
       const identity = identityOf(file, stat);
       const previous = state[key];
-      if (previous && previous.identity === identity && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs) continue;
+      if (previous?.identity === identity && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs) continue;
       // A log only grows, so the same file resumes after the last complete line it parsed, with the parser's context.
       const resume = previous?.identity === identity && previous.ctx && previous.offset <= stat.size;
       const offset = resume ? previous.offset : 0;
