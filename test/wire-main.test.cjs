@@ -153,6 +153,8 @@ test("the main process wiring", async t => {
   put(join(home, ".claude.json"), { oauthAccount: login("org-home", "Personal", "claude_max"), cachedUsageUtilization: usage(85), primaryApiKey: "sk-never-kept" });
   put(join(home, ".claude", "projects", "-work-app", `${SESSION}.jsonl`), JSON.stringify({ type: "user", sessionId: SESSION }) + "\n");
   put(join(home, ".claude-work", ".claude.json"), { oauthAccount: login("org-work", "Acme", "claude_team"), cachedUsageUtilization: usage(96) });
+  // The same login in a second folder, read a little later than the default folder.
+  put(join(home, ".claude-alt", ".claude.json"), { oauthAccount: login("org-home", "Personal", "claude_max"), cachedUsageUtilization: usage(86, now - 30000) });
   put(join(home, ".codex", "config.toml"), "");
   // Windows only ever runs a plain codex.exe, so the stub carries the name each system looks for.
   const codexName = process.platform === "win32" ? "codex.exe" : "codex";
@@ -223,7 +225,7 @@ test("the main process wiring", async t => {
   let state = await call("state", 30);
   await t.test("accounts list every home with its seat, and offer the ones not added", () => {
     assert.deepEqual(state.accounts.map(({ label, kind, isDefault, added, seats }) => [kind, label, isDefault, added, seats.map(seat => seat.orgName)]), [
-      ["claude", "default", true, true, ["Personal"]], ["claude", "work", false, false, ["Acme"]],
+      ["claude", "default", true, true, ["Personal"]], ["claude", "alt", false, false, ["Personal"]], ["claude", "work", false, false, ["Acme"]],
       ["codex", "default", true, true, []], ["claude", "side", false, true, []]]);
     const work = account(state, "claude", "work");
     assert.equal(work.dir, join(home, ".claude-work"));
@@ -238,10 +240,12 @@ test("the main process wiring", async t => {
 
   await t.test("cached Claude usage gives limits per seat with no setup, and each seat alerts", () => {
     const { claude } = state.limits;
-    assert.deepEqual([claude.kind, claude.origin, claude.seat, claude.name, claude.usedPercent], ["actual", "claude-cache", hash("org-home"), "5 hour", 85]);
+    // The alt folder shares the default folder's login. Its fresher reading is the default account's, under its name.
+    assert.deepEqual([claude.kind, claude.origin, claude.seat, claude.name, claude.usedPercent], ["actual", "claude-cache", hash("org-home"), "5 hour", 86]);
     assert.deepEqual(claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
-      [[hash("org-home"), "claude-cache", 85], [hash("org-work"), "claude-cache", 96]].sort());
-    assert.deepEqual([...notices].sort(), ["Claude (work) 5 hour limit at 96%", "Claude 5 hour limit at 85%"]);
+      [[hash("org-home"), "claude-cache", 86], [hash("org-work"), "claude-cache", 96]].sort());
+    assert.deepEqual([...notices].sort(), ["Claude (work) 5 hour limit at 96%", "Claude 5 hour limit at 86%"]);
+    assert.deepEqual(account(state, "claude", "default").seats.map(seat => [seat.account, seat.label]), [[null, "default"]]);
     // Only the usage key and the approved account fields are kept. Raw ids are stored as hashes.
     for (const secret of ["sk-never-kept", "org-home", "org-work", "acct-org-home"]) assert.ok(!stored().includes(secret), secret);
     assert.ok(!JSON.stringify(state).includes("org-home"));
