@@ -342,3 +342,32 @@ label.line { cursor: pointer; }
   .btn, .segmented button, .segmented label, .chips button, .links a { transition: background-color 120ms ease, color 120ms ease; }
   .track i, .bar i { transition: width 300ms ease, height 300ms ease; }
 }
+
+/* Window chrome and motion. macOS reports its traffic light area through env(titlebar-area-*), elsewhere it is 0 and nothing moves. */
+:root { --quick: 160ms; --move: 220ms; --sheet: 240ms; --ease: cubic-bezier(0.2, 0, 0, 1); }
+.side { padding-top: max(20px, calc(env(titlebar-area-height, 0px) + 8px)); -webkit-app-region: drag; }
+.head { -webkit-app-region: drag; }
+.side .links, .side .status-block, .head :is(a, button, input, label, select) { -webkit-app-region: no-drag; }
+@media (max-width: 760px) {
+  .side { padding-top: max(0px, calc(10px - env(titlebar-area-height, 0px))); }
+  .brand { min-height: env(titlebar-area-height, 0px); padding-left: env(titlebar-area-x, 4px); }
+}
+/* Glass only on the wide sidebar, where nothing scrolls under it. Only ink and the opaque current pill sit on it. */
+@media (prefers-reduced-transparency: no-preference) and (min-width: 761px) {
+  body:has(> .shell:not([hidden])) { background: transparent; }
+  .shell > main { background: var(--paper); }
+  .side { background: color-mix(in srgb, var(--well) 80%, transparent); }
+}
+@media (prefers-contrast: more) { .side { border-color: var(--line-strong); } }
+
+@keyframes fade-in { from { opacity: 0; } }
+@keyframes sheet-in { from { opacity: 0; translate: 24px 0; } }
+@media (prefers-reduced-motion: no-preference) {
+  .track i, .bar i, .split i, .rank .meter i { transition: width var(--move) var(--ease), height var(--move) var(--ease); }
+  .view:not([hidden]) { animation: fade-in var(--quick) var(--ease); }
+  dialog[open] { animation: sheet-in var(--sheet) var(--ease); }
+  dialog[open]::backdrop { animation: fade-in var(--sheet) var(--ease); }
+}
+@media (prefers-reduced-motion: reduce) {
+  *, ::before, ::after, ::backdrop { animation: none !important; transition: none !important; }
+}
