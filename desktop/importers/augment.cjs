@@ -27,9 +27,12 @@ function toRow(turn, index, info) {
   const input = count(usage.input_tokens);
   const cached = count(usage.cache_read_input_tokens) ?? 0;
   const cacheWrite = count(usage.cache_creation_input_tokens) ?? 0;
+  let tail = 'turn:' + index;
+  if (request) tail = 'req:' + request;
+  else if (sequence) tail = 'seq:' + sequence;
   return {
     source: 'augment',
-    extId: `augment:${info.session}:${request ? `req:${request}` : sequence ? `seq:${sequence}` : `turn:${index}`}`,
+    extId: `augment:${info.session}:${tail}`,
     at,
     provider: 'augment',
     model: text(exchange.model_id) ?? info.model,

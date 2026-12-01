@@ -250,8 +250,9 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
 }
 
 // Reads whole JSON files that are rewritten in place, again whenever size, mtime or identity changes.
-// source: { id, keyPrefix, onFile(data, file, emit, skip) }. A file that does not parse yet (mid write) keeps its old
-// state and is tried again next run; the source skips bad entries one by one through skip().
+// source: { id, keyPrefix, onFile(data, file, emit, skip), stamp?(file) }. A file that does not parse yet (mid write)
+// keeps its old state and is tried again next run; the source skips bad entries one by one through skip(). stamp names
+// the state of another file the source reads with this one, so a change there reads this file again.
 async function importJsonFiles({ source, files, state, commit, summary, onProgress, accounts }) {
   let done = 0;
   for (const file of files) {
@@ -265,7 +266,9 @@ async function importJsonFiles({ source, files, state, commit, summary, onProgre
       const stat = fs.statSync(file);
       const identity = identityOf(file, stat);
       const previous = state[key];
-      if (previous && previous.identity === identity && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs) continue;
+      const stamp = source.stamp?.(file) ?? null;
+      if (previous && previous.identity === identity && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs
+        && (previous.stamp ?? null) === stamp) continue;
       const data = JSON.parse(fs.readFileSync(file, 'utf8'));
       summary.bytes += stat.size;
       const account = accounts?.get(file) ?? null;
@@ -273,7 +276,7 @@ async function importJsonFiles({ source, files, state, commit, summary, onProgre
         row.account = account;
         rows.push(row);
       }, () => summary.skipped++);
-      fileState = { size: stat.size, mtimeMs: stat.mtimeMs, identity };
+      fileState = { size: stat.size, mtimeMs: stat.mtimeMs, identity, ...(stamp !== null && { stamp }) };
     } catch {
       summary.skipped++;
       continue;

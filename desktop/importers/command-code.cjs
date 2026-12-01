@@ -34,7 +34,7 @@ function toRow(line, ctx) {
   const id = line.message.meta?.messageId;
   return {
     source: 'command-code',
-    extId: `command-code:${typeof id === 'string' && id ? id : `${ctx.session}:${line.id}`}`,
+    extId: `command-code:${typeof id === 'string' && id ? id : ctx.session + ':' + line.id}`,
     at,
     provider: model?.includes('/') ? model.split('/')[0] : 'command-code',
     model,

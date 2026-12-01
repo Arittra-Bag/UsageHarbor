@@ -117,7 +117,7 @@ async function importJcode({ home, env, state, commit, onProgress, only, extra }
   const summary = newSummary('jcode', 'Jcode', roots.map((root) => root.dir));
   summary.found = roots.length > 0;
   // A changed journal means its session is read again.
-  const accounts = collect(roots, ['.json'], only && only.map((file) => file.replace(/\.journal\.jsonl$/, '.json')));
+  const accounts = collect(roots, ['.json'], only?.map((file) => file.replace(/\.journal\.jsonl$/, '.json')));
   for (const file of accounts.keys()) if (!path.basename(file).startsWith('session_')) accounts.delete(file);
   let done = 0;
   for (const [file, account] of accounts) {

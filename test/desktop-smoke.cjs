@@ -138,20 +138,27 @@ async function main() {
     await switchCard.getByRole("heading", { name: "Continue on the default folder" }).waitFor();
     // A timeout here names what the card shows instead, so a failure on another platform explains itself.
     const showCard = async error => { throw new Error(`The switch card shows: ${await switchCard.textContent()}`, { cause: error }); };
-    await page.waitForFunction(() => /claude --resume smoke-session$/.test(document.getElementById("switch-command").textContent)).catch(showCard);
+    await page.waitForFunction(() => /claude --resume smoke-session\b/.test(document.getElementById("switch-command").textContent)).catch(showCard);
     const command = await page.locator("#switch-command").textContent();
+    // PowerShell sets the variable for this one command and puts the old value back, even after Ctrl+C.
+    const powershell = `& { $old = $env:CLAUDE_CONFIG_DIR; try { $env:CLAUDE_CONFIG_DIR = '${path.join(home, ".claude")}'; claude --resume smoke-session } finally { $env:CLAUDE_CONFIG_DIR = $old } }`;
     // A POSIX shell expands ~ after =, so that line starts at the home folder. PowerShell keeps the full path.
-    assert.equal(command, process.platform === "win32" ? `$env:CLAUDE_CONFIG_DIR = '${path.join(home, ".claude")}'; claude --resume smoke-session`
+    assert.equal(command, process.platform === "win32" ? powershell
       : "CLAUDE_CONFIG_DIR=~/'.claude' claude --resume smoke-session");
     assert.ok(await page.locator("#switch-cross").isVisible(), "A move from a Team seat to a personal one must warn.");
     assert.ok(await page.locator("#switch-notes li").count() > 0);
     await page.locator("[name=switch-shell][value=windows]").check();
-    assert.equal(await page.locator("#switch-command").textContent(), `$env:CLAUDE_CONFIG_DIR = '${path.join(home, ".claude")}'; claude --resume smoke-session`);
+    assert.equal(await page.locator("#switch-command").textContent(), powershell);
     await page.locator("[name=switch-shell][value=posix]").check();
     // The copy runs only on this click. The session lives in the default folder, so the work folder has none to copy.
     await page.locator("#switch-copy").click();
     // Prose names the tool and starts paths at ~, never the raw tool id or the full home path.
-    await page.waitForFunction(() => document.getElementById("switch-copied").textContent === "No Claude Code session smoke-session in ~/.claude-work.").catch(showCard);
+    // Windows writes the same short path with its own separator.
+    const workFolder = process.platform === "win32" ? "~\\.claude-work" : "~/.claude-work";
+    await page.waitForFunction(text => document.getElementById("switch-copied").textContent === text,
+      `No Claude Code session smoke-session in ${workFolder}.`).catch(showCard);
+    // The shell choice is shared with the relay snippet, so this platform's default goes back before that check.
+    await page.locator(`[name=switch-shell][value=${process.platform === "win32" ? "windows" : "posix"}]`).check();
     // The Codex window is weekly, so its start and end fall on the same weekday and must show different dates.
     await page.locator("[name=window][value=codex]").check();
     const span = (await page.locator("#window-use-note").textContent()).split(", ").slice(1).join(", ").split(" to ");

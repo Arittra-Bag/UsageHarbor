@@ -2,7 +2,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
-const { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, writeFileSync } = require("node:fs");
+const { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { resumeCommand, crossesBoundary, copySession } = require("../desktop/switch.cjs");
@@ -48,11 +48,11 @@ test("resumeCommand quotes the folder so a POSIX shell passes it through unchang
   assert.equal(run(codex), `${targetDir}\nresume\n${ID}\n`);
 });
 
-test("resumeCommand writes the PowerShell form with doubled quotes", () => {
+test("resumeCommand writes the PowerShell form with doubled quotes, set for the one command only", () => {
   assert.equal(resumeCommand({ tool: "claude", targetDir: "C:\\Users\\o'brien\\.claude-work", sessionId: "abc_123", shell: "powershell" }),
-    "$env:CLAUDE_CONFIG_DIR = 'C:\\Users\\o''brien\\.claude-work'; claude --resume abc_123");
+    "& { $old = $env:CLAUDE_CONFIG_DIR; try { $env:CLAUDE_CONFIG_DIR = 'C:\\Users\\o''brien\\.claude-work'; claude --resume abc_123 } finally { $env:CLAUDE_CONFIG_DIR = $old } }");
   assert.equal(resumeCommand({ tool: "codex", targetDir: "C:\\a\u2019b $x", sessionId: "abc", shell: "powershell" }),
-    "$env:CODEX_HOME = 'C:\\a\u2019\u2019b $x'; codex resume abc");
+    "& { $old = $env:CODEX_HOME; try { $env:CODEX_HOME = 'C:\\a\u2019\u2019b $x'; codex resume abc } finally { $env:CODEX_HOME = $old } }");
 });
 
 test("resumeCommand refuses an id that is not plain, an unknown tool or shell, and an empty folder", () => {
@@ -96,6 +96,19 @@ test("copySession copies one Codex rollout to the same dated folder", t => {
   assert.deepEqual(result, { copied: join(realpathSync(to), ROLLOUT) });
   assert.deepEqual(files(to), [ROLLOUT]);
   assert.equal(readFileSync(result.copied, "utf8"), codexLines());
+});
+
+test("copySession stops at the session line of a transcript too large to read whole", posix, t => {
+  const { from, to } = homes(t);
+  const file = join(from, PROJECT, `${ID}.jsonl`);
+  put(file, claudeLines());
+  // A sparse 600 MB tail is past the longest string Node builds, so reading the file whole throws.
+  truncateSync(file, 600 * 1024 * 1024);
+  // A file already in the target stops the copy right after the session is found.
+  put(join(to, PROJECT, `${ID}.jsonl`), "mine\n");
+  const started = Date.now();
+  assert.match(copySession({ tool: "claude", fromDir: from, toDir: to, sessionId: ID }).error, /already has a file/);
+  assert.ok(Date.now() - started < 2000);
 });
 
 test("copySession refuses to overwrite a file already in the target", t => {

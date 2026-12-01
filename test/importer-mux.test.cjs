@@ -77,3 +77,14 @@ test('Mux honours MUX_ROOT', async (t) => {
   const { rows } = await run({ home, env: { MUX_ROOT: root }, platform: 'linux' });
   assert.equal(rows.length, 2);
 });
+
+test('Mux reads a hostile project path in linear time', async (t) => {
+  const home = tempHome(t);
+  const root = join(home, '.mux');
+  fixture(root);
+  fs.writeFileSync(join(root, 'config.json'), JSON.stringify({ projects: [[`/fixture/harbor${'/'.repeat(200000)}x${'\\/'.repeat(5)}`, { workspaces: [{ id: 'ws-1' }] }]] }));
+  const began = Date.now();
+  const { rows } = await run({ home });
+  assert.ok(Date.now() - began < 1000);
+  assert.equal(rows[0].project, 'x');
+});

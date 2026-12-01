@@ -9,19 +9,15 @@ const { exists, extraRoots, iso, count, project, newSummary, BATCH } = require('
 // MiMo Code is an OpenCode fork: the CLI and the Xiaomi MiMo AI desktop app share mimocode.db, and each release
 // channel adds a mimocode-<channel>.db beside it. A message in two of them has one id, so the extId names no file.
 const DB_NAME = /^mimocode(-[A-Za-z0-9._-]+)?\.db$/;
-const SQL = `SELECT id, session_id, data FROM message
-  WHERE json_extract(data, '$.role') = 'assistant' AND json_extract(data, '$.tokens') IS NOT NULL`;
+// The cursor is time_updated like opencode.cjs where the table has it, else the rowid of a table that is only appended to.
+const SQL = (by) => `SELECT id, session_id, data, ${by} AS mark, json_extract(data, '$.time.completed') IS NULL AS open FROM message
+  WHERE (${by} > ? OR (${by} = ? AND id > ?)) AND json_extract(data, '$.role') = 'assistant'
+  AND json_extract(data, '$.tokens') IS NOT NULL ORDER BY ${by}, id LIMIT ?`;
 
 // Some builds write epoch seconds where OpenCode writes milliseconds.
-const ms = (value) => (Number.isFinite(value) && value > 0 ? (value > 1e12 ? value : value * 1000) : null);
-
-function stamp(file) {
-  try {
-    const stat = fs.statSync(file);
-    return `${stat.size}:${stat.mtimeMs}`;
-  } catch {
-    return '';
-  }
+function ms(value) {
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return value > 1e12 ? value : value * 1000;
 }
 
 // Tokens follow OpenCode: tokens.input leaves out cache reads and writes, tokens.output leaves out reasoning.
@@ -30,7 +26,7 @@ function toRow(record, session) {
   const tokens = data.tokens;
   const created = ms(data.time?.created);
   const completed = ms(data.time?.completed);
-  // An unfinished message is read again once it completes, because the whole file is read on every change.
+  // An unfinished message is read again once it completes, as its time_updated moves or the rowid cursor waits on it.
   if (!tokens || typeof tokens !== 'object' || completed === null) return null;
   // A fork copies earlier messages under new ids and keeps their times, so a message older than its session is a copy.
   const born = ms(session?.time_created);
@@ -43,6 +39,8 @@ function toRow(record, session) {
   const output = count(tokens.output);
   const reasoning = count(tokens.reasoning);
   const version = typeof session?.version === 'string' ? session.version.trim().toLowerCase() : null;
+  let via = null;
+  if (version !== null) via = version.startsWith('desktop-') ? 'desktop' : 'cli';
   return {
     source: 'mimo-code',
     extId: `mimo-code:${record.id}`,
@@ -67,7 +65,7 @@ function toRow(record, session) {
     keyHint: null,
     knownCost: Number.isFinite(data.cost) && data.cost > 0 ? data.cost : null,
     agent: null,
-    via: version === null ? null : version.startsWith('desktop-') ? 'desktop' : 'cli',
+    via,
   };
 }
 
@@ -92,7 +90,7 @@ async function importMimo({ home, env, state, commit, onProgress, only, extra })
   const summary = newSummary('mimo-code', 'MiMo Code', dirs.map((root) => root.dir));
   summary.found = found.size > 0;
   for (const [file, account] of found) {
-    summary.keys.push(`mimo-code:${file}`);
+    summary.keys.push(`mimo-code:${file}:message`);
     // A quick run reads a database only when it or its write-ahead log changed.
     if (only && !only.includes(file) && !only.includes(`${file}-wal`)) continue;
     await importDatabase(file, account, { state, commit, onProgress, summary });
@@ -100,19 +98,11 @@ async function importMimo({ home, env, state, commit, onProgress, only, extra })
   return summary;
 }
 
-// shortcut: a changed database is read whole and the ledger drops the ids it already has. Add a cursor like
-// opencode.cjs once MiMo's message.time_updated column is confirmed.
 async function importDatabase(file, account, { state, commit, onProgress, summary }) {
   summary.files++;
-  const key = `mimo-code:${file}`;
-  const seen = `${stamp(file)}|${stamp(`${file}-wal`)}`;
-  if (state[key]?.seen === seen) return;
+  const key = `mimo-code:${file}:message`;
   let db;
   let commitError = null;
-  const send = (rows, states) => Promise.resolve(commit({ rows, states, limits: null })).catch((error) => {
-    commitError = error;
-    throw error;
-  });
   try {
     const { DatabaseSync } = require('node:sqlite');
     db = new DatabaseSync(file, { readOnly: true });
@@ -122,26 +112,39 @@ async function importDatabase(file, account, { state, commit, onProgress, summar
       // Older databases have no session table, or one without version and time_created.
       for (const session of db.prepare('SELECT * FROM session').iterate()) sessions.set(session.id, session);
     } catch {}
-    let rows = [];
-    for (const record of db.prepare(SQL).iterate()) {
-      try {
-        const row = toRow(record, sessions.get(record.session_id));
-        if (!row) continue;
-        row.account = account;
-        rows.push(row);
-        summary.rows++;
-        if (!summary.lastAt || row.at > summary.lastAt) summary.lastAt = row.at;
-      } catch {
-        summary.skipped++;
+    const byTime = db.prepare('PRAGMA table_info(message)').all().some((column) => column.name === 'time_updated');
+    const page = db.prepare(SQL(byTime ? 'time_updated' : 'rowid'));
+    let mark = state[key] || { time: 0, id: '' };
+    let hold = null;
+    for (let slice; (slice = page.all(mark.time, mark.time, mark.id, BATCH)).length;) {
+      const rows = [];
+      for (const record of slice) {
+        // A rowid never moves when a row is updated, so the saved cursor stays before the first unfinished message.
+        // shortcut: a message left unfinished for good is read from again on every change, add an age limit if that shows.
+        if (!byTime && record.open && !hold) hold = { time: record.mark, id: '' };
+        try {
+          const row = toRow(record, sessions.get(record.session_id));
+          if (!row) continue;
+          row.account = account;
+          rows.push(row);
+          if (!summary.lastAt || row.at > summary.lastAt) summary.lastAt = row.at;
+        } catch {
+          summary.skipped++;
+        }
       }
-      if (rows.length >= BATCH) {
-        await send(rows, {});
-        rows = [];
+      const last = slice.at(-1);
+      mark = { time: last.mark, id: last.id };
+      summary.rows += rows.length;
+      try {
+        await commit({ rows, states: { [key]: hold || mark }, limits: null });
+      } catch (error) {
+        commitError = error;
+        throw error;
       }
     }
-    await send(rows, { [key]: { seen } });
     onProgress?.({ source: 'mimo-code', done: 1, total: 1, bytes: 0 });
-  } catch (error) {
+  } catch {
+    // A commit failure is rethrown, a read failure only marks this source as unreadable.
     if (commitError) throw commitError;
     summary.error = 'Could not read the MiMo Code database.';
   } finally {

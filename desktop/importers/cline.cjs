@@ -110,7 +110,8 @@ function cliRow(metrics, model, info) {
   const writes = count(metrics?.cacheWriteTokens) ?? 0;
   const cost = metrics?.cost ?? metrics?.totalCost;
   // An all zero entry is a placeholder written before the call returns.
-  if (!tokensIn && !tokensOut && !reads && !writes && !(cost > 0)) return null;
+  const paid = cost > 0;
+  if (!tokensIn && !tokensOut && !reads && !writes && !paid) return null;
   const at = iso(info.ts) || iso(info.meta.started_at);
   if (!at) throw new Error('ts');
   return {
@@ -189,7 +190,10 @@ async function importCline({ home, env, platform, state, commit, onProgress, onl
   ];
   const summary = newSummary('cline', 'Cline, Cline CLI, Roo Code, Kilo Code, Zoo Code', roots.map((root) => root.dir));
   summary.found = roots.length > 0;
-  const accounts = collect(roots, [`${path.sep}ui_messages.json`, '/ui_messages.json', '.messages.json'], only);
+  // A Cline CLI session keeps its rollup in <id>.json beside <id>.messages.json, so a change to either reads the session.
+  const metaOf = (file) => `${file.slice(0, -'.messages.json'.length)}.json`;
+  const wanted = only && [...only, ...only.map((file) => file.replace(/\.json$/, '.messages.json')).filter((file) => fs.existsSync(file))];
+  const accounts = collect(roots, [`${path.sep}ui_messages.json`, '/ui_messages.json', '.messages.json'], wanted);
   // Rollup totals by state key, saved with the file's state when it is committed.
   const rollups = {};
   const save = (batch) => {
@@ -199,6 +203,15 @@ async function importCline({ home, env, platform, state, commit, onProgress, onl
   const source = {
     id: 'cline',
     keyPrefix: 'cline',
+    stamp(file) {
+      if (!file.endsWith('.messages.json')) return null;
+      try {
+        const stat = fs.statSync(metaOf(file));
+        return `${stat.size}:${stat.mtimeMs}`;
+      } catch {
+        return '';
+      }
+    },
     onFile(data, file, emit, skip) {
       if (file.endsWith('.messages.json')) {
         rollups[`cline:${file}`] = onCliFile(data, file, emit, skip, state[`cline:${file}`]?.totals);
