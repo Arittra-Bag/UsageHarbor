@@ -10,7 +10,7 @@ test('converts a dmg to lzma in place and leaves other artifacts alone', { skip:
   const folder = mkdtempSync(path.join(tmpdir(), 'lzma-dmg-'));
   t.after(() => rmSync(folder, { recursive: true, force: true }));
   const dmg = path.join(folder, 'Sample.dmg');
-  execFileSync('hdiutil', ['create', '-size', '1m', '-fs', 'HFS+', '-volname', 'Sample', '-quiet', dmg]);
+  execFileSync('/usr/bin/hdiutil', ['create', '-size', '1m', '-fs', 'HFS+', '-volname', 'Sample', '-quiet', dmg]);
   assert.deepEqual(lzmaDmg({ artifactPaths: [dmg, path.join(folder, 'Sample.exe')] }), []);
-  assert.match(execFileSync('hdiutil', ['imageinfo', dmg], { encoding: 'utf8' }), /Format: ULMO/);
+  assert.match(execFileSync('/usr/bin/hdiutil', ['imageinfo', dmg], { encoding: 'utf8' }), /Format: ULMO/);
 });

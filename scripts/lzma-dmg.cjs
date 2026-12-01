@@ -7,7 +7,7 @@ module.exports = ({ artifactPaths }) => {
   for (const dmg of artifactPaths.filter(file => file.endsWith('.dmg'))) {
     const temp = dmg.slice(0, -4) + '.lzma.dmg';
     rmSync(temp, { force: true });
-    execFileSync('hdiutil', ['convert', dmg, '-format', 'ULMO', '-o', temp, '-quiet']);
+    execFileSync('/usr/bin/hdiutil', ['convert', dmg, '-format', 'ULMO', '-o', temp, '-quiet']);
     renameSync(temp, dmg);
   }
   return [];
