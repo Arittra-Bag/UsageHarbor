@@ -114,6 +114,12 @@ async function importStore({ file, account, stateDir }, { state, commit, summary
     // the start is safe, because each row's id keeps a call already stored from counting twice.
     const saved = state[key];
     let mark = saved?.identity === identity && Number.isSafeInteger(saved.id) && saved.id <= top ? saved.id : 0;
+    const save = (rows) => Promise.resolve(commit({ rows, states: { [key]: { id: mark, identity } }, limits: null })).catch((error) => {
+      commitError = error;
+      throw error;
+    });
+    // An emptied table gives no page that would save the reset, and rows past the old cursor could arrive before the next read.
+    if (saved && (saved.id !== mark || saved.identity !== identity)) await save([]);
     const join = tables.has('sessions');
     const page = db.prepare(`SELECT e.*, ${join ? 's.cwd' : 'NULL'} AS session_cwd FROM assistant_usage_events e
       ${join ? 'LEFT JOIN sessions s ON s.id = e.session_id' : ''} WHERE e.id > ? ORDER BY e.id LIMIT ?`);
@@ -142,12 +148,7 @@ async function importStore({ file, account, stateDir }, { state, commit, summary
       }
       mark = slice.at(-1).id;
       summary.rows += rows.length;
-      try {
-        await commit({ rows, states: { [key]: { id: mark, identity } }, limits: null });
-      } catch (error) {
-        commitError = error;
-        throw error;
-      }
+      await save(rows);
     }
   } catch (error) {
     if (commitError) throw commitError;

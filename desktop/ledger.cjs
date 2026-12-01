@@ -324,7 +324,8 @@ function openLedger(filename) {
     const at = toIso(value.at) ?? new Date().toISOString();
     // A quick read can meet an old file, so an older reading never replaces a newer one.
     const stored = toIso(storedLimit(source)?.at);
-    if (!stored || at >= stored) putLimit.run(source, JSON.stringify(value));
+    // Saved with the time it was compared by, so a reading without one cannot slip past this check next time.
+    if (!stored || at >= stored) putLimit.run(source, JSON.stringify({ ...value, at }));
     for (const window of limitWindows(source, value)) {
       const last = lastReading.get(source, window.name);
       if (last && (at < last.at || (at < iso(Date.parse(last.at) + HISTORY_EVERY) && last.usedPercent === window.usedPercent))) continue;

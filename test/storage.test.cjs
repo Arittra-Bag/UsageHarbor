@@ -506,6 +506,17 @@ test("limit history stores a reading when the percent moves or 10 minutes pass, 
   assert.deepEqual(readings().map(([when]) => when), [at(20 * 1440), at(20 * 1440), at(31 * 1440), at(31 * 1440)]);
 });
 
+test("a limit reading without a time is saved with the time it arrived, so an older reading still cannot replace it", t => {
+  const ledger = priced(t);
+  const before = Date.now();
+  ledger.setLimit("codex", { plan: "plus", primary: { used_percent: 30, window_minutes: 300 }, secondary: null });
+  const stored = Date.parse(ledger.limitAt("codex"));
+  assert.ok(stored >= before && stored <= Date.now());
+  ledger.setLimit("codex", { at: new Date(before - 60000).toISOString(), primary: { used_percent: 90, window_minutes: 300 }, secondary: null });
+  assert.equal(Date.parse(ledger.limitAt("codex")), stored);
+  assert.equal(ledger.limits(new Date(stored)).codex.usedPercent, 30);
+});
+
 test("limit history reports each window's highest reading per local day over 14 days", t => {
   const ledger = priced(t);
   const claude = (at, fiveHour, weekly) => ledger.setLimit("claude", { at, windows: [

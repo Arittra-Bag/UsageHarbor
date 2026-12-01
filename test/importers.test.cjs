@@ -531,6 +531,36 @@ test('Copilot CLI session store adds only sessions without an events file, read 
   assert.equal((await run(home, replaced.state)).rows.length, 0);
 });
 
+test('Copilot CLI session store saves a cursor reset at once when its table is emptied', async (t) => {
+  const home = tempHome(t);
+  const file = join(home, '.copilot', 'session-store.db');
+  fs.mkdirSync(join(file, '..'), { recursive: true });
+  const store = (fn) => {
+    const db = new DatabaseSync(file);
+    try { fn(db); } finally { db.close(); }
+  };
+  const add = (db, session, minutes) => {
+    const insert = db.prepare(`INSERT INTO assistant_usage_events (session_id, model, input_tokens, output_tokens, initiator, created_at)
+      VALUES (?, 'fixture-gpt', 100, 10, 'user', ?)`);
+    for (const minute of minutes) insert.run(session, at(minute));
+  };
+  // Without AUTOINCREMENT an emptied table numbers its rows from 1 again.
+  store((db) => {
+    db.exec(`CREATE TABLE assistant_usage_events (id INTEGER PRIMARY KEY, session_id TEXT NOT NULL, agent_id TEXT, model TEXT NOT NULL,
+      input_tokens INTEGER, output_tokens INTEGER, initiator TEXT, created_at TEXT)`);
+    add(db, 'fixture-old', [1, 2, 3]);
+  });
+  const first = await run(home);
+  assert.equal(first.rows.length, 3);
+  store((db) => db.exec('DELETE FROM assistant_usage_events'));
+  const emptied = await run(home, first.state);
+  assert.equal(emptied.rows.length, 0);
+  // More rows than the old cursor arrive before the next read, and none of them is skipped.
+  store((db) => add(db, 'fixture-new', [4, 5, 6, 7]));
+  const later = await run(home, emptied.state);
+  assert.deepEqual(later.rows.map((row) => row.extId), [1, 2, 3, 4].map((id) => `copilot:store:fixture-new:${id}`));
+});
+
 test('plan limits come only from the default folders, never from an added account', async (t) => {
   const home = tempHome(t);
   write(codexFile(home, 'rollout-default.jsonl'), [meta('fixture-default'), tokenCount(2, null, limit(10))]);

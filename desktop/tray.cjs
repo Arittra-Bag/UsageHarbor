@@ -40,12 +40,13 @@ function createTray({ open, toggleRelay, importNow, quit }) {
         const limit = limits?.[source];
         if (!limit) continue;
         anyLimit = true;
+        const unlimited = limit.windows?.some(window => window.name === limit.name && window.unlimited);
         if (limit.kind === "estimate") {
           items.push({ label: `${label} window: ${money(limit.cost)} so far`, enabled: false,
             sublabel: limit.end ? `Ends ${clock.format(new Date(limit.end))}, estimated` : undefined });
-        } else if (limit.usedPercent == null) {
-          // A real reading without a percent: say so, with its real reset time.
-          items.push({ label: `${label} ${limit.name} limit: usage not known`, enabled: false,
+        } else if (unlimited || limit.usedPercent == null) {
+          // An unlimited plan or a real reading without a percent: say which, with its real reset time, as the window does.
+          items.push({ label: `${label} ${limit.name} limit: ${unlimited ? "unlimited" : "usage not known"}`, enabled: false,
             sublabel: limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined });
         } else {
           items.push({ label: `${label} ${limit.name} limit: ${Math.round(limit.usedPercent)}% used`, enabled: false,
