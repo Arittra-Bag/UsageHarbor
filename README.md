@@ -72,6 +72,26 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 
 ## Install
 
+### One line, no prompt
+
+Paste one line into a terminal. It downloads the latest release from GitHub, checks it against the release's `SHA256SUMS.txt`, installs it and opens it. A file fetched this way is not marked as a browser download, so macOS and Windows do not show the first launch prompt. Run the same line again to update the app. Your settings and history are kept.
+
+macOS, Ubuntu and Debian:
+
+```sh
+curl -fsSL https://usage-harbor.vercel.app/install.sh | sh
+```
+
+Windows PowerShell:
+
+```powershell
+irm https://usage-harbor.vercel.app/install.ps1 | iex
+```
+
+You can read each script first: [install.sh](site/install.sh) and [install.ps1](site/install.ps1). On Ubuntu and Debian the script runs `sudo apt-get install`, which may ask for your password.
+
+### Download in a browser
+
 Pick an installer on the [download page](https://usage-harbor.vercel.app/#install) or from [GitHub Releases](https://github.com/Arittra-Bag/UsageHarbor/releases), where availability and checksums are listed. You do not need Homebrew, Node.js or Python.
 
 | Platform | Installer | Architecture |
@@ -83,6 +103,8 @@ Pick an installer on the [download page](https://usage-harbor.vercel.app/#instal
 CI artifacts are for testing.
 
 ### First launch
+
+This applies to an installer you downloaded in a browser. The one line install above skips it.
 
 The installers are not yet signed by Apple or Microsoft, so each system asks once. Check the file against `SHA256SUMS.txt` from the release first.
 
