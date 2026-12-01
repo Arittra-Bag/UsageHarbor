@@ -5,6 +5,11 @@ const { exists, collect, extraRoots, importFiles, iso, count, project, newSummar
 
 const LINE_TYPE = /"type":"([a-z_]+)"/;
 const WANTED = new Set(['session_meta', 'turn_context', 'token_usage_record']);
+// session_meta originator values mapped to the front end that started the session. Any other value is kept as written.
+const VIA = new Map([
+  ['codex_cli_rs', 'cli'], ['codex-tui', 'cli'], ['codex_vscode', 'vscode'], ['Codex Desktop', 'desktop'], ['codex_sdk_ts', 'sdk'],
+  ['T3 Code', 't3-code'], ['t3code_desktop', 't3-code'],
+]);
 const FIELDS = ['input_tokens', 'cached_input_tokens', 'cache_write_input_tokens', 'output_tokens', 'reasoning_output_tokens', 'total_tokens'];
 
 // Lines start {"timestamp":"…",("ordinal":N,)?"type":"…", so the first "type" is the line's own.
@@ -13,12 +18,14 @@ function wants(head) {
   return WANTED.has(type) || (type === 'event_msg' && head.includes('"type":"token_count"'));
 }
 
+const text = (value) => (typeof value === 'string' && value ? value : null);
+
 function newCtx() {
-  return { session: null, cwd: null, provider: null, model: null, turns: false, mode: null, totals: null };
+  return { session: null, cwd: null, provider: null, model: null, turns: false, mode: null, totals: null, meta: false, branch: null, agent: null, via: null, seat: null };
 }
 
 function toRow(ctx, at, extId, usage) {
-  return {
+  const row = {
     source: 'codex',
     extId,
     at,
@@ -26,7 +33,7 @@ function toRow(ctx, at, extId, usage) {
     model: ctx.model,
     client: 'Codex',
     project: project(ctx.cwd),
-    branch: null,
+    branch: ctx.branch ?? null,
     session: ctx.session,
     endpoint: 'codex',
     status: 200,
@@ -41,8 +48,12 @@ function toRow(ctx, at, extId, usage) {
     geo: null,
     keyHint: null,
     knownCost: null,
-    agent: null,
+    agent: ctx.agent ?? null,
   };
+  // The 2.0 fields are optional, so a rollout that does not carry them leaves them out.
+  if (ctx.via) row.via = ctx.via;
+  if (ctx.seat) row.seat = ctx.seat;
+  return row;
 }
 
 function totalsOf(usage) {
@@ -54,6 +65,17 @@ function totalsOf(usage) {
 function onLine(line, ctx, emit, limits) {
   const payload = line.payload || {};
   if (line.type === 'session_meta') {
+    // A forked or spawned thread replays its parent's session_meta after its own. Only the first describes this file.
+    if (!ctx.meta) {
+      ctx.meta = true;
+      ctx.branch = text(payload.git?.branch);
+      // source is a string for a thread the person started and { subagent } for one Codex started. Without it the kind is unknown.
+      ctx.agent = payload.source == null ? null : payload.source.subagent != null ? 'subagent' : 'main';
+      const originator = text(payload.originator);
+      ctx.via = originator && (VIA.get(originator) ?? originator);
+      // The raw workspace id. The ledger hashes it.
+      ctx.seat = text(payload.creator_account_id);
+    }
     ctx.session = payload.id ?? payload.session_id ?? ctx.session;
     ctx.cwd = payload.cwd ?? ctx.cwd;
     ctx.provider = payload.model_provider ?? ctx.provider;
