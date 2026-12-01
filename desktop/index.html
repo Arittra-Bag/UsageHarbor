@@ -72,6 +72,27 @@
             <div class="limit-list" id="limit-list"></div>
           </section>
 
+          <section class="card" id="switch" aria-labelledby="switch-title" hidden>
+            <div class="card-head top">
+              <div class="prose"><h2 id="switch-title">Continue on another folder</h2><p class="note" id="switch-why"></p></div>
+              <label class="field">Folder<select id="switch-to"></select></label>
+            </div>
+            <p class="note" id="switch-session"></p>
+            <div class="snippet" id="switch-body">
+              <div class="card-head center">
+                <h3>Run this in your own terminal</h3>
+                <div class="segmented" role="radiogroup" aria-label="System for the command">
+                  <label><input type="radio" name="switch-shell" value="posix">macOS and Linux</label>
+                  <label><input type="radio" name="switch-shell" value="windows">Windows</label>
+                </div>
+              </div>
+              <div class="code"><pre class="mono" id="switch-command"></pre><button type="button" class="btn small" data-copy="switch-command" aria-label="Copy the command">Copy</button></div>
+              <p class="banner warn" id="switch-cross" hidden>The whole conversation moves into the other account's organization. Its retention, training and admin rules apply from then on, earlier thinking may be dropped, and the first reply may cost more.</p>
+              <ul class="notes" id="switch-notes"></ul>
+              <div class="actions"><button type="button" class="btn" id="switch-copy">Copy the session file first</button><span class="note" id="switch-copied"></span></div>
+            </div>
+          </section>
+
           <section class="card" id="window-use" aria-labelledby="window-use-title">
             <div class="card-head center">
               <div><h2 id="window-use-title">What used this window</h2><p class="note" id="window-use-note"></p></div>
@@ -263,6 +284,15 @@
             <ul class="list" id="sources"></ul>
           </section>
 
+          <section class="card" id="accounts" aria-labelledby="accounts-title">
+            <div><h2 id="accounts-title">Accounts</h2><p class="note">Each Claude Code and Codex folder on this computer and the account it is signed in to. The email shows only here.</p></div>
+            <ul class="list" id="account-list"></ul>
+            <div class="rows">
+              <label class="line"><span>Codex check<span class="note block">Opt-in. Runs your own Codex about every 15 minutes while this window is open and asks it for your plan limits.</span></span><input type="checkbox" role="switch" id="codex-check"></label>
+              <div class="line"><span class="note" id="codex-check-state" role="status"></span><button type="button" class="btn" id="codex-check-now">Check now</button></div>
+            </div>
+          </section>
+
           <section class="card" aria-labelledby="statusline-title">
             <div class="card-head top">
               <div class="prose">
@@ -341,15 +371,8 @@
     <dialog id="folder-sheet" class="sheet" closedby="any" aria-labelledby="folder-title">
       <form id="folder-form" autocomplete="off">
         <div><h2 id="folder-title">Add a folder</h2><p class="note">For a second account, or logs kept somewhere else. Its calls are grouped under the name you give it.</p></div>
-        <!-- The tools main.cjs takes extra folders for. -->
-        <label class="field">Tool<select id="folder-tool">
-          <option value="claude-code">Claude Code</option>
-          <option value="codex">Codex</option>
-          <option value="gemini">Gemini CLI</option>
-          <option value="copilot">Copilot CLI</option>
-          <option value="cline">Cline, Roo Code, Kilo Code</option>
-          <option value="qwen">Qwen Code</option>
-        </select></label>
+        <!-- Filled from state.folderSources, the tools main.cjs takes extra folders for. -->
+        <label class="field">Tool<select id="folder-tool"></select></label>
         <label class="field">Name for this folder<input id="folder-label" required maxlength="40" placeholder="Work account" spellcheck="false"></label>
         <p class="toast error" id="folder-error" role="alert"></p>
         <div class="actions"><button type="button" class="btn" commandfor="folder-sheet" command="close">Cancel</button><button type="submit" class="btn primary">Choose folder</button></div>

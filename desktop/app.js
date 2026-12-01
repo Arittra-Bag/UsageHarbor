@@ -69,12 +69,8 @@ const TOOL_NAMES = { "claude-code": "Claude Code", codex: "Codex", opencode: "Op
   cline: "Cline, Roo Code, Kilo Code", qwen: "Qwen Code", relay: "API via relay" };
 // Tools with a colour of their own. The rest share a neutral one, so charts stay readable with dozens of tools.
 const COLOURED = new Set(TOOL_IDS);
-// Forks and sibling tools report their own client name but share one source.
-const ALIASES = { Cline: "cline", "Cline CLI": "cline", "Roo Code": "cline", "Kilo Code": "cline", "Zoo Code": "cline",
-  Pi: "pi", OMP: "pi", "Prime Agent": "pi", Senpi: "pi", Kimchi: "pi", "gajae-code": "pi", "Kimi Code": "kimi", "Kimi CLI": "kimi" };
 // Models a tool runs for itself that have no public price. Nobody can price them, so they are named instead of asked for.
 const NO_PUBLIC_PRICE = { "codex-auto-review": "Codex's approval reviewer" };
-const toolId = name => ALIASES[name] ?? Object.keys(TOOL_NAMES).find(id => TOOL_NAMES[id] === name) ?? "relay";
 const tone = id => "t-" + (COLOURED.has(id) ? id : "muted");
 const swatch = id => { const s = el("span", "swatch " + tone(id)); s.setAttribute("aria-hidden", "true"); return s; };
 
@@ -351,26 +347,71 @@ function sparkline(peaks, sourceId, label) {
   return svg;
 }
 
+const ORIGINS = { statusline: "Statusline", "claude-cache": "Cached by Claude Code", "claude-app": "Claude app", "codex-check": "Codex check", log: "Logs" };
+const capital = value => value ? value.charAt(0).toUpperCase() + value.slice(1) : null;
+
+// Short age for a chip: "just now", "2 min ago", "3 h ago", "2 days ago".
+function age(iso) {
+  const minutes = Math.max(0, Math.round((Date.now() - Date.parse(iso)) / 60000));
+  return minutes < 1 ? "just now" : minutes < 90 ? `${minutes} min ago` : minutes < 2880 ? `${Math.round(minutes / 60)} h ago` : `${Math.round(minutes / 1440)} days ago`;
+}
+
+// Where a reading came from and how old it is. It is stale once it is older than its shortest window.
+function sourceChip(reading) {
+  const at = reading.observedAt ?? reading.at;
+  const shortest = Math.min(...(reading.windows ?? []).map(w => w.windowMinutes ?? Infinity));
+  const stale = Boolean(at) && Date.now() - Date.parse(at) > shortest * 60000;
+  return el("span", stale ? "chip quiet stale" : "chip quiet", [ORIGINS[reading.origin] ?? "Logs", at ? age(at) : null, stale ? "stale" : null].filter(Boolean).join(" · "));
+}
+
+// The folder a seat belongs to. A reading without a seat is the default folder's.
+const seatHome = (kind, seat) => (state.accounts ?? []).find(a => a.kind === kind && (seat ? a.seats.some(s => s.seat === seat) : a.isDefault));
+const homeName = home => home.isDefault ? "Default folder" : home.label;
+
+// Folder label, organization and seat tier. Never the email, which only Sources and settings shows.
+const homeTitle = (home, info = home.seats[0]) => [homeName(home), info?.orgName, capital(info?.seatTier)].filter(Boolean).join(" · ");
+function seatName(kind, seat) {
+  const home = seatHome(kind, seat);
+  return home ? homeTitle(home, home.seats.find(s => s.seat === seat)) : "Another account";
+}
+
+function seatRow(kind, reading, toolName) {
+  const row = el("div", "seat");
+  const name = seatName(kind, reading.seat);
+  const tag = el("span", "tag");
+  tag.append(name, sourceChip(reading));
+  const grid = el("div", "windows");
+  grid.append(...reading.windows.filter(w => w.usedPercent != null || w.unlimited).map(w => limitWindow(w, `${toolName} ${name}`)));
+  row.append(tag, grid);
+  return row;
+}
+
 function renderLimits() {
   const limits = state.limits ?? {};
   const present = LIMIT_TOOLS.filter(([key]) => limits[key]);
   get("limits").hidden = !present.length;
   get("limit-list").replaceChildren(...present.map(([key, sourceId, toolName]) => {
     const limit = limits[key];
+    const seats = limit.bySeat ?? [];
+    // One row per seat once a tool has more than one, or when only another folder's seat has a reading.
+    const perSeat = seats.length > 1 || (seats.length > 0 && limit.kind !== "actual");
     const item = el("div", "limit");
     const head = el("div", "limit-head");
     const tag = el("span", "tag");
     const actual = limit.kind !== "estimate";
     tag.append(swatch(sourceId), toolName, el("span", actual ? "chip" : "chip off", actual ? "Actual" : "Estimate"));
-    const meta = [limit.plan ? `${limit.plan.charAt(0).toUpperCase() + limit.plan.slice(1)} plan` : null, actual && limit.at ? `read ${ago(limit.at)}` : null].filter(Boolean).join(" · ");
-    head.append(tag, el("span", "note", meta));
+    if (limit.kind === "actual" && !perSeat) tag.append(sourceChip(limit));
+    head.append(tag, el("span", "note", limit.plan ? `${capital(limit.plan)} plan` : ""));
     item.append(head);
 
-    const windows = (limit.windows ?? []).filter(w => w.usedPercent != null || w.unlimited);
-    const grid = el("div", "windows");
-    if (windows.length) grid.append(...windows.map(w => limitWindow(w, toolName)));
-    else if (limit.start && limit.end) grid.append(estimateWindow(limit));
-    item.append(grid);
+    // With a row per seat the default account's reading is one of them, so only an estimate shows on its own.
+    if (!perSeat || limit.kind === "estimate") {
+      const windows = (limit.windows ?? []).filter(w => w.usedPercent != null || w.unlimited);
+      const grid = el("div", "windows");
+      if (windows.length) grid.append(...windows.map(w => limitWindow(w, toolName)));
+      else if (limit.start && limit.end) grid.append(estimateWindow(limit));
+      item.append(grid);
+    }
     if (!actual) {
       const why = el("p", "note", `${toolName} does not write its limits to its logs, so this is estimated from your activity. `);
       const link = el("a", null, key === "claude" ? "Show real Claude limits" : "See Sources and settings");
@@ -378,9 +419,10 @@ function renderLimits() {
       why.append(link, key === "claude" ? " in Sources and settings." : "");
       item.append(why);
     }
+    if (perSeat) item.append(...seats.map(reading => seatRow(key, reading, toolName)));
 
     const peaks = dailyPeaks((state.limitHistory?.[key] ?? []).filter(p => p.name === limit.name && p.usedPercent != null));
-    if (peaks.filter(v => v != null).length > 1) {
+    if (limit.kind !== "none" && peaks.filter(v => v != null).length > 1) {
       const peak = Math.max(...peaks.filter(v => v != null));
       const label = `${windowName(limit)}, highest reading each day for the last 14 days. Highest ${Math.round(peak)}%.`;
       const row = el("div", "history");
@@ -390,6 +432,102 @@ function renderLimits() {
     return item;
   }));
   renderWindowUse();
+  renderSwitch();
+}
+
+const SESSION_SOURCES = { claude: "claude-code", codex: "codex" };
+let switchTo = null;
+let switchAsk = null;
+let switchNow = null;
+let switchCopied = "";
+
+// The first Claude Code or Codex seat at or above the first alert mark that has another folder of its tool to go to.
+function switchOffer() {
+  const first = Math.min(...thresholdsOf());
+  for (const [kind, , toolName] of LIMIT_TOOLS.filter(([kind]) => SESSION_SOURCES[kind])) {
+    const homes = (state.accounts ?? []).filter(a => a.kind === kind);
+    for (const reading of state.limits?.[kind]?.bySeat ?? []) {
+      const used = Math.max(0, ...reading.windows.map(w => w.usedPercent ?? 0));
+      const from = seatHome(kind, reading.seat);
+      const targets = homes.filter(home => home !== from);
+      if (used >= first && targets.length) return { kind, toolName, reading, used, from, targets };
+    }
+  }
+  return null;
+}
+
+// The newest session of the tool. Sessions do not name their folder, so the card shows which one it picked.
+function latestSession(kind) {
+  const newest = (state.sessions ?? []).filter(s => s.source === SESSION_SOURCES[kind] && s.id)
+    .sort((a, b) => Date.parse(b.endedAt ?? b.startedAt) - Date.parse(a.endedAt ?? a.startedAt))[0];
+  const used = state.windowUse?.[kind]?.bySession?.find(s => s.session);
+  return newest ?? (used ? { id: used.session, folder: used.folder } : null);
+}
+
+// The home folder is the one that holds the default Claude or Codex folder.
+function homeFolder() {
+  const dir = (state.accounts ?? []).find(home => home.isDefault)?.dir;
+  return dir ? dir.slice(0, Math.max(dir.lastIndexOf("/"), dir.lastIndexOf("\\"))) : null;
+}
+
+// Paths in prose start at ~. A resolved path can carry macOS's /private prefix for /var and /tmp, so that goes too.
+function tilde(value) {
+  const home = homeFolder();
+  if (!home || value == null) return value;
+  const escaped = home.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  return String(value).replace(new RegExp("(?:/private)?" + escaped + "(?=[\\\\/\\s.,']|$)", "g"), "~");
+}
+
+// The main process names the tool by its id in errors, so the card says its name instead.
+const switchProse = (message, toolName) => tilde(String(message).replace(/\b(claude|codex) session\b/g, `${toolName} session`).replace(/ under /g, " in "));
+
+// A POSIX shell expands ~ right after = in an assignment. PowerShell keeps it literal, so its line keeps the full path.
+function shortCommand(command) {
+  const home = homeFolder();
+  return home && !home.includes("'") ? command.replace(`='${home}/`, "=~/'") : command;
+}
+
+function renderSwitch() {
+  const offer = switchOffer();
+  get("switch").hidden = !offer;
+  if (!offer) return;
+  const { kind, toolName, reading, used, from, targets } = offer;
+  if (!targets.some(home => home.id === switchTo)) switchTo = targets[0].id;
+  const to = targets.find(home => home.id === switchTo);
+  text("switch-title", `Continue on ${to.isDefault ? "the default folder" : to.label}`);
+  text("switch-why", `${toolName} on ${seatName(kind, reading.seat)} is at ${Math.round(used)}% of a plan limit. You can carry on in another folder signed in to another of your accounts. Usage Harbor runs nothing: you copy the command and run it yourself.`);
+  const select = get("switch-to");
+  if (document.activeElement !== select) {
+    select.replaceChildren(...targets.map(home => {
+      const option = el("option", null, homeTitle(home));
+      option.value = home.id;
+      return option;
+    }));
+    select.value = switchTo;
+  }
+  for (const radio of document.querySelectorAll("[name=switch-shell]")) radio.checked = radio.value === shell;
+
+  const session = latestSession(kind);
+  text("switch-session", session
+    ? `Your latest ${toolName} session: ${tilde(session.folder) ?? "no folder"}${session.endedAt ? `, ${ago(session.endedAt)}` : ""}.`
+    : `No ${toolName} session is known in this range, so there is no command to show yet. Pick a longer range or start a session first.`);
+  get("switch-body").hidden = !session;
+  if (!session) return;
+  const input = { tool: kind, fromSeat: reading.seat ?? from?.seats[0]?.seat ?? null, toId: to.id, sessionId: session.id };
+  const key = JSON.stringify(input);
+  if (switchAsk?.key !== key) {
+    switchAsk = { key, result: null };
+    switchCopied = "";
+    const answer = result => { if (switchAsk.key === key) { switchAsk.result = result; renderSwitch(); } };
+    harbor.switchCommand(input).then(answer, error => answer({ error: errorText(error) }));
+  }
+  switchNow = { tool: kind, toolName, fromId: from?.id, toId: to.id, sessionId: session.id };
+  const result = switchAsk.result ?? {};
+  text("switch-command", result.error ? switchProse(result.error, toolName) : (shell === "windows" ? result.powershell : result.posix && shortCommand(result.posix)) ?? "");
+  get("switch-cross").hidden = !result.crosses;
+  get("switch-notes").replaceChildren(...(result.notes ?? []).map(note => el("li", null, switchProse(note, toolName))));
+  get("switch-copy").disabled = !from;
+  text("switch-copied", from ? switchCopied : "Usage Harbor cannot tell which folder this seat's sessions are in, so it cannot copy one.");
 }
 
 function renderWindowUse() {
@@ -916,6 +1054,8 @@ function renderSettings() {
   const relay = state.relay ?? {};
   renderStatusline();
   renderThresholds();
+  renderAccounts();
+  renderFolderTools();
   get("check-updates").checked = settings.checkUpdates !== false;
   for (const radio of document.querySelectorAll("[name=theme]")) radio.checked = radio.value === (settings.theme ?? "system");
   const sources = state.sources ?? [];
@@ -1014,6 +1154,59 @@ function renderGeneral(settings) {
   text("version", `Usage Harbor ${state.version ?? ""} · no account, no telemetry, MIT license`);
 }
 
+const CODEX_ERRORS = { "codex-missing": `Codex was not found on this ${/Mac/.test(navigator.platform) ? "Mac" : "computer"}.`,
+  "codex-too-old": "Your Codex is too old to report its limits. Update Codex and check again.",
+  timeout: "Codex did not answer in time.", "codex-error": "Codex could not report its limits." };
+
+// Every Claude Code and Codex folder found, with the account it is signed in to. The email shows here and nowhere else.
+function renderAccounts() {
+  const accounts = state.accounts ?? [];
+  get("account-list").replaceChildren(...accounts.map(home => {
+    const item = el("li");
+    const body = el("div", "body");
+    const sourceId = SESSION_SOURCES[home.kind];
+    const title = el("p", null, `${TOOL_NAMES[sourceId] ?? home.kind} · ${homeName(home)}`);
+    title.append(el("span", home.added ? "chip" : "chip off", home.added ? "Read" : "Not added"));
+    const seat = home.seats[0];
+    body.append(title, el("p", null, seat ? [seat.email, seat.orgName, capital(seat.seatTier), capital(seat.role)].filter(Boolean).join(" · ")
+      : home.kind === "codex" ? "The account shows after a Codex check." : "No account found in this folder."));
+    const where = el("p");
+    where.append(el("code", null, tilde(home.dir)));
+    body.append(where);
+    item.append(swatch(sourceId), body);
+    if (!home.added) {
+      const add = el("button", "btn small", "Add");
+      add.type = "button";
+      add.setAttribute("aria-label", `Add the ${home.label} ${TOOL_NAMES[sourceId]} folder`);
+      add.addEventListener("click", () => void act(add, () => harbor.addHome(home.kind, home.id),
+        `Added the ${home.label} folder. Its calls are grouped under that name.`));
+      item.append(add);
+    }
+    return item;
+  }));
+  if (!accounts.length) get("account-list").append(el("li", "note", "No Claude Code or Codex folder was found on this computer."));
+  const check = state.codexCheck ?? {};
+  get("codex-check").checked = !!check.enabled;
+  get("codex-check-now").disabled = !check.enabled;
+  text("codex-check-state", !check.enabled ? "Off. Codex limits come from its logs."
+    : check.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"]
+    : check.lastAt ? `Codex answered ${ago(check.lastAt)}.` : "Checking soon.");
+}
+
+// The tools the main process takes extra folders for. Redrawn only when they change, so an open sheet keeps its choice.
+function renderFolderTools() {
+  const ids = state.folderSources ?? [];
+  const select = get("folder-tool");
+  const key = ids.map(id => id + "=" + TOOL_NAMES[id]).join();
+  if (select.dataset.key === key) return;
+  select.dataset.key = key;
+  select.replaceChildren(...ids.map(id => {
+    const option = el("option", null, TOOL_NAMES[id] ?? id);
+    option.value = id;
+    return option;
+  }));
+}
+
 // Extra folders of one source, each with its own read summary when the last read found it.
 function folderParts(source, sources, settings) {
   const extra = (settings.extraFolders ?? []).filter(f => f.source === source.id);
@@ -1049,10 +1242,13 @@ function renderStatusline() {
   const status = get("statusline-state");
   status.className = "note" + (line.error ? " c-clay" : line.note ? " c-amber" : "");
   const own = line.previous ? " Your own statusline still runs first." : "";
+  // Without the bridge Claude limits come from the reading Claude Code saves, and only without one are they estimated.
+  const unset = state.limits?.claude?.kind === "estimate" ? "Not installed. Plan limits for Claude are estimated from activity."
+    : "Not installed. Claude limits come from the reading Claude Code saves, which can be a few minutes old.";
   // A session billed to an API key runs Claude Code without sharing limits, so running and sharing are told apart.
   status.textContent = line.error ? line.error
     : !line.available && !line.installed ? "Claude Code was not found on this computer."
-    : !line.installed ? "Not installed. Plan limits for Claude are estimated from activity."
+    : !line.installed ? unset
     : line.note ? `Installed. ${line.note}${own}`
     : line.limitsSeenAt ? `Installed. Claude Code last shared its limits ${ago(line.limitsSeenAt)}.${own}`
     : line.lastSeenAt ? `Installed. Claude Code last ran ${ago(line.lastSeenAt)} without sharing plan limits.${own}`
@@ -1064,8 +1260,9 @@ function renderThresholds() {
   const on = thresholdsOf();
   for (const chip of document.querySelectorAll("[data-threshold]")) chip.setAttribute("aria-pressed", String(on.includes(Number(chip.dataset.threshold))));
   const line = state.statusline ?? {};
-  // Without the statusline Claude has an estimate but no percent, so it cannot cross a mark.
-  const claude = line.available && !line.installed ? " Claude Code alerts need Show real Claude limits, above." : "";
+  // An estimate has no percent, so it cannot cross a mark. A cached or statusline reading can.
+  const claude = line.available && !line.installed && state.limits?.claude?.kind === "estimate"
+    ? " Claude Code alerts need a real reading. Show real Claude limits, above, gives one." : "";
   text("thresholds-note", (on.length ? `Alerts at ${on.map(n => n + "%").join(", ")} of any plan limit.` : "No alerts. Pick a mark to get one.") + claude);
 }
 
@@ -1221,7 +1418,7 @@ for (const button of document.querySelectorAll("[data-copy]")) {
     button.focus();
   });
 }
-for (const radio of document.querySelectorAll("[name=shell]")) radio.addEventListener("change", () => { shell = radio.value; renderBudgets(); });
+for (const radio of document.querySelectorAll("[name=shell]")) radio.addEventListener("change", () => { shell = radio.value; renderBudgets(); renderSwitch(); });
 get("relay-on").addEventListener("change", event => void act(null, () => harbor.setSetting("relayPaused", !event.target.checked),
   event.target.checked ? "The relay is on." : "The relay is paused."));
 get("plans-form").addEventListener("submit", event => {
@@ -1295,6 +1492,29 @@ get("folder-form").addEventListener("submit", async event => {
     button.disabled = false;
   }
 });
+get("switch-to").addEventListener("change", event => { switchTo = event.target.value; renderSwitch(); });
+for (const radio of document.querySelectorAll("[name=switch-shell]")) radio.addEventListener("change", () => { shell = radio.value; renderSwitch(); renderBudgets(); });
+// Only on the person's click: the file is copied, never moved, and the result is said in place.
+get("switch-copy").addEventListener("click", async event => {
+  const button = event.currentTarget;
+  const key = switchAsk?.key;
+  let copied = false;
+  button.disabled = true;
+  try {
+    const { toolName, ...input } = switchNow;
+    const result = await harbor.copySession(input);
+    copied = Boolean(result.copied);
+    switchCopied = switchProse(copied ? `Copied the session file to ${result.copied}.` : result.error, toolName);
+  } catch (error) {
+    switchCopied = switchProse(errorText(error), switchNow.toolName);
+  }
+  button.disabled = false;
+  if (switchAsk?.key === key) text("switch-copied", switchCopied);
+  say(switchCopied, !copied);
+});
+get("codex-check").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheck", event.target.checked),
+  event.target.checked ? "The Codex check is on." : "The Codex check is off."));
+get("codex-check-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.checkCodexNow()));
 get("tray-title").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked)));
 for (const radio of document.querySelectorAll("[name=theme]")) radio.addEventListener("change", () => void act(null, () => harbor.setSetting("theme", radio.value)));
 get("export-csv").addEventListener("click", event => void act(event.currentTarget, () => harbor.exportCsv()));

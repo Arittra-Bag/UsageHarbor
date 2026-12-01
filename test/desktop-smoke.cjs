@@ -6,6 +6,7 @@ const { execFileSync } = require("node:child_process");
 const net = require("node:net");
 const path = require("node:path");
 const { tmpdir } = require("node:os");
+const { createHash } = require("node:crypto");
 const { createPricer } = require("../desktop/pricing.cjs");
 
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -57,6 +58,36 @@ function writeFixtureLogs(home, now) {
   ].reduce((sum, row) => sum + price(row).cost, 0);
 }
 
+// Two Claude folders signed in to two organizations. The work seat's cached usage is past the first alert mark, and its
+// alert counts as already sent, so the run raises no desktop notification. Only the approved account keys are written.
+function writeFixtureAccounts(home, now) {
+  const login = (org, name, type, tier) => ({ accountUuid: "acct-smoke", emailAddress: "smoke@example.com", organizationUuid: org,
+    organizationName: name, organizationType: type, seatTier: tier, organizationRole: "member" });
+  const resetsAt = new Date(now + 2 * 3600000).toISOString();
+  writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: login("org-smoke-home", "Personal", "claude_max", "max") }));
+  mkdirSync(path.join(home, ".claude-work"));
+  writeFileSync(path.join(home, ".claude-work", ".claude.json"), JSON.stringify({ oauthAccount: login("org-smoke-work", "Acme", "claude_team", "standard"),
+    cachedUsageUtilization: { fetchedAtMs: now - 120000, utilization: { five_hour: { utilization: 96, resets_at: resetsAt },
+      seven_day: { utilization: 20, resets_at: new Date(now + 72 * 3600000).toISOString() } } } }));
+  const seat = createHash("sha256").update("org-smoke-work").digest("hex").slice(0, 16);
+  return { [`claude|${seat}|5 hour|${Date.parse(resetsAt)}`]: 95 };
+}
+
+// Overview and settings in both themes, for the design record.
+async function shootThemes(page, shots, name, anchor) {
+  for (const theme of ["light", "dark"]) {
+    // The setting drives the window chrome. Under Playwright the page's media query needs emulating as well.
+    await page.evaluate(value => harbor.setSetting("theme", value), theme);
+    await page.emulateMedia({ colorScheme: theme });
+    await page.waitForFunction(dark => matchMedia("(prefers-color-scheme: dark)").matches === dark, theme === "dark");
+    await page.locator(anchor).evaluate(node => node.scrollIntoView({ block: "start" }));
+    await page.waitForTimeout(400);
+    await page.screenshot({ path: path.join(shots, `${name}-${theme}.png`) });
+  }
+  await page.evaluate(() => harbor.setSetting("theme", "system"));
+  await page.emulateMedia({ colorScheme: null });
+}
+
 async function main() {
   const playwright = process.argv[2];
   if (!playwright || !path.isAbsolute(playwright)) throw new Error("Supply an absolute Playwright module path.");
@@ -66,13 +97,15 @@ async function main() {
   const home = path.join(temp, "home");
   mkdirSync(profile);
   // No price download during the test, so the bundled list sets every cost.
-  writeFileSync(path.join(profile, "settings.json"), JSON.stringify({ autoPrices: false }));
   const expected = writeFixtureLogs(home, Date.now());
+  const alerted = writeFixtureAccounts(home, Date.now());
+  writeFileSync(path.join(profile, "settings.json"), JSON.stringify({ autoPrices: false, alerted }));
   assert.ok(expected > 0.5, "The fixture models must be in the bundled price list.");
   const port = await freePort();
   const relay = `http://127.0.0.1:${port}/v1/models`;
   const env = { ...process.env, USAGE_HARBOR_HOME: profile, USAGE_HARBOR_SCAN_HOME: home, USAGE_HARBOR_PORT: String(port) };
-  delete env.OPENAI_ADMIN_KEY;
+  // The app reads these folders too, so a real one set in the shell must not reach the test.
+  for (const name of ["OPENAI_ADMIN_KEY", "CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete env[name];
   const app = await _electron.launch({ executablePath: require("electron"), args: [path.resolve(__dirname, "../desktop/main.cjs")], env });
   const shots = process.env.HARBOR_SCREENSHOTS;
   try {
@@ -94,6 +127,38 @@ async function main() {
     await page.locator("#overview-title").waitFor();
     await page.waitForFunction(text => document.getElementById("cost").textContent === text, money(expected));
     await page.locator("#limit-list").getByText("42% used").waitFor();
+    // Only the work seat has a reading, so it gets its own row, named without the email, with its source and age.
+    const limitsCard = page.locator("#limits");
+    await limitsCard.locator(".seat").getByText("work · Acme · Standard").waitFor();
+    await limitsCard.getByText(/^Cached by Claude Code · \d+ min ago$/).waitFor();
+    await limitsCard.getByText(/^Logs · /).waitFor();
+    assert.ok(!(await limitsCard.textContent()).includes("@example.com"), "The limits card must not show an email.");
+    // The work seat is past the first mark, so the switch card offers the default folder with the exact command.
+    const switchCard = page.locator("#switch");
+    await switchCard.getByRole("heading", { name: "Continue on the default folder" }).waitFor();
+    // A timeout here names what the card shows instead, so a failure on another platform explains itself.
+    const showCard = async error => { throw new Error(`The switch card shows: ${await switchCard.textContent()}`, { cause: error }); };
+    await page.waitForFunction(() => /claude --resume smoke-session\b/.test(document.getElementById("switch-command").textContent)).catch(showCard);
+    const command = await page.locator("#switch-command").textContent();
+    // PowerShell sets the variable for this one command and puts the old value back, even after Ctrl+C.
+    const powershell = `& { $old = $env:CLAUDE_CONFIG_DIR; try { $env:CLAUDE_CONFIG_DIR = '${path.join(home, ".claude")}'; claude --resume smoke-session } finally { $env:CLAUDE_CONFIG_DIR = $old } }`;
+    // A POSIX shell expands ~ after =, so that line starts at the home folder. PowerShell keeps the full path.
+    assert.equal(command, process.platform === "win32" ? powershell
+      : "CLAUDE_CONFIG_DIR=~/'.claude' claude --resume smoke-session");
+    assert.ok(await page.locator("#switch-cross").isVisible(), "A move from a Team seat to a personal one must warn.");
+    assert.ok(await page.locator("#switch-notes li").count() > 0);
+    await page.locator("[name=switch-shell][value=windows]").check();
+    assert.equal(await page.locator("#switch-command").textContent(), powershell);
+    await page.locator("[name=switch-shell][value=posix]").check();
+    // The copy runs only on this click. The session lives in the default folder, so the work folder has none to copy.
+    await page.locator("#switch-copy").click();
+    // Prose names the tool and starts paths at ~, never the raw tool id or the full home path.
+    // Windows writes the same short path with its own separator.
+    const workFolder = process.platform === "win32" ? "~\\.claude-work" : "~/.claude-work";
+    await page.waitForFunction(text => document.getElementById("switch-copied").textContent === text,
+      `No Claude Code session smoke-session in ${workFolder}.`).catch(showCard);
+    // The shell choice is shared with the relay snippet, so this platform's default goes back before that check.
+    await page.locator(`[name=switch-shell][value=${process.platform === "win32" ? "windows" : "posix"}]`).check();
     // The Codex window is weekly, so its start and end fall on the same weekday and must show different dates.
     await page.locator("[name=window][value=codex]").check();
     const span = (await page.locator("#window-use-note").textContent()).split(", ").slice(1).join(", ").split(" to ");
@@ -138,6 +203,10 @@ async function main() {
         rate_limits: { five_hour: { used_percentage: 37, resets_at: now + 3 * 3600 },
           seven_day: { used_percentage: 12, resets_at: now + 4 * 86400 } } }) });
       await page.locator("#limit-list").getByText("37% used").waitFor({ timeout: 45000 });
+      // Two seats with readings: one row each, the default one named by its folder and organization.
+      await limitsCard.locator(".seat").getByText("Default folder · Personal · Max").waitFor();
+      await limitsCard.getByText(/^Statusline · /).waitFor();
+      if (shots) await shootThemes(page, shots, "limits", "#limits");
       const card = text => document.getElementById("statusline-state").textContent.includes(text);
       await page.waitForFunction(card, "last shared its limits");
       // A session billed to an API key shares no limits, so the card warns instead of claiming fresh ones.
@@ -190,6 +259,20 @@ async function main() {
     await page.waitForFunction(() => document.getElementById("plan-ratio").textContent.trim() !== "");
     await page.locator('a[href="#settings"]').first().click();
     await page.locator("#sources").getByText("Claude Code").waitFor();
+    // Accounts list each found folder with its account, the email only here, and offer the folder not yet added.
+    const accounts = page.locator("#account-list");
+    await accounts.getByText("smoke@example.com · Acme · Standard · Member").waitFor();
+    await accounts.getByText("smoke@example.com · Personal · Max · Member").waitFor();
+    assert.equal(await page.locator("#codex-check").isChecked(), false);
+    assert.match(await page.locator("#codex-check-state").textContent(), /^Off\./);
+    assert.ok(await page.locator("#codex-check-now").isDisabled());
+    if (shots) await shootThemes(page, shots, "settings", "#accounts");
+    await accounts.getByRole("button", { name: /Add the work/ }).click();
+    await accounts.locator("li", { hasText: "Acme" }).getByText("Read", { exact: true }).waitFor();
+    // The Add folder sheet lists every tool the main process takes folders for.
+    const folderSources = await page.evaluate(() => harbor.state(30).then(state => state.folderSources));
+    assert.deepEqual(await page.locator("#folder-tool option").evaluateAll(options => options.map(option => option.value)), folderSources);
+    assert.ok(folderSources.length >= 6);
     // Add folder opens a modal sheet on the tool field. Tab stays inside, and Escape returns focus to the button.
     await page.locator("#add-folder").click();
     await page.locator("#folder-sheet[open]").waitFor();
@@ -241,7 +324,7 @@ async function main() {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
       assert.equal((await fetch(relay)).status, 401);
     }
-    console.log("PASS Electron first launch, log import, cost, plan limits, statusline bridge, relay credentials, via chips, app filter, project plan sheet, tool icons, every view at two widths");
+    console.log("PASS Electron first launch, log import, cost, plan limits per seat, switch card, accounts, statusline bridge, relay credentials, via chips, app filter, project plan sheet, tool icons, every view at two widths");
   } finally {
     await app.close();
     rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
