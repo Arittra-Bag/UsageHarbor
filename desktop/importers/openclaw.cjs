@@ -1,7 +1,7 @@
 'use strict';
 
 // Parts ported from tokscale (https://github.com/junhoyeo/tokscale), MIT License, Copyright (c) 2025 Junho Yeo.
-// Parts ported from CodeBurn (https://github.com/AgentSeal/codeburn), MIT License, Copyright (c) 2026 AgentSeal.
+// Parts ported from CodeBurn (https://github.com/getagentseal/codeburn), MIT License, Copyright (c) 2026 AgentSeal.
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
