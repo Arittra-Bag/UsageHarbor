@@ -1,7 +1,7 @@
 "use strict";
 // Switch helper: the command that resumes a session under another profile, and the opt-in copy of one session file.
 // It never reads or writes a login or settings file and never runs a tool. The user runs the command.
-const { constants, copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync } = require("node:fs");
+const { closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readSync, realpathSync } = require("node:fs");
 const { dirname, join, relative, resolve, sep } = require("node:path");
 
 const TOOLS = {
@@ -30,8 +30,11 @@ function resumeCommand({ tool, targetDir, sessionId, shell }) {
   const t = toolFor(tool, sessionId);
   if (typeof targetDir !== "string" || !targetDir) throw new Error("A target folder is needed.");
   if (shell === "posix") return `${t.env}='${targetDir.replace(/'/g, "'\\''")}' ${t.resume} ${sessionId}`;
-  // PowerShell also ends a single-quoted string at curly quotes, so those are doubled as well.
-  if (shell === "powershell") return `$env:${t.env} = '${targetDir.replace(/['‘’‚‛]/g, "$&$&")}'; ${t.resume} ${sessionId}`;
+  // PowerShell also ends a single-quoted string at curly quotes, so those are doubled as well. Like the POSIX form the
+  // variable lasts for the one command: the script block keeps $old local and finally restores it, even after Ctrl+C.
+  if (shell === "powershell") {
+    return `& { $old = $env:${t.env}; try { $env:${t.env} = '${targetDir.replace(/['‘’‚‛]/g, "$&$&")}'; ${t.resume} ${sessionId} } finally { $env:${t.env} = $old } }`;
+  }
   throw new Error(`Unknown shell ${shell}.`);
 }
 
@@ -55,9 +58,32 @@ function find(dir, depth, named) {
     : (e.isFile() && named(e.name) ? [join(dir, e.name)] : [])));
 }
 
-const holds = (file, test) => readFileSync(file, "utf8").split("\n").some(text => {
-  try { return test(JSON.parse(text)); } catch { return false; }
-});
+const parses = (parts, test) => {
+  try { return test(JSON.parse(Buffer.concat(parts).toString("utf8"))); } catch { return false; }
+};
+
+// Reads a line at a time and stops at the first match, so a session file of any size is never held whole.
+function holds(file, test) {
+  const fd = openSync(file, "r");
+  try {
+    const chunk = Buffer.alloc(1 << 20);
+    let parts = [];
+    for (let got; (got = readSync(fd, chunk, 0, chunk.length, null)) > 0;) {
+      const data = chunk.subarray(0, got);
+      let start = 0;
+      for (let end; (end = data.indexOf(10, start)) !== -1; start = end + 1) {
+        parts.push(data.subarray(start, end));
+        if (parses(parts, test)) return true;
+        parts = [];
+      }
+      // The chunk is reused, so the start of a line that runs on is copied out of it.
+      parts.push(Buffer.from(data.subarray(start)));
+    }
+    return parses(parts, test);
+  } finally {
+    closeSync(fd);
+  }
+}
 
 function copySession({ tool, fromDir, toDir, sessionId }) {
   try {

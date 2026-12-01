@@ -278,7 +278,8 @@ test("the main process wiring", async t => {
     const input = { tool: "claude", fromSeat: from.seats[0].seat, toId: to.id, sessionId: SESSION };
     const result = await call("switch-command", input);
     assert.equal(result.posix, `CLAUDE_CONFIG_DIR='${to.dir}' claude --resume ${SESSION}`);
-    assert.equal(result.powershell, `$env:CLAUDE_CONFIG_DIR = '${to.dir}'; claude --resume ${SESSION}`);
+    assert.equal(result.powershell,
+      `& { $old = $env:CLAUDE_CONFIG_DIR; try { $env:CLAUDE_CONFIG_DIR = '${to.dir}'; claude --resume ${SESSION} } finally { $env:CLAUDE_CONFIG_DIR = $old } }`);
     assert.equal(result.crosses, true);
     assert.match(result.notes[0], /from Personal to Acme/);
     assert.equal((await call("switch-command", { ...input, fromSeat: to.seats[0].seat })).crosses, false);
