@@ -1,6 +1,7 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const fs = require('node:fs');
 const path = require('node:path');
 
 const sh = path.join(__dirname, '..', 'site', 'install.sh');
@@ -47,4 +48,10 @@ test('install.ps1 dry run prints the exact asset URL for x64 and Arm64', { skip:
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stdout.trim(), url(file), arch);
   }
+});
+
+test('install.ps1 opens the app from the folder the per-user installer uses', () => {
+  // electron-builder names a one-click per-user install folder after the package name and the program after the product name.
+  const { name, productName } = require('../package.json');
+  assert.ok(fs.readFileSync(ps1, 'utf8').includes(`Join-Path $env:LOCALAPPDATA 'Programs\\${name}\\${productName}.exe'`));
 });

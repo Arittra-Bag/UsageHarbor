@@ -60,7 +60,8 @@
     # WaitForExit waits for the installer alone. Start-Process -Wait would also wait for anything it starts.
     (Start-Process -FilePath $file -ArgumentList '/S' -PassThru).WaitForExit()
 
-    $app = Join-Path $env:LOCALAPPDATA 'Programs\Usage Harbor\Usage Harbor.exe'
+    # A one-click per-user installer names its folder after the package name, not the product name.
+    $app = Join-Path $env:LOCALAPPDATA 'Programs\usage-harbor\Usage Harbor.exe'
     if (-not (Test-Path $app)) { throw "The installer finished, but $app was not found." }
     Write-Host "Usage Harbor $version is installed. Opening it..."
     Start-Process -FilePath $app
