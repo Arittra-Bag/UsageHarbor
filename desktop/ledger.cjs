@@ -801,7 +801,7 @@ function openLedger(filename) {
       // Dots and dashes match each other, as in claude-sonnet-4.5 and claude-sonnet-4-5.
       const only = Array.isArray(models) ? JSON.stringify(models.map(model => String(model).toLowerCase().replaceAll(".", "-"))) : null;
       const page = db.prepare(`SELECT id, source, at, provider, model, endpoint, input, cached, cache_write AS cacheWrite,
-        cache_write_1h AS cacheWrite1h, output, reasoning, speed, geo, known_cost AS knownCost, cost AS oldCost, saved AS oldSaved
+        cache_write_1h AS cacheWrite1h, output, reasoning, speed, geo, granularity, known_cost AS knownCost, cost AS oldCost, saved AS oldSaved
         FROM calls WHERE id > ? AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(?) WHERE instr(replace(lower(calls.model), '.', '-'), value) > 0))
         ORDER BY id LIMIT 5000`);
       const update = db.prepare("UPDATE calls SET cost = ?, saved = ? WHERE id = ?");
