@@ -702,6 +702,21 @@ async function initialize() {
     notify();
     return folder;
   });
+  // A folder findHomes offered is added in one click under its own label, with no dialog to pick it again.
+  handler("add-home", (tool, id) => {
+    const home = knownHome(tool, id);
+    const source = HOME_SOURCES[tool];
+    if (home.added || settings.extraFolders.some(folder => folder.source === source && folder.path === home.dir)) return null;
+    const taken = name => settings.extraFolders.some(folder => folder.source === source && folder.label.toLowerCase() === name.toLowerCase());
+    let label = home.label.slice(0, 36);
+    for (let n = 2; taken(label); n++) label = `${home.label.slice(0, 36)} ${n}`;
+    const folder = { id: randomUUID(), source, path: home.dir, label };
+    saveSettings({ extraFolders: [...settings.extraFolders, folder] });
+    readAccounts();
+    void importNow();
+    notify();
+    return folder;
+  });
   handler("remove-folder", id => {
     saveSettings({ extraFolders: settings.extraFolders.filter(folder => folder.id !== id) });
     readAccounts();

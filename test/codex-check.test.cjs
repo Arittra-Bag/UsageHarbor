@@ -150,3 +150,15 @@ test("the module cannot open files, so it cannot read a login", () => {
   const source = readFileSync(join(__dirname, "..", "desktop", "codex-check.cjs"), "utf8");
   assert.doesNotMatch(source, /node:fs|require\(["']fs["']\)|auth\.json|thread\/|turn\//);
 });
+
+test("an aborted check stops the child at once", posix, async t => {
+  const s = stub(t, { silent: true });
+  const controller = new AbortController();
+  const pending = checkCodex({ ...s, timeoutMs: 5000, signal: controller.signal });
+  setTimeout(() => controller.abort(), 300);
+  const started = Date.now();
+  assert.deepEqual(await pending, { error: "aborted" });
+  assert.ok(Date.now() - started < 2000);
+  assert.ok(await stopped(s.log()[0].pid));
+  assert.deepEqual(await checkCodex({ ...s, signal: AbortSignal.abort() }), { error: "aborted" });
+});
