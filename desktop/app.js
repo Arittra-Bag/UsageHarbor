@@ -84,7 +84,8 @@ let tool = "";
 let shown = 50;
 let projectEdited = false;
 let windowPick = "claude";
-const openFolderForms = new Set();
+let shell = /Win/.test(navigator.platform) ? "windows" : "posix";
+const expanded = new Set();
 const pendingPrices = new Set();
 
 function say(message, isError = false) {
@@ -175,7 +176,7 @@ function renderStatus() {
 function renderOverview() {
   const { totals = {}, insights = {} } = state;
   text("today", weekdayDate.format(new Date()));
-  for (const button of document.querySelectorAll("[data-range]")) button.setAttribute("aria-pressed", String(Number(button.dataset.range) === range));
+  for (const radio of document.querySelectorAll("[name=range]")) radio.checked = Number(radio.value) === range;
   const sources = state.sources ?? [];
   get("no-sources").hidden = sources.some(s => s.found || s.reading);
 
@@ -366,9 +367,9 @@ function renderLimits() {
 function renderWindowUse() {
   const all = state.windowUse ?? {};
   if (!all[windowPick]) windowPick = all.claude ? "claude" : all.codex ? "codex" : windowPick;
-  for (const button of document.querySelectorAll("[data-window]")) {
-    button.setAttribute("aria-pressed", String(button.dataset.window === windowPick));
-    button.disabled = !all[button.dataset.window];
+  for (const radio of document.querySelectorAll("[name=window]")) {
+    radio.checked = radio.value === windowPick;
+    radio.disabled = !all[radio.value];
   }
   const use = all[windowPick];
   get("window-use-empty").hidden = !!use;
@@ -431,6 +432,7 @@ function renderChart() {
   const max = Math.max(0, ...buckets.map(b => b.total || 0));
   const empty = !max;
   get("chart").hidden = empty;
+  get("chart-readout").hidden = empty;
   get("axis").hidden = empty;
   get("chart-empty").hidden = !empty;
   if (empty) return;
@@ -442,7 +444,8 @@ function renderChart() {
   get("axis").classList.toggle("dense", dense);
   get("bars").replaceChildren(...buckets.map(bucket => {
     const bar = el("div", "bar");
-    bar.title = `${bucketLabel(bucket)}: ${money(bucket.total)}`;
+    bar.dataset.label = [bucketLabel(bucket), money(bucket.total),
+      ...TOOL_IDS.filter(id => bucket.bySource?.[id] > 0).map(id => `${TOOL_NAMES[id]} ${money(bucket.bySource[id])}`)].join(" · ");
     for (const id of TOOL_IDS) {
       const h = px(bucket.bySource?.[id]);
       if (!h) continue;
@@ -452,6 +455,7 @@ function renderChart() {
     }
     return bar;
   }));
+  settle(get("chart"));
   const step = buckets.length <= 7 ? 1 : buckets.length <= 24 ? 6 : buckets.length <= 31 ? 7 : 14;
   // A label too close to the right end would hang past the chart, so the last one is skipped there.
   get("axis").replaceChildren(...buckets.map((b, i) => el("span", null, i % step || buckets.length - i <= step * 0.6 ? "" : bucketLabel(b))));
@@ -471,7 +475,7 @@ function renderChart() {
   }
   const peak = buckets.reduce((a, b) => b.total > a.total ? b : a);
   get("chart").setAttribute("aria-label", `${hourly ? "Cost by hour today" : `Daily cost for the last ${range} days`}, stacked by tool. `
-    + `Highest ${money(peak.total)} at ${peak.label}.${showAverage ? ` 7 day average ${money(average)}.` : ""}`);
+    + `Highest ${money(peak.total)} at ${peak.label}.${showAverage ? ` 7 day average ${money(average)}.` : ""} Use the arrow keys to read each ${hourly ? "hour" : "day"}.`);
 }
 
 function rankItem(name, sub, cost, meterParts, dotId) {
@@ -493,16 +497,14 @@ function rankItem(name, sub, cost, meterParts, dotId) {
   return item;
 }
 
-function topWithRest(rows, limit, restName) {
-  if (rows.length <= limit + 1) return rows;
-  const rest = rows.slice(limit);
-  return [...rows.slice(0, limit), {
-    name: restName(rest.length), rest: true,
-    cost: rest.reduce((sum, r) => sum + r.cost, 0),
-    tools: [...new Set(rest.flatMap(r => r.tools ?? []))],
-    sessions: rest.reduce((sum, r) => sum + (r.sessions ?? 0), 0),
-    bySource: Object.fromEntries(TOOL_IDS.map(id => [id, rest.reduce((sum, r) => sum + (r.bySource?.[id] ?? 0), 0)])),
-  }];
+// The top rows of a long list, with a button under it that shows the rest in place.
+function shownRows(id, rows, limit, noun) {
+  const button = get(id + "-more");
+  const open = expanded.has(id);
+  button.hidden = rows.length <= limit + 1;
+  button.setAttribute("aria-expanded", String(open));
+  button.textContent = open ? "Show fewer" : `Show all ${count(rows.length)} ${noun}`;
+  return button.hidden || open ? rows : rows.slice(0, limit);
 }
 
 function renderModels() {
@@ -510,7 +512,7 @@ function renderModels() {
   const vital = models.filter(m => m.vital).length;
   text("vital-note", models.length ? `${count(vital)} of ${plural(models.length, "model makes", "models make")} up 80% of the cost` : "Models appear here after their first priced call.");
   const top = Math.max(...models.map(m => m.cost), 0) || 1;
-  get("models").replaceChildren(...topWithRest(models, 6, n => `${n} other models`).map(m => {
+  get("models").replaceChildren(...shownRows("models", models, 6, "models").map(m => {
     const width = Math.max(2, m.cost / top * 100);
     const item = rankItem(m.name, (m.tools ?? []).join(", "), m.cost, [[m.vital ? "vital" : "minor", width]], toolId(m.tools?.[0]));
     if (m.vital) item.querySelector(".name").append(el("span", "sr", "Part of the top 80%"));
@@ -521,7 +523,7 @@ function renderModels() {
 function renderProjects() {
   const projects = (state.projects ?? []).filter(p => p.cost > 0);
   const top = Math.max(...projects.map(p => p.cost), 0) || 1;
-  get("projects").replaceChildren(...topWithRest(projects, 5, n => `${n} other folders`).map(p =>
+  get("projects").replaceChildren(...shownRows("projects", projects, 5, "folders").map(p =>
     rankItem(p.name ?? "No folder", plural(p.sessions ?? 0, "session", "sessions"), p.cost,
       TOOL_IDS.map(id => [tone(id), (p.bySource?.[id] ?? 0) / top * 100]).filter(([, w]) => w > 0))));
   if (!projects.length) get("projects").append(el("li", "note", "Projects appear here after their first priced session."));
@@ -580,12 +582,13 @@ function renderActivity() {
   if (days.length) for (let i = (localDay(days[0].day).getDay() + 6) % 7; i > 0; i--) cells.push(el("span", "pad"));
   for (const day of days) {
     const cell = el("span", level(day.cost, max));
-    cell.title = `${dayShort.format(localDay(day.day))}: ${money(day.cost)}`;
+    cell.dataset.label = `${dayShort.format(localDay(day.day))} · ${money(day.cost)}`;
     cells.push(cell);
   }
   get("calendar").replaceChildren(...cells);
+  settle(get("calendar"));
   const active = days.filter(d => d.cost > 0);
-  get("calendar").setAttribute("aria-label", `Daily spend over the last 26 weeks. ${money(active.reduce((s, d) => s + d.cost, 0))} across ${plural(active.length, "active day", "active days")}.`);
+  get("calendar").setAttribute("aria-label", `Daily spend over the last 26 weeks. ${money(active.reduce((s, d) => s + d.cost, 0))} across ${plural(active.length, "active day", "active days")}. Use the arrow keys to read each day.`);
   const { longestStreak, biggestDay } = state.insights ?? {};
   text("calendar-note", active.length
     ? `Longest streak: ${plural(longestStreak ?? 0, "day", "days in a row")}.` + (biggestDay ? ` Biggest day: ${money(biggestDay.cost)} on ${dayMonth.format(localDay(biggestDay.day))}.` : "")
@@ -601,7 +604,7 @@ function renderActivity() {
     hours.forEach((value, h) => {
       if (value === peak && peak > 0 && !best) best = `${name} ${hourLabel(h)}`;
       const cell = el("i", level(value, peak));
-      cell.title = `${name} ${hourLabel(h)}: ${percent(value)}`;
+      cell.dataset.label = `${name} ${hourLabel(h)} · ${percent(value)} of spend`;
       row.append(cell);
     });
     return row;
@@ -610,7 +613,8 @@ function renderActivity() {
   axis.setAttribute("aria-hidden", "true");
   axis.append(el("span"), ...[0, 6, 12, 18].map(h => el("span", null, hourLabel(h))));
   get("rhythm").replaceChildren(...rows, axis);
-  get("rhythm").setAttribute("aria-label", best ? `Share of spend by weekday and hour. The busiest hour is ${best}.` : "Share of spend by weekday and hour. No usage yet.");
+  settle(get("rhythm"));
+  get("rhythm").setAttribute("aria-label", `Share of spend by weekday and hour. ${best ? `The busiest hour is ${best}.` : "No usage yet."} Use the arrow keys to read each hour.`);
 
   renderSessions();
 }
@@ -622,9 +626,13 @@ function renderSessions() {
     && (!query || [s.folder, s.branch, s.model].some(v => v && v.toLowerCase().includes(query))));
   get("sessions").replaceChildren(...rows.slice(0, shown).map(s => {
     const row = el("tr");
-    const where = el("td");
-    where.className = "session";
-    where.append(el("b", null, s.folder ?? "No folder"), el("span", "muted", ` · ${s.branch ?? "no branch"}`));
+    const where = el("td", "session");
+    const open = el("button", "row-link");
+    open.type = "button";
+    open.dataset.key = s.source + ":" + s.id;
+    open.append(el("b", null, s.folder ?? "No folder"), el("span", "muted", ` · ${s.branch ?? "no branch"}`));
+    open.addEventListener("click", () => showSession(s));
+    where.append(open);
     const who = el("td");
     const label = el("span", "tool");
     label.append(swatch(s.source), s.tool ?? TOOL_NAMES[s.source] ?? s.source);
@@ -645,6 +653,48 @@ function renderSessions() {
   text("more-sessions", `Show ${Math.min(50, rows.length - shown)} more`);
 }
 
+function showSession(s) {
+  text("sheet-kicker", s.tool ?? TOOL_NAMES[s.source] ?? s.source);
+  text("sheet-title", s.folder ?? "No folder");
+  const facts = el("dl", "facts");
+  for (const [term, value] of [["Cost", money(s.cost)], ["Branch", s.branch ?? "No branch"], ["Model", s.model ?? "Unknown model"],
+    ["Started", started.format(new Date(s.startedAt))], ["Length", s.endedAt ? duration(new Date(s.endedAt) - new Date(s.startedAt)) : "Not known"],
+    ["Input", `${compact(s.input)} tokens`], ["From cache", s.input > 0 ? percent((s.cached ?? 0) / s.input) : "None"],
+    ["Output", `${compact(s.output)} tokens`], ...(s.account ? [["Account", s.account]] : [])]) {
+    facts.append(el("dt", null, term), el("dd", null, value));
+  }
+  get("sheet-body").replaceChildren(facts);
+  openSheet(get("sheet"), get("sheet-title"));
+}
+
+// Sheets are native modal dialogs, so the page behind is inert and Escape or the backdrop closes them.
+// Focus goes back to the opener, found again by its key when a refresh redrew it meanwhile.
+function openSheet(dialog, focus) {
+  const opener = document.activeElement;
+  const key = opener?.dataset.key;
+  dialog.addEventListener("close", () => (opener?.isConnected ? opener
+    : key && document.querySelector(`[data-key="${CSS.escape(key)}"]`))?.focus(), { once: true });
+  dialog.showModal();
+  focus.focus();
+}
+
+// Chart cells carry a readout line instead of a mouse-only tooltip. Hover or the arrow keys pick a cell.
+function pick(chart, index) {
+  const cells = chart.querySelectorAll("[data-label]");
+  if (!cells.length) return null;
+  // A chart that never had a cell has no place yet, so NaN starts at the first one.
+  const at = Math.max(0, Math.min(cells.length - 1, index) || 0);
+  chart.querySelector(".cur")?.classList.remove("cur");
+  cells[at].classList.add("cur");
+  chart.dataset.at = at;
+  const line = get(chart.id + "-readout");
+  if (line.textContent !== cells[at].dataset.label) line.textContent = cells[at].dataset.label;
+  return cells[at];
+}
+
+// After a redraw the readout stays where the keyboard left it, or shows the latest cell.
+const settle = chart => pick(chart, chart === document.activeElement ? Number(chart.dataset.at) : Infinity);
+
 // Budgets
 
 function renderBudgets() {
@@ -659,7 +709,11 @@ function renderBudgets() {
   const urls = relay.baseUrls ?? {};
   get("url-openai").value = urls.openai ?? "";
   get("url-anthropic").value = urls.anthropic ?? "";
-  text("connect-snippet", `export OPENAI_BASE_URL=${urls.openai ?? ""}\nexport ANTHROPIC_BASE_URL=${urls.anthropic ?? ""}`);
+  for (const radio of document.querySelectorAll("[name=shell]")) radio.checked = radio.value === shell;
+  // PowerShell, the Windows default, sets a variable with $env: where other shells use export.
+  text("connect-snippet", shell === "windows"
+    ? `$env:OPENAI_BASE_URL="${urls.openai ?? ""}"\n$env:ANTHROPIC_BASE_URL="${urls.anthropic ?? ""}"`
+    : `export OPENAI_BASE_URL=${urls.openai ?? ""}\nexport ANTHROPIC_BASE_URL=${urls.anthropic ?? ""}`);
 
   // Redrawing would discard a limit or price the user is typing.
   if (!get("caps").contains(document.activeElement)) renderCaps();
@@ -747,8 +801,6 @@ function renderSettings() {
   renderThresholds();
   get("check-updates").checked = settings.checkUpdates !== false;
   for (const radio of document.querySelectorAll("[name=theme]")) radio.checked = radio.value === (settings.theme ?? "system");
-  // Redrawing would discard a folder name the user is typing.
-  if (document.activeElement?.matches("#sources input:not([type=checkbox])")) return renderPrices(settings);
   const sources = state.sources ?? [];
   const items = sources.filter(source => !source.account).map(source => {
     const item = el("li");
@@ -773,7 +825,7 @@ function renderSettings() {
     toggle.setAttribute("aria-label", `Read ${source.name} logs`);
     toggle.addEventListener("change", () => void act(null, () => harbor.setSetting("source:" + source.id, toggle.checked),
       toggle.checked ? `Reading ${source.name} again.` : `Stopped reading ${source.name}. Numbers already counted stay.`));
-    label.prepend(toggle);
+    label.append(toggle);
     item.append(swatch(source.id), body, label);
     return item;
   });
@@ -845,7 +897,7 @@ function renderGeneral(settings) {
   text("version", `Usage Harbor ${state.version ?? ""} · no account, no telemetry, MIT license`);
 }
 
-// Extra folders of one source, each with its own read summary when the last read found it, and a form to add one.
+// Extra folders of one source, each with its own read summary when the last read found it.
 function folderParts(source, sources, settings) {
   const extra = (settings.extraFolders ?? []).filter(f => f.source === source.id);
   const parts = [];
@@ -868,33 +920,6 @@ function folderParts(source, sources, settings) {
     }));
     parts.push(list);
   }
-  const more = el("details", "add-folder");
-  more.open = openFolderForms.has(source.id);
-  more.addEventListener("toggle", () => { if (more.open) openFolderForms.add(source.id); else openFolderForms.delete(source.id); });
-  more.append(el("summary", null, "Add another folder"));
-  const form = el("form", "row-form");
-  form.autocomplete = "off";
-  const field = el("label", "field", "Name for this folder");
-  const input = el("input");
-  Object.assign(input, { required: true, maxLength: 40, placeholder: "Work account", spellcheck: false });
-  field.append(input);
-  const pick = el("button", "btn", "Choose folder");
-  pick.type = "submit";
-  form.append(field, pick);
-  form.addEventListener("submit", event => {
-    event.preventDefault();
-    const label = input.value.trim();
-    if (!label) return say("Give the folder a name first.", true);
-    void act(pick, async () => {
-      // Closing the folder picker adds nothing, so the form stays open and nothing is reported.
-      if (!(await harbor.addFolder(source.id, label))) return;
-      openFolderForms.delete(source.id);
-      document.activeElement?.blur();
-      say(`Added the ${label} folder to ${source.name}.`);
-    });
-  });
-  more.append(form);
-  parts.push(more);
   return parts;
 }
 
@@ -1033,8 +1058,31 @@ function renderOnboarding() {
 // Events
 
 window.addEventListener("hashchange", () => route(true));
-for (const button of document.querySelectorAll("[data-range]")) {
-  button.addEventListener("click", () => { range = Number(button.dataset.range); shown = 50; void refresh(); });
+for (const radio of document.querySelectorAll("[name=range]")) {
+  radio.addEventListener("change", () => { range = Number(radio.value); shown = 50; void refresh(); });
+}
+for (const id of ["models", "projects"]) {
+  get(id + "-more").addEventListener("click", () => {
+    if (!expanded.delete(id)) expanded.add(id);
+    if (id === "models") renderModels(); else renderProjects();
+  });
+}
+for (const [id, across, down] of [["chart", 1, 0], ["calendar", 7, 1], ["rhythm", 1, 24]]) {
+  const chart = get(id);
+  const line = get(id + "-readout");
+  chart.addEventListener("mouseover", event => {
+    const cell = event.target.closest("[data-label]");
+    if (cell) pick(chart, [...chart.querySelectorAll("[data-label]")].indexOf(cell));
+  });
+  // The line is read aloud only while its chart has focus, so a refresh elsewhere stays quiet.
+  chart.addEventListener("focus", () => line.setAttribute("aria-live", "polite"));
+  chart.addEventListener("blur", () => line.removeAttribute("aria-live"));
+  chart.addEventListener("keydown", event => {
+    const step = { ArrowRight: across, ArrowLeft: -across, Home: -Infinity, End: Infinity, ...(down && { ArrowDown: down, ArrowUp: -down }) }[event.key];
+    if (!step) return;
+    event.preventDefault();
+    pick(chart, Number(chart.dataset.at) + step)?.scrollIntoView({ block: "nearest", inline: "nearest" });
+  });
 }
 for (const chip of document.querySelectorAll("[data-tool]")) {
   chip.addEventListener("click", () => { tool = chip.dataset.tool; shown = 50; renderActivity(); });
@@ -1044,13 +1092,15 @@ get("more-sessions").addEventListener("click", () => { shown += 50; renderSessio
 
 for (const button of document.querySelectorAll("[data-copy]")) {
   button.addEventListener("click", () => {
-    const input = get(button.dataset.copy);
-    input.focus();
-    input.select();
-    if (input.value && document.execCommand("copy")) say("Copied.");
+    const source = get(button.dataset.copy);
+    // An address field copies its value and the snippet its text, both through the selection.
+    if (source.select) { source.focus(); source.select(); } else getSelection().selectAllChildren(source);
+    if ((source.value ?? source.textContent) && document.execCommand("copy")) say("Copied.");
+    getSelection().removeAllRanges();
     button.focus();
   });
 }
+for (const radio of document.querySelectorAll("[name=shell]")) radio.addEventListener("change", () => { shell = radio.value; renderBudgets(); });
 get("relay-on").addEventListener("change", event => void act(null, () => harbor.setSetting("relayPaused", !event.target.checked),
   event.target.checked ? "The relay is on." : "The relay is paused."));
 get("plans-form").addEventListener("submit", event => {
@@ -1097,9 +1147,32 @@ for (const chip of document.querySelectorAll("[data-threshold]")) {
     void act(chip, () => harbor.setThresholds(next), next.length ? `Alerts at ${next.map(n => n + "%").join(", ")}.` : "Alerts are off.");
   });
 }
-for (const button of document.querySelectorAll("[data-window]")) {
-  button.addEventListener("click", () => { windowPick = button.dataset.window; renderWindowUse(); });
+for (const radio of document.querySelectorAll("[name=window]")) {
+  radio.addEventListener("change", () => { windowPick = radio.value; renderWindowUse(); });
 }
+get("add-folder").addEventListener("click", () => {
+  text("folder-error", "");
+  openSheet(get("folder-sheet"), get("folder-tool"));
+});
+get("folder-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  const source = get("folder-tool").value;
+  const label = get("folder-label").value.trim();
+  button.disabled = true;
+  try {
+    // Closing the folder picker adds nothing, so the sheet stays open and nothing is reported.
+    if (await harbor.addFolder(source, label)) {
+      get("folder-sheet").close();
+      get("folder-form").reset();
+      say(`Added the ${label} folder to ${TOOL_NAMES[source]}.`);
+    }
+  } catch (error) {
+    text("folder-error", errorText(error));
+  } finally {
+    button.disabled = false;
+  }
+});
 get("tray-title").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked)));
 for (const radio of document.querySelectorAll("[name=theme]")) radio.addEventListener("change", () => void act(null, () => harbor.setSetting("theme", radio.value)));
 get("export-csv").addEventListener("click", event => void act(event.currentTarget, () => harbor.exportCsv()));
