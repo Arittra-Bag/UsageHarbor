@@ -518,13 +518,42 @@ test('Copilot CLI session store adds only sessions without an events file, read 
   ]);
   const again = await run(home, first.state);
   assert.equal(again.rows.length, 0);
+  // A replaced database numbers its rows from 1 again, which the old cursor would have skipped.
+  fs.rmSync(file);
+  const fresh = new DatabaseSync(file);
+  fresh.exec(`CREATE TABLE assistant_usage_events (id INTEGER PRIMARY KEY AUTOINCREMENT, session_id TEXT NOT NULL, agent_id TEXT,
+    model TEXT NOT NULL, input_tokens INTEGER, output_tokens INTEGER, initiator TEXT, created_at TEXT)`);
+  fresh.prepare(`INSERT INTO assistant_usage_events (session_id, model, input_tokens, output_tokens, initiator, created_at)
+    VALUES ('fixture-db-new', 'fixture-gpt', 300, 20, 'user', ?)`).run(at(4));
+  fresh.close();
+  const replaced = await run(home, again.state);
+  assert.deepEqual(replaced.rows.map((row) => row.extId), ['copilot:store:fixture-db-new:1']);
+  assert.equal((await run(home, replaced.state)).rows.length, 0);
+});
+
+test('plan limits come only from the default folders, never from an added account', async (t) => {
+  const home = tempHome(t);
+  write(codexFile(home, 'rollout-default.jsonl'), [meta('fixture-default'), tokenCount(2, null, limit(10))]);
+  const codexWork = join(home, 'work-codex');
+  write(join(codexWork, 'sessions', 'rollout-work.jsonl'), [meta('fixture-work'), tokenCount(3, null, limit(50))]);
+  write(join(copilotDir(home, 'fixture-default'), 'events.jsonl'), [modelCall(2, 'svc-fixture-default', 80, 60)]);
+  const copilotWork = join(home, 'work-copilot');
+  write(join(copilotWork, '.copilot', 'session-state', 'fixture-work', 'events.jsonl'), [modelCall(3, 'svc-fixture-work', 10, 270)]);
+  const extraRoots = [{ source: 'codex', path: codexWork, label: 'Work' }, { source: 'copilot', path: copilotWork, label: 'Work' }];
+  const { rows, batches } = await run(home, {}, undefined, { extraRoots });
+  // The added account's calls still count.
+  assert.ok(rows.some((row) => row.extId === 'copilot:svc-fixture-work' && row.account === 'Work'));
+  const limits = Object.assign({}, ...batches.map((batch) => batch.limits).filter(Boolean));
+  assert.equal(limits.codex.primary.used_percent, 10);
+  assert.equal(limits.copilot.windows[0].usedPercent, 20);
 });
 
 const apiReq = (ts, request, extra = {}) => ({ ts, type: 'say', say: 'api_req_started', text: JSON.stringify(request), ...extra });
 const clineTask = (home, extension, task) => join(home, 'Library', 'Application Support', 'Code', 'User', 'globalStorage', extension, 'tasks', task);
 
 test('Cline, Roo Code and Kilo Code tasks map tokens per extension and dedupe by task and time', async (t) => {
-  const home = tempHome(t);
+  // A folder above named like an Object property must not be taken for an extension.
+  const home = join(tempHome(t), 'constructor');
   const old = Date.parse('2025-10-01T00:00:00Z');
   const fresh = Date.parse('2026-11-30T10:00:00Z');
   const tokens = { tokensIn: 1000, tokensOut: 50, cacheReads: 600, cacheWrites: 100, cost: 0.02 };

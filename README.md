@@ -47,7 +47,7 @@ Without those variables the packages use a placeholder identity. They prove the 
 | Cline, Roo Code, Kilo Code | Task logs in the `globalStorage` of VS Code, VS Code Insiders, VSCodium, Cursor and Windsurf | Each request: tokens, cache reads and writes, and the extension's own cost |
 | Qwen Code | `chats` folders under `~/.qwen/projects` | Each response: model and tokens |
 
-Usage Harbor watches these folders and reads changed files within about 20 seconds, and everything again every 10 minutes, so an idle app reads almost nothing. Only bytes added since the last read are read, in a background thread. The numbers stay in Usage Harbor's own database after Claude Code deletes its logs, which it does after 30 days by default. Each source can be turned off in **Sources and settings**, and **Add another folder** reads a second account, for example a work Claude config folder or a second Codex home.
+On macOS and Windows, Usage Harbor watches these folders and reads changed files within about 20 seconds, and everything again every 10 minutes, so an idle app reads almost nothing. On Linux it checks every file every 20 seconds instead. Only bytes added since the last read are read, in a background thread. The numbers stay in Usage Harbor's own database after Claude Code deletes its logs, which it does after 30 days by default. Each source can be turned off in **Sources and settings**, and **Add another folder** reads a second account, for example a work Claude config folder or a second Codex home.
 
 A call seen twice, for example by the relay and in a Claude Code log, is counted once by its message or response id.
 

@@ -495,6 +495,8 @@ test("limit history stores a reading when the percent moves or 10 minutes pass, 
   codex(2, 11, 50); // the 5 hour window moved
   codex(12, 11, 50); // 10 minutes since each window's last reading
   codex(-5, 99, 99); // older than the last reading
+  // An older reading, as a quick read of an old file can find, also leaves the stored limit alone.
+  assert.equal(ledger.limitAt("codex"), at(12));
   assert.throws(() => ledger.setLimit("gemini", { at: at(0) }), /Unknown limit source/);
   assert.throws(() => ledger.setLimit("codex", null), /required/);
   assert.deepEqual(readings(), [[at(0), "5 hour", 10], [at(0), "weekly", 50], [at(2), "5 hour", 11], [at(12), "5 hour", 11], [at(12), "weekly", 50]]);

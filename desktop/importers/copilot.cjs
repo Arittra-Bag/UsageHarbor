@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, BATCH } = require('./jsonl.cjs');
+const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, NO_LIMITS, identityOf, BATCH } = require('./jsonl.cjs');
 
 // Copilot CLI keeps ~/.copilot/session-state/<session>/events.jsonl. Each billed call is a session.usage_record,
 // helper calls (titles and the like) are model.model_call_success events, and the latter carry the quota snapshots.
@@ -108,7 +108,12 @@ async function importStore({ file, account, stateDir }, { state, commit, summary
     if (!tables.has('assistant_usage_events')) return;
     const key = `copilot:${file}:assistant_usage_events`;
     summary.keys.push(key);
-    let mark = Number.isSafeInteger(state[key]?.id) ? state[key].id : 0;
+    const identity = identityOf(file, fs.statSync(file));
+    const top = db.prepare('SELECT max(id) AS top FROM assistant_usage_events').get().top ?? 0;
+    // A replaced or emptied database numbers its rows again, so its old cursor would skip them. Reading it again from
+    // the start is safe, because each row's id keeps a call already stored from counting twice.
+    const saved = state[key];
+    let mark = saved?.identity === identity && Number.isSafeInteger(saved.id) && saved.id <= top ? saved.id : 0;
     const join = tables.has('sessions');
     const page = db.prepare(`SELECT e.*, ${join ? 's.cwd' : 'NULL'} AS session_cwd FROM assistant_usage_events e
       ${join ? 'LEFT JOIN sessions s ON s.id = e.session_id' : ''} WHERE e.id > ? ORDER BY e.id LIMIT ?`);
@@ -138,7 +143,7 @@ async function importStore({ file, account, stateDir }, { state, commit, summary
       mark = slice.at(-1).id;
       summary.rows += rows.length;
       try {
-        await commit({ rows, states: { [key]: { id: mark } }, limits: null });
+        await commit({ rows, states: { [key]: { id: mark, identity } }, limits: null });
       } catch (error) {
         commitError = error;
         throw error;
@@ -167,7 +172,7 @@ async function importCopilot({ home, state, commit, onProgress, only, extra }) {
   const limits = limitTracker('copilot');
   const source = {
     id: 'copilot', keyPrefix: 'copilot', wants: (head) => WANTED.test(head), newCtx,
-    onLine: (line, ctx, emit, file) => onLine(line, ctx, emit, limits, file),
+    onLine: (line, ctx, emit, file) => onLine(line, ctx, emit, accounts.get(file) === null ? limits : NO_LIMITS, file),
   };
   await importFiles({ source, files: [...accounts.keys()], state, commit, summary, onProgress, limits, accounts });
   for (const store of stores) await importStore(store, { state, commit, summary });

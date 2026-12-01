@@ -386,7 +386,8 @@ function renderWindowUse() {
     const row = el("tr");
     const where = el("td", "session");
     where.append(el("b", null, m.folder ?? "No folder"));
-    row.append(el("td", "muted", clock.format(new Date(m.at))), where, el("td", null, m.model ?? "Unknown model"),
+    // A weekly window spans days, so rows from before today carry their day.
+    row.append(el("td", "muted", when(m.at)), where, el("td", null, m.model ?? "Unknown model"),
       el("td", "num", compact(m.input)), el("td", "num muted", percent(m.cachedShare)), el("td", "num strong", money(m.cost)));
     return row;
   }));
@@ -869,12 +870,16 @@ function renderStatusline() {
   button.className = line.installed ? "btn" : "btn primary";
   button.disabled = !line.available && !line.installed;
   const status = get("statusline-state");
-  status.className = "note" + (line.error ? " c-clay" : "");
+  status.className = "note" + (line.error ? " c-clay" : line.note ? " c-amber" : "");
+  const own = line.previous ? " Your own statusline still runs first." : "";
+  // A session billed to an API key runs Claude Code without sharing limits, so running and sharing are told apart.
   status.textContent = line.error ? line.error
     : !line.available && !line.installed ? "Claude Code was not found on this computer."
     : !line.installed ? "Not installed. Plan limits for Claude are estimated from activity."
-    : line.lastSeenAt ? `Installed. Claude Code last shared its limits ${ago(line.lastSeenAt)}.${line.previous ? " Your own statusline still runs first." : ""}`
-    : `Installed. Limits appear after Claude Code next runs.${line.previous ? " Your own statusline still runs first." : ""}`;
+    : line.note ? `Installed. ${line.note}${own}`
+    : line.limitsSeenAt ? `Installed. Claude Code last shared its limits ${ago(line.limitsSeenAt)}.${own}`
+    : line.lastSeenAt ? `Installed. Claude Code last ran ${ago(line.lastSeenAt)} without sharing plan limits.${own}`
+    : `Installed. Limits appear after Claude Code next runs.${own}`;
 }
 
 const thresholdsOf = () => state.settings?.alertThresholds ?? [80, 95];

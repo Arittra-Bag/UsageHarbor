@@ -180,6 +180,8 @@ function openLedger(filename) {
     for (const column of ["agent", "account"]) {
       if (!columns("calls").includes(column)) db.exec(`ALTER TABLE calls ADD COLUMN ${column} TEXT`);
     }
+    // After the account column exists. The sources list counts calls per source and account from this index alone.
+    db.exec("CREATE INDEX IF NOT EXISTS calls_source_account_at ON calls(source, account, at)");
     // Recorded in the migration's own transaction and cleared by a full reprice, so an upgrade that stops before
     // pricing its old calls prices them on the next launch.
     if (migrated) db.prepare("INSERT OR REPLACE INTO saved (name, value) VALUES ('reprice', 'pending')").run();
@@ -307,6 +309,8 @@ function openLedger(filename) {
 
   const setState = db.prepare("INSERT OR REPLACE INTO states (key, value) VALUES (?, ?)");
   const putLimit = db.prepare("INSERT OR REPLACE INTO limits (source, value) VALUES (?, ?)");
+  const getLimit = db.prepare("SELECT value FROM limits WHERE source = ?");
+  const storedLimit = source => JSON.parse(getLimit.get(source)?.value ?? "null");
   const lastReading = db.prepare("SELECT at, used_percent AS usedPercent FROM limit_history WHERE source = ? AND name = ? ORDER BY at DESC LIMIT 1");
   const addReading = db.prepare("INSERT INTO limit_history (source, name, at, used_percent, resets_at) VALUES (?, ?, ?, ?, ?)");
   const pruneReadings = db.prepare("DELETE FROM limit_history WHERE at < ?");
@@ -315,8 +319,10 @@ function openLedger(filename) {
   function storeLimit(source, value) {
     if (!(source in LIMIT_SOURCES)) throw new Error("Unknown limit source.");
     if (!value || typeof value !== "object") throw new Error("A limit value is required.");
-    putLimit.run(source, JSON.stringify(value));
     const at = toIso(value.at) ?? new Date().toISOString();
+    // A quick read can meet an old file, so an older reading never replaces a newer one.
+    const stored = toIso(storedLimit(source)?.at);
+    if (!stored || at >= stored) putLimit.run(source, JSON.stringify(value));
     for (const window of limitWindows(source, value)) {
       const last = lastReading.get(source, window.name);
       if (last && (at < last.at || (at < iso(Date.parse(last.at) + HISTORY_EVERY) && last.usedPercent === window.usedPercent))) continue;
@@ -373,9 +379,8 @@ function openLedger(filename) {
 
   // A live limit in the shape of section 2: expired or stale windows dropped, the fullest live one binding.
   function liveLimit(source, nowMs) {
-    const saved = db.prepare("SELECT value FROM limits WHERE source = ?").get(source);
-    if (!saved) return null;
-    const value = JSON.parse(saved.value);
+    const value = storedLimit(source);
+    if (!value) return null;
     const atMs = Date.parse(toIso(value.at));
     const measured = Number.isFinite(atMs) ? atMs : nowMs;
     const windows = limitWindows(source, value).filter(window => !(window.resetsAt && Date.parse(window.resetsAt) <= nowMs)
@@ -741,13 +746,17 @@ function openLedger(filename) {
       }
       db.prepare("INSERT OR REPLACE INTO prices(model,input,cached,output) VALUES(?,?,?,?)").run(model, input, cached, output);
     },
-    // Stored calls per source, for the sources list. The (source, at) index answers it without reading rows.
-    // Stored calls per source and account (null for the default folders), for the sources list.
     // Only the limits, for alerts and the menu bar, without building a whole report.
     limits(now = new Date()) {
       const nowMs = now.getTime();
       return { claude: claudeLimit(nowMs), codex: liveLimit("codex", nowMs), copilot: liveLimit("copilot", nowMs) };
     },
+    // When the stored reading of a source was taken, even after its windows have ended.
+    limitAt(source) {
+      return toIso(storedLimit(source)?.at);
+    },
+    // Stored calls per source and account (null for the default folders), for the sources list. The
+    // (source, account, at) index answers it without reading rows.
     sources() {
       return db.prepare("SELECT source, account, count(*) AS rows, max(at) AS lastAt FROM calls GROUP BY source, account").all();
     },

@@ -147,6 +147,9 @@ function identityOf(file, stat) {
   }
 }
 
+// Plan limits describe the default account, the one the window and alerts show, so a file from an added folder offers none.
+const NO_LIMITS = { offer() {} };
+
 // Keeps the newest limit reading seen this run and hands it to the next commit once, as { [id]: value }.
 function limitTracker(id) {
   let newest = null;
@@ -290,5 +293,5 @@ async function importJsonFiles({ source, files, state, commit, summary, onProgre
 
 module.exports = {
   HEAD, BATCH, MAX_LINE, listFiles, exists, inside, collect, extraRoots, scanLines, importFiles, importJsonFiles, iso, count, project,
-  newSummary, limitTracker,
+  newSummary, limitTracker, NO_LIMITS, identityOf,
 };

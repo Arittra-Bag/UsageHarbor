@@ -103,6 +103,12 @@ async function main() {
         rate_limits: { five_hour: { used_percentage: 37, resets_at: now + 3 * 3600 },
           seven_day: { used_percentage: 12, resets_at: now + 4 * 86400 } } }) });
       await page.locator("#limit-list").getByText("37% used").waitFor({ timeout: 45000 });
+      const card = text => document.getElementById("statusline-state").textContent.includes(text);
+      await page.waitForFunction(card, "last shared its limits");
+      // A session billed to an API key shares no limits, so the card warns instead of claiming fresh ones.
+      execFileSync("/bin/sh", ["-c", command], { input: JSON.stringify({ session_id: "smoke-key", cost: { total_cost_usd: 0.5 } }) });
+      await page.waitForFunction(card, "ANTHROPIC_API_KEY", { timeout: 45000 });
+      await page.locator("#limit-list").getByText("37% used").waitFor();
       await page.evaluate(() => harbor.setStatusline(false));
       assert.equal(JSON.parse(readFileSync(settingsFile, "utf8")).statusLine, undefined);
     }

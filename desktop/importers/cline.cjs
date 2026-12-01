@@ -20,7 +20,8 @@ function userDirs(home, env, platform) {
 const taskDirs = (user) => Object.keys(EXTENSIONS).map((id) => path.join(user, 'globalStorage', id, 'tasks'));
 
 function extensionOf(file) {
-  return file.split(/[\\/]/).find((part) => EXTENSIONS[part.toLowerCase()])?.toLowerCase() ?? 'saoudrizwan.claude-dev';
+  // Own keys only, so a folder named like an Object property (constructor) is never taken for an extension.
+  return file.split(/[\\/]/).find((part) => Object.hasOwn(EXTENSIONS, part.toLowerCase()))?.toLowerCase() ?? 'saoudrizwan.claude-dev';
 }
 
 // Older entries name no model, so the last <model> tag of the task's environment details stands in for them.

@@ -30,6 +30,9 @@ const SOURCES = [["claude-code", "Claude Code"], ["codex", "Codex"], ["opencode"
   ["copilot", "Copilot CLI"], ["cline", "Cline"], ["qwen", "Qwen Code"]];
 // Sources whose history lives in a folder the person can point to a second time, for a second account.
 const FOLDER_SOURCES = new Set(["claude-code", "codex", "gemini", "qwen", "copilot", "cline"]);
+// Each source's read position keys start with its prefix, so a clean read can forget them even when it saw no files.
+const STATE_PREFIXES = { "claude-code": "claude:", codex: "codex:", opencode: "opencode:", gemini: "gemini:", copilot: "copilot:",
+  cline: "cline:", qwen: "qwen:" };
 const LIMIT_LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
 const index = join(__dirname, "index.html");
 const localPage = pathToFileURL(index).href;
@@ -170,6 +173,8 @@ async function checkForUpdate() {
     });
     if (!response.ok) return;
     const release = await response.json();
+    // Turning checks off while this waited clears the notice, which this answer must not bring back.
+    if (!settings.checkUpdates) return;
     const latest = String(release.tag_name || "").replace(/^v/, "");
     const url = String(release.html_url || "");
     saveSettings({ latestRelease: isNewer(latest, version) && url.startsWith(RELEASES) ? { version: latest, url } : null });
@@ -218,10 +223,8 @@ function runImporter(only) {
     lastFullImport = Date.now();
     // Only a clean read of a source proves a missing file is gone, so only then are its read positions forgotten.
     for (const source of summary.sources) {
-      if (!source.disabled && source.found && !source.error && Array.isArray(source.keys)) {
-        const prefixes = [...new Set(source.keys.map(key => key.slice(0, key.indexOf(":") + 1)).filter(Boolean))];
-        if (prefixes.length) ledger.pruneStates(prefixes, source.keys);
-      }
+      const prefix = STATE_PREFIXES[source.id];
+      if (prefix && !source.disabled && source.found && !source.error && Array.isArray(source.keys)) ledger.pruneStates([prefix], source.keys);
     }
     // The key lists can hold thousands of paths, so they stay out of what the window is sent.
     importSummary = { ...summary, sources: summary.sources.map(({ keys, ...source }) => source) };
@@ -291,10 +294,12 @@ function statuslineView() {
     const current = statusline.status({ claudeDir: claudeDir(), dataDir: directory });
     let lastSeenAt = null;
     try { lastSeenAt = statSync(join(directory, "statusline", "latest.json")).mtime.toISOString(); } catch { /* Not seen yet. */ }
+    // lastSeenAt is when Claude Code last ran. Sessions billed to an API key share no limits, so the last reading that
+    // carried limits has its own time.
     return { available: existsSync(claudeDir()), installed: current.installed, previous: current.previous ?? null,
-      lastSeenAt, error: current.error ?? null, note: statuslineNote };
+      lastSeenAt, limitsSeenAt: ledger.limitAt("claude"), error: current.error ?? null, note: statuslineNote };
   } catch (error) {
-    return { available: false, installed: false, previous: null, lastSeenAt: null, error: error.message, note: null };
+    return { available: false, installed: false, previous: null, lastSeenAt: null, limitsSeenAt: null, error: error.message, note: null };
   }
 }
 
@@ -530,6 +535,10 @@ async function initialize() {
     if (!FOLDER_SOURCES.has(source)) throw new Error("This source does not take extra folders.");
     const name = typeof label === "string" ? label.trim() : "";
     if (!name || name.length > 40) throw new Error("Give the folder a short name, up to 40 characters.");
+    // The name is the account its calls are grouped under, so two folders of one tool cannot share it.
+    if (settings.extraFolders.some(folder => folder.source === source && folder.label.toLowerCase() === name.toLowerCase())) {
+      throw new Error("Another folder for this tool already has that name.");
+    }
     const { canceled, filePaths } = await dialog.showOpenDialog(window, {
       title: "Choose the folder", properties: ["openDirectory", "showHiddenFiles"],
     });

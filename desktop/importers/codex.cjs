@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('node:path');
-const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker } = require('./jsonl.cjs');
+const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, NO_LIMITS } = require('./jsonl.cjs');
 
 const LINE_TYPE = /"type":"([a-z_]+)"/;
 const WANTED = new Set(['session_meta', 'turn_context', 'token_usage_record']);
@@ -106,7 +106,10 @@ async function importCodex({ home, env, state, commit, onProgress, only, extra }
   // Codex compresses older rollouts to .jsonl.zst, which hold most of a long-time user's history.
   const accounts = collect(roots, ['.jsonl', '.jsonl.zst'], only);
   const limits = limitTracker('codex');
-  const source = { id: 'codex', keyPrefix: 'codex', wants, newCtx, onLine: (line, ctx, emit) => onLine(line, ctx, emit, limits) };
+  const source = {
+    id: 'codex', keyPrefix: 'codex', wants, newCtx,
+    onLine: (line, ctx, emit, file) => onLine(line, ctx, emit, accounts.get(file) === null ? limits : NO_LIMITS),
+  };
   await importFiles({ source, files: [...accounts.keys()], state, commit, summary, onProgress, limits, accounts });
   const last = limits.take();
   if (last) await commit({ rows: [], states: {}, limits: last });

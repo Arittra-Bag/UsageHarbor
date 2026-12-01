@@ -4175,6 +4175,7 @@
     "installed": true,
     "previous": "~/bin/my-statusline.sh",
     "lastSeenAt": "2026-12-01T09:50:03.249Z",
+    "limitsSeenAt": "2026-12-01T09:50:03.249Z",
     "error": null
   },
   "update": {

@@ -15,8 +15,13 @@ test("an alert is sent once per window and level, and again only for a higher le
   assert.deepEqual(result.send.map(({ label, level }) => [label, level]), [["Codex", 80]]);
   alerted = result.alerted;
   assert.deepEqual(alertsToSend(weekly(90), [80, 95], alerted, LABELS).send, []);
-  // A reset time that drifts by seconds is the same window, so nothing repeats.
+  // A reset time that drifts by seconds is the same window, so nothing repeats, even across an hour boundary.
   assert.deepEqual(alertsToSend(weekly(90, "2026-12-04T15:00:59.000Z"), [80, 95], alerted, LABELS).send, []);
+  result = alertsToSend(weekly(90, "2026-12-04T14:59:59.000Z"), [80, 95], alerted, LABELS);
+  assert.deepEqual(result.send, []);
+  result = alertsToSend(weekly(90, "2026-12-04T15:00:01.000Z"), [80, 95], result.alerted, LABELS);
+  assert.deepEqual(result.send, []);
+  alerted = result.alerted;
   // Jumping past both levels sends only the highest.
   result = alertsToSend(weekly(97), [95, 80], alerted, LABELS);
   assert.deepEqual(result.send.map(({ level }) => level), [95]);
