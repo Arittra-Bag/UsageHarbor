@@ -180,7 +180,8 @@ test("commitImport stores rows, read positions and limits together or not at all
   assert.equal(report.totals.calls, 1);
   const window = { name: "5 hour", usedPercent: 42.5, windowMinutes: 300, resetsAt: "2026-11-29T16:00:00.000Z",
     start: "2026-11-29T11:00:00.000Z", runOutAt: null };
-  assert.deepEqual(report.limits.codex, { kind: "actual", at: "2026-11-29T11:00:00.000Z", plan: "plus", ...window, windows: [window],
+  assert.deepEqual(report.limits.codex, { kind: "actual", at: "2026-11-29T11:00:00.000Z", origin: "log",
+    observedAt: "2026-11-29T11:00:00.000Z", seat: null, plan: "plus", ...window, windows: [window],
     end: window.resetsAt, cost: null, calls: null });
   // Once the window has reset, the old percentage is hidden until Codex logs a new one.
   assert.equal(ledger.report({ now: new Date("2026-11-29T16:00:00.000Z"), days: 1, timeZone: "UTC" }).limits.codex, null);
@@ -548,7 +549,8 @@ test("limits normalize each source's shape with start, run out time and the bind
   ledger.setLimit("copilot", { at: iso(now), plan: "pro", windows: [{ name: "premium requests", usedPercent: 60, used: 180,
     entitlement: 300, resetsAt: "2026-12-01T00:00:00Z", unlimited: false }] });
   let { limits } = ledger.report({ now: new Date(now), days: 1, timeZone: "UTC" });
-  assert.deepEqual(limits.claude, { kind: "actual", at: iso(now), plan: null, name: "5 hour", usedPercent: 50, windowMinutes: 300,
+  assert.deepEqual(limits.claude, { kind: "actual", at: iso(now), origin: "statusline", observedAt: iso(now), seat: null,
+    plan: null, name: "5 hour", usedPercent: 50, windowMinutes: 300,
     resetsAt: iso(now + 3 * HOUR), runOutAt: iso(now + 2 * HOUR), start: iso(now - 2 * HOUR), end: iso(now + 3 * HOUR), cost: null, calls: null,
     windows: [
       { name: "5 hour", usedPercent: 50, windowMinutes: 300, resetsAt: iso(now + 3 * HOUR), start: iso(now - 2 * HOUR), runOutAt: iso(now + 2 * HOUR) },
