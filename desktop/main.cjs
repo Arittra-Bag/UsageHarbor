@@ -27,7 +27,7 @@ const PRICES_EVERY = 86400000;
 const UPDATES_EVERY = 86400000;
 const RELEASES = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
 const SOURCES = [["claude-code", "Claude Code"], ["codex", "Codex"], ["opencode", "OpenCode"], ["gemini", "Gemini CLI"],
-  ["copilot", "Copilot CLI"], ["cline", "Cline"], ["qwen", "Qwen Code"]];
+  ["copilot", "Copilot CLI"], ["cline", "Cline, Roo Code, Kilo Code"], ["qwen", "Qwen Code"]];
 // Sources whose history lives in a folder the person can point to a second time, for a second account.
 const FOLDER_SOURCES = new Set(["claude-code", "codex", "gemini", "qwen", "copilot", "cline"]);
 // Each source's read position keys start with its prefix, so a clean read can forget them even when it saw no files.

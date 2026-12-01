@@ -86,7 +86,7 @@ async function importCline({ home, env, platform, state, commit, onProgress, onl
     // An extra folder may be an editor's User folder, its globalStorage, or one extension's folder.
     ...extraRoots(extra, 'cline', (base) => [...taskDirs(base), ...taskDirs(path.dirname(base)), path.join(base, 'tasks')]),
   ];
-  const summary = newSummary('cline', 'Cline', roots.map((root) => root.dir));
+  const summary = newSummary('cline', 'Cline, Roo Code, Kilo Code', roots.map((root) => root.dir));
   summary.found = roots.length > 0;
   const accounts = collect(roots, [`${path.sep}ui_messages.json`, '/ui_messages.json'], only);
   const source = {

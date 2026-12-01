@@ -12,7 +12,7 @@ const { importQwen } = require('./qwen.cjs');
 
 const SOURCES = [
   [importClaude, 'claude-code', 'Claude Code'], [importCodex, 'codex', 'Codex'], [importOpenCode, 'opencode', 'OpenCode'],
-  [importGemini, 'gemini', 'Gemini CLI'], [importCopilot, 'copilot', 'Copilot CLI'], [importCline, 'cline', 'Cline'],
+  [importGemini, 'gemini', 'Gemini CLI'], [importCopilot, 'copilot', 'Copilot CLI'], [importCline, 'cline', 'Cline, Roo Code, Kilo Code'],
   [importQwen, 'qwen', 'Qwen Code'],
 ];
 

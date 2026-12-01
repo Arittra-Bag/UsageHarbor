@@ -65,9 +65,11 @@ function el(tag, className, content) {
 
 const TOOL_IDS = ["claude-code", "codex", "opencode", "gemini", "copilot", "cline", "qwen", "relay"];
 const TOOL_NAMES = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", gemini: "Gemini CLI", copilot: "Copilot CLI",
-  cline: "Cline", qwen: "Qwen Code", relay: "API via relay" };
+  cline: "Cline, Roo Code, Kilo Code", qwen: "Qwen Code", relay: "API via relay" };
 // Cline forks report their own client name but share one source.
-const ALIASES = { "Roo Code": "cline", "Kilo Code": "cline" };
+const ALIASES = { Cline: "cline", "Roo Code": "cline", "Kilo Code": "cline" };
+// Models a tool runs for itself that have no public price. Nobody can price them, so they are named instead of asked for.
+const NO_PUBLIC_PRICE = { "codex-auto-review": "Codex's approval reviewer" };
 const toolId = name => ALIASES[name] ?? Object.keys(TOOL_NAMES).find(id => TOOL_NAMES[id] === name) ?? "relay";
 const swatch = id => { const s = el("span", "swatch t-" + id); s.setAttribute("aria-hidden", "true"); return s; };
 
@@ -181,8 +183,14 @@ function renderOverview() {
     else note.append(el("b", change > 0 ? "more" : "less", `${percent(Math.abs(change))} ${change > 0 ? "more" : "less"}`), ` than ${before} · `);
   }
   note.append(plural(totals.calls ?? 0, "model call", "model calls"));
+  const internal = (state.models ?? []).filter(m => NO_PUBLIC_PRICE[m.name] && m.unpriced > 0);
+  const internalCalls = internal.reduce((sum, m) => sum + m.unpriced, 0);
+  const missing = (totals.unpriced ?? 0) - internalCalls;
   get("unpriced-note").hidden = !totals.unpriced;
-  text("unpriced-text", `${plural(totals.unpriced, "call has", "calls have")} no price yet, so the total leaves them out.`);
+  get("unpriced-link").hidden = missing <= 0;
+  text("unpriced-text", [missing > 0 ? `${plural(missing, "call has", "calls have")} no price yet, so the total leaves them out.` : null,
+    internalCalls > 0 ? `${plural(internalCalls, "call", "calls")} from ${internal.map(m => NO_PUBLIC_PRICE[m.name]).join(" and ")} ${internalCalls === 1 ? "is" : "are"} left out too, because no public price exists.` : null]
+    .filter(Boolean).join(" "));
 
   const plans = state.plans ?? {};
   const paid = ["anthropic", "openai"].filter(p => plans[p]?.monthly > 0);
@@ -267,9 +275,11 @@ function estimateWindow(limit) {
   const elapsed = (Date.now() - start) / (end - start) * 100;
   const row = el("div", "limit-row");
   row.append(el("span", null, "5 hour window"), el("b", null, `${money(limit.cost)} so far`));
-  const track = fillMeter(el("div", "track"), elapsed, `${Math.round(Math.min(100, Math.max(0, elapsed)))}% of the window has passed`);
-  track.setAttribute("aria-label", "Claude Code window elapsed");
-  box.append(row, track, el("p", "note", `Started ${clock.format(start)}, ends ${clock.format(end)}. ${plural(limit.calls ?? 0, "call", "calls")} so far.`));
+  // A grey bar of time passed, so it never reads as usage: the estimate has no percent.
+  const track = fillMeter(el("div", "track time"), elapsed, `${Math.round(Math.min(100, Math.max(0, elapsed)))}% of the window has passed`);
+  track.setAttribute("aria-label", "Time passed in the Claude Code window");
+  const left = Math.max(0, end - Date.now());
+  box.append(row, track, el("p", "note", `Time passed: started ${clock.format(start)}, ends ${clock.format(end)}${left > 0 ? `, ${span(left)} left` : ""}. ${plural(limit.calls ?? 0, "call", "calls")} so far.`));
   return box;
 }
 
@@ -777,7 +787,7 @@ function renderPrices(settings) {
   get("unpriced-list").replaceChildren(...unpriced.map(u => {
     const item = el("li");
     const what = el("span");
-    what.append(el("code", null, u.model), el("span", "note", ` · ${plural(u.calls, "call", "calls")}`));
+    what.append(el("code", null, u.model), el("span", "note", ` · ${plural(u.calls, "call", "calls")}${NO_PUBLIC_PRICE[u.model] ? ` · ${NO_PUBLIC_PRICE[u.model]}, which has no public price` : ""}`));
     const add = el("button", "btn small", "Add a price");
     add.type = "button";
     add.setAttribute("aria-label", `Add a price for ${u.model}`);
@@ -888,7 +898,10 @@ const thresholdsOf = () => state.settings?.alertThresholds ?? [80, 95];
 function renderThresholds() {
   const on = thresholdsOf();
   for (const chip of document.querySelectorAll("[data-threshold]")) chip.setAttribute("aria-pressed", String(on.includes(Number(chip.dataset.threshold))));
-  text("thresholds-note", on.length ? `Alerts at ${on.map(n => n + "%").join(", ")} of any plan limit.` : "No alerts. Pick a mark to get one.");
+  const line = state.statusline ?? {};
+  // Without the statusline Claude has an estimate but no percent, so it cannot cross a mark.
+  const claude = line.available && !line.installed ? " Claude Code alerts need Show real Claude limits, above." : "";
+  text("thresholds-note", (on.length ? `Alerts at ${on.map(n => n + "%").join(", ")} of any plan limit.` : "No alerts. Pick a mark to get one.") + claude);
 }
 
 function renderOverrides(force) {
@@ -989,6 +1002,9 @@ function renderOnboarding() {
   get("ob-login").checked = !!settings.openAtLogin;
   get("ob-login").disabled = settings.loginItemSupported === false;
   get("ob-tray").checked = !!settings.trayTitle;
+  const line = state.statusline ?? {};
+  get("ob-statusline-row").hidden = !line.available && !line.installed;
+  get("ob-statusline").checked = !!line.installed;
 }
 
 // Events
@@ -1067,6 +1083,7 @@ get("show-folder").addEventListener("click", event => void act(event.currentTarg
 
 get("ob-login").addEventListener("change", event => void act(null, () => harbor.setSetting("openAtLogin", event.target.checked)));
 get("ob-tray").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked)));
+get("ob-statusline").addEventListener("change", event => void act(null, () => harbor.setStatusline(event.target.checked)));
 get("finish").addEventListener("click", event => {
   history.replaceState(null, "", "#overview");
   route(false);

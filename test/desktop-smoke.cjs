@@ -83,6 +83,9 @@ async function main() {
     await page.getByRole("heading", { name: "Your AI usage, already counted." }).waitFor();
     await page.locator("#found").getByText(/2 model calls/).waitFor();
     await page.locator("#found").getByText(/1 model call\b/).waitFor();
+    // Claude Code was found, so first launch offers real Claude limits, unticked until the person chooses.
+    await page.locator("#ob-statusline-row").waitFor();
+    assert.equal(await page.locator("#ob-statusline").isChecked(), false);
     if (shots) await page.screenshot({ path: path.join(shots, "onboarding.png") });
     await page.locator("#finish").click();
 

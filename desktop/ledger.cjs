@@ -532,11 +532,12 @@ function openLedger(filename) {
       WHERE at >= ? AND at <= ? GROUP BY source, client ORDER BY cost DESC`).all(...range)
       .map(row => ({ id: row.source === "relay" ? "relay:" + row.client : row.source, name: row.client, cost: row.cost, calls: row.calls }));
     const models = new Map();
-    for (const row of db.prepare(`SELECT model, client, sum(cost) AS cost FROM rollup WHERE at >= ? AND at <= ? AND model != ''
-      GROUP BY model, client`).all(...range)) {
-      const model = models.get(row.model) ?? { name: row.model, tools: [], cost: 0 };
+    for (const row of db.prepare(`SELECT model, client, sum(cost) AS cost, sum(unpriced) AS unpriced FROM rollup WHERE at >= ? AND at <= ?
+      AND model != '' GROUP BY model, client`).all(...range)) {
+      const model = models.get(row.model) ?? { name: row.model, tools: [], cost: 0, unpriced: 0 };
       model.tools.push(row.client);
       model.cost += row.cost;
+      model.unpriced += row.unpriced;
       models.set(row.model, model);
     }
     const projects = new Map();

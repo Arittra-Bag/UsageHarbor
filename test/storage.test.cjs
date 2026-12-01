@@ -164,6 +164,8 @@ test("prices on insert, reprices every row in one pass, and falls back to known 
   assert.equal(report.totals.cost, 0.25);
   assert.equal(report.totals.unpriced, 2);
   assert.deepEqual(report.prices.unpriced.map(model => ({ ...model })), [{ model: "claude-x", calls: 2 }]);
+  // Each model in the range carries its unpriced calls, so the window can name models nobody can price.
+  assert.deepEqual(report.models.map(model => [model.name, model.unpriced]).sort(), [["claude-x", 2]]);
 });
 
 test("commitImport stores rows, read positions and limits together or not at all", t => {

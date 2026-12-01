@@ -52,7 +52,7 @@
               <h2 id="cost-title">At API prices</h2>
               <p class="big" id="cost">$0.00</p>
               <p class="note" id="cost-note"></p>
-              <p class="note" id="unpriced-note" hidden><span id="unpriced-text"></span> <a href="#settings">Add a price</a></p>
+              <p class="note" id="unpriced-note" hidden><span id="unpriced-text"></span> <a href="#settings" id="unpriced-link">Add a price</a></p>
             </article>
             <article class="card stat">
               <h2>Plan value</h2>
@@ -147,7 +147,7 @@
               <button type="button" data-tool="opencode">OpenCode</button>
               <button type="button" data-tool="gemini">Gemini CLI</button>
               <button type="button" data-tool="copilot">Copilot CLI</button>
-              <button type="button" data-tool="cline">Cline</button>
+              <button type="button" data-tool="cline">Cline, Roo, Kilo</button>
               <button type="button" data-tool="qwen">Qwen Code</button>
               <button type="button" data-tool="relay">API</button>
             </div>
@@ -185,7 +185,16 @@
 
         <!-- Budgets -->
         <section id="view-budgets" class="view" aria-labelledby="budgets-title" hidden>
-          <header class="head"><div><p class="kicker">For apps that use an API key</p><h1 id="budgets-title">Budgets</h1></div></header>
+          <header class="head"><div><p class="kicker">Plans and daily limits</p><h1 id="budgets-title">Budgets</h1></div></header>
+
+          <section class="card" aria-labelledby="plans-title">
+            <div><h2 id="plans-title">What your plans cost</h2><p class="note">Used only for the plan value on the overview. Leave blank if you pay per token.</p></div>
+            <form id="plans-form" class="row-form" autocomplete="off">
+              <label class="field">Claude, per month<span class="dollar">$<input type="number" id="plan-anthropic" min="0" max="100000" step="1" placeholder="None"></span></label>
+              <label class="field">ChatGPT, per month<span class="dollar">$<input type="number" id="plan-openai" min="0" max="100000" step="1" placeholder="None"></span></label>
+              <button type="submit" class="btn">Save</button>
+            </form>
+          </section>
 
           <section class="card" aria-labelledby="relay-title">
             <div class="card-head top">
@@ -213,14 +222,6 @@
             <p class="empty" id="caps-empty" hidden>No app has used the relay yet. Point one at an address above and it shows up here, ready for a limit.</p>
           </section>
 
-          <section class="card" aria-labelledby="plans-title">
-            <div><h2 id="plans-title">What your plans cost</h2><p class="note">Used only for the plan value on the overview. Leave blank if you pay per token.</p></div>
-            <form id="plans-form" class="row-form" autocomplete="off">
-              <label class="field">Claude, per month<span class="dollar">$<input type="number" id="plan-anthropic" min="0" max="100000" step="1" placeholder="None"></span></label>
-              <label class="field">ChatGPT, per month<span class="dollar">$<input type="number" id="plan-openai" min="0" max="100000" step="1" placeholder="None"></span></label>
-              <button type="submit" class="btn">Save</button>
-            </form>
-          </section>
 
           <section class="card" aria-labelledby="calls-title">
             <h2 id="calls-title">Recent relay calls</h2>
@@ -331,6 +332,7 @@
     <div class="checks">
       <label><input type="checkbox" id="ob-login">Open Usage Harbor when I log in</label>
       <label><input type="checkbox" id="ob-tray">Show today's spend in the menu bar</label>
+      <label id="ob-statusline-row" hidden><input type="checkbox" id="ob-statusline">Show real Claude limits and alerts. Adds a line to Claude Code's statusline, undo any time in Settings</label>
     </div>
     <div class="go"><button type="button" class="btn primary large" id="finish">Show me the numbers</button><span class="note">Reading continues in the background.</span></div>
     <p class="note fine">Costs are what the same tokens cost at public API prices, from the open LiteLLM price list, refreshed daily. On a subscription that is the value you got, not a bill.</p>
