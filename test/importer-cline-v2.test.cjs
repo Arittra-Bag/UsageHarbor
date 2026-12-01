@@ -64,6 +64,21 @@ test('Cline CLI sessions map per message metrics, fall back to the usage rollup 
   assert.equal(again.rows.length, 0);
 });
 
+test('a Cline CLI usage rollup that grows adds only the growth, once per run', async (t) => {
+  const home = tempHome(t);
+  const sessions = join(home, '.cline', 'data', 'sessions');
+  // The message id changes the file's size, so the run sees the rewrite whatever the clock's resolution.
+  const rollup = (usage, id) => cliSession(sessions, 'fixture-grow', [{ role: 'assistant', id, content: [] }], { ended_at: fresh + 9, metadata: { usage } });
+  rollup(metrics(50), 'm1');
+  const first = await run(home);
+  assert.deepEqual(first.rows.map((row) => [row.extId, row.input, row.output, row.knownCost]), [['cline-cli:fixture-grow:rollup', 50, 20, 0.01]]);
+  rollup(metrics(80, { outputTokens: 25, cacheReadTokens: 40, cost: 0.03 }), 'm12');
+  const grown = await run(home, {}, first.state);
+  assert.deepEqual(grown.rows.map((row) => [row.extId, row.input, row.cached, row.cacheWrite, row.output, row.knownCost.toFixed(2), row.granularity]),
+    [['cline-cli:fixture-grow:80-25-40-10-0.03', 30, 10, 0, 5, '0.02', 'session']]);
+  assert.equal((await run(home, {}, grown.state)).rows.length, 0);
+});
+
 test('Cline CLI honours CLINE_SESSION_DATA_DIR, CLINE_DATA_DIR and CLINE_DIR in that order', async (t) => {
   const home = tempHome(t);
   for (const name of ['a', 'b', 'c']) cliSession(join(home, name, 'sessions'), `fixture-${name}`, [{ role: 'assistant', id: 'm', ts: fresh, metrics: metrics(100) }]);

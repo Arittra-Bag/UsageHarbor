@@ -1,0 +1,319 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const Module = require("node:module");
+const net = require("node:net");
+const { createHash } = require("node:crypto");
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require("node:fs");
+const { dirname, join } = require("node:path");
+const { tmpdir } = require("node:os");
+const { pathToFileURL } = require("node:url");
+const { DatabaseSync } = require("node:sqlite");
+const { openLedger } = require("../desktop/ledger.cjs");
+const { alertsToSend } = require("../desktop/alerts.cjs");
+
+const HOUR = 3600000;
+const SESSION = "0b9f6c1e-5d2a-4c3b-9e8f-1a2b3c4d5e6f";
+const iso = ms => new Date(ms).toISOString();
+const hash = id => createHash("sha256").update(id).digest("hex").slice(0, 16);
+const LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
+
+function put(file, value) {
+  mkdirSync(dirname(file), { recursive: true });
+  writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
+}
+
+function ledgerIn(t) {
+  const folder = mkdtempSync(join(tmpdir(), "harbor-seats-"));
+  const ledger = openLedger(join(folder, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(folder, { recursive: true, force: true }); });
+  return ledger;
+}
+
+test("two seats of one tool keep their own reading and the default account keeps the 1.x shape", t => {
+  const ledger = ledgerIn(t);
+  const now = Date.parse("2026-12-02T12:00:00.000Z");
+  const window = usedPercent => [{ name: "5 hour", usedPercent, resetsAt: iso(now + HOUR), windowMinutes: 300 }];
+  ledger.setLimit("claude", { at: iso(now), seat: "org-home", windows: window(40) });
+  ledger.setLimit("claude", { at: iso(now + 1000), origin: "claude-cache", seat: "org-work", isDefault: false, windows: window(90) });
+  let { claude } = ledger.limits(new Date(now + 2000));
+  // The work seat is fresher, but it is not the default account, so the top level still shows the home seat.
+  assert.deepEqual([claude.kind, claude.seat, claude.usedPercent], ["actual", hash("org-home"), 40]);
+  assert.deepEqual(claude.bySeat.map(({ windows, ...rest }) => ({ ...rest, used: windows[0].usedPercent })).sort((a, b) => a.used - b.used), [
+    { seat: hash("org-home"), origin: "statusline", observedAt: iso(now), kind: "actual", used: 40 },
+    { seat: hash("org-work"), origin: "claude-cache", observedAt: iso(now + 1000), kind: "actual", used: 90 }]);
+  assert.deepEqual(Object.keys(claude.bySeat[0]).sort(), ["kind", "observedAt", "origin", "seat", "windows"]);
+  assert.deepEqual(ledger.report({ now: new Date(now + 2000), days: 1, timeZone: "UTC" }).limits.claude, claude);
+  // An older reading never replaces a fresher one for its seat, and never touches the other seat.
+  ledger.setLimit("claude", { at: iso(now - 5000), seat: "org-work", isDefault: false, windows: window(10) });
+  ledger.setLimit("claude", { at: iso(now + 3000), seat: "org-home", windows: window(45) });
+  claude = ledger.limits(new Date(now + 4000)).claude;
+  assert.deepEqual(claude.bySeat.map(seat => seat.windows[0].usedPercent).sort(), [45, 90]);
+  // The history chart and the planner follow the default account only.
+  const history = ledger.report({ now: new Date(now + 4000), days: 1, timeZone: "UTC" }).limitHistory.claude;
+  assert.deepEqual(history.map(point => point.usedPercent), [45]);
+  assert.deepEqual(ledger.plannerRows(iso(now - HOUR)).readings.map(reading => reading.usedPercent), [40, 45]);
+  assert.deepEqual([ledger.limitAt("claude"), ledger.limitAt("claude", "statusline"), ledger.limitAt("claude", "codex-check")],
+    [iso(now + 3000), iso(now + 3000), null]);
+});
+
+test("a reading with reset times beats a fresher one without, and other seats alone leave the default part empty", t => {
+  const ledger = ledgerIn(t);
+  const now = Date.parse("2026-12-02T12:00:00.000Z");
+  ledger.setLimit("claude", { at: iso(now), origin: "claude-cache", seat: "org-home",
+    windows: [{ name: "weekly", usedPercent: 30, resetsAt: iso(now + 48 * HOUR), windowMinutes: 10080 }] });
+  ledger.setLimit("claude", { at: iso(now + 60000), origin: "claude-app", windows: [{ name: "weekly", usedPercent: 33, resetsAt: null, windowMinutes: 10080 }] });
+  const { claude } = ledger.limits(new Date(now + 120000));
+  assert.deepEqual([claude.origin, claude.usedPercent, claude.bySeat.length], ["claude-cache", 30, 2]);
+  // The live Codex check sends a windows list, where rollout logs send primary and secondary.
+  ledger.setLimit("codex", { at: iso(now), origin: "codex-check", seat: "acct-work", isDefault: false, plan: "pro",
+    windows: [{ name: "weekly", usedPercent: 70, resetsAt: iso(now + 48 * HOUR), windowMinutes: 10080 }] });
+  const { codex, copilot } = ledger.limits(new Date(now));
+  assert.deepEqual([codex.kind, codex.usedPercent, codex.windows, codex.bySeat.map(seat => [seat.seat, seat.windows[0].usedPercent])],
+    ["none", null, [], [[hash("acct-work"), 70]]]);
+  assert.equal(copilot, null);
+});
+
+test("readings in the shape the Codex check and the Claude cache return are stored under the time they were seen", t => {
+  const ledger = ledgerIn(t);
+  const now = Date.parse("2026-12-02T12:00:00.000Z");
+  const windows = usedPercent => [{ name: "5 hour", usedPercent, resetsAt: iso(now + HOUR), windowMinutes: 300 },
+    { name: "weekly", usedPercent: 10, resetsAt: iso(now + 48 * HOUR), windowMinutes: 10080 }];
+  ledger.setLimit("claude", { at: iso(now - 60000), seat: "org-home", windows: windows(50) });
+  // A snapshot cached three hours ago is read now. It must not replace the statusline reading of a minute ago.
+  ledger.setLimit("claude", { origin: "claude-cache", observedAt: iso(now - 3 * HOUR), seat: "org-home", windows: windows(20) });
+  let { claude } = ledger.limits(new Date(now));
+  assert.deepEqual([claude.origin, claude.usedPercent, claude.at, claude.bySeat.length], ["statusline", 50, iso(now - 60000), 1]);
+  // A snapshot newer than the statusline reading does replace it.
+  ledger.setLimit("claude", { origin: "claude-cache", observedAt: iso(now - 1000), seat: "org-home", windows: windows(55) });
+  claude = ledger.limits(new Date(now)).claude;
+  assert.deepEqual([claude.origin, claude.usedPercent, claude.at, claude.observedAt], ["claude-cache", 55, iso(now - 1000), iso(now - 1000)]);
+  // Codex rollout logs send primary and secondary. The live check sends windows, and the newer of the two shows.
+  ledger.commitImport({ limits: { codex: { at: iso(now - 60000), plan_type: "plus", primary: { used_percent: 30, window_minutes: 300, resets_at: (now + HOUR) / 1000 } } } });
+  ledger.setLimit("codex", { origin: "codex-check", observedAt: iso(now), seat: "acct-1", plan: "pro", windows: windows(35) });
+  const { codex } = ledger.limits(new Date(now));
+  assert.deepEqual([codex.origin, codex.at, codex.plan, codex.seat, codex.windows.map(window => [window.name, window.usedPercent, window.windowMinutes])],
+    ["codex-check", iso(now), "pro", hash("acct-1"), [["5 hour", 35, 300], ["weekly", 10, 10080]]]);
+  assert.deepEqual(codex.bySeat.map(seat => [seat.seat, seat.origin]), [[null, "log"], [hash("acct-1"), "codex-check"]]);
+});
+
+test("a ledger from before 2.0 reprices every call once after the upgrade", t => {
+  const folder = mkdtempSync(join(tmpdir(), "harbor-reprice-"));
+  const file = join(folder, "ledger.sqlite");
+  let ledger = openLedger(file);
+  // Windows cannot delete an open database, so the last ledger closes before its folder goes.
+  t.after(() => { ledger.close(); rmSync(folder, { recursive: true, force: true }); });
+  assert.equal(ledger.needsReprice(), false);
+  // Stored with no price list, as a model the 1.x list did not know.
+  ledger.insert([{ source: "gemini", extId: "a", at: "2026-11-30T12:00:00.000Z", provider: "google", model: "gemini-x", client: "Gemini CLI",
+    endpoint: "gemini", status: 200, input: 1_000_000, cached: 0, output: 0 }]);
+  ledger.close();
+  // Back to the 1.0.5 layout, which had no via column.
+  const db = new DatabaseSync(file);
+  db.exec("ALTER TABLE calls DROP COLUMN via");
+  db.close();
+  ledger = openLedger(file);
+  assert.equal(ledger.needsReprice(), true);
+  const cost = () => ledger.report({ now: new Date("2026-11-30T13:00:00.000Z"), days: 1, timeZone: "UTC" }).totals.cost;
+  assert.equal(cost(), 0);
+  ledger.setPricer(row => ({ cost: row.input / 1e6, saved: null }));
+  ledger.reprice();
+  assert.deepEqual([cost(), ledger.needsReprice()], [1, false]);
+  ledger.close();
+  ledger = openLedger(file);
+  assert.equal(ledger.needsReprice(), false);
+});
+
+test("alerts are keyed by seat, so two seats of one tool alert on their own", () => {
+  const resetsAt = "2026-12-04T15:00:00.000Z";
+  const seat = (id, usedPercent) => ({ seat: id, windows: [{ name: "weekly", usedPercent, resetsAt }] });
+  const limits = (home, work) => ({ claude: { windows: [], bySeat: [seat(null, home), seat("aaaabbbbccccdddd", work)] } });
+  let result = alertsToSend(limits(82, 50), [80, 95], {}, LABELS);
+  assert.deepEqual(result.send.map(({ seat, level }) => [seat, level]), [[null, 80]]);
+  // The seatless key is the 1.x key, so alerts saved before the upgrade still count.
+  assert.deepEqual(Object.keys(result.alerted).sort(), [`claude|aaaabbbbccccdddd|weekly|${Date.parse(resetsAt)}`, `claude|weekly|${Date.parse(resetsAt)}`]);
+  result = alertsToSend(limits(85, 96), [80, 95], result.alerted, LABELS);
+  assert.deepEqual(result.send.map(({ seat, level }) => [seat, level]), [["aaaabbbbccccdddd", 95]]);
+  assert.deepEqual(alertsToSend(limits(85, 96), [80, 95], result.alerted, LABELS).send, []);
+});
+
+// main.cjs is loaded once with stand-ins for Electron, the import worker and the Codex check, over a temporary home.
+// Nothing here starts a tool or reads a real folder.
+test("the main process wiring", async t => {
+  const root = mkdtempSync(join(tmpdir(), "harbor-wire-"));
+  const home = join(root, "home");
+  const profile = join(root, "profile");
+  const bin = join(root, "bin");
+  const now = Date.now();
+  const usage = (five, fetchedAtMs = now - 60000) => ({ fetchedAtMs, utilization: {
+    five_hour: { utilization: five, resets_at: iso(now + 2 * HOUR) }, seven_day: { utilization: 20, resets_at: iso(now + 72 * HOUR) } } });
+  const login = (id, name, type) => ({ accountUuid: "acct-" + id, emailAddress: `${name.toLowerCase()}@example.com`, organizationUuid: id,
+    organizationName: name, organizationType: type, seatTier: "max", organizationRole: "member" });
+  put(join(home, ".claude.json"), { oauthAccount: login("org-home", "Personal", "claude_max"), cachedUsageUtilization: usage(85), primaryApiKey: "sk-never-kept" });
+  put(join(home, ".claude", "projects", "-work-app", `${SESSION}.jsonl`), JSON.stringify({ type: "user", sessionId: SESSION }) + "\n");
+  put(join(home, ".claude-work", ".claude.json"), { oauthAccount: login("org-work", "Acme", "claude_team"), cachedUsageUtilization: usage(96) });
+  put(join(home, ".codex", "config.toml"), "");
+  // Windows only ever runs a plain codex.exe, so the stub carries the name each system looks for.
+  const codexName = process.platform === "win32" ? "codex.exe" : "codex";
+  put(join(bin, codexName), "");
+  put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false,
+    extraFolders: [{ id: "f1", source: "claude-code", path: join(root, "elsewhere"), label: "side" }] });
+  mkdirSync(join(root, "elsewhere"));
+  const port = await new Promise(done => {
+    const server = net.createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => done(port)); });
+  });
+  const savedEnv = { ...process.env };
+  Object.assign(process.env, { USAGE_HARBOR_HOME: profile, USAGE_HARBOR_SCAN_HOME: home, USAGE_HARBOR_PORT: String(port), PATH: bin });
+  for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete process.env[name];
+
+  const handlers = new Map();
+  const events = new Map();
+  const notices = [];
+  const checks = [];
+  const options = [];
+  const paths = {};
+  const webContents = { send() {}, setWindowOpenHandler() {}, on() {}, session: { setPermissionRequestHandler() {} } };
+  const electron = {
+    app: { setPath: (name, value) => { paths[name] = value; }, getPath: name => paths[name] ?? root, isPackaged: false,
+      requestSingleInstanceLock: () => true, on: (name, fn) => events.set(name, fn), whenReady: () => Promise.resolve(), quit() {},
+      getLoginItemSettings: () => ({}), setLoginItemSettings() {} },
+    BrowserWindow: class {
+      constructor(given) { options.push(given); this.webContents = webContents; }
+      isDestroyed() { return false; } isMinimized() { return false; } once() {} on() {} loadFile() {} show() {} focus() {} setBackgroundColor() {}
+    },
+    Menu: { setApplicationMenu() {}, buildFromTemplate: items => items },
+    Notification: class { static isSupported() { return true; } constructor(given) { this.given = given; } show() { notices.push(this.given.title); } },
+    nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on() {} },
+    ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
+    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); } },
+    shell: {},
+  };
+  const reading = () => ({ origin: "codex-check", observedAt: new Date().toISOString(), planType: "pro", credits: null,
+    windows: [{ name: "weekly", usedPercent: 30, resetsAt: iso(Date.now() + 72 * HOUR), windowMinutes: 10080 }],
+    account: { id: "acct-codex-raw", email: "codex@example.com", workspace: "Acme" } });
+  const stubs = [[require.resolve("electron"), electron],
+    [require.resolve("../desktop/importers/host.cjs"), { runImport: async () => ({ sources: [] }) }],
+    [require.resolve("../desktop/codex-check.cjs"), { checkCodex: async given => { checks.push(given); return reading(); } }]];
+  const main = require.resolve("../desktop/main.cjs");
+  for (const [id, exports] of stubs) {
+    const stub = new Module(id);
+    Object.assign(stub, { filename: id, loaded: true, exports });
+    require.cache[id] = stub;
+  }
+  t.after(() => {
+    events.get("will-quit")?.();
+    for (const id of [main, ...stubs.map(([id]) => id)]) delete require.cache[id];
+    for (const name of Object.keys(process.env)) if (!(name in savedEnv)) delete process.env[name];
+    Object.assign(process.env, savedEnv);
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  require(main);
+  // Everything after the relay starts runs in one turn, so the last handler means the app is up.
+  while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
+
+  const page = pathToFileURL(join(__dirname, "..", "desktop", "index.html")).href;
+  const call = async (name, ...args) => handlers.get("harbor:" + name)({ sender: webContents, senderFrame: { url: page, parent: null } }, ...args);
+  const stored = () => readdirSync(profile).filter(name => name.startsWith("usage.sqlite")).map(name => readFileSync(join(profile, name)).toString("latin1")).join("");
+  const account = (state, kind, label) => state.accounts.find(found => found.kind === kind && found.label === label);
+
+  await assert.rejects(handlers.get("harbor:state")({ sender: {}, senderFrame: { url: page, parent: null } }), /Invalid desktop caller/);
+  assert.equal(options[0].webPreferences.spellcheck, false);
+
+  let state = await call("state", 30);
+  await t.test("accounts list every home with its seat, and offer the ones not added", () => {
+    assert.deepEqual(state.accounts.map(({ label, kind, isDefault, added, seats }) => [kind, label, isDefault, added, seats.map(seat => seat.orgName)]), [
+      ["claude", "default", true, true, ["Personal"]], ["claude", "work", false, false, ["Acme"]],
+      ["codex", "default", true, true, []], ["claude", "side", false, true, []]]);
+    const work = account(state, "claude", "work");
+    assert.equal(work.dir, join(home, ".claude-work"));
+    assert.match(work.id, /^[0-9a-f]{16}$/);
+    const { updatedAt, ...seat } = work.seats[0];
+    assert.deepEqual(seat, { seat: hash("org-work"), source: "claude", account: "work", label: "work", orgName: "Acme", orgType: "claude_team",
+      seatTier: "max", role: "member", email: "acme@example.com" });
+    assert.ok(state.folderSources.includes("claude-code") && state.folderSources.includes("codex"));
+    // The work folder was only offered: nothing added it to the folders that are read.
+    assert.deepEqual(state.settings.extraFolders.map(folder => folder.label), ["side"]);
+  });
+
+  await t.test("cached Claude usage gives limits per seat with no setup, and each seat alerts", () => {
+    const { claude } = state.limits;
+    assert.deepEqual([claude.kind, claude.origin, claude.seat, claude.name, claude.usedPercent], ["actual", "claude-cache", hash("org-home"), "5 hour", 85]);
+    assert.deepEqual(claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
+      [[hash("org-home"), "claude-cache", 85], [hash("org-work"), "claude-cache", 96]].sort());
+    assert.deepEqual([...notices].sort(), ["Claude (work) 5 hour limit at 96%", "Claude 5 hour limit at 85%"]);
+    // Only the usage key and the approved account fields are kept. Raw ids are stored as hashes.
+    for (const secret of ["sk-never-kept", "org-home", "org-work", "acct-org-home"]) assert.ok(!stored().includes(secret), secret);
+    assert.ok(!JSON.stringify(state).includes("org-home"));
+  });
+
+  await t.test("the Codex check is off until the setting turns it on", async () => {
+    assert.deepEqual(state.codexCheck, { enabled: false, lastAt: null, error: null });
+    await assert.rejects(call("check-codex-now"), /Turn on the Codex check/);
+    await assert.rejects(call("set-setting", "codexCheck", "yes"), /Unknown setting/);
+    assert.equal(checks.length, 0);
+    await call("set-setting", "codexCheck", true);
+    assert.equal(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).codexCheck, true);
+    const result = await call("check-codex-now");
+    assert.deepEqual([result.enabled, result.error, Date.parse(result.lastAt) > 0], [true, null, true]);
+    // Turning the setting on checks at once and the request checks again. The binary comes from PATH.
+    assert.deepEqual(checks.map(given => given.codexPath), [join(bin, codexName), join(bin, codexName)]);
+    state = await call("state", 30);
+    assert.deepEqual([state.limits.codex.origin, state.limits.codex.plan, state.limits.codex.usedPercent, state.limits.codex.seat],
+      ["codex-check", "pro", 30, hash("acct-codex-raw")]);
+    const [seat] = account(state, "codex", "default").seats;
+    assert.deepEqual([seat.seat, seat.orgName, seat.seatTier, seat.email], [hash("acct-codex-raw"), "Acme", "pro", "codex@example.com"]);
+    assert.equal(state.codexCheck.enabled, true);
+    assert.ok(!stored().includes("acct-codex-raw"));
+    // The email and workspace are kept in the seats table only, never inside a limit reading.
+    const db = new DatabaseSync(join(profile, "usage.sqlite"), { readOnly: true });
+    const readings = JSON.stringify([db.prepare("SELECT * FROM limits").all(), db.prepare("SELECT * FROM seat_limits").all(), db.prepare("SELECT * FROM limit_history").all()]);
+    db.close();
+    assert.ok(readings.includes("codex-check") && !readings.includes("example.com") && !readings.includes("Acme"));
+    await call("set-setting", "codexCheck", false);
+    await assert.rejects(call("check-codex-now"), /Turn on the Codex check/);
+    assert.equal(checks.length, 2);
+  });
+
+  await t.test("switchCommand takes a home id, never a path, and says when a session crosses accounts", async () => {
+    const from = account(state, "claude", "default");
+    const to = account(state, "claude", "work");
+    const input = { tool: "claude", fromSeat: from.seats[0].seat, toId: to.id, sessionId: SESSION };
+    const result = await call("switch-command", input);
+    assert.equal(result.posix, `CLAUDE_CONFIG_DIR='${to.dir}' claude --resume ${SESSION}`);
+    assert.equal(result.powershell, `$env:CLAUDE_CONFIG_DIR = '${to.dir}'; claude --resume ${SESSION}`);
+    assert.equal(result.crosses, true);
+    assert.match(result.notes[0], /from Personal to Acme/);
+    assert.equal((await call("switch-command", { ...input, fromSeat: to.seats[0].seat })).crosses, false);
+    assert.equal((await call("switch-command", { ...input, fromSeat: "0000000000000000" })).crosses, true);
+    for (const bad of [undefined, null, "claude", [], { ...input, tool: "cursor" }]) await assert.rejects(call("switch-command", bad), /Unknown tool/);
+    // A path, another tool's home and a folder added by hand that findHomes did not find are all refused.
+    for (const toId of [to.dir, "/etc", undefined, 7, account(state, "codex", "default").id, account(state, "claude", "side").id]) {
+      await assert.rejects(call("switch-command", { ...input, toId }), /Unknown folder/);
+    }
+    await assert.rejects(call("switch-command", { ...input, sessionId: "x; rm -rf ~" }), /session id/);
+  });
+
+  await t.test("copySession copies between two known homes only", async () => {
+    const from = account(state, "claude", "default");
+    const to = account(state, "claude", "work");
+    const input = { tool: "claude", fromId: from.id, toId: to.id, sessionId: SESSION };
+    for (const bad of [{ ...input, fromId: from.dir }, { ...input, toId: to.dir }, { ...input, toId: join(root, "elsewhere") }]) {
+      await assert.rejects(call("copy-session", bad), /Unknown folder/);
+    }
+    await assert.rejects(call("copy-session", { ...input, toId: from.id }), /two different folders/);
+    await assert.rejects(call("copy-session", "claude"), /Unknown tool/);
+    assert.match((await call("copy-session", { ...input, sessionId: "../../x" })).error, /session id/);
+    assert.ok(!existsSync(join(to.dir, "projects")));
+    const { copied } = await call("copy-session", input);
+    assert.ok(copied.endsWith(join(".claude-work", "projects", "-work-app", `${SESSION}.jsonl`)));
+    assert.ok(existsSync(copied));
+    assert.match((await call("copy-session", input)).error, /already has a file/);
+  });
+
+  await t.test("projectPlan answers with cards and a pick for a named project only", async () => {
+    for (const bad of [undefined, "", 7, { project: "x" }, "x".repeat(513)]) await assert.rejects(call("project-plan", bad), /Unknown project/);
+    const plan = await call("project-plan", "/work/app");
+    assert.ok(Array.isArray(plan.cards));
+    assert.deepEqual([plan.pick.id, plan.pick.title], ["pick", "Suggested"]);
+  });
+});

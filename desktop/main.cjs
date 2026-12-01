@@ -1,7 +1,7 @@
 "use strict";
-const { join, dirname } = require("node:path");
+const { join, dirname, resolve, delimiter } = require("node:path");
 const { homedir } = require("node:os");
-const { randomUUID } = require("node:crypto");
+const { randomUUID, createHash } = require("node:crypto");
 const { chmodSync, existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, renameSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
 const { app, BrowserWindow, Menu, Notification, nativeTheme, ipcMain, dialog, shell } = require("electron");
@@ -14,6 +14,11 @@ const statusline = require("./statusline.cjs");
 const { alertsToSend, isNewer } = require("./alerts.cjs");
 const pricing = require("./pricing.cjs");
 const { runImport } = require("./importers/host.cjs");
+const { findHomes, readClaudeAccount } = require("./accounts.cjs");
+const { readClaudeCache, readClaudeAppHistory } = require("./claude-cache.cjs");
+const { checkCodex } = require("./codex-check.cjs");
+const switcher = require("./switch.cjs");
+const planner = require("./planner.cjs");
 
 // Tests point these at a temporary profile, a free port and a fixture home folder.
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
@@ -25,6 +30,9 @@ const QUICK_EVERY = 20000;
 const FULL_EVERY = 600000;
 const PRICES_EVERY = 86400000;
 const UPDATES_EVERY = 86400000;
+const CLAUDE_LIMITS_EVERY = 300000;
+const CODEX_CHECK_EVERY = 900000;
+const PLAN_DAYS = 30;
 const RELEASES = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
 const { SOURCES: SOURCE_LIST } = require("./sources.cjs");
 const SOURCES = SOURCE_LIST.map(({ id, name }) => [id, name]);
@@ -32,6 +40,8 @@ const SOURCES = SOURCE_LIST.map(({ id, name }) => [id, name]);
 const FOLDER_SOURCES = new Set(SOURCE_LIST.filter(source => source.folders).map(source => source.id));
 // Each source's read position keys start with its prefix, so a clean read can forget them even when it saw no files.
 const STATE_PREFIXES = Object.fromEntries(SOURCE_LIST.map(({ id, prefix }) => [id, prefix]));
+// The source whose extra folders are a second home of each kind of account.
+const HOME_SOURCES = { claude: "claude-code", codex: "codex" };
 const LIMIT_LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
 const index = join(__dirname, "index.html");
 const localPage = pathToFileURL(index).href;
@@ -45,7 +55,8 @@ const canWatch = process.platform !== "linux";
 const loginItemSupported = (process.platform === "darwin" || process.platform === "win32") && app.isPackaged;
 const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
-  alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, theme: "system" };
+  alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, theme: "system",
+  codexCheck: false };
 const THEMES = ["system", "light", "dark"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -77,6 +88,13 @@ let summaryNotice;
 let statuslineSeen = null;
 let statuslineNote = null;
 let storedSources = { at: 0, rows: [] };
+let homes = [];
+let codexRun = null;
+// Aborted when the app quits, so a Codex check still waiting is told to stop its child.
+const quitting = new AbortController();
+let codexCheck = { lastAt: null, error: null };
+// Home folder to its seat: the raw id for the next limit reading and the ledger's hash of it. Kept in memory only.
+const homeSeats = new Map();
 const capped = new Set();
 const watchers = new Map();
 const changed = new Set();
@@ -229,6 +247,7 @@ function runImporter(only) {
     // The key lists can hold thousands of paths, so they stay out of what the window is sent.
     importSummary = { ...summary, sources: summary.sources.map(({ keys, ...source }) => source) };
     importError = null;
+    readAccounts();
     watchRoots(summary);
   }).catch(error => {
     importError = "Reading logs failed: " + error.message;
@@ -283,10 +302,102 @@ function readStatusline() {
     ? "Your latest Claude Code session reported no plan limits, so it may be billed to an API key. Check whether ANTHROPIC_API_KEY is set where you start Claude Code."
     : null;
   if (latest.windows?.length) {
-    ledger.setLimit("claude", latest);
+    // The script runs in the folder it was installed in, so its numbers belong to that folder's seat.
+    ledger.setLimit("claude", { ...latest, seat: homeSeats.get(resolve(claudeDir()))?.id });
     checkAlerts();
   }
   notify();
+}
+
+// Every Claude and Codex home: the ones found on disk, offered until the person adds them, and the folders added by hand.
+function listHomes() {
+  const folders = settings.extraFolders.flatMap(folder => {
+    const kind = Object.keys(HOME_SOURCES).find(kind => HOME_SOURCES[kind] === folder.source);
+    return kind ? [{ kind, dir: resolve(folder.path), label: folder.label, isDefault: false, added: true, found: false }] : [];
+  });
+  const same = (a, b) => a.kind === b.kind && a.dir === b.dir;
+  const found = findHomes({ home: scanHome, env: process.env }).map(home => {
+    const folder = home.isDefault ? null : folders.find(folder => same(folder, home));
+    // An added folder goes by the name the person gave it, which is also the account its calls are grouped under.
+    return { ...home, label: folder?.label ?? home.label, added: home.isDefault || Boolean(folder), found: true };
+  });
+  // The window names a home by this id, so it never sends a path back.
+  return [...found, ...folders.filter(folder => !found.some(home => same(home, folder)))]
+    .map(home => ({ ...home, id: createHash("sha256").update(`${home.kind}\n${home.dir}`).digest("hex").slice(0, 16) }));
+}
+
+// Which organization each Claude folder is signed in to. Only the fields accounts.cjs names are read.
+function readAccounts() {
+  homes = listHomes();
+  for (const home of homes) {
+    if (home.kind !== "claude") continue;
+    const account = readClaudeAccount(home.dir, { home: scanHome });
+    if (!account?.orgId) { homeSeats.delete(home.dir); continue; }
+    const seat = ledger.upsertSeat({ seat: account.orgId, source: "claude", account: home.isDefault ? null : home.label, label: home.label,
+      orgName: account.orgName, orgType: account.orgType, seatTier: account.seatTier, role: account.role, email: account.email });
+    homeSeats.set(home.dir, { id: account.orgId, seat });
+  }
+}
+
+// Claude Code and the Claude desktop app keep their last usage answer on disk, so limits need no setup and no network call.
+function readClaudeLimits() {
+  const readings = [];
+  for (const home of homes) {
+    if (home.kind !== "claude") continue;
+    const id = homeSeats.get(home.dir)?.id;
+    // A reading without a seat counts for the default account, so another folder's is kept only with its seat.
+    if (!id && !home.isDefault) continue;
+    const reading = readClaudeCache(join(home.isDefault ? scanHome : home.dir, ".claude.json"));
+    if (reading) readings.push({ ...reading, seat: id, isDefault: home.isDefault });
+  }
+  const app = readClaudeAppHistory({ home: scanHome, platform: process.platform });
+  if (app) readings.push(app);
+  if (!readings.length) return;
+  // The ledger files each under the time the tool saw it, so an old file never replaces a fresher statusline reading.
+  for (const reading of readings) ledger.setLimit("claude", reading);
+  checkAlerts();
+  notify();
+}
+
+// An app started from Finder has a bare PATH, so the usual install folders are searched too. Windows runs only a
+// plain codex.exe, because the npm shim is a script that needs a shell.
+function codexPath() {
+  const name = process.platform === "win32" ? "codex.exe" : "codex";
+  const dirs = [...(process.env.PATH || "").split(delimiter), "/opt/homebrew/bin", "/usr/local/bin", join(scanHome, ".local", "bin")];
+  return dirs.filter(Boolean).map(dir => join(dir, name)).find(file => {
+    try { return statSync(file).isFile(); } catch { return false; }
+  });
+}
+
+const windowOpen = () => Boolean(window && !window.isDestroyed());
+
+// Opt-in: asks the person's own Codex for its plan limits. One check runs at a time.
+function runCodexCheck() {
+  if (!settings.codexCheck) return Promise.resolve();
+  codexRun ??= (async () => {
+    const file = codexPath();
+    const result = file ? await checkCodex({ codexPath: file, signal: quitting.signal }) : { error: "codex-missing" };
+    // Turned off while Codex answered: the answer is dropped.
+    if (!settings.codexCheck) return;
+    if (!result.error) {
+      const { account, planType, windows, origin, observedAt } = result;
+      // Only the raw id goes in, which the ledger hashes. The email and workspace go to the seat alone.
+      ledger.setLimit("codex", { origin, observedAt, seat: account.id, plan: planType, windows });
+      if (account.id) {
+        const seat = ledger.upsertSeat({ seat: account.id, source: "codex", label: "default", orgName: account.workspace,
+          seatTier: planType, email: account.email });
+        homeSeats.set(resolve(process.env.CODEX_HOME || join(scanHome, ".codex")), { id: account.id, seat });
+      }
+      checkAlerts();
+    }
+    codexCheck = { lastAt: new Date().toISOString(), error: result.error ?? null };
+  })().catch(() => {
+    codexCheck = { lastAt: new Date().toISOString(), error: "codex-error" };
+  }).finally(() => {
+    codexRun = null;
+    notify();
+  });
+  return codexRun;
 }
 
 function statuslineView() {
@@ -297,7 +408,7 @@ function statuslineView() {
     // lastSeenAt is when Claude Code last ran. Sessions billed to an API key share no limits, so the last reading that
     // carried limits has its own time.
     return { available: existsSync(claudeDir()), installed: current.installed, previous: current.previous ?? null,
-      lastSeenAt, limitsSeenAt: ledger.limitAt("claude"), error: current.error ?? null, note: statuslineNote };
+      lastSeenAt, limitsSeenAt: ledger.limitAt("claude", "statusline"), error: current.error ?? null, note: statuslineNote };
   } catch (error) {
     return { available: false, installed: false, previous: null, lastSeenAt: null, limitsSeenAt: null, error: error.message, note: null };
   }
@@ -305,8 +416,11 @@ function statuslineView() {
 
 function checkAlerts() {
   const { send, alerted } = alertsToSend(ledger.limits(new Date()), settings.alertThresholds, settings.alerted, LIMIT_LABELS);
-  for (const { label, window: limit } of send) {
-    tell(`${label} ${limit.name} limit at ${Math.round(limit.usedPercent)}%`, limit.runOutAt
+  const seats = send.length ? ledger.seats() : [];
+  for (const { label, seat, window: limit } of send) {
+    // Another folder's seat is named, so two seats of one tool can be told apart.
+    const name = seats.find(found => found.seat === seat)?.label;
+    tell(`${label}${name && name !== "default" ? ` (${name})` : ""} ${limit.name} limit at ${Math.round(limit.usedPercent)}%`, limit.runOutAt
       ? `At this pace it runs out ${when.format(new Date(limit.runOutAt))}, before it resets ${when.format(new Date(limit.resetsAt))}.`
       : `It resets ${when.format(new Date(limit.resetsAt))}.`);
   }
@@ -317,7 +431,9 @@ function checkAlerts() {
 function refreshSummary() {
   const today = ledger.report({ now: new Date(), days: 1, timeZone });
   if (tray) {
-    tray.update({ today: today.totals.cost, tools: today.tools, limits: today.limits,
+    // A source where only other seats have readings has nothing to say about the default account.
+    const limits = Object.fromEntries(Object.entries(today.limits).map(([source, limit]) => [source, limit?.kind === "none" ? null : limit]));
+    tray.update({ today: today.totals.cost, tools: today.tools, limits,
       relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle });
   }
   const parts = [`Today ${money(today.totals.cost)}`];
@@ -342,7 +458,9 @@ function showWindow() {
     ...(process.platform === "darwin" && !nativeTheme.prefersReducedTransparency ? { vibrancy: "sidebar" } : { backgroundColor: background() }),
     ...(process.platform === "win32" && { backgroundMaterial: "mica" }),
     ...(process.platform === "linux" && { icon: join(__dirname, "usage-harbor.png") }),
-    webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false },
+    // The spellchecker can download dictionaries on Windows and Linux, a request the app does not promise.
+    webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false,
+      spellcheck: false },
   });
   window.webContents.setWindowOpenHandler(() => ({ action: "deny" }));
   window.webContents.on("will-navigate", event => event.preventDefault());
@@ -353,7 +471,19 @@ function showWindow() {
     if (Date.now() - lastFullImport > 120000) void importNow();
   });
   window.loadFile(index);
+  readClaudeLimits();
+  if (!codexCheck.lastAt || Date.now() - Date.parse(codexCheck.lastAt) >= CODEX_CHECK_EVERY) void runCodexCheck();
 }
+
+// The window names a folder by its id and only a home that findHomes found on disk answers, so a command or a copy
+// never reaches a path the window made up.
+function knownHome(tool, id) {
+  if (!Object.hasOwn(HOME_SOURCES, tool)) throw new Error("Unknown tool.");
+  const home = typeof id === "string" ? homes.find(home => home.found && home.kind === tool && home.id === id) : null;
+  if (!home) throw new Error("Unknown folder.");
+  return home;
+}
+const fields = input => input && typeof input === "object" && !Array.isArray(input) ? input : {};
 
 function handler(name, fn) {
   ipcMain.handle("harbor:" + name, async (event, ...args) => {
@@ -383,6 +513,12 @@ function sourcesView() {
   return [...defaults, ...extras];
 }
 
+function accountsView() {
+  const seats = ledger.seats();
+  return homes.map(({ id, label, kind, dir, isDefault, added }) => ({ id, label, kind, dir, isDefault, added,
+    seats: seats.filter(seat => seat.seat === homeSeats.get(dir)?.seat) }));
+}
+
 function state(range) {
   const days = [1, 7, 30, 90].includes(range) ? range : 30;
   const report = ledger.report({ now: new Date(), days, timeZone });
@@ -393,6 +529,9 @@ function state(range) {
     range: days,
     updatedAt: lastUpdate,
     sources: sourcesView(),
+    folderSources: [...FOLDER_SOURCES],
+    accounts: accountsView(),
+    codexCheck: { enabled: settings.codexCheck, ...codexCheck },
     importing: importProgress,
     relay: {
       recent: ledger.recent(50), running: Boolean(relay), port, paused: settings.relayPaused, error: relayError,
@@ -427,13 +566,14 @@ function setSetting(name, value) {
     if (!(id in DEFAULTS.sources)) throw new Error("Unknown source.");
     saveSettings({ sources: { ...settings.sources, [id]: value } });
     if (value) void importNow();
-  } else if (["openAtLogin", "trayTitle", "autoPrices", "relayPaused", "checkUpdates"].includes(name)) {
+  } else if (["openAtLogin", "trayTitle", "autoPrices", "relayPaused", "checkUpdates", "codexCheck"].includes(name)) {
     saveSettings({ [name]: value });
     if (name === "openAtLogin" && settings.onboarded) applyLoginItem();
     if (name === "autoPrices" && value) void refreshPrices(false);
     if (name === "checkUpdates") saveSettings(value ? { updatesCheckedAt: 0 } : { latestRelease: null });
     if (name === "checkUpdates" && value) void checkForUpdate();
     if (name === "relayPaused") capped.clear();
+    if (name === "codexCheck" && value) void runCodexCheck();
   } else {
     throw new Error("Unknown setting.");
   }
@@ -557,12 +697,29 @@ async function initialize() {
     }
     const folder = { id: randomUUID(), source, path: filePaths[0], label: name };
     saveSettings({ extraFolders: [...settings.extraFolders, folder] });
+    readAccounts();
+    void importNow();
+    notify();
+    return folder;
+  });
+  // A folder findHomes offered is added in one click under its own label, with no dialog to pick it again.
+  handler("add-home", (tool, id) => {
+    const home = knownHome(tool, id);
+    const source = HOME_SOURCES[tool];
+    if (home.added || settings.extraFolders.some(folder => folder.source === source && folder.path === home.dir)) return null;
+    const taken = name => settings.extraFolders.some(folder => folder.source === source && folder.label.toLowerCase() === name.toLowerCase());
+    let label = home.label.slice(0, 36);
+    for (let n = 2; taken(label); n++) label = `${home.label.slice(0, 36)} ${n}`;
+    const folder = { id: randomUUID(), source, path: home.dir, label };
+    saveSettings({ extraFolders: [...settings.extraFolders, folder] });
+    readAccounts();
     void importNow();
     notify();
     return folder;
   });
   handler("remove-folder", id => {
     saveSettings({ extraFolders: settings.extraFolders.filter(folder => folder.id !== id) });
+    readAccounts();
     notify();
   });
   handler("set-thresholds", levels => {
@@ -571,6 +728,49 @@ async function initialize() {
     }
     saveSettings({ alertThresholds: [...new Set(levels)].sort((a, b) => a - b) });
     notify();
+  });
+  handler("check-codex-now", async () => {
+    if (!settings.codexCheck) throw new Error("Turn on the Codex check first.");
+    await runCodexCheck();
+    return { enabled: settings.codexCheck, ...codexCheck };
+  });
+  // Only text for the person to run. Nothing here starts a tool or touches a login.
+  handler("switch-command", input => {
+    const { tool, fromSeat, toId, sessionId } = fields(input);
+    const to = knownHome(tool, toId);
+    const seats = ledger.seats();
+    const seatOf = hash => {
+      const seat = seats.find(seat => seat.seat === hash);
+      return seat ? { orgId: seat.seat, orgType: seat.orgType, name: seat.orgName ?? seat.label } : null;
+    };
+    const from = seatOf(fromSeat);
+    const target = seatOf(homeSeats.get(to.dir)?.seat);
+    const command = shell => switcher.resumeCommand({ tool, targetDir: to.dir, sessionId, shell });
+    const crosses = switcher.crossesBoundary(from, target);
+    return { posix: command("posix"), powershell: command("powershell"), crosses, notes: [
+      ...(!crosses ? [] : from?.name && target?.name
+        ? [`This moves the session from ${from.name} to ${target.name}. Check that the work may go there.`]
+        : ["Usage Harbor cannot tell that both folders use the same account, so treat this as a move to another account."]),
+      "The target folder needs its own copy of the session before the command can resume it.",
+      // Claude Code looks a session up under the folder it is started in.
+      ...(tool === "claude" ? ["Run the command from the project's folder."] : []),
+    ] };
+  });
+  // Copies one session file between two known homes. The window calls this only from the person's own click.
+  handler("copy-session", input => {
+    const { tool, fromId, toId, sessionId } = fields(input);
+    const from = knownHome(tool, fromId);
+    const to = knownHome(tool, toId);
+    if (from.dir === to.dir) throw new Error("Choose two different folders.");
+    return switcher.copySession({ tool, fromDir: from.dir, toDir: to.dir, sessionId });
+  });
+  // Built when the window asks for one project, never on the refresh path, because it reads 30 days of calls.
+  handler("project-plan", project => {
+    if (typeof project !== "string" || !project || project.length > 512) throw new Error("Unknown project.");
+    const now = Date.now();
+    const opts = { ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString()), project, prices: catalog.models, now, timeZone };
+    return { cards: [planner.planHeadroom, planner.runway, planner.modelMix, planner.handoff, planner.cacheWaste]
+      .map(card => card(opts)).filter(Boolean), pick: planner.autoPick(opts) };
   });
   handler("open-release", () => {
     const url = settings.latestRelease?.url;
@@ -588,9 +788,14 @@ async function initialize() {
       });
     } catch { /* The app still works from its window without a tray icon. */ }
   }
+  readAccounts();
+  // showWindow reads them too, but the app can start hidden at login.
+  readClaudeLimits();
   refreshSummary();
   if (!settings.onboarded || !openedAtLogin()) showWindow();
   void importNow();
+  setInterval(readClaudeLimits, CLAUDE_LIMITS_EVERY).unref();
+  setInterval(() => { if (windowOpen()) void runCodexCheck(); }, CODEX_CHECK_EVERY).unref();
   setInterval(importChanged, QUICK_EVERY).unref();
   setInterval(() => void importNow(), FULL_EVERY).unref();
   // refreshPrices and checkForUpdate record their own failures, so these runs need no handler.
@@ -612,9 +817,12 @@ else {
   // Closing destroys the window to free its renderer. The tray keeps the app running and showWindow builds a new one.
   app.on("window-all-closed", () => { if (!keepsRunning) app.quit(); });
   app.on("will-quit", () => {
+    quitting.abort();
     for (const watcher of watchers.values()) watcher.close();
     relay?.close();
     relay?.closeAllConnections();
     tray?.destroy();
+    // Closing the database flushes its write-ahead log and frees the file, which Windows needs before it can be removed.
+    ledger?.close();
   });
 }

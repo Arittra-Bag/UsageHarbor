@@ -17,7 +17,7 @@ const text = (value) => (typeof value === 'string' && value ? value : null);
 const VIA = { 'github/cli': 'cli', 'vscode-agent-host': 'vscode' };
 
 function newCtx() {
-  return { session: null, cwd: null, model: null };
+  return { session: null, cwd: null, model: null, calls: false };
 }
 
 // workspace.yaml beside events.jsonl names the front end in a top-level `client_name:` line.
@@ -133,9 +133,10 @@ function onLine(line, ctx, emit, limits, file) {
     if (text(data.newModel) && data.newModel !== 'auto') ctx.model = data.newModel;
     return;
   }
-  // A rollup repeats calls already counted, so it is read only for sessions that wrote none.
+  // A rollup repeats calls already counted, so it is read only for sessions that wrote none. A ctx saved before the
+  // calls key existed may have counted calls already, so only an explicit false reads the rollup.
   if (line.type === 'session.shutdown') {
-    const result = ctx.calls ? null : fromShutdown(line, ctx);
+    const result = ctx.calls !== false ? null : fromShutdown(line, ctx);
     if (result) emit(result);
     return;
   }

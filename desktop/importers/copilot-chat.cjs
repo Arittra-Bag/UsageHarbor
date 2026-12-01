@@ -85,10 +85,17 @@ function toRow(req, index, session, created, projectName) {
   const totals = Array.isArray(req.modelTotals) ? req.modelTotals.filter((entry) => entry && typeof entry === 'object') : [];
   const sum = (field) => totals.reduce((all, entry) => all + (count(entry[field]) ?? 0), 0);
   // modelTotals (Copilot Chat 0.69 on) covers every model call of the request. The Copilot engine counts cached tokens
-  // inside inputTokens and the Claude SDK leaves them out, which only an input below the cached count shows.
+  // inside inputTokens and the Claude SDK leaves them out, which only an input below the cached count shows. It is checked
+  // per model, so a Claude SDK model beside a larger Copilot engine one still gets its cache back.
+  // shortcut: a Claude SDK model whose fresh input tops its cached count is under counted, split by engine once the file names it.
   // Older requests give completionTokens for every call but the prompt of the last call only, with no cache split.
   const cached = sum('cachedTokens');
-  const input = totals.length ? sum('inputTokens') + (sum('inputTokens') < cached ? cached : 0) : count(meta.promptTokens) || count(req.promptTokens);
+  const prompt = (entry) => {
+    const fresh = count(entry.inputTokens) ?? 0;
+    const hit = count(entry.cachedTokens) ?? 0;
+    return fresh < hit ? fresh + hit : fresh;
+  };
+  const input = totals.length ? totals.reduce((all, entry) => all + prompt(entry), 0) : count(meta.promptTokens) || count(req.promptTokens);
   const output = totals.length ? sum('outputTokens') : count(req.completionTokens) || count(meta.outputTokens);
   // copilotCredits is GitHub's bill for the whole request, subagents included. One credit is $0.01.
   const credits = Number.isFinite(req.copilotCredits) && req.copilotCredits > 0 ? req.copilotCredits : null;

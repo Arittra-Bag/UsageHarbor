@@ -70,14 +70,15 @@ test('devin-cli reads one row per request and adds nothing on a second run', asy
   assert.equal(first.summary.found, true);
   assert.equal(first.summary.error, null);
   assert.deepEqual(first.rows.map((row) => [row.extId, row.model, row.input, row.cached, row.cacheWrite, row.output, row.milliseconds, row.at]), [
-    ['devin-cli:alpha:r1', 'fixture-model', 100, 400, 0, 20, 1500, '2026-11-30T10:01:00.000Z'],
+    // input is the whole prompt, so cache reads and writes are added to the fresh input_tokens.
+    ['devin-cli:alpha:r1', 'fixture-model', 500, 400, 0, 20, 1500, '2026-11-30T10:01:00.000Z'],
     // No model on the node and "adaptive" on the session leaves the model unknown. The time falls back to the row's seconds.
-    ['devin-cli:alpha:row:6', null, 7, 0, 50, 3, null, new Date(1_800_000_000_000).toISOString()],
+    ['devin-cli:alpha:row:6', null, 57, 0, 50, 3, null, new Date(1_800_000_000_000).toISOString()],
   ]);
   assert.equal(new Set(first.rows.map((row) => row.extId)).size, first.rows.length);
   assert.deepEqual({ ...first.rows[0], extId: null, at: null }, {
     source: 'devin-cli', extId: null, at: null, provider: 'devin', model: 'fixture-model', client: 'Devin CLI', project: 'devin-app', branch: null,
-    session: 'alpha', endpoint: 'devin', status: 200, milliseconds: 1500, input: 100, cached: 400, cacheWrite: 0, cacheWrite1h: 0,
+    session: 'alpha', endpoint: 'devin', status: 200, milliseconds: 1500, input: 500, cached: 400, cacheWrite: 0, cacheWrite1h: 0,
     output: 20, reasoning: null, speed: null, geo: null, keyHint: null, knownCost: null, agent: null, via: 'cli', seat: null, account: null,
   });
 

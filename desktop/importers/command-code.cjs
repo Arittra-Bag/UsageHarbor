@@ -54,7 +54,7 @@ function toRow(line, ctx) {
     speed: null,
     geo: null,
     keyHint: null,
-    knownCost: Number.isFinite(usage.costUsd) && usage.costUsd >= 0 ? usage.costUsd : null,
+    knownCost: Number.isFinite(usage.costUsd) && usage.costUsd > 0 ? usage.costUsd : null,
     agent: null,
   };
 }
