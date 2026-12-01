@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { iso, count, project, newSummary, BATCH, exists, collect, importJsonFiles } = require('./jsonl.cjs');
+const { iso, count, project, newSummary, BATCH, exists, collect } = require('./jsonl.cjs');
 
 // OpenCode stores tokens.input without cache reads and writes, and tokens.output without reasoning
 // (packages/core/src/session/usage.ts: input = nonCachedInputTokens, output = visibleOutputTokens, and its
@@ -109,21 +109,60 @@ function databases(home, env, extra) {
 
 // Builds before 1.2 kept one JSON file per message in storage/message/<session>/<message>.json.
 // Each call keeps the extId of its message id in every store, so the ledger counts a call seen twice once.
-const LEGACY = {
-  id: 'opencode',
-  keyPrefix: 'opencode:json',
-  onFile(data, file, emit, skip) {
-    if (data?.role !== 'assistant') return;
-    const id = typeof data.id === 'string' ? data.id : path.basename(file, '.json');
-    const session = typeof data.sessionID === 'string' ? data.sessionID : path.basename(path.dirname(file));
+// One state per session folder, from its file count, sizes and newest mtime, keeps 100,000 message files from meaning
+// 100,000 states. A changed folder is read again whole.
+async function importLegacy(dir, { state, commit, summary, onProgress, only }) {
+  const folders = [...new Set([...collect([{ dir, account: null }], ['.json'], only).keys()].map((file) => path.dirname(file)))];
+  let done = 0;
+  for (const folder of folders) {
+    done++;
+    const key = `opencode:json:${folder}`;
+    summary.keys.push(key);
+    const rows = [];
+    let seen;
+    // A file that does not parse yet (mid write) leaves the folder's state as it was, so it is tried again next run.
+    let torn = false;
     try {
-      const row = toRow({ id, session_id: session, data, directory: null }, TABLES[0]);
-      if (row) emit(row);
+      const files = fs.readdirSync(folder).filter((name) => name.endsWith('.json')).map((name) => path.join(folder, name));
+      const stats = files.map((file) => fs.statSync(file));
+      summary.files += files.length;
+      seen = `${files.length}:${stats.reduce((sum, stat) => sum + stat.size, 0)}:${stats.reduce((max, stat) => Math.max(max, stat.mtimeMs), 0)}`;
+      if (state[key]?.seen === seen) continue;
+      files.forEach((file, index) => {
+        let data;
+        try {
+          data = JSON.parse(fs.readFileSync(file, 'utf8'));
+          summary.bytes += stats[index].size;
+        } catch {
+          summary.skipped++;
+          torn = true;
+          return;
+        }
+        if (data?.role !== 'assistant') return;
+        const id = typeof data.id === 'string' ? data.id : path.basename(file, '.json');
+        const session = typeof data.sessionID === 'string' ? data.sessionID : path.basename(folder);
+        try {
+          const row = toRow({ id, session_id: session, data, directory: null }, TABLES[0]);
+          if (row) rows.push({ ...row, account: null });
+        } catch {
+          summary.skipped++;
+        }
+      });
     } catch {
-      skip();
+      summary.skipped++;
+      continue;
     }
-  },
-};
+    for (const row of rows) {
+      summary.rows++;
+      if (!summary.lastAt || row.at > summary.lastAt) summary.lastAt = row.at;
+    }
+    for (let at = 0; at === 0 || at < rows.length; at += BATCH) {
+      const last = at + BATCH >= rows.length;
+      await commit({ rows: rows.slice(at, at + BATCH), states: last && !torn ? { [key]: { seen } } : {}, limits: null });
+    }
+    onProgress?.({ source: 'opencode', done, total: folders.length, bytes: summary.bytes });
+  }
+}
 
 async function importOpenCode({ home, env, state, commit, onProgress, only, extra }) {
   let dbs = databases(home, env, extra);
@@ -134,10 +173,7 @@ async function importOpenCode({ home, env, state, commit, onProgress, only, extr
   // A quick run reads a database only when it or its write-ahead log changed.
   if (only) dbs = dbs.filter((db) => only.includes(db.file) || only.includes(`${db.file}-wal`));
   for (const db of dbs) await importDatabase(db, { state, commit, onProgress, summary });
-  if (hasLegacy) {
-    const accounts = collect([{ dir: legacyDir, account: null }], ['.json'], only);
-    await importJsonFiles({ source: LEGACY, files: [...accounts.keys()], state, commit, summary, onProgress, accounts });
-  }
+  if (hasLegacy) await importLegacy(legacyDir, { state, commit, summary, onProgress, only });
   return summary;
 }
 
