@@ -464,4 +464,3 @@ label.line { cursor: pointer; }
 .plan-card h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink); }
 .plan-card.amber h3 { color: var(--amber); }
 .plan-card p:not(.note) { font-size: 13px; }
-#project-tip b { color: var(--ink); }

@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const { createHash } = require('node:crypto');
 
 const HEAD = 300;
 const BATCH = 2000;
@@ -294,7 +295,11 @@ async function importJsonFiles({ source, files, state, commit, summary, onProgre
   }
 }
 
+// An organization or account id as the 16 hex characters the ledger keeps for a seat. An importer hashes the id as
+// it reads it, because its ctx is saved with the file's read position and the raw id must never reach the ledger.
+const seatHash = (id) => (typeof id === 'string' && id ? createHash('sha256').update(id).digest('hex').slice(0, 16) : null);
+
 module.exports = {
   HEAD, BATCH, MAX_LINE, listFiles, exists, inside, collect, extraRoots, scanLines, importFiles, importJsonFiles, iso, count, project,
-  newSummary, limitTracker, NO_LIMITS, identityOf,
+  newSummary, limitTracker, NO_LIMITS, identityOf, seatHash,
 };

@@ -200,6 +200,10 @@ async function checkForUpdate() {
   } catch { /* Offline or rate limited. The next daily check tries again. */ }
 }
 
+// Every SQLite read touches the database's -shm file, so counting it would start a read every 20 seconds forever.
+// A real write still shows in the database or its -wal.
+const countsAsChange = name => !String(name).endsWith("-shm");
+
 // Watching each folder means a quiet app reads nothing, instead of checking thousands of files every 20 seconds.
 function watchRoots(summary) {
   if (!canWatch) return;
@@ -213,8 +217,8 @@ function watchRoots(summary) {
       const file = statSync(root).isFile();
       const folder = file ? dirname(root) : root;
       const watcher = watch(folder, { recursive: !file, persistent: false }, (_event, name) => {
-        // A database file changes through its -wal and -shm companions, which still mean the database changed.
-        if (name) changed.add(file ? root : join(folder, String(name)));
+        // A database file changes through its -wal companion, which still means the database changed.
+        if (name && countsAsChange(name)) changed.add(file ? root : join(folder, String(name)));
       });
       watcher.on("error", () => { watcher.close(); watchers.delete(root); });
       watchers.set(root, watcher);
@@ -329,7 +333,8 @@ function listHomes() {
 // Which organization each Claude folder is signed in to. Only the fields accounts.cjs names are read.
 function readAccounts() {
   homes = listHomes();
-  for (const home of homes) {
+  // The default folder is read last, so a seat that another folder shares keeps the default folder's name.
+  for (const home of [...homes].sort((a, b) => a.isDefault - b.isDefault)) {
     if (home.kind !== "claude") continue;
     const account = readClaudeAccount(home.dir, { home: scanHome });
     if (!account?.orgId) { homeSeats.delete(home.dir); continue; }
@@ -342,13 +347,16 @@ function readAccounts() {
 // Claude Code and the Claude desktop app keep their last usage answer on disk, so limits need no setup and no network call.
 function readClaudeLimits() {
   const readings = [];
+  const own = homeSeats.get(homes.find(home => home.kind === "claude" && home.isDefault)?.dir)?.id;
   for (const home of homes) {
     if (home.kind !== "claude") continue;
     const id = homeSeats.get(home.dir)?.id;
     // A reading without a seat counts for the default account, so another folder's is kept only with its seat.
     if (!id && !home.isDefault) continue;
-    const reading = readClaudeCache(join(home.isDefault ? scanHome : home.dir, ".claude.json"));
-    if (reading) readings.push({ ...reading, seat: id, isDefault: home.isDefault });
+    // Only ~/.claude keeps its settings file beside it in home, as in readClaudeAccount.
+    const reading = readClaudeCache(join(home.dir === resolve(scanHome, ".claude") ? scanHome : home.dir, ".claude.json"));
+    // Another folder signed in to the default folder's login reads the same account, so its reading stays the default's.
+    if (reading) readings.push({ ...reading, seat: id, isDefault: home.isDefault || id === own });
   }
   const app = readClaudeAppHistory({ home: scanHome, platform: process.platform });
   if (app) readings.push(app);
@@ -515,7 +523,8 @@ function sourcesView() {
 
 function accountsView() {
   const seats = ledger.seats();
-  return homes.map(({ id, label, kind, dir, isDefault, added }) => ({ id, label, kind, dir, isDefault, added,
+  // found tells the window which homes knownHome answers for, so the switch card offers only those.
+  return homes.map(({ id, label, kind, dir, isDefault, added, found }) => ({ id, label, kind, dir, isDefault, added, found,
     seats: seats.filter(seat => seat.seat === homeSeats.get(dir)?.seat) }));
 }
 
@@ -826,3 +835,5 @@ else {
     ledger?.close();
   });
 }
+
+module.exports = { countsAsChange };

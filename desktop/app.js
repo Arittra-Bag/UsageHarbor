@@ -496,7 +496,8 @@ let switchFlow = "open";
 function switchOffer() {
   const first = Math.min(...thresholdsOf());
   for (const [kind, , toolName] of LIMIT_TOOLS.filter(([kind]) => SESSION_SOURCES[kind])) {
-    const homes = (state.accounts ?? []).filter(a => a.kind === kind);
+    // A folder added by hand outside the usual names is read, but main refuses it as a switch target.
+    const homes = (state.accounts ?? []).filter(a => a.kind === kind && a.found);
     for (const reading of state.limits?.[kind]?.bySeat ?? []) {
       const used = Math.max(0, ...reading.windows.map(w => w.usedPercent ?? 0));
       const from = seatHome(kind, reading.seat);
@@ -515,9 +516,10 @@ function latestSession(kind) {
   return newest ?? (used ? { id: used.session, folder: used.folder } : null);
 }
 
-// The home folder is the one that holds the default Claude or Codex folder.
+// The home folder is the one that holds the default Claude or Codex folder. A folder named by an environment variable
+// is a default too, but it can sit anywhere.
 function homeFolder() {
-  const dir = (state.accounts ?? []).find(home => home.isDefault)?.dir;
+  const dir = (state.accounts ?? []).find(home => home.isDefault && /[\\/]\.(claude|codex)$/.test(home.dir))?.dir;
   return dir ? dir.slice(0, Math.max(dir.lastIndexOf("/"), dir.lastIndexOf("\\"))) : null;
 }
 
@@ -770,7 +772,6 @@ function renderProjects() {
     return item;
   }));
   if (!projects.length) get("projects").append(el("li", "note", "Projects appear here after their first priced session."));
-  projectTip(projects[0]?.name);
 }
 
 // The planner's cards in the order main.cjs builds them. A card with nothing to say yet is left out there, so it is named here.
@@ -804,24 +805,6 @@ async function showProject(name) {
   } catch (error) {
     if (wait.isConnected) get("sheet-body").replaceChildren(el("p", "error", errorText(error)));
   }
-}
-
-// One line on the overview from the top project's strongest card: amber first, then the suggestion. The planner reads
-// 30 days of calls, so it runs at most once every 10 minutes and off the refresh.
-let tipAt = -Infinity;
-let tip = null;
-function projectTip(project) {
-  if (project && Date.now() - tipAt >= 600000) {
-    tipAt = Date.now();
-    harbor.projectPlan(project).then(plan => {
-      const card = (plan.cards ?? []).find(c => c.tone === "amber" && c.lines?.length) ?? (plan.pick?.tone === "ok" ? plan.pick : null);
-      tip = card ? { project, line: card.lines[0] } : null;
-      projectTip(state.projects?.find(p => p.cost > 0)?.name);
-    }, () => {});
-  }
-  const line = get("project-tip");
-  line.hidden = !(tip && tip.project === project);
-  if (!line.hidden) line.replaceChildren(el("b", null, project), ` ${tip.line}`);
 }
 
 function renderInsights() {
@@ -1220,8 +1203,19 @@ const CODEX_ERRORS = { "codex-missing": `Codex was not found on this ${/Mac/.tes
   timeout: "Codex did not answer in time.", "codex-error": "Codex could not report its limits." };
 
 // Every Claude Code and Codex folder found, with the account it is signed in to. The email shows here and nowhere else.
+// Redrawn only when the accounts change, so a refresh never takes keyboard focus off Add.
+let accountsKey = null;
 function renderAccounts() {
+  const check = state.codexCheck ?? {};
+  get("codex-check").checked = !!check.enabled;
+  get("codex-check-now").disabled = !check.enabled;
+  text("codex-check-state", !check.enabled ? "Off. Codex limits come from its logs."
+    : check.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"]
+    : check.lastAt ? `Codex answered ${ago(check.lastAt)}.` : "Checking soon.");
   const accounts = state.accounts ?? [];
+  const key = JSON.stringify(accounts);
+  if (key === accountsKey) return;
+  accountsKey = key;
   get("account-list").replaceChildren(...accounts.map(home => {
     const item = el("li");
     const body = el("div", "body");
@@ -1246,12 +1240,6 @@ function renderAccounts() {
     return item;
   }));
   if (!accounts.length) get("account-list").append(el("li", "note", "No Claude Code or Codex folder was found on this computer."));
-  const check = state.codexCheck ?? {};
-  get("codex-check").checked = !!check.enabled;
-  get("codex-check-now").disabled = !check.enabled;
-  text("codex-check-state", !check.enabled ? "Off. Codex limits come from its logs."
-    : check.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"]
-    : check.lastAt ? `Codex answered ${ago(check.lastAt)}.` : "Checking soon.");
 }
 
 // The tools the main process takes extra folders for. Redrawn only when they change, so an open sheet keeps its choice.

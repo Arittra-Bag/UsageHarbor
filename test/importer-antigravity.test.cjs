@@ -99,3 +99,34 @@ test('Antigravity .db conversations give one row per model call and are read onc
   assert.deepEqual([added.rows.length, added.rows[0].account, added.summary.found], [5, 'work', true]);
   assert.equal((await run(join(home, 'nowhere'))).summary.found, false);
 });
+
+test('Antigravity opens a conversation again only when its size, time or -wal changed', async (t) => {
+  const home = fs.mkdtempSync(join(tmpdir(), 'harbor-antigravity-'));
+  let writer = null;
+  // Windows refuses to delete a database that is still open, so the writer closes before the folder goes.
+  t.after(() => {
+    writer?.close();
+    fs.rmSync(home, { force: true, recursive: true });
+  });
+  const file = join(home, '.gemini', 'antigravity', 'conversations', 'fixture-quiet.db');
+  makeDb(file, [CLI]);
+  const wal = new DatabaseSync(file);
+  wal.exec('PRAGMA journal_mode = WAL');
+  wal.close();
+  const first = await run(home);
+  assert.equal(first.rows.length, 1);
+
+  // A file that cannot be opened shows whether the run opened it.
+  fs.chmodSync(file, 0o000);
+  const quiet = await run(home, first.state);
+  fs.chmodSync(file, 0o644);
+  assert.deepEqual([quiet.rows.length, quiet.summary.skipped], [0, 0]);
+
+  // A live conversation writes its -wal while the .db itself stays as it was.
+  const before = fs.statSync(file);
+  writer = new DatabaseSync(file);
+  writer.prepare('INSERT INTO gen_metadata (idx, data) VALUES (?, ?)').run(9, Buffer.from(STANDALONE[1], 'hex'));
+  assert.deepEqual([fs.statSync(file).size, fs.statSync(file).mtimeMs], [before.size, before.mtimeMs]);
+  const grown = await run(home, first.state);
+  assert.deepEqual(grown.rows.map((row) => row.extId), ['antigravity:fixture-quiet:fixture-response-1']);
+});

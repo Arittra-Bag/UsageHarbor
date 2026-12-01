@@ -32,7 +32,7 @@ function ledgerIn(t) {
 
 test("two seats of one tool keep their own reading and the default account keeps the 1.x shape", t => {
   const ledger = ledgerIn(t);
-  const now = Date.parse("2026-12-02T12:00:00.000Z");
+  const now = Date.parse("2026-12-01T12:00:00.000Z");
   const window = usedPercent => [{ name: "5 hour", usedPercent, resetsAt: iso(now + HOUR), windowMinutes: 300 }];
   ledger.setLimit("claude", { at: iso(now), seat: "org-home", windows: window(40) });
   ledger.setLimit("claude", { at: iso(now + 1000), origin: "claude-cache", seat: "org-work", isDefault: false, windows: window(90) });
@@ -59,12 +59,13 @@ test("two seats of one tool keep their own reading and the default account keeps
 
 test("a reading with reset times beats a fresher one without, and other seats alone leave the default part empty", t => {
   const ledger = ledgerIn(t);
-  const now = Date.parse("2026-12-02T12:00:00.000Z");
+  const now = Date.parse("2026-12-01T12:00:00.000Z");
   ledger.setLimit("claude", { at: iso(now), origin: "claude-cache", seat: "org-home",
     windows: [{ name: "weekly", usedPercent: 30, resetsAt: iso(now + 48 * HOUR), windowMinutes: 10080 }] });
   ledger.setLimit("claude", { at: iso(now + 60000), origin: "claude-app", windows: [{ name: "weekly", usedPercent: 33, resetsAt: null, windowMinutes: 10080 }] });
   const { claude } = ledger.limits(new Date(now + 120000));
-  assert.deepEqual([claude.origin, claude.usedPercent, claude.bySeat.length], ["claude-cache", 30, 2]);
+  // Both readings are the default account's, so only the winner is listed.
+  assert.deepEqual([claude.origin, claude.usedPercent, claude.bySeat.map(seat => seat.origin)], ["claude-cache", 30, ["claude-cache"]]);
   // The live Codex check sends a windows list, where rollout logs send primary and secondary.
   ledger.setLimit("codex", { at: iso(now), origin: "codex-check", seat: "acct-work", isDefault: false, plan: "pro",
     windows: [{ name: "weekly", usedPercent: 70, resetsAt: iso(now + 48 * HOUR), windowMinutes: 10080 }] });
@@ -76,7 +77,7 @@ test("a reading with reset times beats a fresher one without, and other seats al
 
 test("readings in the shape the Codex check and the Claude cache return are stored under the time they were seen", t => {
   const ledger = ledgerIn(t);
-  const now = Date.parse("2026-12-02T12:00:00.000Z");
+  const now = Date.parse("2026-12-01T12:00:00.000Z");
   const windows = usedPercent => [{ name: "5 hour", usedPercent, resetsAt: iso(now + HOUR), windowMinutes: 300 },
     { name: "weekly", usedPercent: 10, resetsAt: iso(now + 48 * HOUR), windowMinutes: 10080 }];
   ledger.setLimit("claude", { at: iso(now - 60000), seat: "org-home", windows: windows(50) });
@@ -94,7 +95,7 @@ test("readings in the shape the Codex check and the Claude cache return are stor
   const { codex } = ledger.limits(new Date(now));
   assert.deepEqual([codex.origin, codex.at, codex.plan, codex.seat, codex.windows.map(window => [window.name, window.usedPercent, window.windowMinutes])],
     ["codex-check", iso(now), "pro", hash("acct-1"), [["5 hour", 35, 300], ["weekly", 10, 10080]]]);
-  assert.deepEqual(codex.bySeat.map(seat => [seat.seat, seat.origin]), [[null, "log"], [hash("acct-1"), "codex-check"]]);
+  assert.deepEqual(codex.bySeat.map(seat => [seat.seat, seat.origin]), [[hash("acct-1"), "codex-check"]]);
 });
 
 test("a ledger from before 2.0 reprices every call once after the upgrade", t => {
@@ -152,6 +153,8 @@ test("the main process wiring", async t => {
   put(join(home, ".claude.json"), { oauthAccount: login("org-home", "Personal", "claude_max"), cachedUsageUtilization: usage(85), primaryApiKey: "sk-never-kept" });
   put(join(home, ".claude", "projects", "-work-app", `${SESSION}.jsonl`), JSON.stringify({ type: "user", sessionId: SESSION }) + "\n");
   put(join(home, ".claude-work", ".claude.json"), { oauthAccount: login("org-work", "Acme", "claude_team"), cachedUsageUtilization: usage(96) });
+  // The same login in a second folder, read a little later than the default folder.
+  put(join(home, ".claude-alt", ".claude.json"), { oauthAccount: login("org-home", "Personal", "claude_max"), cachedUsageUtilization: usage(86, now - 30000) });
   put(join(home, ".codex", "config.toml"), "");
   // Windows only ever runs a plain codex.exe, so the stub carries the name each system looks for.
   const codexName = process.platform === "win32" ? "codex.exe" : "codex";
@@ -207,7 +210,7 @@ test("the main process wiring", async t => {
     Object.assign(process.env, savedEnv);
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
-  require(main);
+  const { countsAsChange } = require(main);
   // Everything after the relay starts runs in one turn, so the last handler means the app is up.
   while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
 
@@ -219,11 +222,18 @@ test("the main process wiring", async t => {
   await assert.rejects(handlers.get("harbor:state")({ sender: {}, senderFrame: { url: page, parent: null } }), /Invalid desktop caller/);
   assert.equal(options[0].webPreferences.spellcheck, false);
 
+  await t.test("the folder watcher ignores the -shm file every SQLite read touches, so a read never starts another", () => {
+    assert.deepEqual(["threads.db", "threads.db-wal", "threads.db-shm", join("sub", "state.vscdb-shm"), "x.jsonl"].map(countsAsChange),
+      [true, true, false, false, true]);
+  });
+
   let state = await call("state", 30);
   await t.test("accounts list every home with its seat, and offer the ones not added", () => {
     assert.deepEqual(state.accounts.map(({ label, kind, isDefault, added, seats }) => [kind, label, isDefault, added, seats.map(seat => seat.orgName)]), [
-      ["claude", "default", true, true, ["Personal"]], ["claude", "work", false, false, ["Acme"]],
+      ["claude", "default", true, true, ["Personal"]], ["claude", "alt", false, false, ["Personal"]], ["claude", "work", false, false, ["Acme"]],
       ["codex", "default", true, true, []], ["claude", "side", false, true, []]]);
+    // Only homes found on disk are switch targets. The folder added by hand is not, and main refuses it below.
+    assert.deepEqual(state.accounts.map(({ label, found }) => [label, found]), [["default", true], ["alt", true], ["work", true], ["default", true], ["side", false]]);
     const work = account(state, "claude", "work");
     assert.equal(work.dir, join(home, ".claude-work"));
     assert.match(work.id, /^[0-9a-f]{16}$/);
@@ -237,10 +247,12 @@ test("the main process wiring", async t => {
 
   await t.test("cached Claude usage gives limits per seat with no setup, and each seat alerts", () => {
     const { claude } = state.limits;
-    assert.deepEqual([claude.kind, claude.origin, claude.seat, claude.name, claude.usedPercent], ["actual", "claude-cache", hash("org-home"), "5 hour", 85]);
+    // The alt folder shares the default folder's login. Its fresher reading is the default account's, under its name.
+    assert.deepEqual([claude.kind, claude.origin, claude.seat, claude.name, claude.usedPercent], ["actual", "claude-cache", hash("org-home"), "5 hour", 86]);
     assert.deepEqual(claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
-      [[hash("org-home"), "claude-cache", 85], [hash("org-work"), "claude-cache", 96]].sort());
-    assert.deepEqual([...notices].sort(), ["Claude (work) 5 hour limit at 96%", "Claude 5 hour limit at 85%"]);
+      [[hash("org-home"), "claude-cache", 86], [hash("org-work"), "claude-cache", 96]].sort());
+    assert.deepEqual([...notices].sort(), ["Claude (work) 5 hour limit at 96%", "Claude 5 hour limit at 86%"]);
+    assert.deepEqual(account(state, "claude", "default").seats.map(seat => [seat.account, seat.label]), [[null, "default"]]);
     // Only the usage key and the approved account fields are kept. Raw ids are stored as hashes.
     for (const secret of ["sk-never-kept", "org-home", "org-work", "acct-org-home"]) assert.ok(!stored().includes(secret), secret);
     assert.ok(!JSON.stringify(state).includes("org-home"));
