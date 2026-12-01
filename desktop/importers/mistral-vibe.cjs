@@ -41,14 +41,20 @@ function markOf(files) {
   }).join('|');
 }
 
-// An unpinned session runs config.toml's top-level active_model.
+// An unpinned session runs config.toml's top-level active_model. Read line by line, since a multiline regex
+// over an untrusted file can backtrack for minutes.
 function configuredModel(root) {
   try {
-    const top = fs.readFileSync(path.join(root, '..', '..', 'config.toml'), 'utf8').split(/^\s*\[/m)[0];
-    return /^\s*active_model\s*=\s*["']([^"']+)["']/m.exec(top)?.[1] ?? DEFAULT_MODEL;
+    for (const raw of fs.readFileSync(path.join(root, '..', '..', 'config.toml'), 'utf8').split('\n')) {
+      const line = raw.trimStart();
+      if (line.startsWith('[')) break;
+      const model = /^active_model\s*=\s*["']([^"']+)["']/.exec(line)?.[1];
+      if (model) return model;
+    }
   } catch {
-    return DEFAULT_MODEL;
+    // No readable config.toml means Vibe's built-in model.
   }
+  return DEFAULT_MODEL;
 }
 
 // Vibe before 2.25: <session>/meta.json holds running totals in stats, with no cache split. Subagents sit in agents/.
@@ -81,6 +87,33 @@ const segmentsOf = (dir) => {
   }
 };
 
+// Every copy of the session state the journal segments hold, in order.
+function journalStates(dir) {
+  const states = [];
+  for (const file of segmentsOf(dir)) {
+    let lines;
+    try {
+      lines = fs.readFileSync(file, 'utf8').split('\n');
+    } catch {
+      continue;
+    }
+    for (const line of lines) {
+      let record;
+      try {
+        record = object(JSON.parse(line));
+      } catch {
+        continue;
+      }
+      const payload = object(record.payload);
+      if (record.type === 'projection_advanced') states.push(payload.snapshot);
+      else if (record.type === 'projection_delta' && Array.isArray(payload.delta)) {
+        for (const op of payload.delta) if (object(op).op === 'set_envelope') states.push(op.state);
+      }
+    }
+  }
+  return states;
+}
+
 // Vibe 2.25 and newer: unified/<session>/. CURRENT names the committed generation, whose projection holds running
 // totals, and the journal holds newer copies of them. inputTokens includes cachedInputTokens.
 function unified(dir) {
@@ -103,27 +136,7 @@ function unified(dir) {
         if (!best || FIELDS.every((field) => point[field] >= best[field])) best = point;
       };
       offer(object(readJson(path.join(generation, 'projection-state.json'))).snapshot);
-      for (const file of segmentsOf(dir)) {
-        let lines;
-        try {
-          lines = fs.readFileSync(file, 'utf8').split('\n');
-        } catch {
-          continue;
-        }
-        for (const line of lines) {
-          let record;
-          try {
-            record = object(JSON.parse(line));
-          } catch {
-            continue;
-          }
-          const payload = object(record.payload);
-          if (record.type === 'projection_advanced') offer(payload.snapshot);
-          else if (record.type === 'projection_delta' && Array.isArray(payload.delta)) {
-            for (const op of payload.delta) if (object(op).op === 'set_envelope') offer(op.state);
-          }
-        }
-      }
+      for (const snapshot of journalStates(dir)) offer(snapshot);
       if (!best) return null;
       const runtime = object(object(readJson(path.join(generation, 'runtime-state.json'))).session_metadata);
       const meta = object(readJson(path.join(dir, 'meta.json')));

@@ -31,6 +31,7 @@ function toRow(record) {
   // Reasoning sits inside output_tokens unless the stored total shows it was counted on top.
   const total = count(record.total);
   const apart = reasoning > 0 && input !== null && output !== null && total === input + output + reasoning;
+  const extra = apart ? reasoning : 0;
   const elapsed = record.completed_at - record.started_at;
   return {
     source: 'zcode',
@@ -49,7 +50,7 @@ function toRow(record) {
     cached: read,
     cacheWrite: write,
     cacheWrite1h: 0,
-    output: output === null ? null : output + (apart ? reasoning : 0),
+    output: output === null ? null : output + extra,
     reasoning,
     speed: null,
     geo: null,
@@ -76,6 +77,7 @@ async function importZCode({ home, state, commit, onProgress, only, extra }) {
   const summary = newSummary('zcode', 'ZCode', dbs.map((db) => path.dirname(db.file)));
   summary.found = dbs.length > 0;
   if (only) dbs = dbs.filter((db) => only.includes(db.file) || only.includes(`${db.file}-wal`));
+  // One database at a time on purpose, so memory stays flat and commits land in order.
   for (const db of dbs) await importDatabase(db, { state, commit, onProgress, summary });
   return summary;
 }
@@ -108,7 +110,7 @@ async function importDatabase({ file, account }, { state, commit, onProgress, su
     const key = `zcode:${file}`;
     summary.keys.push(key);
     let mark = state[key] || { time: 0, id: '' };
-    for (let slice; (slice = page.all(mark.time, mark.time, mark.id, BATCH)).length;) {
+    for (let slice = page.all(mark.time, mark.time, mark.id, BATCH); slice.length; slice = page.all(mark.time, mark.time, mark.id, BATCH)) {
       const rows = [];
       for (const record of slice) {
         try {
@@ -132,7 +134,8 @@ async function importDatabase({ file, account }, { state, commit, onProgress, su
       }
     }
     onProgress?.({ source: 'zcode', done: 1, total: 1, bytes: 0 });
-  } catch (error) {
+  } catch {
+    // A commit failure is rethrown, a read failure only marks this source as unreadable.
     if (commitError) throw commitError;
     summary.error = 'Could not read the ZCode database.';
   } finally {

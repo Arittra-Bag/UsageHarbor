@@ -17,7 +17,7 @@ function toRow(message, index, info) {
   if (!at) throw new Error('timestamp');
   return {
     source: 'codebuff',
-    extId: `codebuff:${info.session}:${typeof message.id === 'string' && message.id ? message.id : `#${index}`}`,
+    extId: `codebuff:${info.session}:${typeof message.id === 'string' && message.id ? message.id : '#' + index}`,
     at,
     provider: 'codebuff',
     model: null,

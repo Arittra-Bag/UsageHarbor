@@ -87,3 +87,16 @@ test('Droid honours FACTORY_DIR and added folders', async (t) => {
   const result = await run(home, { env: { FACTORY_DIR: factory }, extra: [{ source: 'droid', path: other, label: 'Work' }] });
   assert.deepEqual(result.rows.map((row) => [row.extId, row.account]).sort(), [['droid:env1:1.1.0.0.0', null], ['droid:extra1:2.2.0.0.0', 'Work']]);
 });
+
+test('Droid reads a hostile custom model name in linear time', async (t) => {
+  const home = tempHome(t);
+  const dir = join(home, '.factory', 'sessions', 'p');
+  session(dir, 'tags', { model: 'custom:A-[x]-[y]B-[z-1--', tokenUsage: { inputTokens: 1 } });
+  session(dir, 'hostile', { model: `custom:${'['.repeat(100000)}${'-'.repeat(100000)}x`, tokenUsage: { inputTokens: 2 } });
+  const began = Date.now();
+  const { rows } = await run(home);
+  assert.ok(Date.now() - began < 1000);
+  const byId = Object.fromEntries(rows.map((row) => [row.session, row.model]));
+  assert.equal(byId.tags, 'A--B-[z-1');
+  assert.equal(byId.hostile.length, 200001);
+});

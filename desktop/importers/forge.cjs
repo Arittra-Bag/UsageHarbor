@@ -38,7 +38,7 @@ function databases(home, env, extra) {
 // SQLite CURRENT_TIMESTAMP text is UTC without a zone mark.
 function stampIso(value) {
   if (typeof value !== 'string') return null;
-  const time = Date.parse(/[zZ]|[+-]\d\d:?\d\d$/.test(value) ? value : `${value.replace(' ', 'T')}Z`);
+  const time = Date.parse(/(?:[zZ]|[+-]\d\d:?\d\d)$/.test(value) ? value : `${value.replace(' ', 'T')}Z`);
   return Number.isFinite(time) ? new Date(time).toISOString() : null;
 }
 
@@ -104,6 +104,7 @@ async function importForge({ home, env, state, commit, onProgress, only, extra }
   summary.found = dbs.length > 0;
   // A quick run reads a database only when it or its write-ahead log changed.
   if (only) dbs = dbs.filter((db) => only.includes(db.file) || only.includes(`${db.file}-wal`));
+  // One database at a time on purpose, so memory stays flat and commits land in order.
   for (const db of dbs) await importDatabase(db, { state, commit, onProgress, summary });
   return summary;
 }
@@ -120,7 +121,7 @@ async function importDatabase({ file, account }, { state, commit, onProgress, su
     db.exec('PRAGMA busy_timeout = 3000');
     let mark = state[key] || { time: '', id: '' };
     const page = db.prepare(SQL);
-    for (let slice; (slice = page.all(mark.time, mark.time, mark.id, PAGE)).length;) {
+    for (let slice = page.all(mark.time, mark.time, mark.id, PAGE); slice.length; slice = page.all(mark.time, mark.time, mark.id, PAGE)) {
       const rows = [];
       const emit = (row) => {
         row.account = account;
@@ -145,7 +146,8 @@ async function importDatabase({ file, account }, { state, commit, onProgress, su
       }
     }
     onProgress?.({ source: 'forge', done: 1, total: 1, bytes: 0 });
-  } catch (error) {
+  } catch {
+    // A commit failure is rethrown, a read failure only marks this source as unreadable.
     if (commitError) throw commitError;
     summary.error = 'Could not read the Forge database.';
   } finally {

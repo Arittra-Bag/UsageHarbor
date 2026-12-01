@@ -90,7 +90,8 @@ async function importDb({ file, account }, { state, commit, summary }) {
       if (rows.length >= BATCH) await save();
     }
     if (dirty) await save();
-  } catch (error) {
+  } catch {
+    // A commit failure is rethrown, a read failure only marks this source as unreadable.
     if (commitError) throw commitError;
     summary.error = 'Could not read the Zed threads database.';
   } finally {

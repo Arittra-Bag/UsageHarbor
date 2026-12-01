@@ -110,7 +110,8 @@ function cliRow(metrics, model, info) {
   const writes = count(metrics?.cacheWriteTokens) ?? 0;
   const cost = metrics?.cost ?? metrics?.totalCost;
   // An all zero entry is a placeholder written before the call returns.
-  if (!tokensIn && !tokensOut && !reads && !writes && !(cost > 0)) return null;
+  const paid = cost > 0;
+  if (!tokensIn && !tokensOut && !reads && !writes && !paid) return null;
   const at = iso(info.ts) || iso(info.meta.started_at);
   if (!at) throw new Error('ts');
   return {

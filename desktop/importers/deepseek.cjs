@@ -28,7 +28,10 @@ function frames(buf) {
     if (buf.readUInt32LE(at) !== 0xfd2fb528) throw new Error('zstd magic');
     const fhd = buf[at + 4];
     const single = fhd & 32;
-    let pos = at + 5 + (single ? 0 : 1) + [0, 1, 2, 4][fhd & 3] + (fhd >> 6 ? 1 << (fhd >> 6) : single ? 1 : 0);
+    // Frame content size field: 1 << (fhd >> 6) bytes, or one byte for a single segment frame that leaves the flag at 0.
+    let fcs = single ? 1 : 0;
+    if (fhd >> 6) fcs = 1 << (fhd >> 6);
+    let pos = at + 5 + (single ? 0 : 1) + [0, 1, 2, 4][fhd & 3] + fcs;
     for (;;) {
       if (pos + 3 > buf.length) return out;
       const block = buf.readUIntLE(pos, 3);
@@ -136,6 +139,8 @@ function parse(data, file, skip) {
     }
   }
   const rows = [];
+  let agent = null;
+  if (Number.isSafeInteger(header.delegationDepth)) agent = header.delegationDepth > 0 ? 'subagent' : 'main';
   for (const [key, list] of steps) {
     list.forEach(({ usage, time, route }, attempt) => {
       const fresh = count(usage.inputTokens);
@@ -147,7 +152,7 @@ function parse(data, file, skip) {
       if (!at) return skip();
       rows.push({
         source: 'deepseek-harness',
-        extId: `dsh:${session}:${key}${attempt ? `:attempt:${attempt + 1}` : ''}`,
+        extId: `dsh:${session}:${key}${attempt ? ':attempt:' + (attempt + 1) : ''}`,
         at,
         provider: route.provider ?? 'deepseek',
         model: route.model,
@@ -169,7 +174,7 @@ function parse(data, file, skip) {
         geo: null,
         keyHint: null,
         knownCost: null,
-        agent: Number.isSafeInteger(header.delegationDepth) ? (header.delegationDepth > 0 ? 'subagent' : 'main') : null,
+        agent,
       });
     });
   }
@@ -215,7 +220,7 @@ async function importDeepSeek({ home, env, state, commit, onProgress, only, extr
       const stat = fs.statSync(file);
       const identity = identityOf(file, stat);
       const previous = state[key];
-      if (previous && previous.identity === identity && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs) continue;
+      if (previous?.identity === identity && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs) continue;
       if (stat.size > MAX) throw new Error('too large');
       // The whole log is read again when it grows. Ids keep calls already stored from counting twice.
       rows = parse(read(file), file, () => summary.skipped++);
