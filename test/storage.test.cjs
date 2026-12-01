@@ -489,7 +489,7 @@ test("limit history stores a reading when the percent moves or 10 minutes pass, 
   const ledger = openLedger(filename);
   const db = new DatabaseSync(filename);
   t.after(() => { db.close(); ledger.close(); rmSync(temp, { force: true, recursive: true }); });
-  const t0 = Date.parse("2026-11-01T00:00:00.000Z");
+  const t0 = Date.parse("2026-10-01T00:00:00.000Z");
   const at = minutes => new Date(t0 + minutes * 60000).toISOString();
   const codex = (minutes, primary, secondary) => ledger.setLimit("codex", { at: at(minutes), plan: "plus",
     primary: { used_percent: primary, window_minutes: 300, resets_at: null }, secondary: { used_percent: secondary, window_minutes: 10080, resets_at: null } });

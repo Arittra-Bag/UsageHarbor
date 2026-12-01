@@ -110,3 +110,18 @@ test("an alert sent by 1.x is not sent again once the reading names a seat, and 
   assert.deepEqual(after.send.map(({ seat, level }) => [seat, level]), [[hash("org-work"), 95]]);
   assert.deepEqual(Object.keys(after.alerted).sort(), [`claude|${hash("org-work")}|5 hour|${now + HOUR}`, `claude|5 hour|${now + HOUR}`].sort());
 });
+
+test("a reading dated in the future is stored as read now, so later readings and the history survive", t => {
+  const { ledger, db } = open(t);
+  const now = Date.now();
+  const windows = usedPercent => [{ name: "weekly", usedPercent, resetsAt: iso(now + 48 * HOUR), windowMinutes: 10080 }];
+  ledger.setLimit("claude", { at: iso(now - HOUR), seat: "org-home", windows: windows(40) });
+  // The clock was set forward once, so the cached reading names a time 40 days ahead.
+  ledger.setLimit("claude", { origin: "claude-cache", observedAt: iso(now + 40 * 24 * HOUR), seat: "org-home", windows: windows(99) });
+  const stored = JSON.parse(db.prepare("SELECT value FROM seat_limits").get().value);
+  assert.ok(stored.at <= iso(Date.now()) && stored.observedAt <= iso(Date.now()));
+  ledger.setLimit("claude", { at: iso(Date.now()), seat: "org-home", windows: windows(50) });
+  assert.equal(ledger.limits(new Date()).claude.usedPercent, 50);
+  assert.deepEqual(db.prepare("SELECT used_percent AS used FROM limit_history ORDER BY at, rowid").all().map(row => row.used), [40, 99, 50]);
+  assert.equal(db.prepare("SELECT count(*) AS n FROM limit_history WHERE at > ?").get(iso(Date.now())).n, 0);
+});

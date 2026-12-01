@@ -32,7 +32,7 @@ function ledgerIn(t) {
 
 test("two seats of one tool keep their own reading and the default account keeps the 1.x shape", t => {
   const ledger = ledgerIn(t);
-  const now = Date.parse("2026-12-02T12:00:00.000Z");
+  const now = Date.parse("2026-12-01T12:00:00.000Z");
   const window = usedPercent => [{ name: "5 hour", usedPercent, resetsAt: iso(now + HOUR), windowMinutes: 300 }];
   ledger.setLimit("claude", { at: iso(now), seat: "org-home", windows: window(40) });
   ledger.setLimit("claude", { at: iso(now + 1000), origin: "claude-cache", seat: "org-work", isDefault: false, windows: window(90) });
@@ -59,7 +59,7 @@ test("two seats of one tool keep their own reading and the default account keeps
 
 test("a reading with reset times beats a fresher one without, and other seats alone leave the default part empty", t => {
   const ledger = ledgerIn(t);
-  const now = Date.parse("2026-12-02T12:00:00.000Z");
+  const now = Date.parse("2026-12-01T12:00:00.000Z");
   ledger.setLimit("claude", { at: iso(now), origin: "claude-cache", seat: "org-home",
     windows: [{ name: "weekly", usedPercent: 30, resetsAt: iso(now + 48 * HOUR), windowMinutes: 10080 }] });
   ledger.setLimit("claude", { at: iso(now + 60000), origin: "claude-app", windows: [{ name: "weekly", usedPercent: 33, resetsAt: null, windowMinutes: 10080 }] });
@@ -77,7 +77,7 @@ test("a reading with reset times beats a fresher one without, and other seats al
 
 test("readings in the shape the Codex check and the Claude cache return are stored under the time they were seen", t => {
   const ledger = ledgerIn(t);
-  const now = Date.parse("2026-12-02T12:00:00.000Z");
+  const now = Date.parse("2026-12-01T12:00:00.000Z");
   const windows = usedPercent => [{ name: "5 hour", usedPercent, resetsAt: iso(now + HOUR), windowMinutes: 300 },
     { name: "weekly", usedPercent: 10, resetsAt: iso(now + 48 * HOUR), windowMinutes: 10080 }];
   ledger.setLimit("claude", { at: iso(now - 60000), seat: "org-home", windows: windows(50) });

@@ -372,12 +372,16 @@ function openLedger(filename) {
     if (!(source in LIMIT_SOURCES)) throw new Error("Unknown limit source.");
     if (!value || typeof value !== "object") throw new Error("A limit value is required.");
     // A cached snapshot names when the tool saw it, so one that is hours old never passes for a fresh reading.
-    const at = toIso(value.at) ?? toIso(value.observedAt) ?? new Date().toISOString();
+    // A clock that once ran ahead dates a reading in the future. Stored as read now, it cannot block the readings
+    // that follow or prune the history.
+    const now = new Date().toISOString();
+    const past = time => time > now ? now : time;
+    const at = past(toIso(value.at) ?? toIso(value.observedAt)) ?? now;
     // A quick read can meet an old file, so an older reading never replaces a newer one.
     const seat = seatHash(value.seat);
     const stored = toIso(storedLimit(source, seat)?.at);
     // Saved with the time it was compared by, so a reading without one cannot slip past this check next time.
-    const reading = { origin: LIMIT_ORIGINS.includes(value.origin) ? value.origin : origin, observedAt: toIso(value.observedAt) ?? at,
+    const reading = { origin: LIMIT_ORIGINS.includes(value.origin) ? value.origin : origin, observedAt: past(toIso(value.observedAt)) ?? at,
       seat };
     if (!stored || at >= stored) {
       const json = JSON.stringify({ ...value, at, ...reading });
