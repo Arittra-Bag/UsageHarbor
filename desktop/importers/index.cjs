@@ -9,12 +9,47 @@ const { importGemini } = require('./gemini.cjs');
 const { importCopilot } = require('./copilot.cjs');
 const { importCline } = require('./cline.cjs');
 const { importQwen } = require('./qwen.cjs');
+const { importCopilotChat } = require('./copilot-chat.cjs');
+const { importPi } = require('./pi.cjs');
+const { importOpenClaw } = require('./openclaw.cjs');
+const { importDeepSeek } = require('./deepseek.cjs');
+const { importKiloCli } = require('./kilo-cli.cjs');
+const { importZed } = require('./zed.cjs');
+const { importAntigravity } = require('./antigravity.cjs');
+const { importGrok } = require('./grok.cjs');
+const { importOpenClaude } = require('./openclaude.cjs');
+const { importAmp } = require('./amp.cjs');
+const { importKimi } = require('./kimi.cjs');
+const { importMux } = require('./mux.cjs');
+const { importForge } = require('./forge.cjs');
+const { importCodebuff } = require('./codebuff.cjs');
+const { importCommandCode } = require('./command-code.cjs');
+const { importZCode } = require('./zcode.cjs');
+const { importDevin } = require('./devin.cjs');
+const { importAugment } = require('./augment.cjs');
+const { importMimo } = require('./mimo.cjs');
+const { importJcode } = require('./jcode.cjs');
+const { importMuse } = require('./muse.cjs');
+const { importIbmBob } = require('./ibm-bob.cjs');
+const { importHermes } = require('./hermes.cjs');
+const { importGoose } = require('./goose.cjs');
+const { importCrush } = require('./crush.cjs');
+const { importDroid } = require('./droid.cjs');
+const { importMistralVibe } = require('./mistral-vibe.cjs');
+const { importFx } = require('./fx.cjs');
+const { SOURCES: LIST } = require('../sources.cjs');
 
-const SOURCES = [
-  [importClaude, 'claude-code', 'Claude Code'], [importCodex, 'codex', 'Codex'], [importOpenCode, 'opencode', 'OpenCode'],
-  [importGemini, 'gemini', 'Gemini CLI'], [importCopilot, 'copilot', 'Copilot CLI'], [importCline, 'cline', 'Cline, Roo Code, Kilo Code'],
-  [importQwen, 'qwen', 'Qwen Code'],
-];
+const IMPORTERS = {
+  'claude-code': importClaude, codex: importCodex, opencode: importOpenCode, gemini: importGemini, copilot: importCopilot,
+  'copilot-chat': importCopilotChat, cline: importCline, qwen: importQwen, pi: importPi, openclaw: importOpenClaw,
+  'deepseek-harness': importDeepSeek, 'kilo-cli': importKiloCli, zed: importZed, antigravity: importAntigravity,
+  'grok-build': importGrok, openclaude: importOpenClaude, amp: importAmp, kimi: importKimi, mux: importMux, forge: importForge,
+  codebuff: importCodebuff, 'command-code': importCommandCode, zcode: importZCode, 'devin-cli': importDevin,
+  augment: importAugment, 'mimo-code': importMimo, jcode: importJcode, 'muse-code': importMuse, 'ibm-bob': importIbmBob,
+  hermes: importHermes, goose: importGoose, crush: importCrush, droid: importDroid, 'mistral-vibe': importMistralVibe,
+  fx: importFx,
+};
+const SOURCES = LIST.map(({ id, name }) => [IMPORTERS[id], id, name]);
 
 // state: prior per-file states by key. commit({ rows, states, limits }) stores rows and states together and must
 // resolve before reading goes on, so a saved offset never runs ahead of its rows.

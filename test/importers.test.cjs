@@ -336,9 +336,9 @@ test('each source summary lists the read position keys it saw', async (t) => {
   const importer = createImporter({ home, env: {}, platform: process.platform, commit: async () => {} });
   const { sources } = await importer.runOnce();
   const keys = Object.fromEntries(sources.map((source) => [source.id, source.keys]));
-  assert.deepEqual(keys, { 'claude-code': [`claude:${claudeFile(home)}`], codex: [`codex:${codexFile(home, 'rollout-keys.jsonl')}`],
-    opencode: ['message', 'session_message'].map((table) => `opencode:${join(home, '.local', 'share', 'opencode', 'opencode.db')}:${table}`),
-    gemini: [], copilot: [], cline: [], qwen: [] });
+  const none = Object.fromEntries(require('../desktop/sources.cjs').SOURCES.map((source) => [source.id, []]));
+  assert.deepEqual(keys, { ...none, 'claude-code': [`claude:${claudeFile(home)}`], codex: [`codex:${codexFile(home, 'rollout-keys.jsonl')}`],
+    opencode: ['message', 'session_message'].map((table) => `opencode:${join(home, '.local', 'share', 'opencode', 'opencode.db')}:${table}`) });
 });
 
 test('a log file replaced at the same path is read again from the start', async (t) => {

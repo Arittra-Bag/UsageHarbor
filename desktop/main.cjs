@@ -26,13 +26,12 @@ const FULL_EVERY = 600000;
 const PRICES_EVERY = 86400000;
 const UPDATES_EVERY = 86400000;
 const RELEASES = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
-const SOURCES = [["claude-code", "Claude Code"], ["codex", "Codex"], ["opencode", "OpenCode"], ["gemini", "Gemini CLI"],
-  ["copilot", "Copilot CLI"], ["cline", "Cline, Roo Code, Kilo Code"], ["qwen", "Qwen Code"]];
+const { SOURCES: SOURCE_LIST } = require("./sources.cjs");
+const SOURCES = SOURCE_LIST.map(({ id, name }) => [id, name]);
 // Sources whose history lives in a folder the person can point to a second time, for a second account.
-const FOLDER_SOURCES = new Set(["claude-code", "codex", "gemini", "qwen", "copilot", "cline"]);
+const FOLDER_SOURCES = new Set(SOURCE_LIST.filter(source => source.folders).map(source => source.id));
 // Each source's read position keys start with its prefix, so a clean read can forget them even when it saw no files.
-const STATE_PREFIXES = { "claude-code": "claude:", codex: "codex:", opencode: "opencode:", gemini: "gemini:", copilot: "copilot:",
-  cline: "cline:", qwen: "qwen:" };
+const STATE_PREFIXES = Object.fromEntries(SOURCE_LIST.map(({ id, prefix }) => [id, prefix]));
 const LIMIT_LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
 const index = join(__dirname, "index.html");
 const localPage = pathToFileURL(index).href;

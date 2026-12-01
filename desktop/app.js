@@ -63,15 +63,20 @@ function el(tag, className, content) {
   return node;
 }
 
-const TOOL_IDS = ["claude-code", "codex", "opencode", "gemini", "copilot", "cline", "qwen", "relay"];
+let TOOL_IDS = ["claude-code", "codex", "opencode", "gemini", "copilot", "cline", "qwen", "relay"];
+// Names arrive with each state, so the main process's source list is the only one. These cover the first paint.
 const TOOL_NAMES = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", gemini: "Gemini CLI", copilot: "Copilot CLI",
   cline: "Cline, Roo Code, Kilo Code", qwen: "Qwen Code", relay: "API via relay" };
-// Cline forks report their own client name but share one source.
-const ALIASES = { Cline: "cline", "Roo Code": "cline", "Kilo Code": "cline" };
+// Tools with a colour of their own. The rest share a neutral one, so charts stay readable with dozens of tools.
+const COLOURED = new Set(TOOL_IDS);
+// Forks and sibling tools report their own client name but share one source.
+const ALIASES = { Cline: "cline", "Cline CLI": "cline", "Roo Code": "cline", "Kilo Code": "cline", "Zoo Code": "cline",
+  Pi: "pi", OMP: "pi", "Prime Agent": "pi", Senpi: "pi", Kimchi: "pi", "gajae-code": "pi", "Kimi Code": "kimi", "Kimi CLI": "kimi" };
 // Models a tool runs for itself that have no public price. Nobody can price them, so they are named instead of asked for.
 const NO_PUBLIC_PRICE = { "codex-auto-review": "Codex's approval reviewer" };
 const toolId = name => ALIASES[name] ?? Object.keys(TOOL_NAMES).find(id => TOOL_NAMES[id] === name) ?? "relay";
-const swatch = id => { const s = el("span", "swatch t-" + id); s.setAttribute("aria-hidden", "true"); return s; };
+const tone = id => "t-" + (COLOURED.has(id) ? id : "muted");
+const swatch = id => { const s = el("span", "swatch " + tone(id)); s.setAttribute("aria-hidden", "true"); return s; };
 
 let state;
 let range = 30;
@@ -109,6 +114,8 @@ async function refresh() {
     const next = await harbor.state(range);
     if (ticket !== latest) return;
     state = next;
+    for (const source of next.sources ?? []) if (!source.account) TOOL_NAMES[source.id] = source.name;
+    TOOL_IDS = [...Object.keys(TOOL_NAMES).filter(id => id !== "relay"), "relay"];
     render();
   } catch (error) {
     if (!state) get("shell").hidden = false;
@@ -439,7 +446,7 @@ function renderChart() {
     for (const id of TOOL_IDS) {
       const h = px(bucket.bySource?.[id]);
       if (!h) continue;
-      const piece = el("i", "t-" + id);
+      const piece = el("i", tone(id));
       piece.style.height = h;
       bar.append(piece);
     }
@@ -516,7 +523,7 @@ function renderProjects() {
   const top = Math.max(...projects.map(p => p.cost), 0) || 1;
   get("projects").replaceChildren(...topWithRest(projects, 5, n => `${n} other folders`).map(p =>
     rankItem(p.name ?? "No folder", plural(p.sessions ?? 0, "session", "sessions"), p.cost,
-      TOOL_IDS.map(id => ["t-" + id, (p.bySource?.[id] ?? 0) / top * 100]).filter(([, w]) => w > 0))));
+      TOOL_IDS.map(id => [tone(id), (p.bySource?.[id] ?? 0) / top * 100]).filter(([, w]) => w > 0))));
   if (!projects.length) get("projects").append(el("li", "note", "Projects appear here after their first priced session."));
 }
 
