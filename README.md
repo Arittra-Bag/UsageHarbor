@@ -120,7 +120,7 @@ npm run prices
 npm run package -- --publish never
 ```
 
-The installer workflow runs on native runners for each platform and architecture. For the landing page, use the `site` directory as the Vercel project root with framework preset **Other**. The static site does not process credentials or metered requests.
+The installer workflow runs on native runners for each platform and architecture. The **Window checks** workflow walks every view of the app window on Linux and Windows and keeps screenshots of first launch and of each view at full and narrow width as run artifacts. On a Mac, run the same walk with `node test/desktop-smoke.cjs <absolute path to a playwright module>`. For the landing page, use the `site` directory as the Vercel project root with framework preset **Other**. The static site does not process credentials or metered requests.
 
 ### Release
 
