@@ -16,8 +16,13 @@ contextBridge.exposeInMainWorld("harbor", {
   showDataFolder: () => ipcRenderer.invoke("harbor:show-data-folder"),
   setStatusline: on => ipcRenderer.invoke("harbor:set-statusline", on),
   addFolder: (source, label) => ipcRenderer.invoke("harbor:add-folder", source, label),
+  addHome: (tool, id) => ipcRenderer.invoke("harbor:add-home", tool, id),
   removeFolder: id => ipcRenderer.invoke("harbor:remove-folder", id),
   setThresholds: thresholds => ipcRenderer.invoke("harbor:set-thresholds", thresholds),
   openRelease: () => ipcRenderer.invoke("harbor:open-release"),
+  checkCodexNow: () => ipcRenderer.invoke("harbor:check-codex-now"),
+  switchCommand: input => ipcRenderer.invoke("harbor:switch-command", input),
+  copySession: input => ipcRenderer.invoke("harbor:copy-session", input),
+  projectPlan: project => ipcRenderer.invoke("harbor:project-plan", project),
   onChange: listener => { ipcRenderer.on("harbor:changed", () => listener()); },
 });

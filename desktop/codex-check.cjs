@@ -53,8 +53,9 @@ function childEnv(codexHome) {
   return env;
 }
 
-function checkCodex({ codexPath = "codex", codexHome, timeoutMs = 10000 } = {}) {
+function checkCodex({ codexPath = "codex", codexHome, timeoutMs = 10000, signal } = {}) {
   return new Promise(resolve => {
+    if (signal?.aborted) return resolve({ error: "aborted" });
     let child;
     try {
       // CODEX_INTERNAL_ORIGINATOR_OVERRIDE stays unset so the startup model refresh caches the plain CLI's list.
@@ -78,6 +79,8 @@ function checkCodex({ codexPath = "codex", codexHome, timeoutMs = 10000 } = {}) 
       resolve(value);
     };
     const timer = setTimeout(() => finish({ error: "timeout" }), timeoutMs);
+    // Quitting the app stops a check in flight, so no Codex child outlives the app.
+    signal?.addEventListener("abort", () => finish({ error: "aborted" }), { once: true });
     child.on("error", error => finish(error?.code === "ENOENT" ? { error: "codex-missing" } : failure(error)));
     child.on("exit", () => finish(failure({ message: "Codex stopped before it answered" })));
     // Writing to a child that already died raises EPIPE here. The exit handler reports that case.
