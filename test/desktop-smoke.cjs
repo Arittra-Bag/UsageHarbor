@@ -196,16 +196,21 @@ async function main() {
     assert.equal(await page.evaluate(() => window.morphs), 1, "A background refresh must not morph.");
     // Under reduced motion nothing morphs and the total lands on its final value in the same task as the click.
     await page.emulateMedia({ reducedMotion: "reduce" });
-    const pickWindow = value => page.evaluate(value => {
-      document.querySelector(`[name=window][value=${value}]`).click();
-      return document.getElementById("window-cost").textContent;
+    // What shows must be the final value for the state the window holds. A refresh may change the data meanwhile, so
+    // each check reads the state in the same task as the text, and a roll would show a value in between.
+    const windowCost = value => page.evaluate(value => {
+      if (value) document.querySelector(`[name=window][value=${value}]`).click();
+      const use = state.windowUse?.[windowPick] ?? {};
+      return { shown: document.getElementById("window-cost").textContent, final: `${money(use.cost ?? 0)} across ${plural(use.calls ?? 0, "call", "calls")}` };
     }, value);
-    const claudeCost = await page.locator("#window-cost").textContent();
-    const codexCost = await pickWindow("codex");
-    assert.notEqual(codexCost, claudeCost);
+    const codex = await windowCost("codex");
+    assert.equal(codex.shown, codex.final);
     await page.waitForTimeout(400);
-    assert.equal(await page.locator("#window-cost").textContent(), codexCost);
-    assert.equal(await pickWindow("claude"), claudeCost);
+    const settled = await windowCost(null);
+    assert.equal(settled.shown, settled.final);
+    const claude = await windowCost("claude");
+    assert.equal(claude.shown, claude.final);
+    assert.notEqual(codex.final, claude.final);
     await page.locator("[name=range][value='30']").check();
     await page.waitForFunction(() => document.getElementById("cost-title").textContent.startsWith("Last 30 days"));
     assert.equal(await page.evaluate(() => window.morphs), 1, "Reduced motion must not morph.");
