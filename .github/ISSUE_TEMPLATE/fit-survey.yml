@@ -1,0 +1,43 @@
+name: Would you miss Usage Harbor?
+description: A few short questions that help decide what comes next.
+title: "Fit survey"
+labels: ["fit-survey"]
+body:
+  - type: markdown
+    attributes:
+      value: Your answer is a public GitHub issue. Leave out emails, keys and account details.
+  - type: dropdown
+    id: feel
+    attributes:
+      label: How would you feel if you could no longer use Usage Harbor?
+      options:
+        - Very disappointed
+        - Somewhat disappointed
+        - Not disappointed
+        - I no longer use it
+    validations:
+      required: true
+  - type: dropdown
+    id: accounts
+    attributes:
+      label: How many Claude Code or Codex accounts do you use on this computer?
+      options:
+        - "1"
+        - "2"
+        - 3 or more
+  - type: checkboxes
+    id: tools
+    attributes:
+      label: Which tools do you use it with?
+      options:
+        - label: Claude Code
+        - label: Codex
+        - label: Another tool
+  - type: textarea
+    id: job
+    attributes:
+      label: What is the main thing it does for you?
+  - type: textarea
+    id: must-have
+    attributes:
+      label: What would make it a must-have?

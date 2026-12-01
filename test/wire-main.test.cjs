@@ -339,4 +339,15 @@ test("the main process wiring", async t => {
     assert.ok(Array.isArray(plan.cards));
     assert.deepEqual([plan.pick.id, plan.pick.title], ["pick", "Suggested"]);
   });
+
+  await t.test("the fit survey opens one fixed address, and its settings start from their defaults", async () => {
+    const saved = () => JSON.parse(readFileSync(join(profile, "settings.json"), "utf8"));
+    // The seeded settings had no first-run time, as 1.0.5 wrote them, so the week before the prompt starts at this launch.
+    assert.ok(saved().firstRunAt >= now && saved().firstRunAt <= Date.now());
+    assert.deepEqual([saved().surveyDismissed, state.survey], [false, false]);
+    // Whatever the window passes, only the constant is opened.
+    await call("open-survey", "https://example.com/");
+    assert.deepEqual(opened.slice(2), ["https://github.com/Arittra-Bag/UsageHarbor/issues/new?template=fit-survey.yml"]);
+    assert.deepEqual([saved().surveyDismissed, (await call("state", 7)).survey], [true, false]);
+  });
 });

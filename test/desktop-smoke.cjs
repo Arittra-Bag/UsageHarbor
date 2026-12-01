@@ -103,7 +103,9 @@ async function main() {
   // A known newer release, and no update check, so the banner shows the same thing on every run.
   const release = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
   const latestRelease = { version: "99.0.0", url: release + "tag/v99.0.0", download: release + "download/v99.0.0/UsageHarbor-99.0.0-macOS-arm64.dmg" };
-  writeFileSync(path.join(profile, "settings.json"), JSON.stringify({ autoPrices: false, alerted, checkUpdates: false, latestRelease }));
+  writeFileSync(path.join(profile, "settings.json"), JSON.stringify({ autoPrices: false, alerted, checkUpdates: false, latestRelease,
+    // Old enough for the fit survey prompt, which still waits behind the update banner until the last checks.
+    firstRunAt: Date.now() - 8 * 86400000 }));
   assert.ok(expected > 0.5, "The fixture models must be in the bundled price list.");
   const port = await freePort();
   const relay = `http://127.0.0.1:${port}/v1/models`;
@@ -138,6 +140,7 @@ async function main() {
       ? "irm https://usage-harbor.vercel.app/install.ps1 | iex" : "curl -fsSL https://usage-harbor.vercel.app/install.sh | sh");
     assert.match(await page.locator("#install-note").textContent(), process.platform === "win32" ? /in PowerShell/ : /in Terminal/);
     assert.ok(await page.locator("#update [data-copy=install-command]").isVisible(), "The install command has a Copy button.");
+    assert.ok(await page.locator("#survey").isHidden(), "The survey prompt waits while the update banner shows.");
     await page.waitForFunction(text => document.getElementById("cost").textContent === text, money(expected));
     await page.locator("#limit-list").getByText("42% used").waitFor();
     // Only the work seat has a reading, so it gets its own row, named without the email, with its source and age.
@@ -330,6 +333,7 @@ async function main() {
     assert.equal(await page.locator("#codex-check").isChecked(), false);
     assert.match(await page.locator("#codex-check-state").textContent(), /^Off\./);
     assert.ok(await page.locator("#codex-check-now").isDisabled());
+    assert.ok(await page.locator("#settings-survey").isVisible(), "General offers the fit survey.");
     if (shots) await shootThemes(page, shots, "settings", "#accounts");
     // A refresh that changes no account keeps the list, so keyboard focus stays on Add.
     await accounts.getByRole("button", { name: /Add the work/ }).focus();
@@ -391,6 +395,17 @@ async function main() {
     }
     // Shot last, so its theme changes touch no check above.
     if (shots) await shootThemes(page, shots, "update-banner", "#update", true);
+    // The fit survey prompt, checked last because it shows only once no newer release is known.
+    await page.evaluate(() => harbor.setSetting("checkUpdates", false));
+    await page.locator("#survey").getByRole("button", { name: "Answer on GitHub" }).waitFor();
+    assert.ok(await page.locator("#update").isHidden());
+    assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), "The survey prompt overflows.");
+    if (shots) await shootThemes(page, shots, "survey-prompt", "#survey", true);
+    await page.locator("#survey").getByRole("button", { name: "Not now" }).click();
+    await page.locator("#survey").waitFor({ state: "hidden" });
+    await page.evaluate(() => refresh());
+    assert.ok(await page.locator("#survey").isHidden(), "Not now hides the survey prompt for good.");
+    assert.equal(JSON.parse(readFileSync(path.join(profile, "settings.json"), "utf8")).surveyDismissed, true);
     assert.deepEqual(problems, []);
 
     // On macOS and Windows, closing the window keeps the app and its relay running in the menu bar or tray.
