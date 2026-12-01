@@ -448,7 +448,9 @@ async function initialize() {
   settings = readSettings();
   // Set before the first window so its first frame already has the chosen theme.
   nativeTheme.themeSource = THEMES.includes(settings.theme) ? settings.theme : "system";
-  nativeTheme.on("updated", () => { if (window && !window.isDestroyed()) window.setBackgroundColor(background()); });
+  // The macOS glass sidebar needs a clear window: a solid background would cover it until the next restart.
+  const glass = process.platform === "darwin" && !nativeTheme.prefersReducedTransparency;
+  nativeTheme.on("updated", () => { if (!glass && window && !window.isDestroyed()) window.setBackgroundColor(background()); });
   secrets = openSecrets(join(directory, "secrets.json"));
   ledger = openLedger(join(directory, "usage.sqlite"));
   loadPrices();
