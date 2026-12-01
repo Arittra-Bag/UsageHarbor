@@ -75,7 +75,6 @@ let lastUpdate = null;
 let ledgerIssue = null;
 let notice;
 let summaryNotice;
-let quitting = false;
 let statuslineSeen = null;
 let statuslineNote = null;
 let storedSources = { at: 0, rows: [] };
@@ -347,12 +346,6 @@ function showWindow() {
   window.webContents.on("will-navigate", event => event.preventDefault());
   window.webContents.session.setPermissionRequestHandler((_contents, _permission, reply) => reply(false));
   window.once("ready-to-show", () => window.show());
-  window.on("close", event => {
-    if (keepsRunning && !quitting) {
-      event.preventDefault();
-      window.hide();
-    }
-  });
   window.on("focus", () => {
     importChanged();
     if (Date.now() - lastFullImport > 120000) void importNow();
@@ -363,7 +356,7 @@ function showWindow() {
 function handler(name, fn) {
   ipcMain.handle("harbor:" + name, async (event, ...args) => {
     // The window routes with #overview and the like, so the hash is not part of the check.
-    if (!window || event.sender !== window.webContents || event.senderFrame?.url.split("#")[0] !== localPage
+    if (!window || window.isDestroyed() || event.sender !== window.webContents || event.senderFrame?.url.split("#")[0] !== localPage
         || event.senderFrame.parent) throw new Error("Invalid desktop caller.");
     return fn(...args);
   });
@@ -612,7 +605,7 @@ else {
     dialog.showErrorBox("Usage Harbor could not start", "Check access to the app data folder and reopen Usage Harbor.");
     app.quit();
   });
-  app.on("before-quit", () => { quitting = true; });
+  // Closing destroys the window to free its renderer. The tray keeps the app running and showWindow builds a new one.
   app.on("window-all-closed", () => { if (!keepsRunning) app.quit(); });
   app.on("will-quit", () => {
     for (const watcher of watchers.values()) watcher.close();
