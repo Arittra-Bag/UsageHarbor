@@ -25,9 +25,13 @@ asarUnpack:
 mac:
   target: dmg
   icon: build/UsageHarbor.icns
+# Converts the finished dmg to lzma (ULMO), which electron-builder 26.18 refuses as a dmg format.
+afterAllArtifactBuild: ./scripts/lzma-dmg.cjs
 dmg:
-  # lzfse, the strongest format electron-builder 26.18 accepts. It has no lzma (ULMO). NSIS and deb already use LZMA and xz.
+  # lzfse, the strongest format electron-builder accepts. scripts/lzma-dmg.cjs then converts it to lzma.
   format: ULFO
+  # The app has no auto-updater, and the conversion would leave the blockmap and its hashes stale.
+  writeUpdateInfo: false
   title: Install Usage Harbor ${version}
   icon: build/UsageHarbor.icns
   background: build/dmg-background.png
