@@ -26,7 +26,8 @@
       $version = '<latest>'
     } else {
       Write-Host 'Finding the latest Usage Harbor release...'
-      $version = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest").tag_name
+      # A failed lookup leaves the version empty, so the clear message below is shown, not a raw web error.
+      try { $version = (Invoke-RestMethod "https://api.github.com/repos/$repo/releases/latest").tag_name } catch { $version = '' }
     }
   }
   $version = $version -replace '^v'
