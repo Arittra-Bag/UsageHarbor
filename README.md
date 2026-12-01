@@ -12,7 +12,7 @@ Installer availability and checksums are listed under [GitHub Releases](https://
 | --- | --- | --- |
 | macOS | Disk image (.dmg) | Apple Silicon and Intel |
 | Windows | NSIS setup (.exe) | Arm64 and x64 |
-| Ubuntu 22.04 or later | Debian package (.deb) | Arm64 and amd64 |
+| Ubuntu 22.04 or later, Debian 12 | Debian package (.deb) | Arm64 and amd64 |
 
 End users install the appropriate package without Homebrew, Node.js, or Python. CI artifacts are for testing.
 
@@ -20,9 +20,9 @@ End users install the appropriate package without Homebrew, Node.js, or Python. 
 
 The installers are not yet signed by Apple or Microsoft, so each system asks once. Check the file against `SHA256SUMS.txt` from the release first.
 
-- **macOS**: drag Usage Harbor to Applications and open it. macOS blocks it once. Open **System Settings → Privacy & Security**, click **Open Anyway**, and confirm with your password. On macOS 15 and later, right-click → Open no longer skips this step. The disk image window shows the same three steps, and on a Mac the download page has an **Open Privacy & Security** button that jumps straight to the right settings page. [Apple guide](https://support.apple.com/en-us/102445)
+- **macOS**: drag Usage Harbor to Applications and open it. macOS blocks it once, and again after each update. Open **System Settings → Privacy & Security**, click **Open Anyway**, and confirm with your password. On macOS 15 and later, right-click → Open no longer skips this step. The disk image window shows the same three steps, and on a Mac the download page has an **Open Privacy & Security** button that jumps straight to the right settings page. [Apple guide](https://support.apple.com/en-us/102445)
 - **Windows**: if SmartScreen shows "Windows protected your PC", click **More info**, then **Run anyway**.
-- **Ubuntu**: no extra step.
+- **Ubuntu and Debian**: no extra step.
 
 ### Microsoft Store package
 
