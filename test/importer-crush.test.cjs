@@ -59,7 +59,7 @@ test('Crush reads registered project databases, root sessions with a cost only, 
   assert.equal(first.summary.found, true);
   assert.equal(first.rows.length, 1);
   assert.deepEqual({ ...first.rows[0] }, {
-    source: 'crush', extId: 'crush:ses-root:420000', at: new Date(1796000100000).toISOString(), provider: null, model: 'fixture-b',
+    source: 'crush', extId: 'crush:ses-root:0', at: new Date(1796000100000).toISOString(), provider: null, model: 'fixture-b',
     client: 'Crush', project: 'app', branch: null, session: 'ses-root', endpoint: 'crush', status: 200, milliseconds: null,
     input: null, cached: null, cacheWrite: null, cacheWrite1h: null, output: null, reasoning: null, speed: null, geo: null,
     keyHint: null, knownCost: 0.42, agent: null, via: 'cli', seat: null, granularity: 'session', account: null,
@@ -75,7 +75,7 @@ test('Crush reads registered project databases, root sessions with a cost only, 
   writer.close();
   const later = await run(home, {}, quiet.state);
   assert.deepEqual(later.rows.map((row) => [row.extId, row.knownCost, row.at, row.granularity]),
-    [['crush:ses-root:900000', 0.48, new Date(1796000900000).toISOString(), 'session']]);
+    [['crush:ses-root:420000', 0.48, new Date(1796000900000).toISOString(), 'session']]);
   assert.equal((await run(home, {}, later.state)).rows.length, 0);
 });
 
@@ -84,10 +84,28 @@ test('Crush finds its registry under LOCALAPPDATA on Windows and in an added pro
   const local = join(home, 'AppData', 'Local');
   projectDb(home, join(local, 'crush', 'projects.json'), 'win-app');
   const win = await run(home, { platform: 'win32', env: { LOCALAPPDATA: local } });
-  assert.deepEqual(win.rows.map((row) => [row.extId, row.project]), [['crush:ses-root:420000', 'win-app']]);
+  assert.deepEqual(win.rows.map((row) => [row.extId, row.project]), [['crush:ses-root:0', 'win-app']]);
 
   const other = tempHome(t);
   projectDb(other, join(other, 'unused', 'projects.json'), 'extra-app');
   const added = await run(home, { extra: [{ source: 'crush', path: join(other, 'work', 'extra-app'), label: 'Work' }] });
-  assert.deepEqual(added.rows.map((row) => [row.extId, row.project, row.account]), [['crush:ses-root:420000', 'extra-app', 'Work']]);
+  assert.deepEqual(added.rows.map((row) => [row.extId, row.project, row.account]), [['crush:ses-root:0', 'extra-app', 'Work']]);
+});
+
+test('Crush never counts a session twice after its read position is forgotten', async (t) => {
+  const home = tempHome(t);
+  const file = projectDb(home, join(home, '.local', 'share', 'crush', 'projects.json'), 'app');
+  const first = await run(home);
+  // The database was missing for one full read, so its state is gone when it comes back grown.
+  const writer = new DatabaseSync(file);
+  const update = writer.prepare('UPDATE sessions SET cost = ?, updated_at = ? WHERE id = ?');
+  update.run(0.9, 1796000900, 'ses-root');
+  const back = await run(home);
+  // The ledger keeps the first row of an id, so the same id again adds nothing.
+  assert.deepEqual(back.rows.map((row) => row.extId), first.rows.map((row) => row.extId));
+  update.run(1.2, 1796001200, 'ses-root');
+  writer.close();
+  const grown = await run(home, {}, back.state);
+  assert.deepEqual(grown.rows.map((row) => row.knownCost), [0.3]);
+  assert.equal(first.rows.some((row) => row.extId === grown.rows[0].extId), false);
 });

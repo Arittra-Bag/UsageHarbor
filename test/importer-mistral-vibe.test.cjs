@@ -84,9 +84,9 @@ test('unified Vibe stores read running totals from the snapshot and journal, cac
   assert.deepEqual([second.rows[0].input, second.rows[0].cached, second.rows[0].output], [128, 64, 10]);
   assert.notEqual(second.rows[0].extId, row.extId);
 
-  // Lost read positions read the same totals again under the id they already have.
+  // Lost read positions give the session its first id again, which the ledger already has.
   const fresh = await run(home, {}, env);
-  assert.equal(fresh.rows[0].extId, second.rows[0].extId);
+  assert.equal(fresh.rows[0].extId, row.extId);
 });
 
 test('a unified generation outside the store is not followed', async (t) => {
@@ -109,4 +109,21 @@ test('config.toml names the model for unpinned sessions, and a hostile one is re
   const { rows } = await run(home);
   assert.ok(Date.now() - began < 1000);
   assert.equal(rows[0].model, 'mistral-medium-3.5');
+});
+
+test('Vibe never counts a session twice after its read position is forgotten', async (t) => {
+  const home = tempHome(t);
+  const dir = join(home, '.vibe', 'logs', 'session', 'session_a');
+  const stats = (tokens) => meta({ stats: { session_prompt_tokens: tokens, session_completion_tokens: 0 } });
+  writeFiles(dir, { 'meta.json': stats(1000) });
+  const first = await run(home);
+  // The session was missing for one full read, so its state is gone when it comes back grown.
+  writeFiles(dir, { 'meta.json': stats(1500) });
+  const back = await run(home);
+  // The ledger keeps the first row of an id, so the same id again adds nothing.
+  assert.deepEqual(back.rows.map((row) => row.extId), first.rows.map((row) => row.extId));
+  writeFiles(dir, { 'meta.json': stats(2000) });
+  const grown = await run(home, back.state);
+  assert.deepEqual(grown.rows.map((row) => row.input), [500]);
+  assert.equal(first.rows.some((row) => row.extId === grown.rows[0].extId), false);
 });

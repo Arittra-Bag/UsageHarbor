@@ -75,7 +75,7 @@ test('a Cline CLI usage rollup that grows adds only the growth, once per run', a
   rollup(metrics(80, { outputTokens: 25, cacheReadTokens: 40, cost: 0.03 }), 'm12');
   const grown = await run(home, {}, first.state);
   assert.deepEqual(grown.rows.map((row) => [row.extId, row.input, row.cached, row.cacheWrite, row.output, row.knownCost.toFixed(2), row.granularity]),
-    [['cline-cli:fixture-grow:80-25-40-10-0.03', 30, 10, 0, 5, '0.02', 'session']]);
+    [['cline-cli:fixture-grow:50-20-30-10-0.01', 30, 10, 0, 5, '0.02', 'session']]);
   assert.equal((await run(home, {}, grown.state)).rows.length, 0);
 });
 
@@ -97,7 +97,7 @@ test('a Cline CLI rollup that grows only in the session metadata is read again, 
   // Only <id>.json changes, and 50 to 80 keeps its size, so only its time tells the runs apart.
   meta(metrics(80));
   const full = await run(home, {}, first.state);
-  assert.deepEqual(full.rows.map((row) => [row.extId, row.input]), [['cline-cli:fixture-meta:80-20-30-10-0.01', 30]]);
+  assert.deepEqual(full.rows.map((row) => [row.extId, row.input]), [['cline-cli:fixture-meta:50-20-30-10-0.01', 30]]);
   meta(metrics(100));
   const quick = await run(home, { only: [metaFile] }, full.state);
   assert.deepEqual(quick.rows.map((row) => row.input), [20]);
@@ -127,4 +127,26 @@ test('remote VS Code servers and Zoo Code tasks are read', async (t) => {
     [`cline:zoocodeorganization.zoo-code:fixture-zoo:${fresh}`, 'Zoo Code', 'vscode', 1000, 600, 100],
   ]);
   assert.equal((await run(home, { platform: 'linux' }, first.state)).rows.length, 0);
+});
+
+test('a Cline CLI rollup never counts a session twice after its read position is forgotten', async (t) => {
+  const home = tempHome(t);
+  const sessions = join(home, '.cline', 'data', 'sessions');
+  const rollup = (inputTokens, id) => cliSession(sessions, 'fixture-lost', [{ role: 'assistant', id, content: [] }],
+    { ended_at: fresh + 9, metadata: { usage: metrics(inputTokens, { outputTokens: 0, cacheReadTokens: 0, cacheWriteTokens: 0, cost: 0 }) } });
+  // A session read just after it starts saves zero totals before any row.
+  rollup(0, 'm');
+  const start = await run(home);
+  assert.equal(start.rows.length, 0);
+  rollup(1000, 'm1');
+  const first = await run(home, {}, start.state);
+  // The file was missing for one full read, so its state is gone when it comes back grown.
+  rollup(1500, 'm12');
+  const back = await run(home);
+  // The ledger keeps the first row of an id, so the same id again adds nothing.
+  assert.deepEqual(back.rows.map((row) => row.extId), first.rows.map((row) => row.extId));
+  rollup(2000, 'm123');
+  const grown = await run(home, {}, back.state);
+  assert.deepEqual(grown.rows.map((row) => row.input), [500]);
+  assert.equal(first.rows.some((row) => row.extId === grown.rows[0].extId), false);
 });

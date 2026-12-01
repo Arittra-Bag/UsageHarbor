@@ -32,7 +32,8 @@ function totalsOf(entry) {
 }
 
 // fx writes ~/.fx/sessions/<session>/usage-v2.json, a snapshot of running totals per model, rewritten in place. Each
-// read adds what grew since the last one. The id names the totals reached, so reading them again adds nothing.
+// read adds what grew since the last one. The id names the totals it grew from, not the ones reached, so a lost state
+// gives the first id again and the ledger drops it.
 async function importFx({ home, env, state, commit, onProgress, only, extra }) {
   const fxHome = env.FX_HOME?.trim() ? path.resolve(env.FX_HOME.trim()) : path.join(home, '.fx');
   const sessionsOf = (base) => path.join(base, 'sessions');
@@ -90,7 +91,7 @@ async function importFx({ home, env, state, commit, onProgress, only, extra }) {
       const slash = model?.indexOf('/') ?? -1;
       rows.push({
         source: 'fx',
-        extId: `fx:${session}:${name}:${FIELDS.map((field) => now[field]).join(':')}`,
+        extId: `fx:${session}:${name}:${FIELDS.map((field) => then[field] ?? 0).join(':')}`,
         at,
         provider: slash > 0 ? model.slice(0, slash) : null,
         model: slash > 0 ? model.slice(slash + 1) : model,

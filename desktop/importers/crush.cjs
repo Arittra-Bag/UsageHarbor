@@ -59,15 +59,16 @@ function databases(home, env, platform, extra) {
 }
 
 
-// micros is the session's cost so far in millionths of a dollar, so a growth under a cent still gets its own id.
-function toRow(record, model, dir, micros, added) {
+// from is the session's cost before this growth in millionths of a dollar, so a growth under a cent still gets its own id.
+// The id names where a step grew from, not the cost reached, so a lost state gives the first id again and the ledger drops it.
+function toRow(record, model, dir, from, added) {
   const seconds = record.updated_at || record.created_at;
   // Some builds may write milliseconds, which are already past the year 5000 as seconds.
   const at = iso(seconds >= 1e11 ? seconds : seconds * 1000);
   if (!at || !seconds) throw new Error('time');
   return {
     source: 'crush',
-    extId: `crush:${record.id}:${micros}`,
+    extId: `crush:${record.id}:${from}`,
     at,
     provider: null,
     model: typeof model === 'string' ? model : null,
@@ -138,11 +139,12 @@ async function importDatabase({ dir, file, account }, { state, commit, onProgres
       try {
         const micros = Math.round(record.cost * 1e6);
         if (!Number.isSafeInteger(micros)) throw new Error('cost');
-        const added = micros - (Number.isSafeInteger(before?.[1]) ? before[1] : 0);
+        const from = Number.isSafeInteger(before?.[1]) ? before[1] : 0;
+        const added = micros - from;
         sessions[record.id] = [record.updated_at, micros];
         dirty = true;
         if (added <= 0) continue;
-        const row = toRow(record, modelOf.get(record.id)?.model, dir, micros, added);
+        const row = toRow(record, modelOf.get(record.id)?.model, dir, from, added);
         row.account = account;
         rows.push(row);
         summary.rows++;
