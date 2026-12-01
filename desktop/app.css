@@ -236,7 +236,6 @@ h3 { margin: 0 0 10px; font: 600 13px/1.4 var(--sans); color: var(--muted); }
 .rank li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; }
 .rank .name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .rank .name > span:first-of-type:not(.swatch) { font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rank .dot { width: 8px; height: 8px; align-self: center; }
 .rank .sub { min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rank .cost { font-weight: 650; font-variant-numeric: tabular-nums; }
 .rank .meter { grid-column: 1 / -1; display: flex; gap: 1px; height: 6px; border-radius: 99px; overflow: hidden; background: var(--track); }
@@ -408,3 +407,21 @@ label.line { cursor: pointer; }
 @media (prefers-reduced-motion: reduce) {
   *, ::before, ::after, ::backdrop { animation: none !important; transition: none !important; }
 }
+
+/* Tool and maker marks beside their names, never larger than the text. Masks draw in the text colour. */
+.logo { flex: none; display: inline-block; width: 16px; height: 16px; vertical-align: -3px; }
+.logo.mask { background: currentColor; mask-position: center; mask-size: contain; mask-repeat: no-repeat; }
+.logo.letter { display: inline-flex; align-items: center; justify-content: center; border: 1px solid var(--line-strong); border-radius: 4px;
+  color: var(--muted); font: 650 10px/1 var(--sans); font-style: normal; }
+.rank .logo { align-self: center; }
+.segmented .logo { margin-right: 6px; }
+#sources > li > .logo { margin-top: 2px; }
+.chip.via { margin-left: 2px; padding: 1px 8px; font-size: 11px; font-weight: 600; }
+.rank button.name { padding: 0; border: 0; background: none; text-align: left; }
+.rank button.name:hover > span:first-of-type { text-decoration: underline; }
+.plan-card { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+.plan-card.amber { box-shadow: inset 3px 0 0 var(--amber); }
+.plan-card h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink); }
+.plan-card.amber h3 { color: var(--amber); }
+.plan-card p:not(.note) { font-size: 13px; }
+#project-tip b { color: var(--ink); }

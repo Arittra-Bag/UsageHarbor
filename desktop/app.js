@@ -69,18 +69,42 @@ const TOOL_NAMES = { "claude-code": "Claude Code", codex: "Codex", opencode: "Op
   cline: "Cline, Roo Code, Kilo Code", qwen: "Qwen Code", relay: "API via relay" };
 // Tools with a colour of their own. The rest share a neutral one, so charts stay readable with dozens of tools.
 const COLOURED = new Set(TOOL_IDS);
-// Forks and sibling tools report their own client name but share one source.
-const ALIASES = { Cline: "cline", "Cline CLI": "cline", "Roo Code": "cline", "Kilo Code": "cline", "Zoo Code": "cline",
-  Pi: "pi", OMP: "pi", "Prime Agent": "pi", Senpi: "pi", Kimchi: "pi", "gajae-code": "pi", "Kimi Code": "kimi", "Kimi CLI": "kimi" };
 // Models a tool runs for itself that have no public price. Nobody can price them, so they are named instead of asked for.
 const NO_PUBLIC_PRICE = { "codex-auto-review": "Codex's approval reviewer" };
-const toolId = name => ALIASES[name] ?? Object.keys(TOOL_NAMES).find(id => TOOL_NAMES[id] === name) ?? "relay";
 const tone = id => "t-" + (COLOURED.has(id) ? id : "muted");
 const swatch = id => { const s = el("span", "swatch " + tone(id)); s.setAttribute("aria-hidden", "true"); return s; };
+
+// The files in icons/, named by source id or maker. test/ui-insight.test.cjs keeps this list in step with the folder.
+const ICONS = new Set(["amp", "antigravity", "claude-code", "cline", "codebuddy", "codex", "command-code", "copilot-chat", "copilot",
+  "gemini", "goose", "grok-build", "ibm-bob", "junie", "kilo-cli", "kimi", "maker-anthropic", "maker-deepseek", "maker-google", "maker-meta",
+  "maker-mistral", "maker-moonshot", "maker-openai", "maker-qwen", "maker-xai", "maker-zhipu", "mistral-vibe", "openclaw", "opencode", "pi",
+  "qwen", "zcode", "zed"]);
+// The Claude marks must keep their own colour, so they are images. The rest are masks in the text colour, for both themes.
+const OWN_COLOUR = new Set(["claude-code", "maker-anthropic"]);
+function logo(file, name) {
+  let mark;
+  if (OWN_COLOUR.has(file)) { mark = el("img", "logo"); mark.src = `icons/${file}.svg`; mark.alt = ""; }
+  else if (ICONS.has(file)) { mark = el("i", "logo mask"); mark.style.maskImage = `url("icons/${file}.svg")`; }
+  else mark = el("i", "logo letter", (String(name ?? "").trim()[0] ?? "?").toUpperCase());
+  mark.setAttribute("aria-hidden", "true");
+  return mark;
+}
+const MAKERS = [[/claude/, "anthropic"], [/^(gpt|o\d|codex)/, "openai"], [/^gemini/, "google"], [/^grok/, "xai"], [/^qwen/, "qwen"],
+  [/^deepseek/, "deepseek"], [/^(kimi|moonshot)/, "moonshot"], [/^(mistral|devstral|codestral)/, "mistral"], [/^glm/, "zhipu"], [/^llama/, "meta"]];
+// Routed ids such as anthropic/claude-x or meta-llama/llama-3 name the model after the last slash.
+const makerLogo = model => {
+  const id = String(model ?? "").toLowerCase().split("/").pop();
+  const maker = MAKERS.find(([pattern]) => pattern.test(id))?.[1];
+  return logo(maker && "maker-" + maker, model);
+};
+const VIA_NAMES = { cli: "CLI", vscode: "VS Code", desktop: "Desktop app", "t3-code": "T3 Code", sdk: "SDK" };
+const viaName = via => VIA_NAMES[via] ?? via;
+const viaChip = via => el("span", "chip off via", viaName(via));
 
 let state;
 let range = 30;
 let tool = "";
+let app = "";
 let shown = 50;
 let projectEdited = false;
 let windowPick = "claude";
@@ -525,14 +549,20 @@ function renderWindowUse() {
   text("window-use-note", `${windowPick === "claude" ? "Claude Code" : "Codex"} ${name ? name + " window" : "window"}, ${at(use.start)} to ${at(use.end)}`);
   text("window-cost", `${money(use.cost)} across ${plural(use.calls ?? 0, "call", "calls")}`);
 
-  const ranked = (rows, id, name, sub) => {
+  const ranked = (rows, id, name, sub, mark = () => null, chip = () => null) => {
     const top = Math.max(0, ...rows.map(r => r.cost)) || 1;
-    get(id).replaceChildren(...rows.map(r => rankItem(name(r), sub(r), r.cost, [["vital", Math.max(2, r.cost / top * 100)]])));
+    get(id).replaceChildren(...rows.map(r => {
+      const item = rankItem(name(r), sub(r), r.cost, [["vital", Math.max(2, r.cost / top * 100)]], mark(r));
+      const tag = chip(r);
+      if (tag) item.querySelector(".name").append(tag);
+      return item;
+    }));
     if (!rows.length) get(id).append(el("li", "note", "Nothing yet."));
   };
-  ranked(use.bySession ?? [], "window-sessions", r => r.folder ?? "No folder", r => plural(r.calls ?? 0, "call", "calls"));
+  ranked(use.bySession ?? [], "window-sessions", r => r.folder ?? "No folder", r => plural(r.calls ?? 0, "call", "calls"),
+    undefined, r => r.via && viaChip(r.via));
   ranked(use.byProject ?? [], "window-projects", r => r.name ?? "No folder", () => null);
-  ranked(use.byModel ?? [], "window-models", r => r.name ?? "Unknown model", () => null);
+  ranked(use.byModel ?? [], "window-models", r => r.name ?? "Unknown model", () => null, r => makerLogo(r.name));
 
   const { main = 0, subagent = 0 } = use.byAgent ?? {};
   const total = main + subagent;
@@ -567,7 +597,7 @@ function renderChart() {
   const totals = Object.fromEntries((state.tools ?? []).map(t => [t.id, t]));
   get("legend").replaceChildren(...TOOL_IDS.filter(id => totals[id]?.cost > 0 || totals[id]?.calls > 0).map(id => {
     const item = el("li");
-    item.append(swatch(id), TOOL_NAMES[id], el("b", null, money(totals[id].cost)));
+    item.append(swatch(id), logo(id, TOOL_NAMES[id]), TOOL_NAMES[id], el("b", null, money(totals[id].cost)));
     return item;
   }));
   text("daily-title", hourly ? "Today, hour by hour" : "Every day, by tool");
@@ -620,10 +650,10 @@ function renderChart() {
     + `Highest ${money(peak.total)} at ${peak.label}.${showAverage ? ` 7 day average ${money(average)}.` : ""} Use the arrow keys to read each ${hourly ? "hour" : "day"}.`);
 }
 
-function rankItem(name, sub, cost, meterParts, dotId) {
+function rankItem(name, sub, cost, meterParts, mark) {
   const item = el("li");
   const label = el("span", "name");
-  if (dotId) { const dot = swatch(dotId); dot.classList.add("dot"); label.append(dot); }
+  if (mark) label.append(mark);
   const title = el("span", null, name);
   title.title = name;
   label.append(title);
@@ -656,7 +686,7 @@ function renderModels() {
   const top = Math.max(...models.map(m => m.cost), 0) || 1;
   get("models").replaceChildren(...shownRows("models", models, 6, "models").map(m => {
     const width = Math.max(2, m.cost / top * 100);
-    const item = rankItem(m.name, (m.tools ?? []).join(", "), m.cost, [[m.vital ? "vital" : "minor", width]], toolId(m.tools?.[0]));
+    const item = rankItem(m.name, (m.tools ?? []).join(", "), m.cost, [[m.vital ? "vital" : "minor", width]], makerLogo(m.name));
     if (m.vital) item.querySelector(".name").append(el("span", "sr", "Part of the top 80%"));
     return item;
   }));
@@ -665,10 +695,72 @@ function renderModels() {
 function renderProjects() {
   const projects = (state.projects ?? []).filter(p => p.cost > 0);
   const top = Math.max(...projects.map(p => p.cost), 0) || 1;
-  get("projects").replaceChildren(...shownRows("projects", projects, 5, "folders").map(p =>
-    rankItem(p.name ?? "No folder", plural(p.sessions ?? 0, "session", "sessions"), p.cost,
-      TOOL_IDS.map(id => [tone(id), (p.bySource?.[id] ?? 0) / top * 100]).filter(([, w]) => w > 0))));
+  get("projects").replaceChildren(...shownRows("projects", projects, 5, "folders").map(p => {
+    const item = rankItem(p.name ?? "No folder", plural(p.sessions ?? 0, "session", "sessions"), p.cost,
+      TOOL_IDS.map(id => [tone(id), (p.bySource?.[id] ?? 0) / top * 100]).filter(([, w]) => w > 0));
+    // The name becomes a button that opens the project's plan, keyed so focus finds it again after a redraw.
+    const label = item.querySelector(".name");
+    const open = el("button", "name row-link");
+    open.type = "button";
+    open.dataset.key = "project:" + p.name;
+    open.append(...label.childNodes);
+    open.addEventListener("click", () => showProject(p.name));
+    label.replaceWith(open);
+    return item;
+  }));
   if (!projects.length) get("projects").append(el("li", "note", "Projects appear here after their first priced session."));
+  projectTip(projects[0]?.name);
+}
+
+// The planner's cards in the order main.cjs builds them. A card with nothing to say yet is left out there, so it is named here.
+const PLAN_CARDS = [["headroom", "Plan headroom"], ["runway", "Runway"], ["model-mix", "Model mix"], ["handoff", "Subagent handoff"],
+  ["cache-waste", "Cache waste"]];
+
+function planCard(title, lines, tone, chip) {
+  const card = el("section", "plan-card" + (tone === "amber" ? " amber" : ""));
+  const head = el("h3", null, title);
+  if (chip) head.append(chip);
+  card.append(head, ...(lines?.length ? lines.map(line => el("p", null, line)) : [el("p", "note", "Nothing to say yet. It needs more use in this project.")]));
+  return card;
+}
+
+// The plan is worked out when the sheet opens, never on refresh, because it reads 30 days of calls.
+async function showProject(name) {
+  text("sheet-kicker", "Project");
+  text("sheet-title", name);
+  const wait = el("p", "note", "Reading this project's last 30 days.");
+  get("sheet-body").replaceChildren(wait);
+  openSheet(get("sheet"), get("sheet-title"));
+  try {
+    const plan = await harbor.projectPlan(name);
+    // Another sheet may have replaced this one while the plan was read.
+    if (!wait.isConnected) return;
+    const cards = new Map((plan.cards ?? []).map(card => [card.id, card]));
+    const pick = plan.pick;
+    get("sheet-body").replaceChildren(
+      ...(pick ? [planCard("", pick.lines, pick.tone, el("span", pick.tone === "quiet" ? "chip off" : "chip", pick.title ?? "Suggested"))] : []),
+      ...PLAN_CARDS.map(([id, title]) => cards.has(id) ? planCard(cards.get(id).title ?? title, cards.get(id).lines, cards.get(id).tone) : planCard(title, [])));
+  } catch (error) {
+    if (wait.isConnected) get("sheet-body").replaceChildren(el("p", "error", errorText(error)));
+  }
+}
+
+// One line on the overview from the top project's strongest card: amber first, then the suggestion. The planner reads
+// 30 days of calls, so it runs at most once every 10 minutes and off the refresh.
+let tipAt = -Infinity;
+let tip = null;
+function projectTip(project) {
+  if (project && Date.now() - tipAt >= 600000) {
+    tipAt = Date.now();
+    harbor.projectPlan(project).then(plan => {
+      const card = (plan.cards ?? []).find(c => c.tone === "amber" && c.lines?.length) ?? (plan.pick?.tone === "ok" ? plan.pick : null);
+      tip = card ? { project, line: card.lines[0] } : null;
+      projectTip(state.projects?.find(p => p.cost > 0)?.name);
+    }, () => {});
+  }
+  const line = get("project-tip");
+  line.hidden = !(tip && tip.project === project);
+  if (!line.hidden) line.replaceChildren(el("b", null, project), ` ${tip.line}`);
 }
 
 function renderInsights() {
@@ -764,7 +856,8 @@ function renderActivity() {
 function renderSessions() {
   const query = get("session-search").value.trim().toLowerCase();
   const all = state.sessions ?? [];
-  const rows = all.filter(s => (!tool || s.source === tool)
+  renderApps(all);
+  const rows = all.filter(s => (!tool || s.source === tool) && (!app || s.via === app)
     && (!query || [s.folder, s.branch, s.model].some(v => v && v.toLowerCase().includes(query))));
   get("sessions").replaceChildren(...rows.slice(0, shown).map(s => {
     const row = el("tr");
@@ -777,7 +870,9 @@ function renderSessions() {
     where.append(open);
     const who = el("td");
     const label = el("span", "tool");
-    label.append(swatch(s.source), s.tool ?? TOOL_NAMES[s.source] ?? s.source);
+    const name = s.tool ?? TOOL_NAMES[s.source] ?? s.source;
+    label.append(logo(s.source, name), name);
+    if (s.via) label.append(viaChip(s.via));
     who.append(label);
     if (s.account) who.append(el("span", "sub", s.account));
     const tokens = el("td", "num", compact((s.input ?? 0) + (s.output ?? 0)));
@@ -790,9 +885,27 @@ function renderSessions() {
   }));
   const empty = get("sessions-empty");
   empty.hidden = rows.length > 0;
-  empty.textContent = all.length ? "No sessions match. Try another tool or a shorter search." : "No sessions in this range yet.";
+  empty.textContent = all.length ? "No sessions match. Try another tool, another app or a shorter search." : "No sessions in this range yet.";
   get("more-sessions").hidden = rows.length <= shown;
   text("more-sessions", `Show ${Math.min(50, rows.length - shown)} more`);
+}
+
+// All apps plus each app that started a session in range. Rebuilt only when that set changes, so focus stays on its chip.
+function renderApps(sessions) {
+  const values = [...new Set(sessions.map(s => s.via).filter(Boolean))].sort((a, b) => viaName(a).localeCompare(viaName(b)));
+  if (app && !values.includes(app)) app = "";
+  const chips = get("app-chips");
+  chips.hidden = !values.length;
+  if (chips.dataset.values !== values.join("\n")) {
+    chips.dataset.values = values.join("\n");
+    chips.replaceChildren(...["", ...values].map(value => {
+      const chip = el("button", null, value ? viaName(value) : "All apps");
+      chip.type = "button";
+      chip.dataset.app = value;
+      return chip;
+    }));
+  }
+  for (const chip of chips.children) chip.setAttribute("aria-pressed", String(chip.dataset.app === app));
 }
 
 function showSession(s) {
@@ -970,7 +1083,7 @@ function renderSettings() {
     toggle.addEventListener("change", () => void act(null, () => harbor.setSetting("source:" + source.id, toggle.checked),
       toggle.checked ? `Reading ${source.name} again.` : `Stopped reading ${source.name}. Numbers already counted stay.`));
     label.append(toggle);
-    item.append(swatch(source.id), body, label);
+    item.append(logo(source.id, source.name), body, label);
     return item;
   });
   const relayItem = el("li");
@@ -982,7 +1095,7 @@ function renderSettings() {
   link.href = "#budgets";
   relayWhere.append(el("code", null, relay.port ? `127.0.0.1:${relay.port}` : "Not running"), " · ", link);
   relayBody.append(relayTitle, relayWhere);
-  relayItem.append(swatch("relay"), relayBody);
+  relayItem.append(logo("relay", "API"), relayBody);
   get("sources").replaceChildren(...items, relayItem);
   renderPrices(settings);
 }
@@ -1284,6 +1397,10 @@ for (const [id, across, down] of [["chart", 1, 0], ["calendar", 7, 1], ["rhythm"
 for (const chip of document.querySelectorAll("[data-tool]")) {
   chip.addEventListener("click", () => { tool = chip.dataset.tool; shown = 50; renderActivity(); });
 }
+get("app-chips").addEventListener("click", event => {
+  const chip = event.target.closest("[data-app]");
+  if (chip) { app = chip.dataset.app; shown = 50; renderSessions(); }
+});
 get("session-search").addEventListener("input", () => { shown = 50; renderSessions(); });
 get("more-sessions").addEventListener("click", () => { shown += 50; renderSessions(); });
 
@@ -1346,6 +1463,7 @@ for (const chip of document.querySelectorAll("[data-threshold]")) {
 }
 for (const radio of document.querySelectorAll("[name=window]")) {
   radio.addEventListener("change", () => { windowPick = radio.value; renderWindowUse(); });
+  radio.after(logo(radio.value === "claude" ? "claude-code" : "codex"));
 }
 get("add-folder").addEventListener("click", () => {
   text("folder-error", "");

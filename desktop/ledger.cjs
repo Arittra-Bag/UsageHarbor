@@ -507,15 +507,16 @@ function openLedger(filename) {
     const projects = new Map();
     const models = new Map();
     const add = (map, key, cost) => map.set(key, (map.get(key) ?? 0) + cost);
-    for (const row of db.prepare(`SELECT session, project, model, agent, coalesce(sum(cost), 0) AS cost, count(*) AS calls ${from}
-      GROUP BY session, project, model, agent`).all(...range)) {
+    for (const row of db.prepare(`SELECT session, project, model, agent, via, coalesce(sum(cost), 0) AS cost, count(*) AS calls ${from}
+      GROUP BY session, project, model, agent, via`).all(...range)) {
       use.cost += row.cost;
       use.calls += row.calls;
       use.byAgent[row.agent === "subagent" ? "subagent" : "main"] += row.cost;
       if (row.project !== null) add(projects, row.project, row.cost);
       if (row.model !== null) add(models, row.model, row.cost);
       if (row.session === null) continue;
-      const session = sessions.get(row.session) ?? { session: row.session, folder: null, cost: 0, calls: 0 };
+      const session = sessions.get(row.session) ?? { session: row.session, folder: null, via: null, cost: 0, calls: 0 };
+      session.via ??= row.via;
       if (row.project !== null && (session.folder === null || row.project > session.folder)) session.folder = row.project;
       session.cost += row.cost;
       session.calls += row.calls;
@@ -647,7 +648,19 @@ function openLedger(filename) {
       session.output += row.output;
       session.cost += row.cost;
     }
-    const sessions = [...sessionMap.values()].sort((a, b) => b.cost - a.cost).slice(0, 100).map(({ top: _, ...row }) => row);
+    // The rollup keeps no front end, so the app that started each session and the spend per app come from the calls.
+    const vias = new Map();
+    const byVia = new Map();
+    for (const row of db.prepare(`SELECT source, session, via, coalesce(sum(cost), 0) AS cost, sum(granularity IS NOT 'session') AS calls
+      FROM calls WHERE at >= ? AND at <= ? AND via IS NOT NULL AND ${HAS_USAGE} GROUP BY source, session, via`).all(...range)) {
+      const total = byVia.get(row.via) ?? byVia.set(row.via, { via: row.via, cost: 0, calls: 0 }).get(row.via);
+      total.cost += row.cost;
+      total.calls += row.calls;
+      const key = row.source + "\n" + row.session;
+      if (row.session !== null && !vias.has(key)) vias.set(key, row.via);
+    }
+    const sessions = [...sessionMap.values()].sort((a, b) => b.cost - a.cost).slice(0, 100)
+      .map(({ top: _, ...row }) => ({ ...row, via: vias.get(row.source + "\n" + row.id) ?? null }));
 
     // Forecast from the complete local days before today, from the calendar sums.
     const firstPriced = db.prepare("SELECT min(at) AS at FROM rollup WHERE cost > 0").get().at;
@@ -697,6 +710,7 @@ function openLedger(filename) {
       models: pareto([...models.values()].sort((a, b) => b.cost - a.cost)),
       projects: [...projects.values()].sort((a, b) => b.cost - a.cost),
       sessions,
+      byVia: [...byVia.values()].sort((a, b) => b.cost - a.cost),
       calendar: calendarDays,
       rhythm: rhythm.map(day => day.map(value => rhythmTotal > 0 ? value / rhythmTotal : 0)),
       insights: {
