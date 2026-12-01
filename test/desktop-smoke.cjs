@@ -92,6 +92,12 @@ async function main() {
     await page.locator("#overview-title").waitFor();
     await page.waitForFunction(text => document.getElementById("cost").textContent === text, money(expected));
     await page.locator("#limit-list").getByText("42% used").waitFor();
+    // The Codex window is weekly, so its start and end fall on the same weekday and must show different dates.
+    await page.locator('[data-window="codex"]').click();
+    const span = (await page.locator("#window-use-note").textContent()).split(", ").slice(1).join(", ").split(" to ");
+    assert.equal(span.length, 2, "The window note names a start and an end.");
+    assert.notEqual(span[0], span[1], "A weekly window must not read as starting and ending at the same moment.");
+    await page.locator('[data-window="claude"]').click();
     if (shots) await page.screenshot({ path: path.join(shots, "overview.png"), fullPage: true });
 
     // The opt-in statusline bridge: install into the fixture home, feed the real script a payload, see actual limits,
