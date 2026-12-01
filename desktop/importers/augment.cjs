@@ -1,0 +1,89 @@
+'use strict';
+// Parts ported from tokscale (https://github.com/junhoyeo/tokscale), MIT License, Copyright (c) 2025 Junho Yeo.
+
+const fs = require('node:fs');
+const path = require('node:path');
+const { exists, collect, extraRoots, importJsonFiles, iso, count, newSummary } = require('./jsonl.cjs');
+
+const text = (value) => (typeof value === 'string' && value.trim() ? value.trim() : null);
+const total = (usage) => ['input_tokens', 'output_tokens', 'cache_read_input_tokens', 'cache_creation_input_tokens']
+  .reduce((sum, key) => sum + (count(usage?.[key]) ?? 0), 0);
+
+// Auggie rewrites ~/.augment/sessions/<session>.json in place. Each completed turn of chatHistory carries one
+// token_usage on a response node, with input and the cache buckets already disjoint. An unfinished turn can hold a
+// partial count, so only completed turns are read. The last usage node wins in case the totals are cumulative.
+function toRow(turn, index, info) {
+  if (turn?.completed !== true) return null;
+  const exchange = turn.exchange;
+  const usage = (Array.isArray(exchange?.response_nodes) ? exchange.response_nodes : [])
+    .map((node) => node?.token_usage).findLast((entry) => total(entry) > 0);
+  if (!usage) return null;
+  // The format has no start time, so a turn without finishedAt takes the file's modified time.
+  const at = iso(turn.finishedAt) ?? iso(info.mtimeMs());
+  if (!at) throw new Error('finishedAt');
+  const request = text(exchange.request_id);
+  const sequence = turn.sequenceId === null || turn.sequenceId === undefined ? '' : String(turn.sequenceId);
+  return {
+    source: 'augment',
+    extId: `augment:${info.session}:${request ? `req:${request}` : sequence ? `seq:${sequence}` : `turn:${index}`}`,
+    at,
+    provider: 'augment',
+    model: text(exchange.model_id) ?? info.model,
+    client: 'Augment',
+    project: null,
+    branch: null,
+    session: info.session,
+    endpoint: 'augment',
+    status: 200,
+    milliseconds: null,
+    input: count(usage.input_tokens),
+    cached: count(usage.cache_read_input_tokens) ?? 0,
+    cacheWrite: count(usage.cache_creation_input_tokens) ?? 0,
+    cacheWrite1h: 0,
+    output: count(usage.output_tokens),
+    reasoning: null,
+    speed: null,
+    geo: null,
+    keyHint: null,
+    // Augment bills in credits, which are not dollars, so no cost is taken from the file.
+    knownCost: null,
+    agent: null,
+    via: 'cli',
+    seat: null,
+  };
+}
+
+async function importAugment({ home, state, commit, onProgress, only, extra }) {
+  const roots = [
+    { dir: path.join(home, '.augment', 'sessions'), account: null },
+    ...extraRoots(extra, 'augment', (base) => [path.join(base, 'sessions'), path.join(base, '.augment', 'sessions')]),
+  ].filter((root) => exists(root.dir));
+  const summary = newSummary('augment', 'Augment', roots.map((root) => root.dir));
+  summary.found = roots.length > 0;
+  const accounts = collect(roots, ['.json'], only);
+  // Session files sit directly in the sessions folder.
+  for (const file of accounts.keys()) if (!roots.some((root) => root.dir === path.dirname(file))) accounts.delete(file);
+  const source = {
+    id: 'augment',
+    keyPrefix: 'augment',
+    onFile(data, file, emit, skip) {
+      const info = {
+        session: text(data?.sessionId) ?? path.basename(file, '.json'),
+        model: text(data?.agentState?.modelId),
+        mtimeMs: () => fs.statSync(file).mtimeMs,
+      };
+      (Array.isArray(data?.chatHistory) ? data.chatHistory : []).forEach((turn, index) => {
+        try {
+          const row = toRow(turn, index, info);
+          if (row) emit(row);
+        } catch {
+          skip();
+        }
+      });
+    },
+  };
+  await importJsonFiles({ source, files: [...accounts.keys()], state, commit, summary, onProgress, accounts });
+  return summary;
+}
+
+module.exports = { importAugment };
