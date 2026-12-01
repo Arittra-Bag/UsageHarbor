@@ -1,7 +1,9 @@
 const test = require('node:test');
 const assert = require('node:assert/strict');
 const { spawnSync } = require('node:child_process');
+const { createHash } = require('node:crypto');
 const fs = require('node:fs');
+const os = require('node:os');
 const path = require('node:path');
 
 const sh = path.join(__dirname, '..', 'site', 'install.sh');
@@ -54,4 +56,88 @@ test('install.ps1 opens the app from the folder the per-user installer uses', ()
   // electron-builder names a one-click per-user install folder after the package name and the program after the product name.
   const { name, productName } = require('../package.json');
   assert.ok(fs.readFileSync(ps1, 'utf8').includes(`Join-Path $env:LOCALAPPDATA 'Programs\\${name}\\${productName}.exe'`));
+});
+
+// The tests below go past the dry run, inside a sandbox. PATH holds one folder: fake commands, plus links to the few real
+// tools the script needs. So the real curl, sudo, open and osascript cannot run, and the install folder is a temp folder.
+const real = tool => ['/usr/bin', '/bin', '/sbin'].map(dir => path.join(dir, tool)).find(file => fs.existsSync(file));
+const noShasum = noSh || (!real('shasum') && 'shasum was not found');
+const asset = 'UsageHarbor-9.8.7-macOS-arm64.dmg';
+const sum = createHash('sha256').update('payload').digest('hex');
+// The fake curl serves the release folder by file name.
+const curl = 'while [ $# -gt 1 ]; do [ "$1" != -o ] || out="$2"; shift; done\ncp "$RELEASE/${1##*/}" "$out"';
+// macOS mktemp ignores TMPDIR, so the fake sends the script's temp folder into the sandbox. Other calls go through as they are.
+const mktemp = `[ $# -gt 1 ] || set -- -d "$TMPDIR/tmp.XXXXXX"\nexec ${real('mktemp')} "$@"`;
+// The fake disk image holds a bundle marked new, and the fake open records what it was asked to open.
+const mac = {
+  hdiutil: '[ "$1" = attach ] || exit 0\nwhile [ "$1" != -mountpoint ]; do shift; done\nmkdir "$2/Usage Harbor.app" && echo new > "$2/Usage Harbor.app/version"',
+  ditto: 'cp -R "$1" "$2"', pgrep: 'exit 1', osascript: 'exit 0', open: 'echo "$1" > "$HOME/opened"',
+};
+
+function sandbox(t, sums, fakes = {}) {
+  const box = fs.mkdtempSync(path.join(os.tmpdir(), 'harbor install-'));
+  t.after(() => fs.rmSync(box, { recursive: true, force: true }));
+  for (const dir of ['bin', 'release', 'tmp', 'home', 'Apps']) fs.mkdirSync(path.join(box, dir));
+  // The fakes are written before the links, and never through one, so no real tool can be overwritten.
+  for (const [name, body] of Object.entries({ curl, mktemp, ...fakes })) fs.writeFileSync(path.join(box, 'bin', name), `#!/bin/sh\n${body}\n`, { mode: 0o755, flag: 'wx' });
+  for (const tool of ['awk', 'chmod', 'cp', 'mkdir', 'mktemp', 'mv', 'rm', 'rmdir', 'sha256sum', 'shasum']) {
+    if (real(tool) && !fs.existsSync(path.join(box, 'bin', tool))) fs.symlinkSync(real(tool), path.join(box, 'bin', tool));
+  }
+  fs.writeFileSync(path.join(box, 'release', asset), 'payload');
+  fs.writeFileSync(path.join(box, 'release', 'SHA256SUMS.txt'), sums);
+  return box;
+}
+
+function install(box, env) {
+  // Without this line the script would install to /Applications, so nothing is run unless it is there.
+  assert.ok(fs.readFileSync(sh, 'utf8').includes('dest="${UH_TEST_DEST:-/Applications}"'));
+  return spawnSync('/bin/sh', [sh], { encoding: 'utf8', timeout: 30000, env: { PATH: path.join(box, 'bin'), HOME: path.join(box, 'home'),
+    TMPDIR: path.join(box, 'tmp'), RELEASE: path.join(box, 'release'), UH_TEST_DEST: path.join(box, 'Apps'), UH_VERSION: '9.8.7', UH_OS: 'Darwin', UH_ARCH: 'arm64', ...env } });
+}
+
+const list = (box, dir) => fs.readdirSync(path.join(box, dir));
+const version = app => fs.readFileSync(path.join(app, 'version'), 'utf8').trim();
+function oldApp(box, dir = 'Apps') {
+  const app = path.join(box, dir, 'Usage Harbor.app');
+  fs.mkdirSync(app, { recursive: true });
+  fs.writeFileSync(path.join(app, 'version'), 'old\n');
+  return app;
+}
+
+test('install.sh stops before any install step when the checksum is wrong', { skip: noShasum }, t => {
+  const box = sandbox(t, `${'0'.repeat(64)}  ${asset}\n`);
+  const result = install(box);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, new RegExp(`^Error: The checksum of ${asset} does not match SHA256SUMS\\.txt\\. Nothing was installed\\.$`, 'm'));
+  assert.deepEqual([list(box, 'Apps'), list(box, 'tmp')], [[], []]);
+});
+
+test('install.sh stops before any install step when the asset is not in the checksum file', { skip: noSh }, t => {
+  const box = sandbox(t, `${sum}  UsageHarbor-9.8.7-Ubuntu-amd64.deb\n`);
+  const result = install(box);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, new RegExp(`^Error: ${asset} is not listed in SHA256SUMS\\.txt\\. Nothing was installed\\.$`, 'm'));
+  assert.deepEqual([list(box, 'Apps'), list(box, 'tmp')], [[], []]);
+});
+
+test('install.sh replaces the old Mac app with the new one and leaves nothing else behind', { skip: noShasum }, t => {
+  const box = sandbox(t, `${sum}  ${asset}\n`, mac);
+  const app = oldApp(box);
+  const result = install(box);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(version(app), 'new');
+  assert.deepEqual([list(box, 'Apps'), list(box, 'tmp'), list(box, 'home')], [['Usage Harbor.app'], [], ['opened']]);
+  assert.equal(fs.readFileSync(path.join(box, 'home', 'opened'), 'utf8').trim(), app);
+});
+
+test('install.sh puts the old Mac app back when the new one cannot be moved into place', { skip: noShasum }, t => {
+  // Only the move of the new copy into place fails. The moves of the old app aside and back are real.
+  const mv = `case "$1" in */.usage-harbor-install.*/old/*) ;; */.usage-harbor-install.*) echo "mv: made to fail" >&2; exit 1 ;; esac\nexec ${real('mv')} "$@"`;
+  const box = sandbox(t, `${sum}  ${asset}\n`, { ...mac, mv });
+  const app = oldApp(box);
+  const result = install(box);
+  assert.equal(result.status, 1, result.stderr);
+  assert.match(result.stderr, /mv: made to fail/);
+  assert.equal(version(app), 'old');
+  assert.deepEqual([list(box, 'Apps'), list(box, 'tmp'), list(box, 'home')], [['Usage Harbor.app'], [], []]);
 });
