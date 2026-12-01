@@ -72,24 +72,29 @@ test('OpenCode reads channel databases, OPENCODE_DB and the legacy JSON store, o
   const old = calls.get('opencode:msg_d');
   assert.deepEqual([old.model, old.session, old.project, old.input, old.cached, old.cacheWrite, old.output, old.knownCost],
     ['old-model', 'ses_old', 'oc-project', 1350, 1000, 250, 35, 0.5]);
+  // One read state per legacy session folder, not one per message file.
+  assert.deepEqual(Object.keys(first.state).filter((key) => key.startsWith('opencode:json:')).sort(),
+    ['ses_fixture', 'ses_old'].map((session) => `opencode:json:${join(dir, 'storage', 'message', session)}`));
 
   const again = await run(home, env, first.state);
   assert.equal(again.rows.length, 0);
 });
 
-test('OpenCode honours XDG_DATA_HOME, a relative OPENCODE_DB, and quick runs of one legacy file', async (t) => {
+test('OpenCode honours XDG_DATA_HOME, a relative OPENCODE_DB, and quick runs of one legacy session', async (t) => {
   const home = tempHome(t);
   const dir = join(home, 'xdg', 'opencode');
   database(join(dir, 'custom', 'my.db'), ['msg_x']);
-  const kept = legacyFile(dir, 'ses_a', message('msg_y'));
+  legacyFile(dir, 'ses_a', message('msg_y'));
+  legacyFile(dir, 'ses_b', message('msg_w'));
   const env = { XDG_DATA_HOME: join(home, 'xdg'), OPENCODE_DB: join('custom', 'my.db') };
 
   const first = await run(home, env);
-  assert.deepEqual(first.rows.map((row) => row.extId).sort(), ['opencode:msg_x', 'opencode:msg_y']);
+  assert.deepEqual(first.rows.map((row) => row.extId).sort(), ['opencode:msg_w', 'opencode:msg_x', 'opencode:msg_y']);
   assert.ok(first.summary.roots.includes(join(dir, 'storage', 'message')));
 
+  // A quick run reads the changed file's session folder again whole, and no other.
   const changed = legacyFile(dir, 'ses_a', message('msg_z'));
   const quick = await run(home, env, first.state, [changed]);
-  assert.deepEqual(quick.rows.map((row) => row.extId), ['opencode:msg_z']);
-  assert.ok(quick.summary.keys.every((key) => key !== `opencode:json:${kept}`));
+  assert.deepEqual(quick.rows.map((row) => row.extId).sort(), ['opencode:msg_y', 'opencode:msg_z']);
+  assert.deepEqual(quick.summary.keys, [`opencode:json:${join(dir, 'storage', 'message', 'ses_a')}`]);
 });

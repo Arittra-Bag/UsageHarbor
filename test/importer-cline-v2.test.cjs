@@ -79,6 +79,25 @@ test('a Cline CLI usage rollup that grows adds only the growth, once per run', a
   assert.equal((await run(home, {}, grown.state)).rows.length, 0);
 });
 
+test('a Cline CLI rollup that grows only in the session metadata is read again, in full and quick runs', async (t) => {
+  const home = tempHome(t);
+  const sessions = join(home, '.cline', 'data', 'sessions');
+  const meta = (usage) => write(join(sessions, 'fixture-meta', 'fixture-meta.json'),
+    { session_id: 'fixture-meta', model: 'fixture-session-model', cwd: '/fixture/work/cli-app', started_at: fresh, ended_at: fresh + 9, metadata: { usage } });
+  cliSession(sessions, 'fixture-meta', [{ role: 'assistant', id: 'm1', content: [] }]);
+  meta(metrics(50));
+  const first = await run(home);
+  assert.deepEqual(first.rows.map((row) => row.input), [50]);
+  // Only <id>.json changes. The size changes with it, so the run sees it whatever the clock's resolution.
+  meta(metrics(80));
+  const full = await run(home, {}, first.state);
+  assert.deepEqual(full.rows.map((row) => [row.extId, row.input]), [['cline-cli:fixture-meta:80-20-30-10-0.01', 30]]);
+  meta(metrics(100));
+  const quick = await run(home, { only: [join(sessions, 'fixture-meta', 'fixture-meta.json')] }, full.state);
+  assert.deepEqual(quick.rows.map((row) => row.input), [20]);
+  assert.equal((await run(home, {}, quick.state)).rows.length, 0);
+});
+
 test('Cline CLI honours CLINE_SESSION_DATA_DIR, CLINE_DATA_DIR and CLINE_DIR in that order', async (t) => {
   const home = tempHome(t);
   for (const name of ['a', 'b', 'c']) cliSession(join(home, name, 'sessions'), `fixture-${name}`, [{ role: 'assistant', id: 'm', ts: fresh, metrics: metrics(100) }]);
