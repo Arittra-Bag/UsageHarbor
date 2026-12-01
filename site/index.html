@@ -6,24 +6,24 @@
     <meta name="theme-color" content="#0e1726" />
     <meta
       name="description"
-      content="Usage Harbor is an open-source desktop relay that meters OpenAI API calls from your local tools by client, model and tokens, without storing prompts."
+      content="Usage Harbor shows what your AI coding tools cost and how much of your plan limits is left. It reads the usage logs Claude Code, Codex and other tools already keep on your computer. Nothing to set up, and prompts are never stored."
     />
-    <title>Usage Harbor — Local OpenAI API Usage Tracker</title>
+    <title>Usage Harbor: see what your AI coding tools cost</title>
     <link rel="canonical" href="https://usage-harbor.vercel.app/" />
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Usage Harbor" />
     <meta property="og:url" content="https://usage-harbor.vercel.app/" />
-    <meta property="og:title" content="Usage Harbor — Local OpenAI API Usage Tracker" />
-    <meta property="og:description" content="Track requests and token counts by client and model for the OpenAI API calls you route through Usage Harbor. Open source for macOS, Windows, and Ubuntu." />
+    <meta property="og:title" content="Usage Harbor: see what your AI coding tools cost" />
+    <meta property="og:description" content="Install it, open it, and your AI usage is already there. Cost and plan limits for Claude Code, Codex, OpenCode, Gemini CLI and more. Open source for macOS, Windows and Ubuntu." />
     <meta property="og:image" content="https://usage-harbor.vercel.app/social-card.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Usage Harbor. Track OpenAI API usage on your machine." />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Usage Harbor — Local OpenAI API Usage Tracker" />
-    <meta name="twitter:description" content="Track OpenAI API requests and token counts by client and model on your machine." />
+    <meta name="twitter:title" content="Usage Harbor: see what your AI coding tools cost" />
+    <meta name="twitter:description" content="Cost and plan limits for your AI coding tools, read from logs on your computer. Nothing to set up." />
     <meta name="twitter:image" content="https://usage-harbor.vercel.app/social-card.png" />
     <meta name="twitter:image:alt" content="Usage Harbor. Track OpenAI API usage on your machine." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -42,7 +42,7 @@
           <svg width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect width="26" height="26" rx="6" fill="#0e1726" /><circle cx="18.5" cy="7.5" r="3" fill="#f2541b" /><path d="M5 15.5c2.2-2 4.3-2 6.5 0s4.3 2 6.5 0" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" /><path d="M5 20c2.2-2 4.3-2 6.5 0s4.3 2 6.5 0" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.8" stroke-linecap="round" /></svg>
           usage harbor
         </a>
-        <span class="tag">v1.0.3</span>
+        <span class="tag">v1.0.4</span>
         <nav class="nav" aria-label="Main navigation">
           <a href="#how">How it works</a>
           <a href="#ledger">Privacy</a>
@@ -60,12 +60,13 @@
       <section class="hero band">
         <div class="wrap hero-grid">
           <div class="hero-copy">
-            <p class="kicker eyebrow"><span class="dot"></span>LOCAL RELAY · PROMPT-FREE LEDGER · MIT</p>
-            <h1>Track OpenAI API usage <span class="mark">on your machine.</span></h1>
+            <p class="kicker eyebrow"><span class="dot"></span>NO SETUP · NO PROMPTS STORED · MIT</p>
+            <h1>See what your AI tools cost, <span class="mark">right on your computer.</span></h1>
             <p class="hero-intro">
-              Usage Harbor is a desktop relay for OpenAI-compatible clients. Point Codex, OpenCode, a script or an SDK at
-              <code>127.0.0.1:8766</code>, and every request lands in a local SQLite ledger by client, model and token
-              count. Your API key stays in the OS keychain. Your prompts are never written down.
+              Install Usage Harbor, open it, and your AI usage is already there. It reads the usage logs that
+              Claude Code, Codex, OpenCode, Gemini CLI, Copilot CLI, Cline, Roo Code, Kilo Code and Qwen Code
+              already keep on your computer. Then it shows what each call cost and how much of your plan limits is left.
+              Want a hard daily cap for one app? The optional relay below does that with your own key.
             </p>
             <div class="actions">
               <a class="btn btn-ink" href="#install">
@@ -79,14 +80,14 @@
             </div>
             <div class="cmd">
               <pre><span class="c-dim prompt" aria-hidden="true">$ </span><span data-copy-target>export OPENAI_BASE_URL=<span class="c-acc">http://127.0.0.1:8766/v1</span></span></pre>
-              <button class="copy" type="button" aria-label="Copy base URL command" data-copy="export OPENAI_BASE_URL=http://127.0.0.1:8766/v1">
+              <button class="copy" type="button" aria-label="Copy optional relay command" data-copy="export OPENAI_BASE_URL=http://127.0.0.1:8766/v1">
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg>
               </button>
             </div>
             <ul class="checks">
-              <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>Key in the OS keychain</li>
-              <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>Binds to loopback only</li>
-              <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>Daily spend cap per tool</li>
+              <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>No key to paste, no account</li>
+              <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>Plan limits with reset times</li>
+              <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>Optional daily cap per app</li>
               <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m5 12 5 5L20 7" /></svg>macOS · Windows · Ubuntu</li>
             </ul>
           </div>
@@ -96,27 +97,27 @@
               <div class="window-bar">
                 <span class="lights" aria-hidden="true"><span></span><span></span><span></span></span>
                 <span class="window-title">Usage Harbor</span>
-                <span class="window-relay"><span class="dot"></span>relay · 127.0.0.1:8766</span>
+                <span class="window-relay"><span class="dot"></span>reading local logs</span>
               </div>
               <div class="window-body">
                 <div class="app-head">
                   <div>
-                    <p class="app-label">LOCAL OPENAI API METER</p>
-                    <p class="app-title">Usage overview</p>
+                    <p class="app-label">YOUR AI USAGE</p>
+                    <p class="app-title">Overview</p>
                   </div>
                   <span class="app-range">Past 7 days</span>
                   <span class="app-refresh">Refresh now</span>
                 </div>
                 <div class="metrics">
-                  <div><p class="m-label">Requests observed</p><p class="m-value">1,284</p><p class="m-sub">3 clients</p></div>
-                  <div><p class="m-label">Input tokens</p><p class="m-value">2.41M</p><p class="m-sub">cached 1.02M</p></div>
-                  <div><p class="m-label">Output tokens</p><p class="m-value">648K</p><p class="m-sub">reasoning 211K</p></div>
-                  <div><p class="m-label">OpenAI reported spend</p><p class="m-value">$4.37</p><p class="m-sub">org report · UTC</p></div>
+                  <div><p class="m-label">Cost at API prices</p><p class="m-value">$38.40</p><p class="m-sub">3 tools</p></div>
+                  <div><p class="m-label">Claude 5 hour limit</p><p class="m-value">62%</p><p class="m-sub">Actual · resets 16:00</p></div>
+                  <div><p class="m-label">Codex weekly limit</p><p class="m-value">41%</p><p class="m-sub">Actual · resets Mon</p></div>
+                  <div><p class="m-label">Prompt cache</p><p class="m-value">71%</p><p class="m-sub">of input from cache</p></div>
                 </div>
                 <div class="app-row">
                   <div class="mini">
-                    <p class="mini-title">Requests per day</p>
-                    <div class="bars" role="img" aria-label="Requests per day over the past seven days, highest today">
+                    <p class="mini-title">Cost per day</p>
+                    <div class="bars" role="img" aria-label="Cost per day over the past seven days, highest today">
                       <div><i style="height: 38px"></i><span>M</span></div>
                       <div><i style="height: 52px"></i><span>T</span></div>
                       <div><i style="height: 30px"></i><span>W</span></div>
@@ -127,23 +128,23 @@
                     </div>
                   </div>
                   <div class="mini">
-                    <p class="mini-title">By client</p>
-                    <div class="client"><div class="client-row"><span>opencode</span><span>842 · $2.71</span></div><div class="meter"><i style="width: 100%"></i></div></div>
-                    <div class="client"><div class="client-row"><span>eval-script</span><span>361 · $1.14</span></div><div class="meter"><i style="width: 43%"></i></div></div>
-                    <div class="client"><div class="client-row"><span>notebook</span><span>81 · $0.02</span></div><div class="meter"><i style="width: 10%"></i></div></div>
+                    <p class="mini-title">By tool</p>
+                    <div class="client"><div class="client-row"><span>Claude Code</span><span>$24.10</span></div><div class="meter"><i style="width: 100%"></i></div></div>
+                    <div class="client"><div class="client-row"><span>Codex</span><span>$11.62</span></div><div class="meter"><i style="width: 48%"></i></div></div>
+                    <div class="client"><div class="client-row"><span>OpenCode</span><span>$2.68</span></div><div class="meter"><i style="width: 11%"></i></div></div>
                   </div>
                 </div>
                 <div class="calls">
-                  <div class="calls-head"><span class="mini-title">Recent requests</span><span class="m-sub">last 100</span></div>
-                  <div class="scroll-x" tabindex="0" role="region" aria-label="Recent requests example">
+                  <div class="calls-head"><span class="mini-title">Recent calls</span><span class="m-sub">last 100</span></div>
+                  <div class="scroll-x" tabindex="0" role="region" aria-label="Recent calls example">
                     <table>
-                      <thead><tr><th>Time</th><th>Client</th><th>Model / endpoint</th><th>HTTP</th><th class="num">In</th><th class="num">Out</th><th class="num">Cost</th><th class="num">Dur</th></tr></thead>
+                      <thead><tr><th>Time</th><th>Tool</th><th>Model / folder</th><th>Via</th><th class="num">In</th><th class="num">Out</th><th class="num">Cost</th><th class="num">Cached</th></tr></thead>
                       <tbody>
-                        <tr><td class="dim">14:02:11</td><td>opencode</td><td>gpt-6-luna <span class="dim">/responses</span></td><td><span class="status">200</span></td><td class="num">12,408</td><td class="num">1,932</td><td class="num">$0.041</td><td class="num dim">3.1s</td></tr>
-                        <tr><td class="dim">14:01:47</td><td>eval-script</td><td>gpt-6.2-sol <span class="dim">/chat</span></td><td><span class="status">200</span></td><td class="num">3,210</td><td class="num">488</td><td class="num">$0.012</td><td class="num dim">1.4s</td></tr>
-                        <tr><td class="dim">13:58:02</td><td>opencode</td><td>gpt-6-luna <span class="dim">/responses</span></td><td><span class="status">200</span></td><td class="num">18,955</td><td class="num">2,407</td><td class="num">$0.058</td><td class="num dim">4.8s</td></tr>
-                        <tr><td class="dim">13:55:40</td><td>notebook</td><td>embedding <span class="dim">/embeddings</span></td><td><span class="status">200</span></td><td class="num">2,048</td><td class="num">—</td><td class="num">&lt;$0.001</td><td class="num dim">0.3s</td></tr>
-                        <tr><td class="dim">13:51:19</td><td>eval-script</td><td>gpt-6.2-astra <span class="dim">/chat</span></td><td><span class="status status-err">429</span></td><td class="num">—</td><td class="num">—</td><td class="num">—</td><td class="num dim">0.2s</td></tr>
+                        <tr><td class="dim">14:02:11</td><td>Claude Code</td><td>claude-opus <span class="dim">site</span></td><td><span class="status">log</span></td><td class="num">12,408</td><td class="num">1,932</td><td class="num">$0.041</td><td class="num dim">8,192</td></tr>
+                        <tr><td class="dim">14:01:47</td><td>Codex</td><td>gpt-6.2-sol <span class="dim">api</span></td><td><span class="status">log</span></td><td class="num">3,210</td><td class="num">488</td><td class="num">$0.012</td><td class="num dim">1,024</td></tr>
+                        <tr><td class="dim">13:58:02</td><td>Claude Code</td><td>claude-opus <span class="dim">site</span></td><td><span class="status">log</span></td><td class="num">18,955</td><td class="num">2,407</td><td class="num">$0.058</td><td class="num dim">16,384</td></tr>
+                        <tr><td class="dim">13:55:40</td><td>OpenCode</td><td>gpt-6-luna <span class="dim">notes</span></td><td><span class="status">log</span></td><td class="num">2,048</td><td class="num">312</td><td class="num">$0.006</td><td class="num dim">0</td></tr>
+                        <tr><td class="dim">13:51:19</td><td>eval-script</td><td>gpt-6.2-astra <span class="dim">evals</span></td><td><span class="status status-err">relay cap</span></td><td class="num">0</td><td class="num">0</td><td class="num">$0</td><td class="num dim">0</td></tr>
                       </tbody>
                     </table>
                   </div>
@@ -159,39 +160,39 @@
         <div class="wrap section">
           <div class="section-head">
             <div>
-              <p class="kicker">01 / ROUTE</p>
-              <h2 class="h2">One loopback hop between your tools and OpenAI.</h2>
+              <p class="kicker">01 / HOW IT WORKS</p>
+              <h2 class="h2">Your tools already keep the numbers. Usage Harbor reads them.</h2>
             </div>
-            <p class="lede">Clients never see your real key. Each one gets its own revocable <code>uh_</code> token, so the ledger knows which tool spent what.</p>
+            <p class="lede">There is nothing to paste and nothing to configure. The first screen lists what it found, and the overview fills in while it reads.</p>
           </div>
           <ol class="route">
             <li class="hop">
-              <div class="hop-head"><span>A · CLIENT</span><span aria-hidden="true">──▶</span></div>
-              <h3>Your tool</h3>
-              <p>Codex, OpenCode, the OpenAI Python or Node SDK, or any client with a configurable base URL and bearer token.</p>
-              <pre>Authorization: Bearer uh_••••</pre>
+              <div class="hop-head"><span>A · YOUR TOOLS</span><span aria-hidden="true">──▶</span></div>
+              <h3>Usage logs</h3>
+              <p>Claude Code, Codex, OpenCode, Gemini CLI, Copilot CLI, Cline, Roo Code, Kilo Code and Qwen Code write a usage log as you work.</p>
+              <pre>~/.claude/projects</pre>
             </li>
             <li class="hop hop-relay">
               <div class="hop-head"><span>B · USAGE HARBOR</span><span aria-hidden="true">──▶</span></div>
-              <h3>The relay</h3>
+              <h3>Reads and prices</h3>
               <ul class="steps">
-                <li><b>1</b>Matches the token against a SHA-256 digest</li>
-                <li><b>2</b>Swaps in your project key from the keychain</li>
-                <li><b>3</b>Refuses billable calls once the tool's daily cap is spent</li>
-                <li><b>4</b>Writes one metadata row when the response ends</li>
+                <li><b>1</b>Opens the logs read only and picks up new calls within about 20 seconds</li>
+                <li><b>2</b>Prices every call from the open LiteLLM price list</li>
+                <li><b>3</b>Works out your plan limits, when they reset and when they would run out</li>
+                <li><b>4</b>Keeps the numbers after Claude Code deletes its own logs</li>
               </ul>
-              <pre>127.0.0.1:8766/v1</pre>
+              <pre>LiteLLM price list</pre>
             </li>
             <li class="hop">
-              <div class="hop-head"><span>C · UPSTREAM</span><span aria-hidden="true">■</span></div>
-              <h3>OpenAI API</h3>
-              <p>A real, billable request. Responses, Chat Completions and Embeddings are metered, streams included. Other /v1 calls pass through unmetered.</p>
-              <pre>https://api.openai.com/v1</pre>
+              <div class="hop-head"><span>C · YOU</span><span aria-hidden="true">■</span></div>
+              <h3>Your overview</h3>
+              <p>Cost by tool, model and project, what used the current window, alerts at 80% and 95% by default, and a summary in the menu bar or tray.</p>
+              <pre>menu bar · tray</pre>
             </li>
           </ol>
           <p class="callout">
             <span class="pill">OPTIONAL</span>
-            <span>Save an organization Admin key and <b>Refresh now</b> pulls read-only usage and spend for the last seven UTC days, scoped to a project if you like. Your ledger and OpenAI's numbers, side by side.</span>
+            <span>Turn on <b>Show real Claude limits</b> and Claude Code sends its real 5 hour and weekly numbers through its statusline. Your own statusline keeps running, and <b>Undo</b> puts it back in one click. Use <b>Add another folder</b> to follow a second account, like a work one.</span>
           </p>
         </div>
       </section>
@@ -199,42 +200,42 @@
       <section class="band band-white" id="ledger">
         <div class="wrap section split">
           <div class="ledger-copy">
-            <p class="kicker">02 / LEDGER</p>
-            <h2 class="h2">Metadata in. Conversations out.</h2>
-            <p class="lede">The relay sees your traffic. The ledger keeps ten columns of it. That is the whole schema, straight from <code>ledger.cjs</code>.</p>
+            <p class="kicker">02 / PRIVACY</p>
+            <h2 class="h2">Token counts in. Conversations out.</h2>
+            <p class="lede">Everything stays on your computer. Usage Harbor reads token counts, never prompts or answers. It has no account and no telemetry.</p>
             <ul class="facts">
-              <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg><span>Project key held by Electron safeStorage: Keychain, DPAPI, or libsecret. It refuses to save on Linux's plaintext fallback.</span></li>
-              <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16" /><path d="M4 12h16" /><path d="M4 17h10" /></svg><span>Client tokens are shown once, then stored only as SHA-256 digests.</span></li>
-              <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M14.5 9.5c-.5-1-1.5-1.5-2.5-1.5-1.4 0-2.5.8-2.5 2s1.1 1.7 2.5 2 2.5.8 2.5 2-1.1 2-2.5 2c-1 0-2-.5-2.5-1.5M12 6v2M12 16v2" /></svg><span>Cost estimates use model prices you enter in the installed app. Insights show which models and clients make up 80% of cost, cache savings, the same tokens at other prices and a 7-day spend estimate when 56 days of history have pricing for all recorded usage.</span></li>
-              <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><span>Relay binds to IPv4 loopback. Keep port 8766 off networks and tunnels.</span></li>
+              <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="4" y="11" width="16" height="10" rx="2" /><path d="M8 11V7a4 4 0 0 1 8 0v4" /></svg><span>No keychain prompts and no login token. The optional OpenAI Admin key is saved in a file only your user account can read, or read from <code>OPENAI_ADMIN_KEY</code>, and sent only to api.openai.com.</span></li>
+              <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h16" /><path d="M4 12h16" /><path d="M4 17h10" /></svg><span>Logs are opened read only. Each source can be turned off in <b>Sources and settings</b>, and <b>Export CSV</b> saves every call.</span></li>
+              <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M14.5 9.5c-.5-1-1.5-1.5-2.5-1.5-1.4 0-2.5.8-2.5 2s1.1 1.7 2.5 2 2.5.8 2.5 2-1.1 2-2.5 2c-1 0-2-.5-2.5-1.5M12 6v2M12 16v2" /></svg><span>Only two requests go out on their own: the daily price list from GitHub and a daily check for a new release. The update notice only opens the release page when you click. You can turn both off.</span></li>
+              <li><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="9" /><path d="M12 7v5l3 2" /></svg><span>The optional relay listens on 127.0.0.1 only. Keep port 8766 off networks and tunnels.</span></li>
             </ul>
           </div>
           <div class="ledger-cards">
             <div class="record record-kept">
-              <div class="record-head"><span>calls · one row</span><span>KEPT</span></div>
+              <div class="record-head"><span>one call</span><span>KEPT</span></div>
               <dl>
-                <div><dt>at</dt><dd>2026-11-29T14:02:11Z</dd></div>
-                <div><dt>client</dt><dd>opencode</dd></div>
-                <div><dt>endpoint</dt><dd>/v1/responses</dd></div>
-                <div><dt>model</dt><dd>gpt-6-luna</dd></div>
-                <div><dt>status</dt><dd>200</dd></div>
-                <div><dt>milliseconds</dt><dd>3120</dd></div>
+                <div><dt>time</dt><dd>2026-11-29T14:02:11Z</dd></div>
+                <div><dt>tool</dt><dd>Claude Code</dd></div>
+                <div><dt>model</dt><dd>claude-opus</dd></div>
+                <div><dt>folder</dt><dd>site</dd></div>
+                <div><dt>branch</dt><dd>main</dd></div>
+                <div><dt>session</dt><dd>4f2a91c0</dd></div>
                 <div><dt>input</dt><dd>12408</dd></div>
-                <div><dt>cached</dt><dd>8192</dd></div>
+                <div><dt>cache read</dt><dd>8192</dd></div>
+                <div><dt>cache write</dt><dd>2048</dd></div>
                 <div><dt>output</dt><dd>1932</dd></div>
-                <div><dt>reasoning</dt><dd>640</dd></div>
               </dl>
             </div>
             <div class="record record-dropped">
-              <div class="record-head"><span>never written</span><span>DROPPED</span></div>
+              <div class="record-head"><span>never stored</span><span>DROPPED</span></div>
               <ul>
                 <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg><span>Prompts and messages</span></li>
-                <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg><span>Completions and outputs</span></li>
-                <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg><span>Tool call payloads</span></li>
-                <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg><span>Response headers</span></li>
-                <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg><span>Upstream API keys</span></li>
+                <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg><span>Answers</span></li>
+                <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg><span>Tool output</span></li>
+                <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg><span>Login tokens</span></li>
+                <li><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" aria-hidden="true"><path d="M6 6l12 12" /><path d="M18 6 6 18" /></svg><span>API keys</span></li>
               </ul>
-              <p class="record-foot">Missing usage stays <code>null</code>, shown as unknown. Nothing is guessed.</p>
+              <p class="record-foot">The relay keeps only the last four characters of a key, to tell keys apart.</p>
             </div>
           </div>
         </div>
@@ -247,16 +248,16 @@
             <h2>What it won't pretend to do.</h2>
           </div>
           <div class="limit">
-            <h3>Only routed traffic</h3>
-            <p>Locked endpoints, hosted execution, subscription sign-in and WebSocket transports fall outside the ledger.</p>
+            <h3>Cost is not a bill</h3>
+            <p>Cost is what the tokens would cost at public API prices. On a subscription, that is the value you got, not what you pay.</p>
           </div>
           <div class="limit">
-            <h3>Counts need usage</h3>
-            <p>Streaming Chat Completions report tokens only with <code>stream_options.include_usage</code>.</p>
+            <h3>Some limits are estimates</h3>
+            <p>Each limit says <b>Actual</b> or <b>Estimate</b>. Claude limits stay an estimate until you turn on <b>Show real Claude limits</b>.</p>
           </div>
           <div class="limit">
-            <h3>Billing stays canonical</h3>
-            <p>Daily caps count priced calls only, and a call already running can finish past one. No live credit balance or model-switch advice, since answer quality is never stored. OpenAI Billing is the source of truth.</p>
+            <h3>Logs show spend after the fact</h3>
+            <p>Only the relay can stop an app. Its daily caps count priced calls only, and a call already running can finish past one.</p>
           </div>
         </div>
       </section>
@@ -265,57 +266,54 @@
         <div class="wrap section split setup">
           <div class="setup-copy">
             <p class="kicker">04 / SETUP</p>
-            <h2 class="h2">Three steps. Two environment variables.</h2>
+            <h2 class="h2">Install it. Open it. That's it.</h2>
             <ol class="numbered">
-              <li><span class="num-badge">1</span><span><b>Save a project key.</b> Settings → paste an OpenAI project API key. It goes straight to the OS credential store. Add model prices there for cost estimates.</span></li>
-              <li><span class="num-badge">2</span><span><b>Name a client.</b> Connected clients → create a token for "opencode" or "eval-script". Copy it; it is shown once.</span></li>
-              <li><span class="num-badge go">3</span><span><b>Point the client at the relay.</b> Base URL plus local token, and run your usual command.</span></li>
+              <li><span class="num-badge">1</span><span><b>Install and open.</b> Pick your installer below. There is no account and nothing to paste.</span></li>
+              <li><span class="num-badge">2</span><span><b>Your usage is already there.</b> The first screen lists the tools it found, and the overview fills in while it reads.</span></li>
+              <li><span class="num-badge go">3</span><span><b>Optional: a hard daily cap.</b> Want to stop an app that uses an API key at a daily limit? Point it at the local relay. It forwards the app's own key to OpenAI or Anthropic and stores no key. Set the limit per app in <b>Budgets</b>.</span></li>
             </ol>
           </div>
           <div class="terminal">
-            <div class="tabs" role="tablist" aria-label="Client setup examples">
+            <div class="tabs" role="tablist" aria-label="Optional relay examples">
               <button type="button" role="tab" id="tab-sh" aria-controls="panel-sh" aria-selected="true">bash / zsh</button>
               <button type="button" role="tab" id="tab-ps" aria-controls="panel-ps" aria-selected="false" tabindex="-1">PowerShell</button>
               <button type="button" role="tab" id="tab-cx" aria-controls="panel-cx" aria-selected="false" tabindex="-1">Codex</button>
-              <button type="button" role="tab" id="tab-oc" aria-controls="panel-oc" aria-selected="false" tabindex="-1">OpenCode</button>
+              <button type="button" role="tab" id="tab-oc" aria-controls="panel-oc" aria-selected="false" tabindex="-1">From 1.0.3</button>
               <button class="copy" type="button" aria-label="Copy snippet" data-copy-panel>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg>
               </button>
             </div>
-<pre role="tabpanel" id="panel-sh" aria-labelledby="tab-sh" tabindex="0"><span class="c-dim"># macOS / Linux, for the client process only</span>
+<pre role="tabpanel" id="panel-sh" aria-labelledby="tab-sh" tabindex="0"><span class="c-dim"># macOS / Linux, optional, only for daily caps</span>
 export OPENAI_BASE_URL=<span class="c-acc">http://127.0.0.1:8766/v1</span>
-export OPENAI_API_KEY='uh_your-local-client-token'
+export ANTHROPIC_BASE_URL=<span class="c-acc">http://127.0.0.1:8766/anthropic</span>
 
-<span class="c-dim"># then run your tool as usual</span>
-python agent.py</pre>
-<pre role="tabpanel" id="panel-ps" aria-labelledby="tab-ps" tabindex="0" hidden><span class="c-dim"># Windows PowerShell</span>
+<span class="c-dim"># keep your own API key where it is</span>
+<span class="c-dim"># then run your tool as usual</span></pre>
+<pre role="tabpanel" id="panel-ps" aria-labelledby="tab-ps" tabindex="0" hidden><span class="c-dim"># Windows PowerShell, optional, only for daily caps</span>
 $env:OPENAI_BASE_URL = "<span class="c-acc">http://127.0.0.1:8766/v1</span>"
-$env:OPENAI_API_KEY = "uh_your-local-client-token"
+$env:ANTHROPIC_BASE_URL = "<span class="c-acc">http://127.0.0.1:8766/anthropic</span>"
 
-<span class="c-dim"># then run your tool as usual</span>
-node agent.mjs</pre>
-<pre role="tabpanel" id="panel-cx" aria-labelledby="tab-cx" tabindex="0" hidden><span class="c-dim"># ~/.codex/config.toml · token from USAGE_HARBOR_TOKEN</span>
-model = "gpt-6-luna"
+<span class="c-dim"># keep your own API key where it is</span>
+<span class="c-dim"># then run your tool as usual</span></pre>
+<pre role="tabpanel" id="panel-cx" aria-labelledby="tab-cx" tabindex="0" hidden><span class="c-dim"># ~/.codex/config.toml, only for Codex with an API key</span>
 model_provider = "usage-harbor"
 
 [model_providers.usage-harbor]
 name = "Usage Harbor"
 base_url = "<span class="c-acc">http://127.0.0.1:8766/v1</span>"
-env_key = "USAGE_HARBOR_TOKEN"
+env_key = "OPENAI_API_KEY"
 wire_api = "responses"
 supports_websockets = false</pre>
-<pre role="tabpanel" id="panel-oc" aria-labelledby="tab-oc" tabindex="0" hidden><span class="c-dim">// opencode config · token from USAGE_HARBOR_TOKEN</span>
-"usage-harbor": {
-  "name": "Usage Harbor",
-  "package": "@opencode/ai/providers/openai",
-  "env": ["USAGE_HARBOR_TOKEN"],
-  "settings": {
-    "baseURL": "<span class="c-acc">http://127.0.0.1:8766/v1</span>",
-    "transport": "http",
-    "encoding": "none"
-  }
-}</pre>
-            <p class="terminal-foot">Your project key lives in Usage Harbor only. Clients get the local token.</p>
+<pre role="tabpanel" id="panel-oc" aria-labelledby="tab-oc" tabindex="0" hidden><span class="c-dim"># Upgrading from 1.0.3</span>
+<span class="c-dim"># uh_ tokens are retired. The relay stores no key.</span>
+
+1. Set each tool's API key back to your own key.
+2. Keep its base URL pointed at the relay.
+3. Your history and daily limits are kept.
+
+<span class="c-dim"># To keep a 1.0.3 limit, send this header</span>
+x-usage-harbor-client: <span class="c-acc">old-client-name</span></pre>
+            <p class="terminal-foot">Codex signed in with ChatGPT and Claude Code on a Claude plan need no relay. Their usage is read from logs.</p>
           </div>
         </div>
       </section>
@@ -335,8 +333,8 @@ supports_websockets = false</pre>
           <div class="platforms">
             <article class="platform" aria-labelledby="download-macos">
               <div class="platform-head"><h3 id="download-macos">macOS</h3><span class="tag">.dmg</span></div>
-              <a class="platform-cta" aria-label="Download Apple Silicon (Arm64) for macOS" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.3/UsageHarbor-1.0.3-macOS-arm64.dmg">Apple Silicon (Arm64) <span aria-hidden="true">↓</span></a>
-              <a class="platform-cta" aria-label="Download Intel (x64) for macOS" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.3/UsageHarbor-1.0.3-macOS-x64.dmg">Intel (x64) <span aria-hidden="true">↓</span></a>
+              <a class="platform-cta" aria-label="Download Apple Silicon (Arm64) for macOS" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.4/UsageHarbor-1.0.4-macOS-arm64.dmg">Apple Silicon (Arm64) <span aria-hidden="true">↓</span></a>
+              <a class="platform-cta" aria-label="Download Intel (x64) for macOS" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.4/UsageHarbor-1.0.4-macOS-x64.dmg">Intel (x64) <span aria-hidden="true">↓</span></a>
               <div class="platform-note">
                 <p>First launch: the app isn’t notarized yet, so macOS blocks it once.</p>
                 <ol>
@@ -349,8 +347,8 @@ supports_websockets = false</pre>
             </article>
             <article class="platform" aria-labelledby="download-windows">
               <div class="platform-head"><h3 id="download-windows">Windows</h3><span class="tag">.exe</span></div>
-              <a class="platform-cta" aria-label="Download Intel or AMD (x64) for Windows" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.3/UsageHarbor-1.0.3-Windows-x64.exe">Intel or AMD (x64) <span aria-hidden="true">↓</span></a>
-              <a class="platform-cta" aria-label="Download Arm64 for Windows" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.3/UsageHarbor-1.0.3-Windows-arm64.exe">Arm64 <span aria-hidden="true">↓</span></a>
+              <a class="platform-cta" aria-label="Download Intel or AMD (x64) for Windows" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.4/UsageHarbor-1.0.4-Windows-x64.exe">Intel or AMD (x64) <span aria-hidden="true">↓</span></a>
+              <a class="platform-cta" aria-label="Download Arm64 for Windows" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.4/UsageHarbor-1.0.4-Windows-arm64.exe">Arm64 <span aria-hidden="true">↓</span></a>
               <div class="platform-note">
                 <p>First launch: the installer isn’t signed yet, so SmartScreen may warn.</p>
                 <ol>
@@ -361,12 +359,12 @@ supports_websockets = false</pre>
             </article>
             <article class="platform" aria-labelledby="download-linux">
               <div class="platform-head"><h3 id="download-linux">Ubuntu / Debian</h3><span class="tag">.deb</span></div>
-              <a class="platform-cta" aria-label="Download Intel or AMD (amd64) Debian package" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.3/UsageHarbor-1.0.3-Ubuntu-amd64.deb">Intel or AMD (amd64) <span aria-hidden="true">↓</span></a>
-              <a class="platform-cta" aria-label="Download Arm64 Debian package" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.3/UsageHarbor-1.0.3-Ubuntu-arm64.deb">Arm64 <span aria-hidden="true">↓</span></a>
-              <p class="platform-note">Tested on Ubuntu 22.04. Debian compatibility is unverified.</p>
+              <a class="platform-cta" aria-label="Download Intel or AMD (amd64) Debian package" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.4/UsageHarbor-1.0.4-Ubuntu-amd64.deb">Intel or AMD (amd64) <span aria-hidden="true">↓</span></a>
+              <a class="platform-cta" aria-label="Download Arm64 Debian package" href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.4/UsageHarbor-1.0.4-Ubuntu-arm64.deb">Arm64 <span aria-hidden="true">↓</span></a>
+              <p class="platform-note">For Ubuntu 22.04 or later. No extra step on first launch. Debian compatibility is unverified.</p>
             </article>
           </div>
-          <p class="note"><span class="square"></span><span>Check your installer against <a href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.3/SHA256SUMS.txt">SHA256SUMS</a> before the first launch. Apple’s guide covers <a href="https://support.apple.com/en-us/102445#if-you-want-to-open-an-app-that-hasnt-been-notarized-or-is-from-an-unidentified-developer">opening apps that aren’t notarized</a>.</span></p>
+          <p class="note"><span class="square"></span><span>Check your installer against <a href="https://github.com/Arittra-Bag/UsageHarbor/releases/download/v1.0.4/SHA256SUMS.txt">SHA256SUMS</a> before the first launch. Apple’s guide covers <a href="https://support.apple.com/en-us/102445#if-you-want-to-open-an-app-that-hasnt-been-notarized-or-is-from-an-unidentified-developer">opening apps that aren’t notarized</a>.</span></p>
         </div>
       </section>
     </main>
@@ -377,7 +375,7 @@ supports_websockets = false</pre>
           <svg width="24" height="24" viewBox="0 0 26 26" aria-hidden="true"><rect x=".5" y=".5" width="25" height="25" rx="6" fill="#0e1726" stroke="#fff" /><circle cx="18.5" cy="7.5" r="3" fill="#f2541b" /><path d="M5 15.5c2.2-2 4.3-2 6.5 0s4.3 2 6.5 0" fill="none" stroke="#fff" stroke-width="1.8" stroke-linecap="round" /><path d="M5 20c2.2-2 4.3-2 6.5 0s4.3 2 6.5 0" fill="none" stroke="#fff" stroke-opacity=".55" stroke-width="1.8" stroke-linecap="round" /></svg>
           usage harbor
         </a>
-        <p class="footer-tagline">A local ledger for the OpenAI calls you route. MIT licensed.</p>
+        <p class="footer-tagline">See what your AI coding tools cost, on your own computer. MIT licensed.</p>
         <nav class="nav" aria-label="Footer">
           <a href="https://github.com/Arittra-Bag/UsageHarbor">Source</a>
           <a href="https://github.com/Arittra-Bag/UsageHarbor/releases">Releases</a>
