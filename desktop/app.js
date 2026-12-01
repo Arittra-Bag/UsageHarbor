@@ -369,7 +369,10 @@ function renderWindowUse() {
   get("window-switch").hidden = !all.claude && !all.codex;
   if (!use) return text("window-use-note", "The current plan window, call by call");
   const name = String(use.name ?? "").toLowerCase();
-  text("window-use-note", `${windowPick === "claude" ? "Claude Code" : "Codex"} ${name ? name + " window" : "window"}, ${when(use.start)} to ${when(use.end)}`);
+  // A weekly window starts and ends on the same weekday, so a window of a day or more names its dates.
+  const long = Date.parse(use.end) - Date.parse(use.start) >= 86400000;
+  const at = value => (long ? started.format(new Date(value)) : when(value));
+  text("window-use-note", `${windowPick === "claude" ? "Claude Code" : "Codex"} ${name ? name + " window" : "window"}, ${at(use.start)} to ${at(use.end)}`);
   text("window-cost", `${money(use.cost)} across ${plural(use.calls ?? 0, "call", "calls")}`);
 
   const ranked = (rows, id, name, sub) => {
