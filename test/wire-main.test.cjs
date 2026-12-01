@@ -224,6 +224,8 @@ test("the main process wiring", async t => {
     assert.deepEqual(state.accounts.map(({ label, kind, isDefault, added, seats }) => [kind, label, isDefault, added, seats.map(seat => seat.orgName)]), [
       ["claude", "default", true, true, ["Personal"]], ["claude", "work", false, false, ["Acme"]],
       ["codex", "default", true, true, []], ["claude", "side", false, true, []]]);
+    // Only homes found on disk are switch targets. The folder added by hand is not, and main refuses it below.
+    assert.deepEqual(state.accounts.map(({ label, found }) => [label, found]), [["default", true], ["work", true], ["default", true], ["side", false]]);
     const work = account(state, "claude", "work");
     assert.equal(work.dir, join(home, ".claude-work"));
     assert.match(work.id, /^[0-9a-f]{16}$/);

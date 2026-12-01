@@ -496,7 +496,8 @@ let switchFlow = "open";
 function switchOffer() {
   const first = Math.min(...thresholdsOf());
   for (const [kind, , toolName] of LIMIT_TOOLS.filter(([kind]) => SESSION_SOURCES[kind])) {
-    const homes = (state.accounts ?? []).filter(a => a.kind === kind);
+    // A folder added by hand outside the usual names is read, but main refuses it as a switch target.
+    const homes = (state.accounts ?? []).filter(a => a.kind === kind && a.found);
     for (const reading of state.limits?.[kind]?.bySeat ?? []) {
       const used = Math.max(0, ...reading.windows.map(w => w.usedPercent ?? 0));
       const from = seatHome(kind, reading.seat);

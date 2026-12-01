@@ -515,7 +515,8 @@ function sourcesView() {
 
 function accountsView() {
   const seats = ledger.seats();
-  return homes.map(({ id, label, kind, dir, isDefault, added }) => ({ id, label, kind, dir, isDefault, added,
+  // found tells the window which homes knownHome answers for, so the switch card offers only those.
+  return homes.map(({ id, label, kind, dir, isDefault, added, found }) => ({ id, label, kind, dir, isDefault, added, found,
     seats: seats.filter(seat => seat.seat === homeSeats.get(dir)?.seat) }));
 }
 
