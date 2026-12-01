@@ -516,9 +516,10 @@ function latestSession(kind) {
   return newest ?? (used ? { id: used.session, folder: used.folder } : null);
 }
 
-// The home folder is the one that holds the default Claude or Codex folder.
+// The home folder is the one that holds the default Claude or Codex folder. A folder named by an environment variable
+// is a default too, but it can sit anywhere.
 function homeFolder() {
-  const dir = (state.accounts ?? []).find(home => home.isDefault)?.dir;
+  const dir = (state.accounts ?? []).find(home => home.isDefault && /[\\/]\.(claude|codex)$/.test(home.dir))?.dir;
   return dir ? dir.slice(0, Math.max(dir.lastIndexOf("/"), dir.lastIndexOf("\\"))) : null;
 }
 

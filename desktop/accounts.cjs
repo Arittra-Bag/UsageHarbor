@@ -35,9 +35,11 @@ function findHomes({ home, env = {} }) {
       const label = isDefault ? 'default' : (base.startsWith(`${name}-`) && base.slice(name.length + 1)) || base;
       homes.push({ kind, dir: full, label, isDefault });
     };
-    add(path.join(home, name), true);
-    const named = kind === 'claude' ? String(env.CLAUDE_CONFIG_DIR || '').split(',') : [String(env.CODEX_HOME || '')];
-    for (const dir of named) if (dir.trim()) add(dir.trim(), false);
+    const named = (kind === 'claude' ? String(env.CLAUDE_CONFIG_DIR || '').split(',') : [String(env.CODEX_HOME || '')])
+      .map((dir) => dir.trim()).filter(Boolean);
+    // The importers read these folders as the default account. Codex then skips ~/.codex, so it is not listed as read.
+    if (kind === 'claude' || !named.length) add(path.join(home, name), true);
+    for (const dir of named) add(dir, true);
     for (const child of children) {
       // claude-swap keeps saved logins in its backup folder, so it is never treated as a home.
       if (!child.startsWith(`${name}-`) || child === '.claude-swap-backup') continue;

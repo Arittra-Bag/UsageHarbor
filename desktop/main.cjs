@@ -347,7 +347,8 @@ function readClaudeLimits() {
     const id = homeSeats.get(home.dir)?.id;
     // A reading without a seat counts for the default account, so another folder's is kept only with its seat.
     if (!id && !home.isDefault) continue;
-    const reading = readClaudeCache(join(home.isDefault ? scanHome : home.dir, ".claude.json"));
+    // Only ~/.claude keeps its settings file beside it in home, as in readClaudeAccount.
+    const reading = readClaudeCache(join(home.dir === resolve(scanHome, ".claude") ? scanHome : home.dir, ".claude.json"));
     if (reading) readings.push({ ...reading, seat: id, isDefault: home.isDefault });
   }
   const app = readClaudeAppHistory({ home: scanHome, platform: process.platform });
