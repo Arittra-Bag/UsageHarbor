@@ -166,7 +166,7 @@ function sessionsIn(root) {
 }
 
 // Vibe keeps running totals per session, so each read adds what grew since the last one. The id names the totals it
-// reached, so reading the same totals again (after read positions were lost) adds nothing.
+// grew from, not the ones reached, so a lost read position gives the first id again and the ledger drops it.
 async function importMistralVibe({ home, env, state, commit, onProgress, only, extra }) {
   const vibeHome = env.VIBE_HOME ? path.resolve(env.VIBE_HOME.replace(/^~(?=$|[\\/])/, home)) : path.join(home, '.vibe');
   const logs = (base) => path.join(base, 'logs', 'session');
@@ -211,7 +211,7 @@ async function importMistralVibe({ home, env, state, commit, onProgress, only, e
       const cost = totals.cost === null ? null : totals.cost - (before.cost ?? 0);
       rows.push({
         source: 'mistral-vibe',
-        extId: `mistral-vibe:${info.session}:${totals.input}:${totals.cached}:${totals.output}`,
+        extId: `mistral-vibe:${info.session}:${FIELDS.map((field) => before[field] ?? 0).join(':')}`,
         at: info.at ?? new Date(fs.statSync(files[0]).mtimeMs).toISOString(),
         provider: 'mistral',
         model: info.model ?? session.model,

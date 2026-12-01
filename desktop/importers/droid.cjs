@@ -54,7 +54,8 @@ const FIELDS = ['inputTokens', 'outputTokens', 'cacheReadTokens', 'cacheCreation
 
 // totals are the session's counters now, before the ones the last run saw. Returns the row for what was added, or null.
 function toRow(settings, file, stat, totals, before) {
-  const [fresh, out, read, write, thinking] = totals.map((total, index) => Math.max(0, total - (count(before?.[index]) ?? 0)));
+  const from = totals.map((total, index) => count(before?.[index]) ?? 0);
+  const [fresh, out, read, write, thinking] = totals.map((total, index) => Math.max(0, total - from[index]));
   if (!fresh && !out && !read && !write && !thinking) return null;
   // The file time is when the totals were last written. Usage cannot predate the provider lock.
   const at = iso(Math.max(stat.mtimeMs, Date.parse(settings.providerLockTimestamp) || 0));
@@ -62,7 +63,8 @@ function toRow(settings, file, stat, totals, before) {
   const session = path.basename(file, SUFFIX);
   return {
     source: 'droid',
-    extId: `droid:${session}:${totals.join('.')}`,
+    // Names the totals this step grew from, not the ones reached, so a lost state gives the first id again and the ledger drops it.
+    extId: `droid:${session}:${from.join('.')}`,
     at,
     provider: typeof settings.providerLock === 'string' && settings.providerLock ? settings.providerLock : null,
     model: modelOf(settings),

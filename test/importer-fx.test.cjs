@@ -59,9 +59,9 @@ test('fx snapshots give one session row per model, then only growth', async (t) 
   assert.deepEqual([grown.rows[0].input, grown.rows[0].output], [500, 0]);
   assert.ok(Math.abs(grown.rows[0].knownCost - 0.005) < 1e-12);
 
-  // Lost read positions read the same totals again under the id they already have.
+  // Lost read positions give each session its first id again, which the ledger already has.
   const fresh = await run(home, {});
-  assert.ok(fresh.rows.some((row) => row.extId === grown.rows[0].extId));
+  assert.deepEqual(fresh.rows.map((row) => row.extId), first.rows.map((row) => row.extId));
 });
 
 test('FX_HOME moves the sessions folder and a broken snapshot is skipped', async (t) => {
@@ -72,4 +72,20 @@ test('FX_HOME moves the sessions folder and a broken snapshot is skipped', async
   fs.writeFileSync(join(fxHome, 'sessions', 'broken', 'usage-v2.json'), '{broken accounting');
   const result = await run(home, {}, { FX_HOME: fxHome });
   assert.deepEqual([result.rows.length, result.rows[0].session, result.summary.skipped], [1, 'sess-789', 1]);
+});
+
+test('fx never counts a session twice after its read position is forgotten', async (t) => {
+  const home = tempHome(t);
+  const sessions = join(home, '.fx', 'sessions');
+  writeSession(sessions, 'sess-lost', { models: [glm(1000, 0.01)] });
+  const first = await run(home);
+  // The file was missing for one full read, so its state is gone when it comes back grown.
+  writeSession(sessions, 'sess-lost', { models: [glm(1500, 0.015)] });
+  const back = await run(home);
+  // The ledger keeps the first row of an id, so the same id again adds nothing.
+  assert.deepEqual(back.rows.map((row) => row.extId), first.rows.map((row) => row.extId));
+  writeSession(sessions, 'sess-lost', { models: [glm(2000, 0.02)] });
+  const grown = await run(home, back.state);
+  assert.deepEqual(grown.rows.map((row) => row.input), [500]);
+  assert.equal(first.rows.some((row) => row.extId === grown.rows[0].extId), false);
 });

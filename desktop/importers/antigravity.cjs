@@ -157,18 +157,26 @@ async function importDatabase(file, account, { state, commit, summary }) {
   summary.keys.push(key);
   let db;
   let commitError = null;
+  const save = (rows, states) => Promise.resolve(commit({ rows, states, limits: null })).catch((error) => {
+    commitError = error;
+    throw error;
+  });
   try {
+    const stat = fs.statSync(file);
+    const identity = identityOf(file, stat);
+    // A live conversation writes its -wal before the .db itself. An empty one, which a read can leave behind, holds nothing.
+    const wal = fs.statSync(`${file}-wal`, { throwIfNoEntry: false });
+    const seen = `${stat.size}:${stat.mtimeMs}:${wal?.size ? `${wal.size}:${wal.mtimeMs}` : ''}`;
+    const saved = state[key];
+    if (saved?.identity === identity && saved.seen === seen) return;
     const { DatabaseSync } = require('node:sqlite');
     db = new DatabaseSync(file, { readOnly: true });
     db.exec('PRAGMA busy_timeout = 3000');
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((entry) => entry.name));
     if (!tables.has('gen_metadata')) return;
-    const stat = fs.statSync(file);
-    const identity = identityOf(file, stat);
     const top = db.prepare('SELECT max(idx) AS top FROM gen_metadata').get().top ?? -1;
     // A replaced file numbers its rows again, so its old cursor would skip them. Reading it again from the start is
     // safe, because each row's id keeps a call already stored from counting twice.
-    const saved = state[key];
     let mark = saved?.identity === identity && Number.isSafeInteger(saved.idx) && saved.idx <= top ? saved.idx : -1;
     const step = tables.has('steps') ? db.prepare('SELECT metadata FROM steps WHERE idx = ?') : null;
     const [client, via] = APPS[path.basename(path.dirname(path.dirname(file)))] ?? ['Antigravity', null];
@@ -199,13 +207,10 @@ async function importDatabase(file, account, { state, commit, summary }) {
       }
       mark = slice.at(-1).idx;
       summary.rows += rows.length;
-      try {
-        await commit({ rows, states: { [key]: { idx: mark, identity } }, limits: null });
-      } catch (error) {
-        commitError = error;
-        throw error;
-      }
+      await save(rows, { [key]: { idx: mark, identity } });
     }
+    // Saved once every row is read, so a run cut short still opens the file next time.
+    await save([], { [key]: { idx: mark, identity, seen } });
   } catch {
     if (commitError) throw commitError;
     // One locked or broken conversation is tried again next run and does not fail the others.

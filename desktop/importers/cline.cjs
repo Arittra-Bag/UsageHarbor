@@ -171,9 +171,11 @@ function onCliFile(data, file, emit, skip, before) {
     Number.isFinite(cost) && cost > 0 ? cost : 0];
   const [inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, grown] = totals.map((total, index) => Math.max(0, total - (before?.[index] ?? 0)));
   try {
-    // The first read keeps the old rollup id, so a session stored before totals were saved is not counted twice.
+    // Growth from nothing keeps the old rollup id, so a session stored before totals were saved is not counted twice. Later
+    // ids name the totals grown from, not the ones reached, so a lost state gives the rollup id again and the ledger drops it.
+    const id = before?.some((total) => total > 0) ? before.join('-') : 'rollup';
     const row = cliRow({ inputTokens, outputTokens, cacheReadTokens, cacheWriteTokens, cost: grown }, meta.model,
-      { meta, session, id: before ? totals.join('-') : 'rollup', rollup: true, ts: meta.ended_at, provider: meta.provider });
+      { meta, session, id, rollup: true, ts: meta.ended_at, provider: meta.provider });
     if (row) emit(row);
     return totals;
   } catch {

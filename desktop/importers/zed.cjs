@@ -70,13 +70,15 @@ async function importDb({ file, account }, { state, commit, summary }) {
         const record = read.get(id);
         const thread = parse(record);
         const totals = FIELDS.map((name) => count(thread.cumulative_token_usage?.[name]) ?? 0);
-        const [fresh, output, cached, cacheWrite] = totals.map((total, index) => Math.max(0, total - (count(before?.[index + 1]) ?? 0)));
+        const from = totals.map((total, index) => count(before?.[index + 1]) ?? 0);
+        const [fresh, output, cached, cacheWrite] = totals.map((total, index) => Math.max(0, total - from[index]));
         threads[id] = [updatedAt, ...totals];
         dirty = true;
         // A thread imported from a shared link carries tokens someone else spent. Only what it adds here is counted.
         if ((thread.imported === true && !before) || fresh + output + cached + cacheWrite === 0) continue;
+        // The id names the totals this step grew from, not the ones reached, so a lost state gives the first id again.
         rows.push({
-          source: 'zed', extId: `zed:${id}:${totals.join('.')}`, at, provider: text(thread.model?.provider) ?? 'zed',
+          source: 'zed', extId: `zed:${id}:${from.join('.')}`, at, provider: text(thread.model?.provider) ?? 'zed',
           model: text(thread.model?.model), client: 'Zed', project: project(text(record.folder_paths)?.split('\n')[0]), branch: null,
           session: id, endpoint: 'zed', status: 200, milliseconds: null, input: fresh + cached + cacheWrite, cached, cacheWrite,
           cacheWrite1h: 0, output, reasoning: null, speed: null, geo: null, keyHint: null, knownCost: null,
