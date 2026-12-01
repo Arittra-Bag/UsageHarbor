@@ -366,7 +366,7 @@ label.line { cursor: pointer; }
 .fine { padding-top: 16px; border-top: 1px solid var(--line); }
 
 @media (prefers-reduced-motion: no-preference) {
-  .btn, .segmented button, .segmented label, .chips button, .links a { transition: background-color 120ms ease, color 120ms ease; }
+  .btn, .segmented label, .chips button, .links a { transition: background-color 120ms ease, color 120ms ease; }
   .track i, .bar i { transition: width 300ms ease, height 300ms ease; }
 }
 
