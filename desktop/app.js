@@ -124,7 +124,8 @@ function render() {
   get("issue").hidden = !state.issue;
   text("issue", state.issue || "");
   get("update").hidden = !state.update;
-  if (state.update) text("update-text", `Usage Harbor ${state.update.version} is out.`);
+  // Every unsigned macOS download needs the same one-time permission, so the notice says so before it surprises.
+  if (state.update) text("update-text", `Usage Harbor ${state.update.version} is out.${/Mac/.test(navigator.platform) ? " macOS asks you to allow it once more in Privacy & Security, as it did the first time." : ""}`);
   renderStatus();
   renderOverview();
   renderActivity();
@@ -188,9 +189,10 @@ function renderOverview() {
   const missing = (totals.unpriced ?? 0) - internalCalls;
   get("unpriced-note").hidden = !totals.unpriced;
   get("unpriced-link").hidden = missing <= 0;
-  text("unpriced-text", [missing > 0 ? `${plural(missing, "call has", "calls have")} no price yet, so the total leaves them out.` : null,
-    internalCalls > 0 ? `${plural(internalCalls, "call", "calls")} from ${internal.map(m => NO_PUBLIC_PRICE[m.name]).join(" and ")} ${internalCalls === 1 ? "is" : "are"} left out too, because no public price exists.` : null]
-    .filter(Boolean).join(" "));
+  text("unpriced-text", internalCalls > 0
+    ? `The total leaves out ${plural(internalCalls, "call", "calls")} from ${internal.map(m => NO_PUBLIC_PRICE[m.name]).join(" and ")}, which has no public price${
+      missing > 0 ? `, and ${plural(missing, "more call", "more calls")} with no price yet.` : "."}`
+    : `${plural(missing, "call has", "calls have")} no price yet, so the total leaves ${missing === 1 ? "it" : "them"} out.`);
 
   const plans = state.plans ?? {};
   const paid = ["anthropic", "openai"].filter(p => plans[p]?.monthly > 0);
@@ -207,8 +209,11 @@ function renderOverview() {
   const forecast = insights.forecast;
   const weeks = Math.round((insights.forecastDays ?? 56) / 7);
   text("forecast", forecast ? money(forecast.expected) : "Not yet");
+  // A range from nothing to several times the estimate says nothing, so it gives way to a plain warning.
+  const wide = forecast && (forecast.low <= 0 || forecast.high > 3 * forecast.expected);
   text("forecast-note", forecast
-    ? `Likely between ${money(forecast.low)} and ${money(forecast.high)}, from your last ${weeks} weeks.${insights.forecastUnpriced ? " Calls without a price are left out." : ""}`
+    ? `${wide ? `A rough guess from your last ${weeks} weeks, because your spend swings a lot from day to day.`
+      : `Likely between ${money(forecast.low)} and ${money(forecast.high)}, from your last ${weeks} weeks.`}${insights.forecastUnpriced ? " Calls without a price are left out." : ""}`
     : `A forecast needs ${weeks} weeks of history. You have ${plural(insights.historyDays ?? 0, "day", "days")} so far.`);
 
   renderLimits();
@@ -781,13 +786,20 @@ function renderPrices(settings) {
   text("prices-meta", [`From ${source}`, prices.updatedAt ? `updated ${dateTime.format(new Date(prices.updatedAt))}` : null,
     prices.models ? plural(prices.models, "model", "models") : null, "USD per 1 million tokens"].filter(Boolean).join(" · "));
   get("auto-prices").checked = settings.autoPrices ?? prices.autoUpdate ?? true;
-  const unpriced = prices.unpriced ?? [];
-  get("unpriced").hidden = !unpriced.length;
-  text("unpriced-title", `${plural(unpriced.length, "model has", "models have")} no price yet`);
+  const all = prices.unpriced ?? [];
+  const unpriced = all.filter(u => !NO_PUBLIC_PRICE[u.model]);
+  get("unpriced").hidden = !all.length;
+  text("unpriced-title", unpriced.length ? `${plural(unpriced.length, "model has", "models have")} no price yet` : "Left out of the totals");
+  // Models nobody can price are listed for honesty, without asking for a price.
+  const internal = all.filter(u => NO_PUBLIC_PRICE[u.model]).map(u => {
+    const item = el("li");
+    item.append(el("code", null, u.model), el("span", "note", ` · ${plural(u.calls, "call", "calls")} · ${NO_PUBLIC_PRICE[u.model]}, which has no public price`));
+    return item;
+  });
   get("unpriced-list").replaceChildren(...unpriced.map(u => {
     const item = el("li");
     const what = el("span");
-    what.append(el("code", null, u.model), el("span", "note", ` · ${plural(u.calls, "call", "calls")}${NO_PUBLIC_PRICE[u.model] ? ` · ${NO_PUBLIC_PRICE[u.model]}, which has no public price` : ""}`));
+    what.append(el("code", null, u.model), el("span", "note", ` · ${plural(u.calls, "call", "calls")}`));
     const add = el("button", "btn small", "Add a price");
     add.type = "button";
     add.setAttribute("aria-label", `Add a price for ${u.model}`);
@@ -798,7 +810,7 @@ function renderPrices(settings) {
     });
     item.append(what, add);
     return item;
-  }));
+  }), ...internal);
   renderOverrides();
   renderGeneral(settings);
 }
