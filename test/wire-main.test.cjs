@@ -153,7 +153,9 @@ test("the main process wiring", async t => {
   put(join(home, ".claude", "projects", "-work-app", `${SESSION}.jsonl`), JSON.stringify({ type: "user", sessionId: SESSION }) + "\n");
   put(join(home, ".claude-work", ".claude.json"), { oauthAccount: login("org-work", "Acme", "claude_team"), cachedUsageUtilization: usage(96) });
   put(join(home, ".codex", "config.toml"), "");
-  put(join(bin, "codex"), "");
+  // Windows only ever runs a plain codex.exe, so the stub carries the name each system looks for.
+  const codexName = process.platform === "win32" ? "codex.exe" : "codex";
+  put(join(bin, codexName), "");
   put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false,
     extraFolders: [{ id: "f1", source: "claude-code", path: join(root, "elsewhere"), label: "side" }] });
   mkdirSync(join(root, "elsewhere"));
@@ -254,7 +256,7 @@ test("the main process wiring", async t => {
     const result = await call("check-codex-now");
     assert.deepEqual([result.enabled, result.error, Date.parse(result.lastAt) > 0], [true, null, true]);
     // Turning the setting on checks at once and the request checks again. The binary comes from PATH.
-    assert.deepEqual(checks.map(given => given.codexPath), [join(bin, "codex"), join(bin, "codex")]);
+    assert.deepEqual(checks.map(given => given.codexPath), [join(bin, codexName), join(bin, codexName)]);
     state = await call("state", 30);
     assert.deepEqual([state.limits.codex.origin, state.limits.codex.plan, state.limits.codex.usedPercent, state.limits.codex.seat],
       ["codex-check", "pro", 30, hash("acct-codex-raw")]);
