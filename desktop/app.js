@@ -739,6 +739,7 @@ function renderSettings() {
   renderStatusline();
   renderThresholds();
   get("check-updates").checked = settings.checkUpdates !== false;
+  for (const radio of document.querySelectorAll("[name=theme]")) radio.checked = radio.value === (settings.theme ?? "system");
   // Redrawing would discard a folder name the user is typing.
   if (document.activeElement?.matches("#sources input:not([type=checkbox])")) return renderPrices(settings);
   const sources = state.sources ?? [];
@@ -1093,6 +1094,7 @@ for (const button of document.querySelectorAll("[data-window]")) {
   button.addEventListener("click", () => { windowPick = button.dataset.window; renderWindowUse(); });
 }
 get("tray-title").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked)));
+for (const radio of document.querySelectorAll("[name=theme]")) radio.addEventListener("change", () => void act(null, () => harbor.setSetting("theme", radio.value)));
 get("export-csv").addEventListener("click", event => void act(event.currentTarget, () => harbor.exportCsv()));
 get("show-folder").addEventListener("click", event => void act(event.currentTarget, () => harbor.showDataFolder()));
 
