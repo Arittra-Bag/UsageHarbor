@@ -18,6 +18,7 @@ files:
   - '!desktop/**/{credentials,settings,secrets}.json'
   - package.json
   - THIRD_PARTY_NOTICES.md
+  - desktop/icons/NOTICE.md
 # Worker threads load their script from disk, so the importers live outside the asar archive.
 asarUnpack:
   - desktop/importers/**

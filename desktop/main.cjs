@@ -337,7 +337,10 @@ function showWindow() {
   }
   window = new BrowserWindow({
     width: 1240, height: 860, minWidth: 410, minHeight: 530, show: false, title: "Usage Harbor",
-    backgroundColor: background(),
+    // titleBarOverlay hands the traffic light area to CSS as env(titlebar-area-*). Vibrancy needs no backgroundColor, so the page stays clear.
+    ...(process.platform === "darwin" && { titleBarStyle: "hiddenInset", titleBarOverlay: true }),
+    ...(process.platform === "darwin" && !nativeTheme.prefersReducedTransparency ? { vibrancy: "sidebar" } : { backgroundColor: background() }),
+    ...(process.platform === "win32" && { backgroundMaterial: "mica" }),
     ...(process.platform === "linux" && { icon: join(__dirname, "usage-harbor.png") }),
     webPreferences: { preload: join(__dirname, "preload.cjs"), contextIsolation: true, sandbox: true, nodeIntegration: false },
   });
@@ -445,7 +448,9 @@ async function initialize() {
   settings = readSettings();
   // Set before the first window so its first frame already has the chosen theme.
   nativeTheme.themeSource = THEMES.includes(settings.theme) ? settings.theme : "system";
-  nativeTheme.on("updated", () => { if (window && !window.isDestroyed()) window.setBackgroundColor(background()); });
+  // The macOS glass sidebar needs a clear window: a solid background would cover it until the next restart.
+  const glass = process.platform === "darwin" && !nativeTheme.prefersReducedTransparency;
+  nativeTheme.on("updated", () => { if (!glass && window && !window.isDestroyed()) window.setBackgroundColor(background()); });
   secrets = openSecrets(join(directory, "secrets.json"));
   ledger = openLedger(join(directory, "usage.sqlite"));
   loadPrices();
