@@ -136,7 +136,9 @@ async function main() {
     // The work seat is past the first mark, so the switch card offers the default folder with the exact command.
     const switchCard = page.locator("#switch");
     await switchCard.getByRole("heading", { name: "Continue on the default folder" }).waitFor();
-    await page.waitForFunction(() => /claude --resume smoke-session$/.test(document.getElementById("switch-command").textContent));
+    // A timeout here names what the card shows instead, so a failure on another platform explains itself.
+    const showCard = async error => { throw new Error(`The switch card shows: ${await switchCard.textContent()}`, { cause: error }); };
+    await page.waitForFunction(() => /claude --resume smoke-session$/.test(document.getElementById("switch-command").textContent)).catch(showCard);
     const command = await page.locator("#switch-command").textContent();
     // A POSIX shell expands ~ after =, so that line starts at the home folder. PowerShell keeps the full path.
     assert.equal(command, process.platform === "win32" ? `$env:CLAUDE_CONFIG_DIR = '${path.join(home, ".claude")}'; claude --resume smoke-session`
@@ -149,7 +151,7 @@ async function main() {
     // The copy runs only on this click. The session lives in the default folder, so the work folder has none to copy.
     await page.locator("#switch-copy").click();
     // Prose names the tool and starts paths at ~, never the raw tool id or the full home path.
-    await page.waitForFunction(() => document.getElementById("switch-copied").textContent === "No Claude Code session smoke-session in ~/.claude-work.");
+    await page.waitForFunction(() => document.getElementById("switch-copied").textContent === "No Claude Code session smoke-session in ~/.claude-work.").catch(showCard);
     // The Codex window is weekly, so its start and end fall on the same weekday and must show different dates.
     await page.locator("[name=window][value=codex]").check();
     const span = (await page.locator("#window-use-note").textContent()).split(", ").slice(1).join(", ").split(" to ");
