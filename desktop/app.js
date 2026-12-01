@@ -853,10 +853,12 @@ function folderParts(source, sources, settings) {
     const label = input.value.trim();
     if (!label) return say("Give the folder a name first.", true);
     void act(pick, async () => {
-      await harbor.addFolder(source.id, label);
+      // Closing the folder picker adds nothing, so the form stays open and nothing is reported.
+      if (!(await harbor.addFolder(source.id, label))) return;
       openFolderForms.delete(source.id);
       document.activeElement?.blur();
-    }, `Added the ${label} folder to ${source.name}.`);
+      say(`Added the ${label} folder to ${source.name}.`);
+    });
   });
   more.append(form);
   parts.push(more);

@@ -543,6 +543,11 @@ test("limits normalize each source's shape with start, run out time and the bind
   // Copilot's month runs from Nov 1: 60% in 15 days runs out after 25, on Nov 26.
   assert.deepEqual([limits.copilot.kind, limits.copilot.plan, limits.copilot.name, limits.copilot.start, limits.copilot.windowMinutes, limits.copilot.runOutAt],
     ["actual", "pro", "premium requests", "2026-11-01T00:00:00.000Z", 30 * 1440, "2026-11-26T00:00:00.000Z"]);
+  // The window shows Copilot's request counts and an unlimited plan, so they survive normalizing.
+  const { used, entitlement, unlimited } = limits.copilot.windows[0];
+  assert.deepEqual([used, entitlement, unlimited], [180, 300, false]);
+  ledger.setLimit("copilot", { at: iso(now), windows: [{ name: "premium requests", usedPercent: null, resetsAt: "2026-12-01T00:00:00Z", unlimited: true }] });
+  assert.equal(ledger.report({ now: new Date(now), days: 1, timeZone: "UTC" }).limits.copilot.windows[0].unlimited, true);
   // At 40% the same pace reaches 100% after the reset.
   ledger.setLimit("copilot", { at: iso(now), windows: [{ name: "premium requests", usedPercent: 40, resetsAt: "2026-12-01T00:00:00Z" }] });
   assert.equal(ledger.report({ now: new Date(now), days: 1, timeZone: "UTC" }).limits.copilot.runOutAt, null);

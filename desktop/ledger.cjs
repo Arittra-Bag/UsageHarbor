@@ -105,7 +105,9 @@ function limitWindows(source, value) {
       start.setUTCMonth(start.getUTCMonth() - 1);
       windowMinutes = (Date.parse(resetsAt) - start.getTime()) / MINUTE;
     }
-    return { name: text(window.name, 64) ?? windowName(windowMinutes), usedPercent: finite(window.usedPercent), windowMinutes, resetsAt };
+    // Copilot also reports requests used of the plan's allowance, or an unlimited plan, which the window shows.
+    const counts = source === "copilot" ? { used: finite(window.used), entitlement: finite(window.entitlement), unlimited: window.unlimited === true } : {};
+    return { name: text(window.name, 64) ?? windowName(windowMinutes), usedPercent: finite(window.usedPercent), windowMinutes, resetsAt, ...counts };
   });
 }
 
