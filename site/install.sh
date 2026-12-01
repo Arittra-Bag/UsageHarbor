@@ -34,6 +34,11 @@ detach() {
 cleanup() {
   detach
   if [ -n "$stage" ]; then
+    # A failed or interrupted swap puts the old app back when no new app is in place.
+    [ ! -e "$stage/old/$bundle" ] || [ -e "$app" ] || mv "$stage/old/$bundle" "$app"
+    # The old copy is only deleted when an app is in place.
+    [ ! -e "$stage/old/$bundle" ] || [ ! -e "$app" ] || remove "$stage/old/$bundle"
+    rmdir "$stage/old" 2>/dev/null || true
     [ ! -e "$stage/$bundle" ] || remove "$stage/$bundle"
     rmdir "$stage" 2>/dev/null || true
   fi
@@ -58,7 +63,8 @@ install_mac() {
     done
   fi
 
-  dest=/Applications
+  # UH_TEST_DEST is for the tests only, so they never touch /Applications.
+  dest="${UH_TEST_DEST:-/Applications}"
   if [ ! -w "$dest" ]; then
     dest="$HOME/Applications"
     mkdir -p "$dest"
@@ -68,9 +74,12 @@ install_mac() {
   # The new copy is complete in the same folder before the old app is touched.
   stage=$(mktemp -d "$dest/.usage-harbor-install.XXXXXX")
   ditto "$tmp/mnt/$bundle" "$stage/$bundle"
-  [ ! -e "$app" ] || remove "$app"
+  # The old app is moved aside and only deleted once the new one is in place.
+  mkdir "$stage/old"
+  [ ! -e "$app" ] || mv "$app" "$stage/old/$bundle"
   mv "$stage/$bundle" "$app"
-  rmdir "$stage"
+  [ ! -e "$stage/old/$bundle" ] || remove "$stage/old/$bundle"
+  rmdir "$stage/old" "$stage"
   stage=""
   detach
 
