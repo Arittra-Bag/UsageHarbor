@@ -6,22 +6,35 @@ const { exists, collect, extraRoots, importFiles, iso, count, project, newSummar
 
 // Copilot CLI keeps ~/.copilot/session-state/<session>/events.jsonl. Each billed call is a session.usage_record,
 // helper calls (titles and the like) are model.model_call_success events, and the latter carry the quota snapshots.
-const WANTED = /"type":"(session\.start|session\.model_change|session\.usage_record|model\.model_call_success)"/;
+// Sessions run by VS Code's agent host write neither, only the session.shutdown rollup.
+const WANTED = /"type":"(session\.start|session\.model_change|session\.usage_record|model\.model_call_success|session\.shutdown)"/;
 // totalNanoAiu is the call's charge in AI units; tokscale converts at 1e11 per USD. `cost` is a request multiplier.
 const NANO_AIU_PER_USD = 1e11;
 
 const usd = (nano) => (Number.isFinite(nano) && nano > 0 ? nano / NANO_AIU_PER_USD : null);
 const agentOf = (...labels) => (labels.some((label) => typeof label === 'string' && /sub-?agent/i.test(label)) ? 'subagent' : 'main');
 const text = (value) => (typeof value === 'string' && value ? value : null);
+const VIA = { 'github/cli': 'cli', 'vscode-agent-host': 'vscode' };
 
 function newCtx() {
   return { session: null, cwd: null, model: null };
 }
 
+// workspace.yaml beside events.jsonl names the front end in a top-level `client_name:` line.
+function viaOf(file) {
+  try {
+    const raw = fs.readFileSync(path.join(path.dirname(file), 'workspace.yaml'), 'utf8').match(/^client_name:[ \t]*(.*)$/m)?.[1];
+    const name = raw?.replace(/\s+#.*$/, '').trim().replace(/^(['"])(.*)\1$/, '$2');
+    return name ? VIA[name] ?? name : null;
+  } catch {
+    return null;
+  }
+}
+
 function row(ctx, fields) {
   return {
     source: 'copilot', provider: 'copilot', client: 'Copilot CLI', project: project(ctx.cwd), branch: null, session: ctx.session,
-    endpoint: 'copilot', status: 200, cacheWrite1h: 0, speed: null, geo: null, keyHint: null, ...fields,
+    endpoint: 'copilot', status: 200, cacheWrite1h: 0, speed: null, geo: null, keyHint: null, ...(ctx.via && { via: ctx.via }), ...fields,
   };
 }
 
@@ -61,6 +74,36 @@ function fromModelCall(line, ctx, limits) {
   });
 }
 
+// One row per shutdown, which is one per session unless it was resumed. Each resumed leg appends a rollup whose
+// counters include the legs before it, so a leg counts only what grew. A total that shrank means the counters reset.
+function fromShutdown(line, ctx) {
+  const metrics = Object.entries(line.data?.modelMetrics || {}).filter(([, entry]) => entry?.usage);
+  if (!metrics.length) return null;
+  const at = iso(line.timestamp) ?? iso(line.data.sessionStartTime);
+  if (!at) throw new Error('timestamp');
+  const total = { input: 0, cached: 0, cacheWrite: 0, output: 0, reasoning: 0, nano: 0 };
+  for (const [, { usage, totalNanoAiu }] of metrics) {
+    total.input += count(usage.inputTokens) ?? 0;
+    total.cached += count(usage.cacheReadTokens) ?? 0;
+    total.cacheWrite += count(usage.cacheWriteTokens) ?? 0;
+    total.output += count(usage.outputTokens) ?? 0;
+    total.reasoning += count(usage.reasoningTokens) ?? 0;
+    total.nano += Number.isFinite(totalNanoAiu) && totalNanoAiu > 0 ? totalNanoAiu : 0;
+  }
+  const before = ctx.rollup && total.input >= ctx.rollup.input ? ctx.rollup : null;
+  const grew = (key) => Math.max(0, total[key] - (before?.[key] ?? 0));
+  // The bill keeps running through a counter reset, so it is compared on its own.
+  const nano = ctx.rollup && total.nano >= ctx.rollup.nano ? total.nano - ctx.rollup.nano : total.nano;
+  ctx.rollup = total;
+  ctx.legs = (ctx.legs ?? 0) + 1;
+  if (!grew('input') && !grew('output') && !nano) return null;
+  return row(ctx, {
+    extId: `copilot:${ctx.session}:shutdown:${ctx.legs}`, at, model: metrics.length === 1 ? metrics[0][0] : text(line.data.currentModel) ?? ctx.model,
+    milliseconds: null, input: grew('input'), cached: grew('cached'), cacheWrite: grew('cacheWrite'), output: grew('output'),
+    reasoning: grew('reasoning'), knownCost: usd(nano), agent: 'main', granularity: 'session',
+  });
+}
+
 function limitOf(quota, at) {
   const remaining = Number.isFinite(quota.remainingPercentage) ? quota.remainingPercentage : null;
   const used = count(quota.usedRequests);
@@ -85,13 +128,23 @@ function onLine(line, ctx, emit, limits, file) {
     return;
   }
   ctx.session ??= path.basename(path.dirname(file));
+  if (ctx.via === undefined) ctx.via = viaOf(file);
   if (line.type === 'session.model_change') {
     if (text(data.newModel) && data.newModel !== 'auto') ctx.model = data.newModel;
     return;
   }
+  // A rollup repeats calls already counted, so it is read only for sessions that wrote none.
+  if (line.type === 'session.shutdown') {
+    const result = ctx.calls ? null : fromShutdown(line, ctx);
+    if (result) emit(result);
+    return;
+  }
   const result = line.type === 'session.usage_record' ? fromUsageRecord(line, ctx)
     : line.type === 'model.model_call_success' ? fromModelCall(line, ctx, limits) : null;
-  if (result) emit(result);
+  if (result) {
+    ctx.calls = true;
+    emit(result);
+  }
 }
 
 // Newer builds also copy each usage record into session-store.db. A session whose events file is here is counted from
