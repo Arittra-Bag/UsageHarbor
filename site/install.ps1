@@ -58,7 +58,11 @@
 
     Write-Host 'Installing...'
     # WaitForExit waits for the installer alone. Start-Process -Wait would also wait for anything it starts.
-    (Start-Process -FilePath $file -ArgumentList '/S' -PassThru).WaitForExit()
+    $installer = Start-Process -FilePath $file -ArgumentList '/S' -PassThru
+    # Windows PowerShell can only read the exit code afterwards if the handle was held while the installer ran.
+    $null = $installer.Handle
+    $installer.WaitForExit()
+    if ($installer.ExitCode) { throw "The installer failed with exit code $($installer.ExitCode)." }
 
     # A one-click per-user installer names its folder after the package name, not the product name.
     $app = Join-Path $env:LOCALAPPDATA 'Programs\usage-harbor\Usage Harbor.exe'
