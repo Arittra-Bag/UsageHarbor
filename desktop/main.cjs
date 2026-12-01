@@ -329,7 +329,8 @@ function listHomes() {
 // Which organization each Claude folder is signed in to. Only the fields accounts.cjs names are read.
 function readAccounts() {
   homes = listHomes();
-  for (const home of homes) {
+  // The default folder is read last, so a seat that another folder shares keeps the default folder's name.
+  for (const home of [...homes].sort((a, b) => a.isDefault - b.isDefault)) {
     if (home.kind !== "claude") continue;
     const account = readClaudeAccount(home.dir, { home: scanHome });
     if (!account?.orgId) { homeSeats.delete(home.dir); continue; }
@@ -342,13 +343,15 @@ function readAccounts() {
 // Claude Code and the Claude desktop app keep their last usage answer on disk, so limits need no setup and no network call.
 function readClaudeLimits() {
   const readings = [];
+  const own = homeSeats.get(homes.find(home => home.kind === "claude" && home.isDefault)?.dir)?.id;
   for (const home of homes) {
     if (home.kind !== "claude") continue;
     const id = homeSeats.get(home.dir)?.id;
     // A reading without a seat counts for the default account, so another folder's is kept only with its seat.
     if (!id && !home.isDefault) continue;
     const reading = readClaudeCache(join(home.isDefault ? scanHome : home.dir, ".claude.json"));
-    if (reading) readings.push({ ...reading, seat: id, isDefault: home.isDefault });
+    // Another folder signed in to the default folder's login reads the same account, so its reading stays the default's.
+    if (reading) readings.push({ ...reading, seat: id, isDefault: home.isDefault || id === own });
   }
   const app = readClaudeAppHistory({ home: scanHome, platform: process.platform });
   if (app) readings.push(app);

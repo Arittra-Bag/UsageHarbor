@@ -6,21 +6,22 @@ const SAME_WINDOW = 3600000;
 
 // Which limit alerts to send: one per window and level, the highest level crossed, and again only when a higher
 // level is crossed. alerted maps source|window|reset time in ms to the level already sent, with the seat after the
-// source when the reading names one, so two seats of one tool alert on their own. Windows that are gone drop out.
+// source for another account's reading, so two seats of one tool alert on their own. Windows that are gone drop out.
 function alertsToSend(limits, thresholds, alerted, labels) {
   const levels = [...thresholds].sort((a, b) => a - b);
   const next = {};
   const send = [];
   for (const [source, label] of labels) {
     const limit = limits?.[source];
-    // bySeat holds every seat's reading, the default account's among them. A limit without it is one reading.
+    // bySeat holds one reading per account, the default account's among them. A limit without it is one reading.
     for (const { seat = null, windows } of limit?.bySeat?.length ? limit.bySeat : [{ windows: limit?.windows ?? [] }]) {
       for (const window of windows) {
         if (window.usedPercent == null || !window.resetsAt) continue;
         const resets = Date.parse(window.resetsAt);
         if (!Number.isFinite(resets)) continue;
-        // A reading without a seat keeps the 1.x key, so an upgrade does not repeat its alerts.
-        const prefix = `${source}|${seat ? seat + "|" : ""}${window.name}|`;
+        // The default account keeps the 1.x key whether or not its reading names a seat, so an upgrade does not
+        // repeat its alerts. The limit's own seat is the default account's.
+        const prefix = `${source}|${seat && seat !== limit.seat ? seat + "|" : ""}${window.name}|`;
         const same = Object.keys(alerted ?? {}).find(key => key.startsWith(prefix) && Math.abs(Number(key.slice(prefix.length)) - resets) < SAME_WINDOW);
         const level = levels.filter(threshold => window.usedPercent >= threshold).at(-1) ?? 0;
         const before = same ? alerted[same] : 0;

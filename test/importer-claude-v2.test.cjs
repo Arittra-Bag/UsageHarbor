@@ -6,6 +6,7 @@ const fs = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { importClaude } = require('../desktop/importers/claude.cjs');
+const { seatHash } = require('../desktop/importers/jsonl.cjs');
 
 // Every fixture below is synthetic.
 function tempHome(t) {
@@ -73,8 +74,8 @@ test('seat follows the newest organization marker above each line and survives a
   ]);
   const first = await run(home);
   assert.deepEqual(first.rows.map((row) => [row.extId, row.seat, row.agent]), [
-    ['msg_seat_0', undefined, 'main'], ['msg_seat_1', 'fixture-org-a', 'main'], ['msg_seat_2', 'fixture-org-a', 'main'], ['msg_seat_3', 'fixture-org-b', 'main'],
-    ['msg_seat_sub_0', undefined, 'subagent'], ['msg_seat_sub_1', 'fixture-org-c', 'subagent'],
+    ['msg_seat_0', undefined, 'main'], ['msg_seat_1', seatHash('fixture-org-a'), 'main'], ['msg_seat_2', seatHash('fixture-org-a'), 'main'], ['msg_seat_3', seatHash('fixture-org-b'), 'main'],
+    ['msg_seat_sub_0', undefined, 'subagent'], ['msg_seat_sub_1', seatHash('fixture-org-c'), 'subagent'],
   ]);
   assert.equal(new Set(first.rows.map((row) => row.extId)).size, first.rows.length);
   // Everything rows carried before stays as it was.
@@ -94,6 +95,6 @@ test('seat follows the newest organization marker above each line and survives a
   // Lines appended later sit below the last marker, which the saved read position remembers.
   fs.appendFileSync(file, text([call('msg_seat_4'), org('fixture-org-a'), call('msg_seat_5'), { ...org(7) }, call('msg_seat_6')]));
   const later = await run(home, first.state);
-  assert.deepEqual(later.rows.map((row) => [row.extId, row.seat]), [['msg_seat_4', 'fixture-org-b'], ['msg_seat_5', 'fixture-org-a'], ['msg_seat_6', undefined]]);
+  assert.deepEqual(later.rows.map((row) => [row.extId, row.seat]), [['msg_seat_4', seatHash('fixture-org-b')], ['msg_seat_5', seatHash('fixture-org-a')], ['msg_seat_6', undefined]]);
   assert.equal((await run(home, later.state)).rows.length, 0);
 });

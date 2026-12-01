@@ -106,7 +106,8 @@ function count(value) {
 }
 
 function costOf(entry, row) {
-  const tier = (entry.tiers || []).filter((t) => t.above < row.input).at(-1);
+  // A session total sums many calls, so its size says nothing about any one prompt and it pays the base price.
+  const tier = row.granularity === 'session' ? null : (entry.tiers || []).filter((t) => t.above < row.input).at(-1);
   const p = tier ? { ...entry, ...tier } : entry;
   const cached = count(row.cached);
   const write = count(row.cacheWrite);

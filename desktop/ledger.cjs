@@ -87,6 +87,8 @@ const finite = value => typeof value === "number" && Number.isFinite(value) ? va
 const seatHashes = new Map();
 const seatHash = id => {
   if (!text(id)) return null;
+  // Importers hash the id as they read it. Hashing that again would part their rows from the seat's name and limits.
+  if (/^[0-9a-f]{16}$/.test(id)) return id;
   if (!seatHashes.has(id)) {
     if (seatHashes.size >= 256) seatHashes.clear();
     seatHashes.set(id, createHash("sha256").update(id).digest("hex").slice(0, 16));
@@ -370,12 +372,16 @@ function openLedger(filename) {
     if (!(source in LIMIT_SOURCES)) throw new Error("Unknown limit source.");
     if (!value || typeof value !== "object") throw new Error("A limit value is required.");
     // A cached snapshot names when the tool saw it, so one that is hours old never passes for a fresh reading.
-    const at = toIso(value.at) ?? toIso(value.observedAt) ?? new Date().toISOString();
+    // A clock that once ran ahead dates a reading in the future. Stored as read now, it cannot block the readings
+    // that follow or prune the history.
+    const now = new Date().toISOString();
+    const past = time => time > now ? now : time;
+    const at = past(toIso(value.at) ?? toIso(value.observedAt)) ?? now;
     // A quick read can meet an old file, so an older reading never replaces a newer one.
     const seat = seatHash(value.seat);
     const stored = toIso(storedLimit(source, seat)?.at);
     // Saved with the time it was compared by, so a reading without one cannot slip past this check next time.
-    const reading = { origin: LIMIT_ORIGINS.includes(value.origin) ? value.origin : origin, observedAt: toIso(value.observedAt) ?? at,
+    const reading = { origin: LIMIT_ORIGINS.includes(value.origin) ? value.origin : origin, observedAt: past(toIso(value.observedAt)) ?? at,
       seat };
     if (!stored || at >= stored) {
       const json = JSON.stringify({ ...value, at, ...reading });
@@ -464,13 +470,15 @@ function openLedger(filename) {
     return { kind: "estimate", at: null, plan: null, ...window, windows: [window], ...block };
   }
 
-  // One source's limit in its 1.x shape for the default account, plus bySeat with every seat's live reading.
+  // One source's limit in its 1.x shape for the default account, plus bySeat with one live reading per account.
   function sourceLimit(source, nowMs) {
     const live = storedLimits(source).map(row => ({ ...row, limit: liveLimit(source, nowMs, row.value) })).filter(row => row.limit);
     // The desktop app's samples carry no reset times, so a reading that has them comes first. Then the freshest wins.
     const rank = limit => (limit.windows.some(window => window.resetsAt) ? "1" : "0") + (limit.at ?? "");
     const top = live.filter(row => row.isDefault).map(row => row.limit).reduce((best, limit) => !best || rank(limit) > rank(best) ? limit : best, null);
-    const bySeat = live.map(({ limit }) => ({ seat: limit.seat, windows: limit.windows, origin: limit.origin, observedAt: limit.observedAt, kind: limit.kind }));
+    // The default account can hold a reading with a seat and one without: a log beside a live check, or a reading
+    // stored by 1.x. Only the winner stands for it, so one account never shows or alerts twice.
+    const bySeat = live.filter(row => !row.isDefault || row.limit === top).map(({ limit }) => ({ seat: limit.seat, windows: limit.windows, origin: limit.origin, observedAt: limit.observedAt, kind: limit.kind }));
     // Only other seats have readings: the default account's part is empty and kind says so.
     const limit = top ?? (source === "claude" ? claudeEstimate(nowMs) : null)
       ?? (bySeat.length ? { kind: "none", at: null, plan: null, name: null, usedPercent: null, windows: [] } : null);
@@ -801,7 +809,7 @@ function openLedger(filename) {
       // Dots and dashes match each other, as in claude-sonnet-4.5 and claude-sonnet-4-5.
       const only = Array.isArray(models) ? JSON.stringify(models.map(model => String(model).toLowerCase().replaceAll(".", "-"))) : null;
       const page = db.prepare(`SELECT id, source, at, provider, model, endpoint, input, cached, cache_write AS cacheWrite,
-        cache_write_1h AS cacheWrite1h, output, reasoning, speed, geo, known_cost AS knownCost, cost AS oldCost, saved AS oldSaved
+        cache_write_1h AS cacheWrite1h, output, reasoning, speed, geo, granularity, known_cost AS knownCost, cost AS oldCost, saved AS oldSaved
         FROM calls WHERE id > ? AND (? IS NULL OR EXISTS (SELECT 1 FROM json_each(?) WHERE instr(replace(lower(calls.model), '.', '-'), value) > 0))
         ORDER BY id LIMIT 5000`);
       const update = db.prepare("UPDATE calls SET cost = ?, saved = ? WHERE id = ?");
