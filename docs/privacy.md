@@ -6,7 +6,7 @@ Usage Harbor reads the usage logs your AI tools already keep and shows them on y
 
 ### Usage logs, per tool
 
-Logs are opened read only. Usage Harbor never writes to a tool's log or database.
+Logs are opened read only. Usage Harbor never changes a tool's log or the data in its database. Opening a SQLite database read only can still leave its `-shm` and `-wal` side files next to it, because SQLite needs them to read a database that another program is writing. They hold no data from Usage Harbor.
 
 In the table, `~` is your home folder. Three folders change by system:
 
@@ -83,7 +83,7 @@ These files are read on their own schedule, not as usage logs.
 
 ## Files it writes outside its own folder
 
-Only these, and only when you ask:
+Only these, and only when you ask, apart from the SQLite side files described under [What it reads](#what-it-reads):
 
 - **Show real Claude limits** adds a statusline command to Claude Code's `settings.json` (in `~/.claude` or the first folder of `CLAUDE_CONFIG_DIR`). It backs the file up first to `settings.json.usage-harbor-backup`, and **Undo** puts back the statusline you had. The script it adds lives in Usage Harbor's own folder and makes no network calls.
 - **Copy the session file first** copies one session file into another Claude Code or Codex folder, as described above.
