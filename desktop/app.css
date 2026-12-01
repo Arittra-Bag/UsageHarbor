@@ -310,6 +310,16 @@ pre { margin: 0; padding: 12px 84px 12px 14px; border-radius: 10px; background: 
 .chip { padding: 3px 10px; border-radius: 99px; background: var(--pale); color: var(--harbor); font-size: 12px; font-weight: 650; white-space: nowrap; }
 .chip.stop { background: var(--clay-pale); color: var(--clay); }
 .chip.off { background: var(--well); color: var(--muted); }
+/* Where a limit reading came from and its age: an outline, so it never reads as a state. */
+.chip.quiet { background: none; box-shadow: inset 0 0 0 1px var(--line); color: var(--muted); font-weight: 560; }
+.chip.quiet.stale { color: var(--amber); }
+.seat { display: flex; flex-direction: column; gap: 10px; padding-left: 18px; }
+.seat > .tag { flex-wrap: wrap; font-size: 13px; }
+#switch-copied { min-width: 0; overflow-wrap: anywhere; }
+.notes { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
+.notes:empty { display: none; }
+#switch-to { min-width: 200px; }
+#account-list > li > .swatch { align-self: flex-start; margin-top: 5px; }
 
 /* Settings */
 .folders { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
