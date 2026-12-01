@@ -20,3 +20,9 @@ test('every file the import worker requires outside its folder is unpacked from 
     }
   }
 });
+
+test('the Windows app ID for notifications matches the installer appId', () => {
+  const appId = /^appId: (.+)$/m.exec(fs.readFileSync(path.join(root, 'electron-builder.yml'), 'utf8'))[1].trim();
+  const main = fs.readFileSync(path.join(root, 'desktop', 'main.cjs'), 'utf8');
+  assert.match(main, new RegExp(`setAppUserModelId\\("${appId.replace(/\./g, '\\.')}"\\)`));
+});

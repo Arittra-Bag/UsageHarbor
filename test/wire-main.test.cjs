@@ -182,7 +182,7 @@ test("the main process wiring", async t => {
   const electron = {
     app: { setPath: (name, value) => { paths[name] = value; }, getPath: name => paths[name] ?? root, isPackaged: false,
       requestSingleInstanceLock: () => true, on: (name, fn) => events.set(name, fn), whenReady: () => Promise.resolve(), quit() {},
-      getLoginItemSettings: () => ({}), setLoginItemSettings() {} },
+      getLoginItemSettings: () => ({}), setLoginItemSettings() {}, setAppUserModelId() {} },
     BrowserWindow: class {
       constructor(given) { options.push(given); this.webContents = webContents; }
       isDestroyed() { return false; } isMinimized() { return false; } once() {} on() {} loadFile() {} show() {} focus() {} setBackgroundColor() {}
