@@ -61,8 +61,11 @@ async function importAugment({ home, state, commit, onProgress, only, extra }) {
   const summary = newSummary('augment', 'Augment', roots.map((root) => root.dir));
   summary.found = roots.length > 0;
   const accounts = collect(roots, ['.json'], only);
-  // Session files sit directly in the sessions folder.
-  for (const file of accounts.keys()) if (!roots.some((root) => root.dir === path.dirname(file))) accounts.delete(file);
+  // Session files sit directly in a sessions folder. Anything else, such as the session.json login file an added
+  // folder may hold, is never read.
+  for (const file of accounts.keys()) {
+    if (!roots.some((root) => root.dir === path.dirname(file)) || path.basename(path.dirname(file)) !== 'sessions') accounts.delete(file);
+  }
   const source = {
     id: 'augment',
     keyPrefix: 'augment',

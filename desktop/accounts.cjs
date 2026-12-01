@@ -12,7 +12,6 @@ const KINDS = [
 
 // The only keys read from oauthAccount. The owner approved these and nothing else.
 const FIELDS = {
-  accountId: 'accountUuid',
   email: 'emailAddress',
   orgId: 'organizationUuid',
   orgName: 'organizationName',

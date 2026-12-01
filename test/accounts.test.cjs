@@ -7,7 +7,7 @@ const os = require('node:os');
 const path = require('node:path');
 const { findHomes, readClaudeAccount } = require('../desktop/accounts.cjs');
 
-const ALLOWED = ['accountId', 'email', 'orgId', 'orgName', 'orgType', 'role', 'seatTier'];
+const ALLOWED = ['email', 'orgId', 'orgName', 'orgType', 'role', 'seatTier'];
 
 function settings(org) {
   return JSON.stringify({
@@ -86,7 +86,6 @@ test('findHomes copes with an empty or missing home', (t) => {
 test('readClaudeAccount returns only the approved fields', (t) => {
   const home = tempHome(t);
   const expected = (org) => ({
-    accountId: 'acct-1',
     email: 'person@example.test',
     orgId: `org-${org}`,
     orgName: `Team ${org}`,
@@ -106,7 +105,7 @@ test('readClaudeAccount returns null fields for missing or odd values', (t) => {
   const home = tempHome(t);
   fs.writeFileSync(path.join(home, '.claude-work', '.claude.json'), JSON.stringify({ oauthAccount: { accountUuid: 'acct-2', seatTier: null, organizationName: { accessToken: 'FAKE-TOKEN' } } }));
   assert.deepEqual(readClaudeAccount(path.join(home, '.claude-work'), { home }), {
-    accountId: 'acct-2', email: null, orgId: null, orgName: null, orgType: null, seatTier: null, role: null,
+    email: null, orgId: null, orgName: null, orgType: null, seatTier: null, role: null,
   });
 });
 

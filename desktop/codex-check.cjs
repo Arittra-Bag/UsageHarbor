@@ -46,13 +46,20 @@ function reading(limits, read) {
 }
 
 // Resolves with a reading or { error } and never rejects. The child is told to stop before it resolves.
+// The child gets the app environment minus the admin key the person set for the OpenAI report, which Codex never needs.
+function childEnv(codexHome) {
+  const env = { ...process.env, ...(codexHome && { CODEX_HOME: codexHome }) };
+  delete env.OPENAI_ADMIN_KEY;
+  return env;
+}
+
 function checkCodex({ codexPath = "codex", codexHome, timeoutMs = 10000 } = {}) {
   return new Promise(resolve => {
     let child;
     try {
       // CODEX_INTERNAL_ORIGINATOR_OVERRIDE stays unset so the startup model refresh caches the plain CLI's list.
       child = spawn(codexPath, ["app-server"], {
-        env: codexHome ? { ...process.env, CODEX_HOME: codexHome } : process.env,
+        env: childEnv(codexHome),
         stdio: ["pipe", "pipe", "ignore"], windowsHide: true });
     } catch (error) {
       return resolve(error?.code === "ENOENT" ? { error: "codex-missing" } : failure(error));
@@ -108,4 +115,4 @@ function checkCodex({ codexPath = "codex", codexHome, timeoutMs = 10000 } = {}) 
   });
 }
 
-module.exports = { checkCodex };
+module.exports = { checkCodex, childEnv };
