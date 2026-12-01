@@ -1,0 +1,246 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { costLink, planHeadroom, autoPick, runway, modelMix, handoff, cacheWaste } = require("../desktop/planner.cjs");
+
+const MINUTE = 60000;
+const HOUR = 60 * MINUTE;
+const DAY = 24 * HOUR;
+// A Wednesday at noon UTC.
+const NOW = Date.parse("2026-12-02T12:00:00.000Z");
+const at = ms => new Date(ms).toISOString();
+const call = over => ({ source: "codex", model: "gpt-5", project: "harbor-app", session: "s1", agent: null, input: 1000, cached: 0,
+  cacheWrite: 0, cacheWrite1h: 0, output: 100, cost: 1, ...over, at: at(over.at) });
+const reading = (source, name, ms, usedPercent, resetsAt) => ({ source, name, usedPercent, resetsAt: at(resetsAt), at: at(ms) });
+const PRICES = {
+  "claude-opus": { provider: "anthropic", input: 15, output: 75, cacheRead: 1.5, cacheWrite: 18.75, cacheWrite1h: 30 },
+  "claude-sonnet": { provider: "anthropic", input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWrite1h: 6 },
+};
+
+// Two hours of work from noon on each given day, one call per quarter hour, with a limit reading before and after.
+// rise is the percent each day adds, a number or one per day.
+function work(tool, source, name, days, { cost, rise, project = "harbor-app", agent = null, model = "gpt-5", readingsFor = days }) {
+  const calls = [];
+  const readings = [];
+  days.forEach((ago, index) => {
+    const start = NOW - ago * DAY;
+    for (let i = 0; i < 8; i++) calls.push(call({ source: tool, project, agent, model, cost, session: `${tool}-${ago}`, at: start + 5 * MINUTE + i * 15 * MINUTE }));
+    if (!readingsFor.includes(ago)) return;
+    const reset = start + 10 * DAY;
+    readings.push(reading(source, name, start, 10, reset), reading(source, name, start + 2 * HOUR, 10 + (rise[index] ?? rise), reset));
+  });
+  return { calls, readings };
+}
+
+const WEEK = [1, 2, 3, 4, 5, 6];
+// Codex burns 2 points per active hour and Claude Code 20, both in step with cost.
+function both({ codex = {}, claude = {}, codexNow = [40, NOW + 3 * DAY], claudeNow = [70, NOW + 2 * HOUR] } = {}) {
+  const a = work("codex", "codex", "weekly", WEEK, { cost: 1, rise: 4, ...codex });
+  const b = work("claude-code", "claude", "5 hour", WEEK, { cost: 2, rise: 40, ...claude });
+  return { calls: [...a.calls, ...b.calls], now: NOW, timeZone: "UTC", project: "harbor-app", readings: [...a.readings, ...b.readings,
+    reading("codex", "weekly", NOW - 5 * MINUTE, ...codexNow), reading("claude", "5 hour", NOW - 5 * MINUTE, ...claudeNow)] };
+}
+
+test("costLink says whether limit use tracks cost", () => {
+  const steady = both();
+  const link = costLink(steady.calls, steady.readings, { now: NOW });
+  assert.deepEqual({ ...link.codex.weekly }, { rise: 24, cost: 48, hours: 12, k: 0.5, perHour: 2, spread: 0, tracks: true });
+  assert.equal(link.claude["5 hour"].k, 2.5);
+  assert.deepEqual(link.copilot, {});
+  // The same cost every day but a rise that swings: one points per dollar figure explains little of it.
+  const swinging = both({ codex: { rise: [1, 12, 1, 12, 1, 12] } });
+  const weak = costLink(swinging.calls, swinging.readings, { now: NOW }).codex.weekly;
+  assert.equal(weak.tracks, false);
+  assert.ok(weak.spread > 0.8);
+  assert.equal(weak.perHour, 3.25);
+});
+
+test("plan headroom picks the plan with the most room at this project's pace", () => {
+  const card = planHeadroom(both());
+  assert.equal(card.id, "headroom");
+  assert.equal(card.pick, "codex");
+  assert.equal(card.tone, "ok");
+  assert.deepEqual(card.lines, [
+    "For a long task in harbor-app, Codex has the most room. About 30 hours of work at this project's pace before its weekly limit.",
+    "Claude Code: about 1.5 hours at this project's pace before its 5 hour window fills. Resets at 2:00 pm.",
+    "Pace from the last 14 days. Each provider counts its limit in its own way, so hours are a rough guide.",
+    "Based on 24 active hours on plans with limit readings.",
+  ]);
+});
+
+test("plan headroom falls back to limit percent per hour when the cost link is weak", () => {
+  const card = planHeadroom(both({ codex: { rise: [1, 12, 1, 12, 1, 12] } }));
+  assert.equal(card.lines[0], "For a long task in harbor-app, Codex has the most room. About 18 hours of work at your usual pace before its weekly limit.");
+  assert.ok(card.lines.includes("Limit use did not follow cost closely, so pace here is limit percent per active hour."));
+});
+
+test("plan headroom never picks an unused, stale or nearly full plan while another has room", () => {
+  // Codex was never used in this project, so it keeps the usual pace label and is not the pick.
+  const unused = planHeadroom(both({ codex: { project: "other" } }));
+  assert.equal(unused.pick, "claude");
+  assert.match(unused.lines[1], /^Codex: about 30 hours at your usual pace before its weekly window fills\. Resets Saturday 12 pm\.$/);
+  // With Claude Code under an hour from full, the unused plan is the pick after all, and the card turns amber.
+  const forced = planHeadroom(both({ codex: { project: "other" }, claudeNow: [90, NOW + 2 * HOUR] }));
+  assert.equal(forced.pick, "codex");
+  assert.equal(forced.tone, "amber");
+  assert.match(forced.lines[1], /^Claude Code: under 1 hour /);
+
+  assert.equal(planHeadroom(both({ codexNow: [96, NOW + 3 * DAY] })).pick, "claude");
+
+  const stale = both();
+  stale.readings = stale.readings.map(r => r.source === "codex" && r.at === at(NOW - 5 * MINUTE) ? { ...r, at: at(NOW - 2 * HOUR) } : r);
+  stale.calls.push(call({ at: NOW - HOUR }));
+  const card = planHeadroom(stale);
+  assert.equal(card.pick, "claude");
+  assert.ok(card.lines.includes("Codex: its limit reading is over 30 minutes old, so it is not ranked."));
+});
+
+test("plan headroom calls plans within 20 percent a tie, names tools with no reading and stays silent without a pace", () => {
+  const tie = both({ claude: { rise: 2 }, claudeNow: [70, NOW + 3 * DAY] });
+  tie.calls.push(call({ source: "gemini", at: NOW - DAY }));
+  const card = planHeadroom(tie);
+  assert.match(card.lines[0], /^For a long task in harbor-app, (Codex and Claude Code|Claude Code and Codex) both have room\./);
+  assert.equal(card.lines.at(-1), "Based on 24 active hours on plans with limit readings. No limit reading: Gemini CLI.");
+
+  // A window that resets before the hours could fit is no limit at all.
+  assert.match(planHeadroom(both({ claudeNow: [70, NOW + HOUR] })).lines[0], /Claude Code has the most room\. Its 5 hour limit lasts until it resets\./);
+
+  const thin = both();
+  assert.equal(planHeadroom({ ...thin, readings: [] }), null);
+  // One short day is under 4 active hours and under 10 points of rise.
+  const short = work("codex", "codex", "weekly", [1], { cost: 1, rise: 4 });
+  assert.equal(planHeadroom({ ...thin, calls: short.calls, readings: [...short.readings, reading("codex", "weekly", NOW - 5 * MINUTE, 40, NOW + 3 * DAY)] }), null);
+});
+
+test("auto-pick names the tool and its top model here, and never guesses", () => {
+  const data = both();
+  // No project given: the one with the latest call is used.
+  assert.deepEqual(autoPick({ ...data, project: undefined }).lines, ["Codex with gpt-5.", "Based on your last 14 days."]);
+  const none = autoPick({ ...data, readings: [] });
+  assert.equal(none.lines[0], "No pick yet.");
+  assert.match(none.lines[1], /needs a few hours of use with limit readings/);
+});
+
+test("runway compares hours left with the hours usually worked before a weekly reset", () => {
+  const month = Array.from({ length: 28 }, (_, i) => i + 1);
+  const data = (used, days = month) => {
+    const { calls, readings } = work("codex", "codex", "weekly", days, { cost: 1, rise: 4, readingsFor: days.filter(ago => ago < 14) });
+    return { calls, now: NOW, timeZone: "UTC", readings: [...readings, reading("codex", "weekly", NOW - 5 * MINUTE, used, NOW + 3 * DAY)] };
+  };
+  const roomy = runway(data(40));
+  assert.equal(roomy.lines[0], "Codex weekly: about 30 hours of work left. You usually work about 6 hours before it resets on Saturday. Room to spare.");
+  assert.equal(roomy.tone, "ok");
+  assert.match(runway(data(87)).lines[0], /about 6\.5 hours of work left\. .* Tight\.$/);
+  const out = runway(data(94));
+  assert.equal(out.lines[0], "Codex weekly: about 3 hours of work left. You usually work about 6 hours before Saturday 12 pm. At that pace it runs out around Thursday 1 pm.");
+  assert.equal(out.tone, "amber");
+  // Under 14 days of history shows the hours alone.
+  assert.equal(runway(data(40, WEEK)).lines[0], "Codex weekly: about 30 hours of work left. Still learning your week.");
+  // A 5 hour window is too short for a rhythm.
+  assert.ok(runway(both()).lines.includes("Claude Code 5 hour: about 1.5 hours of work left."));
+  assert.equal(runway({ ...data(40), readings: [] }), null);
+});
+
+function mixData({ opusCost = 2, elsewhere = 50, sonnetHere = 10 } = {}) {
+  const row = over => call({ source: "claude-code", input: 100000, output: 1000, at: NOW - DAY, ...over });
+  return { now: NOW, project: "harbor-app", prices: PRICES, calls: [
+    ...Array.from({ length: 40 }, (_, i) => row({ model: "claude-opus", cost: opusCost, agent: i < 5 ? "subagent" : "main" })),
+    ...Array.from({ length: sonnetHere }, () => row({ model: "claude-sonnet", cost: 1 })),
+    ...Array.from({ length: elsewhere }, () => row({ model: "claude-sonnet", cost: 1, project: "other" })),
+  ] };
+}
+
+test("model mix reprices the priciest model's tokens on a cheaper model the user already runs", () => {
+  const card = modelMix(mixData());
+  assert.deepEqual(card.lines, [
+    "Claude Code here: 89% of spend on claude-opus. The same tokens on claude-sonnet would cost about $16 instead of $80 at API prices.",
+    "Subagents ran on claude-opus for $10. You already use claude-sonnet.",
+    "Same tokens, different price. A cheaper model may need more tokens. Logs cannot show whether the cheaper model would have done the work as well.",
+    "Based on 50 calls in 1 session over the last 30 days.",
+  ]);
+  // Under 50 calls on the cheaper model, under $5 here, or one model only: silent.
+  assert.equal(modelMix(mixData({ elsewhere: 30 })), null);
+  assert.equal(modelMix(mixData({ opusCost: 0.05, sonnetHere: 1 })), null);
+  assert.equal(modelMix(mixData({ sonnetHere: 0 })), null);
+  assert.equal(modelMix({ ...mixData(), project: null }), null);
+  // The strip offers the cheaper model for subagents when the card fires.
+  const data = both({ claude: { rise: 2, cost: 0.1, model: "claude-opus" }, claudeNow: [0, NOW + 3 * DAY], codexNow: [96, NOW + 3 * DAY] });
+  assert.equal(autoPick({ ...data, prices: PRICES, calls: [...data.calls, ...mixData().calls] }).lines[0], "Claude Code with claude-opus, or claude-sonnet for subagents.");
+});
+
+function sessions(count, subagents = 10) {
+  const calls = [];
+  for (let s = 0; s < count; s++) {
+    for (let i = 0; i < 40; i++) {
+      calls.push(call({ source: "claude-code", agent: "main", session: `long-${s}`, input: (i + 1) * 5000, cost: 0.3, at: NOW - 20 * DAY + s * HOUR + i * MINUTE }));
+    }
+  }
+  for (let i = 0; i < subagents; i++) calls.push(call({ source: "claude-code", agent: "subagent", session: `sub-${i}`, cost: 0.06, at: NOW - 20 * DAY + i * MINUTE }));
+  return calls;
+}
+
+test("subagent handoff shows both costs and only says consider", () => {
+  const card = handoff({ calls: sessions(5), project: "harbor-app", now: NOW });
+  assert.deepEqual(card.lines, [
+    "Long sessions here pass 100k tokens of context around call 21. After that each main call costs about $0.30. Subagent calls here cost about $0.06.",
+    "Consider handing searches to subagents after about 21 calls.",
+    "A subagent's result flows back into the main context, and subagents read files again. Logs show token counts, not whether the work got done faster.",
+    "Based on 5 sessions with 30 or more main calls in the last 30 days, 5 of them past 100k tokens.",
+  ]);
+  assert.deepEqual(handoff({ calls: sessions(5), readings: [], project: "harbor-app", now: NOW }), card);
+  assert.equal(handoff({ calls: sessions(4), project: "harbor-app", now: NOW }), null);
+  // With no subagent use the context fact stands alone.
+  const alone = handoff({ calls: sessions(5, 0), project: "harbor-app", now: NOW });
+  assert.equal(alone.lines[0], "Long sessions here pass 100k tokens of context around call 21. After that each main call costs about $0.30.");
+  assert.equal(alone.lines.length, 3);
+  // A tool that does not mark subagents has nothing to compare.
+  assert.equal(handoff({ calls: sessions(5).map(row => ({ ...row, agent: null })), project: "harbor-app", now: NOW }), null);
+});
+
+test("subagent handoff flags a nearly full window that subagents mostly used", () => {
+  const data = both({ claude: { agent: "main" }, claudeNow: [90, NOW + 2 * HOUR] });
+  data.readings.push(reading("claude", "5 hour", NOW - HOUR, 80, NOW + 2 * HOUR));
+  data.calls.push(...sessions(5), call({ source: "claude-code", agent: "subagent", cost: 6, at: NOW - 30 * MINUTE }),
+    call({ source: "claude-code", agent: "main", cost: 4, at: NOW - 20 * MINUTE }));
+  const card = handoff(data);
+  assert.ok(card.lines.includes("Subagents used 60% of this Claude Code window so far."));
+  assert.equal(card.tone, "amber");
+});
+
+function breaks(count, ago = DAY) {
+  const start = NOW - ago;
+  const row = over => call({ source: "claude-code", model: "claude-opus", session: "a", cost: 2, ...over });
+  return [row({ at: start, input: 200000, cached: 0 }),
+    ...Array.from({ length: count }, (_, i) => row({ at: start + (i + 1) * 10 * MINUTE, input: 200000, cached: 0 })),
+    // A warm return and a quick follow-up are not breaks.
+    row({ at: start + 50 * MINUTE, input: 200000, cached: 190000 }), row({ at: start + 51 * MINUTE, input: 200000, cached: 0 }),
+    // One-hour writes in a session that never paused.
+    row({ session: "b", at: start, cacheWrite: 100000, cacheWrite1h: 100000, input: 100000 }),
+    row({ session: "b", at: start + MINUTE, cacheWrite: 100000, cacheWrite1h: 100000, input: 100000 })];
+}
+
+test("cache waste prices cold restarts and unused one-hour writes", () => {
+  const card = cacheWaste({ calls: breaks(3), project: "harbor-app", prices: PRICES, now: NOW });
+  assert.deepEqual(card.lines, [
+    "Coming back after breaks resent this project's context 3 times this week. That cost about $8.10 more than a warm cache at API prices.",
+    "Breaks under an hour made up 3 of them. Finishing a step before a short break, or using the 1 hour cache, would keep it warm.",
+    "One-hour cache writes in 1 session were never needed. They added $2.25.",
+    "Based on 2 sessions this week, at each provider's published cache prices.",
+  ]);
+  assert.match(cacheWaste({ calls: breaks(3, 10 * DAY), project: "harbor-app", prices: PRICES, now: NOW }).lines[0], /3 times in the last 30 days\./);
+  // Under 3 cold restarts, under 5 percent of spend, or models with no price: silent.
+  assert.equal(cacheWaste({ calls: breaks(2), project: "harbor-app", prices: PRICES, now: NOW }), null);
+  const dear = [...breaks(3), call({ source: "claude-code", session: "c", cost: 500, at: NOW - HOUR })];
+  assert.equal(cacheWaste({ calls: dear, project: "harbor-app", prices: PRICES, now: NOW }), null);
+  assert.equal(cacheWaste({ calls: breaks(3), project: "harbor-app", prices: {}, now: NOW }), null);
+});
+
+test("no card names a quality winner", () => {
+  const data = both();
+  const cards = [planHeadroom(data), autoPick(data), runway(data), modelMix(mixData()), handoff({ calls: sessions(5), project: "harbor-app", now: NOW }),
+    cacheWaste({ calls: breaks(3), project: "harbor-app", prices: PRICES, now: NOW })];
+  for (const card of cards) {
+    assert.deepEqual(Object.keys(card).filter(key => key !== "pick"), ["id", "title", "lines", "tone"]);
+    for (const line of card.lines) assert.doesNotMatch(line, /\b(better|best|smarter|faster model|should|recommend|routine)\b/i);
+  }
+});
