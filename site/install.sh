@@ -97,6 +97,10 @@ install_linux() {
   if [ "$(id -u)" = 0 ]; then
     apt-get install -y "$tmp/$name"
   else
+    if ! command -v sudo >/dev/null 2>&1; then
+      keep=1
+      die "sudo was not found, so nothing was installed. As root run: apt-get install \"$tmp/$name\""
+    fi
     say "Installing with apt-get. sudo may ask for your password."
     sudo apt-get install -y "$tmp/$name"
   fi

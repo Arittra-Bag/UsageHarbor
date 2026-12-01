@@ -141,3 +141,16 @@ test('install.sh puts the old Mac app back when the new one cannot be moved into
   assert.equal(version(app), 'old');
   assert.deepEqual([list(box, 'Apps'), list(box, 'tmp'), list(box, 'home')], [['Usage Harbor.app'], [], []]);
 });
+
+test('install.sh keeps the checked package and names the command to run when Linux has no sudo', { skip: noSh || (!real('sha256sum') && 'sha256sum was not found') }, t => {
+  const deb = 'UsageHarbor-9.8.7-Ubuntu-arm64.deb';
+  // The fake id answers as a normal user and PATH has no sudo. A call to apt-get would leave a mark in the home folder.
+  const box = sandbox(t, `${sum}  ${deb}\n`, { id: 'echo 1000', 'apt-get': 'echo ran > "$HOME/apt-get"' });
+  fs.writeFileSync(path.join(box, 'release', deb), 'payload');
+  const result = install(box, { UH_OS: 'Linux' });
+  assert.equal(result.status, 1, result.stderr);
+  const kept = path.join(box, 'tmp', list(box, 'tmp')[0], deb);
+  assert.equal(result.stderr.trim(), `Error: sudo was not found, so nothing was installed. As root run: apt-get install "${kept}"`);
+  assert.equal(fs.readFileSync(kept, 'utf8'), 'payload');
+  assert.deepEqual(list(box, 'home'), []);
+});
