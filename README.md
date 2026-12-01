@@ -39,7 +39,7 @@ Everything stays on your computer. It reads token counts, never prompts or answe
 
 ## What you get
 
-| | |
+| Feature | What it does |
 | --- | --- |
 | **Nothing to set up** | It finds the logs your tools already keep. No keys to paste, no account. The first screen lists what it found. |
 | **Every call priced** | Prices come from the open LiteLLM price list, with cache reads, 5 minute and 1 hour cache writes, long prompt tiers and fast mode. Your own prices win. |
