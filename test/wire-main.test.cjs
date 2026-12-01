@@ -99,9 +99,10 @@ test("readings in the shape the Codex check and the Claude cache return are stor
 
 test("a ledger from before 2.0 reprices every call once after the upgrade", t => {
   const folder = mkdtempSync(join(tmpdir(), "harbor-reprice-"));
-  t.after(() => rmSync(folder, { recursive: true, force: true }));
   const file = join(folder, "ledger.sqlite");
   let ledger = openLedger(file);
+  // Windows cannot delete an open database, so the last ledger closes before its folder goes.
+  t.after(() => { ledger.close(); rmSync(folder, { recursive: true, force: true }); });
   assert.equal(ledger.needsReprice(), false);
   // Stored with no price list, as a model the 1.x list did not know.
   ledger.insert([{ source: "gemini", extId: "a", at: "2026-11-30T12:00:00.000Z", provider: "google", model: "gemini-x", client: "Gemini CLI",
@@ -120,7 +121,6 @@ test("a ledger from before 2.0 reprices every call once after the upgrade", t =>
   assert.deepEqual([cost(), ledger.needsReprice()], [1, false]);
   ledger.close();
   ledger = openLedger(file);
-  t.after(() => ledger.close());
   assert.equal(ledger.needsReprice(), false);
 });
 
