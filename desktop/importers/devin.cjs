@@ -40,7 +40,7 @@ function toRow(record) {
     endpoint: 'devin',
     status: 200,
     milliseconds: count(metrics.total_time_ms),
-    input,
+    input: input === null ? null : input + cached + cacheWrite,
     cached,
     cacheWrite,
     cacheWrite1h: 0,

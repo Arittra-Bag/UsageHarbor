@@ -122,7 +122,8 @@ function toRow(line, ctx, info, cliModel) {
     endpoint: 'kimi',
     status: 200,
     milliseconds: null,
-    input: tokens.input,
+    // inputOther leaves out the cache, and the ledger's input is the whole prompt.
+    input: tokens.input + tokens.cached + tokens.cacheWrite,
     cached: tokens.cached,
     cacheWrite: tokens.cacheWrite,
     cacheWrite1h: 0,

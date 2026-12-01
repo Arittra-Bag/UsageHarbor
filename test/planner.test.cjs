@@ -112,6 +112,19 @@ test("plan headroom calls plans within 20 percent a tie, names tools with no rea
   assert.equal(planHeadroom({ ...thin, calls: short.calls, readings: [...short.readings, reading("codex", "weekly", NOW - 5 * MINUTE, 40, NOW + 3 * DAY)] }), null);
 });
 
+test("a reading without a reset time stops counting once its window has passed", () => {
+  const codex = work("codex", "codex", "weekly", WEEK, { cost: 1, rise: 4 });
+  const claude = work("claude-code", "claude", "5 hour", [3, 4, 5, 6], { cost: 2, rise: 40 });
+  const data = ago => ({ calls: [...codex.calls, ...claude.calls], now: NOW, timeZone: "UTC", project: "harbor-app", readings: [...codex.readings,
+    ...claude.readings, reading("codex", "weekly", NOW - 5 * MINUTE, 40, NOW + 3 * DAY), { ...reading("claude", "5 hour", NOW - ago, 95, 0), resetsAt: null }] });
+  // Monday's 95% five hour reading is over by Wednesday.
+  const card = planHeadroom(data(2 * DAY));
+  assert.equal(card.pick, "codex");
+  assert.ok(!card.lines.some(line => line.startsWith("Claude Code")));
+  // Inside its window it still counts.
+  assert.ok(planHeadroom(data(4 * HOUR)).lines.some(line => line.startsWith("Claude Code: under 1 hour")));
+});
+
 test("auto-pick names the tool and its top model here, and never guesses", () => {
   const data = both();
   // No project given: the one with the latest call is used.
