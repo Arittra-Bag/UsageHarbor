@@ -1,6 +1,6 @@
 # ADR-0003: Suggestions tab for the next session
 
-**Status:** Proposed
+**Status:** Accepted
 **Date:** 2026-12-02
 **Deciders:** Project owner
 
@@ -91,11 +91,11 @@ B keeps the promises of 2.0 (no login read, zero tokens, nothing sent) and adds 
 ## Action items
 
 1. [x] Tie each statusline reading to the folder that sent it, so headroom and runway use the right account (this change).
-2. [ ] Mock the tab in the design canvas, light and dark, and agree it with the owner.
-3. [ ] Write the role table with a source link and a check date per row, and a test that every row has both.
-4. [ ] Read `rateLimitResetCredits` in the opt-in Codex check and store it like other readings, with a fixture test.
-5. [ ] Build the tab with unit tests, a window walk step and a screen reader pass.
-6. [ ] Amend decision 7 and F10 to F13 in the plan doc once the owner accepts this record.
+2. [x] Mock the tab in the design canvas, light and dark, and agree it with the owner.
+3. [x] Write the role table with a source link and a check date per row, and a test that every row has both.
+4. [x] Read `rateLimitResetCredits` in the opt-in Codex check and store it like other readings, with a fixture test.
+5. [x] Build the tab with unit tests, a window walk step and a screen reader pass.
+6. [x] Amend decision 7 and F10 to F13 in the plan doc once the owner accepts this record.
 
 ## Sources
 
