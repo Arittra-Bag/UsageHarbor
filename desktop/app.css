@@ -353,7 +353,7 @@ pre { margin: 0; padding: 12px 84px 12px 14px; border-radius: 10px; background: 
 .notes { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .notes:empty { display: none; }
 #switch-to { min-width: 200px; }
-#account-list > li > .swatch { align-self: flex-start; margin-top: 5px; }
+#account-list > li > .swatch, #statusline-list > li > .swatch { align-self: flex-start; margin-top: 5px; }
 
 /* Settings */
 .folders { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

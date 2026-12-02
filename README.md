@@ -194,7 +194,7 @@ When several readings exist, the one the tool saw last wins. When there is none 
 
 ### Show real Claude limits (opt-in)
 
-Claude Code reports your real 5 hour and weekly limit use to its statusline command. **Show real Claude limits** in **Sources and settings** adds a small script to that statusline, with one click and your OK. First launch offers it, unticked until you choose.
+Claude Code reports your real 5 hour and weekly limit use to its statusline command. **Show real Claude limits** in **Sources and settings** adds a small script to that statusline, with one click and your OK. Each Claude Code folder Usage Harbor reads has its own button, so every account can share fresh limits, and each button changes only that folder's `settings.json`. First launch offers it for the default folder, unticked until you choose.
 
 The script saves the numbers for Usage Harbor and prints one line with today's spend and your limits. Your own statusline keeps running and prints first. Before the first change Usage Harbor backs up `settings.json` to `settings.json.usage-harbor-backup`, and **Undo** puts back the exact statusline you had. The script needs nothing installed, makes no network calls, and keeps working when the app is closed.
 
