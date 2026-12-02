@@ -299,7 +299,49 @@ async function importJsonFiles({ source, files, state, commit, summary, onProgre
 // it reads it, because its ctx is saved with the file's read position and the raw id must never reach the ledger.
 const seatHash = (id) => (typeof id === 'string' && id ? createHash('sha256').update(id).digest('hex').slice(0, 16) : null);
 
+// One SQLite file of session totals (Goose, Hermes): read each session, turn it into a growth row against the totals
+// seen before, and commit once with the totals now seen. records(db) returns the session rows.
+// shortcut: one commit per database, fine for thousands of sessions. Page it like opencode.cjs if that grows.
+async function importSessionTotals({ file, account }, { state, commit, summary }, { source, name, records, toRow }) {
+  summary.files++;
+  const key = `${source}:${file}`;
+  summary.keys.push(key);
+  let db;
+  let commitError = null;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    db = new DatabaseSync(file, { readOnly: true });
+    db.exec('PRAGMA busy_timeout = 3000');
+    const seen = { ...state[key]?.seen };
+    const rows = [];
+    for (const record of records(db)) {
+      try {
+        const row = toRow(record, seen);
+        if (!row) continue;
+        row.account = account;
+        rows.push(row);
+        if (!summary.lastAt || row.at > summary.lastAt) summary.lastAt = row.at;
+      } catch {
+        summary.skipped++;
+      }
+    }
+    summary.rows += rows.length;
+    try {
+      await commit({ rows, states: { [key]: { seen } }, limits: null });
+    } catch (error) {
+      commitError = error;
+      throw error;
+    }
+  } catch {
+    // A commit failure is rethrown, a read failure only marks this source as unreadable.
+    if (commitError) throw commitError;
+    summary.error = `Could not read the ${name} database.`;
+  } finally {
+    db?.close();
+  }
+}
+
 module.exports = {
   HEAD, BATCH, MAX_LINE, listFiles, exists, inside, collect, extraRoots, scanLines, importFiles, importJsonFiles, iso, count, project,
-  newSummary, limitTracker, NO_LIMITS, identityOf, seatHash,
+  newSummary, limitTracker, NO_LIMITS, identityOf, seatHash, importSessionTotals,
 };

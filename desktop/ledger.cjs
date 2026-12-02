@@ -873,7 +873,8 @@ function openLedger(filename) {
     // that origin last gave a reading. History rows from 1.x name no origin and count for any.
     limitAt(source, origin) {
       if (origin) return db.prepare("SELECT max(at) AS at FROM limit_history WHERE source = ? AND (origin = ? OR origin IS NULL)").get(source, origin).at;
-      return storedLimits(source).map(row => toIso(row.value.at)).filter(Boolean).sort().at(-1) ?? null;
+      // ISO times compare as plain strings, so the greatest is the newest.
+      return storedLimits(source).map(row => toIso(row.value.at)).filter(Boolean).reduce((newest, at) => (newest === null || at > newest ? at : newest), null);
     },
     // What the planner cards read: the default account's calls and limit readings since a time, oldest first. The
     // desktop app's samples carry no reset times, which the planner needs to tell one window from the next.

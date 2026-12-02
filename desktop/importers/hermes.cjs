@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { exists, extraRoots, iso, count, project, newSummary } = require('./jsonl.cjs');
+const { exists, extraRoots, iso, count, project, newSummary, importSessionTotals } = require('./jsonl.cjs');
 
 // Hermes Agent keeps only session totals, in the sessions table of <home>/state.db and <home>/profiles/<name>/state.db.
 // input_tokens excludes cache reads and writes, and output_tokens already includes reasoning (the ccusage hermes adapter).
@@ -88,52 +88,16 @@ async function importHermes({ home, env, platform, state, commit, onProgress, on
   summary.found = dbs.length > 0;
   if (only) dbs = dbs.filter((db) => only.includes(db.file) || only.includes(`${db.file}-wal`));
   // One database at a time on purpose, so memory stays flat and commits land in order.
-  for (const db of dbs) await importDatabase(db, { state, commit, summary });
+  for (const db of dbs) await importSessionTotals(db, { state, commit, summary }, { source: 'hermes', name: 'Hermes Agent', records, toRow });
   onProgress?.({ source: 'hermes', done: 1, total: 1, bytes: 0 });
   return summary;
 }
 
-async function importDatabase({ file, account }, { state, commit, summary }) {
-  summary.files++;
-  const key = `hermes:${file}`;
-  summary.keys.push(key);
-  let db;
-  let commitError = null;
-  try {
-    const { DatabaseSync } = require('node:sqlite');
-    db = new DatabaseSync(file, { readOnly: true });
-    db.exec('PRAGMA busy_timeout = 3000');
-    const hasMessages = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get();
-    const last = hasMessages ? '(SELECT max(m.timestamp) FROM messages m WHERE m.session_id = s.id)' : 'NULL';
-    const records = db.prepare(`SELECT s.*, ${last} AS last_at FROM sessions s`).all();
-    const seen = { ...state[key]?.seen };
-    const rows = [];
-    for (const record of records) {
-      try {
-        const row = toRow(record, seen);
-        if (!row) continue;
-        row.account = account;
-        rows.push(row);
-        if (!summary.lastAt || row.at > summary.lastAt) summary.lastAt = row.at;
-      } catch {
-        summary.skipped++;
-      }
-    }
-    summary.rows += rows.length;
-    // shortcut: one commit per database, fine for thousands of sessions. Page it like opencode.cjs if that grows.
-    try {
-      await commit({ rows, states: { [key]: { seen } }, limits: null });
-    } catch (error) {
-      commitError = error;
-      throw error;
-    }
-  } catch {
-    // A commit failure is rethrown, a read failure only marks this source as unreadable.
-    if (commitError) throw commitError;
-    summary.error = 'Could not read the Hermes Agent database.';
-  } finally {
-    db?.close();
-  }
+// Newer databases keep messages, whose newest timestamp dates the session. Older ones leave it to the session row.
+function records(db) {
+  const hasMessages = db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'messages'").get();
+  const last = hasMessages ? '(SELECT max(m.timestamp) FROM messages m WHERE m.session_id = s.id)' : 'NULL';
+  return db.prepare(`SELECT s.*, ${last} AS last_at FROM sessions s`).all();
 }
 
 module.exports = { importHermes, hermesHome, toRow };
