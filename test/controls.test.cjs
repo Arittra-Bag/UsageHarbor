@@ -6,7 +6,8 @@ const { join } = require("node:path");
 const vm = require("node:vm");
 
 // Guards for real controls: the smoke test drives them in Electron, these catch a regression without it.
-const read = file => readFileSync(join(__dirname, "..", "desktop", file), "utf8");
+// Windows checks files out with CRLF, so line ends are made LF before any pattern reads them.
+const read = file => readFileSync(join(__dirname, "..", "desktop", file), "utf8").replace(/\r\n/g, "\n");
 const html = read("index.html");
 const js = read("app.js");
 
