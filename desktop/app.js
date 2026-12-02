@@ -583,6 +583,8 @@ function renderSwitch() {
   if (!targets.some(home => home.id === switchTo)) switchTo = targets[0].id;
   const to = targets.find(home => home.id === switchTo);
   const urgent = offers[0].urgent;
+  // The steps never fold away under the person's focus, as when a limit resets while they read the command.
+  if (!urgent && [get("switch-pick"), get("switch-more")].some(node => node.contains(document.activeElement))) switchOpen = true;
   const open = urgent || switchOpen;
   const toggle = get("switch-open");
   toggle.hidden = urgent;
@@ -592,7 +594,7 @@ function renderSwitch() {
   const seat = seatName(kind, reading.seat);
   const carry = "You can carry on in another folder signed in to another of your accounts.";
   text("switch-title", urgent ? `Continue on ${to.isDefault ? "the default folder" : to.label}` : "Continue in another folder");
-  text("switch-why", urgent ? `${toolName} on ${seat} is at ${Math.round(used)}% of a plan limit. ${carry} Usage Harbor runs nothing: you copy the command and run it yourself.`
+  text("switch-why", offer.urgent ? `${toolName} on ${seat} is at ${Math.round(used)}% of a plan limit. ${carry} Usage Harbor runs nothing: you copy the command and run it yourself.`
     : used === null ? `No ${toolName} folder has a plan limit reading yet. ${carry}`
     : `${toolName} is busiest on ${seat}, at ${Math.round(used)}% of a plan limit. ${carry}`);
   const select = get("switch-to");
