@@ -64,8 +64,8 @@ const real = tool => ['/usr/bin', '/bin', '/sbin'].map(dir => path.join(dir, too
 const noShasum = noSh || (!real('shasum') && 'shasum was not found');
 const asset = 'UsageHarbor-9.8.7-macOS-arm64.dmg';
 const sum = createHash('sha256').update('payload').digest('hex');
-// The fake curl serves the release folder by file name.
-const curl = 'while [ $# -gt 1 ]; do [ "$1" != -o ] || out="$2"; shift; done\ncp "$RELEASE/${1##*/}" "$out"';
+// The fake curl serves the release folder by file name, to the -o file or to stdout, and logs its arguments beside that folder.
+const curl = 'printf "%s\\n" "$*" >> "${RELEASE%/*}/curl.log"\nwhile [ $# -gt 1 ]; do [ "$1" != -o ] || out="$2"; shift; done\n[ -n "${out:-}" ] || exec cat "$RELEASE/${1##*/}"\ncp "$RELEASE/${1##*/}" "$out"';
 // macOS mktemp ignores TMPDIR, so the fake sends the script's temp folder into the sandbox. Other calls go through as they are.
 const mktemp = `[ $# -gt 1 ] || set -- -d "$TMPDIR/tmp.XXXXXX"\nexec ${real('mktemp')} "$@"`;
 // The fake disk image holds a bundle marked new, and the fake open records what it was asked to open.
@@ -80,7 +80,7 @@ function sandbox(t, sums, fakes = {}) {
   for (const dir of ['bin', 'release', 'tmp', 'home', 'Apps']) fs.mkdirSync(path.join(box, dir));
   // The fakes are written before the links, and never through one, so no real tool can be overwritten.
   for (const [name, body] of Object.entries({ curl, mktemp, ...fakes })) fs.writeFileSync(path.join(box, 'bin', name), `#!/bin/sh\n${body}\n`, { mode: 0o755, flag: 'wx' });
-  for (const tool of ['awk', 'chmod', 'cp', 'mkdir', 'mktemp', 'mv', 'rm', 'rmdir', 'sha256sum', 'shasum']) {
+  for (const tool of ['awk', 'cat', 'chmod', 'cp', 'head', 'mkdir', 'mktemp', 'mv', 'rm', 'rmdir', 'sed', 'sha256sum', 'shasum']) {
     if (real(tool) && !fs.existsSync(path.join(box, 'bin', tool))) fs.symlinkSync(real(tool), path.join(box, 'bin', tool));
   }
   fs.writeFileSync(path.join(box, 'release', asset), 'payload');
@@ -162,4 +162,17 @@ test('install.sh updates a Mac app that lives only in ~/Applications there, so n
   assert.equal(result.status, 0, result.stderr);
   assert.equal(version(app), 'new');
   assert.deepEqual([list(box, 'Apps'), list(box, path.join('home', 'Applications'))], [[], ['Usage Harbor.app']]);
+});
+
+test('install.sh makes every curl call HTTPS only, the release lookup included', { skip: noShasum }, t => {
+  const box = sandbox(t, `${sum}  ${asset}\n`, mac);
+  fs.writeFileSync(path.join(box, 'release', 'latest'), '{"tag_name": "v9.8.7"}\n');
+  // With no version given the script looks the release up, so all three of its curl calls run.
+  const result = install(box, { UH_VERSION: '' });
+  assert.equal(result.status, 0, result.stderr);
+  const calls = fs.readFileSync(path.join(box, 'curl.log'), 'utf8').trim().split('\n');
+  assert.equal(calls.length, 3, calls.join('\n'));
+  for (const call of calls) assert.match(call, /^--proto =https --tlsv1\.2 -f/);
+  // A curl call added later has to be covered here too.
+  assert.equal(fs.readFileSync(sh, 'utf8').split('\n').filter(line => /^[^#]*\bcurl -/.test(line)).length, 3);
 });

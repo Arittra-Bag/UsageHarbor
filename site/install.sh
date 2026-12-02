@@ -18,10 +18,11 @@ die() { printf 'Error: %s\n' "$*" >&2; exit 1; }
 
 # The only place this script deletes anything: the temp folder, or a bundle named exactly "Usage Harbor.app".
 remove() {
-  case "$1" in
+  doomed="$1"
+  case "$doomed" in
     "") die "Refusing to remove an empty path." ;;
-    "$tmp" | */"$bundle") rm -rf "$1" ;;
-    *) die "Refusing to remove $1" ;;
+    "$tmp" | */"$bundle") rm -rf "$doomed" ;;
+    *) die "Refusing to remove $doomed" ;;
   esac
 }
 
@@ -140,7 +141,7 @@ main() {
       version="<latest>"
     else
       say "Finding the latest Usage Harbor release..."
-      version=$(curl -fsSL "https://api.github.com/repos/$repo/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
+      version=$(curl --proto '=https' --tlsv1.2 -fsSL "https://api.github.com/repos/$repo/releases/latest" | sed -n 's/.*"tag_name": *"\([^"]*\)".*/\1/p' | head -n 1)
     fi
   fi
   version="${version#v}"
@@ -152,6 +153,7 @@ main() {
   fi
   case "$version" in
     "" | *[!0-9A-Za-z.-]*) die "Could not find the latest release. Check your connection and try again, or set UH_VERSION, for example UH_VERSION=1.0.5." ;;
+    *) ;; # Any other version is well formed, so the install goes on.
   esac
 
   tmp=$(mktemp -d)
@@ -159,8 +161,8 @@ main() {
   trap 'exit 1' HUP INT TERM
 
   say "Downloading $name..."
-  curl -fL --progress-bar -o "$tmp/$name" "$base/$name" || die "Could not download $base/$name"
-  curl -fsSL -o "$tmp/SHA256SUMS.txt" "$base/SHA256SUMS.txt" || die "Could not download $base/SHA256SUMS.txt"
+  curl --proto '=https' --tlsv1.2 -fL --progress-bar -o "$tmp/$name" "$base/$name" || die "Could not download $base/$name"
+  curl --proto '=https' --tlsv1.2 -fsSL -o "$tmp/SHA256SUMS.txt" "$base/SHA256SUMS.txt" || die "Could not download $base/SHA256SUMS.txt"
 
   say "Checking the SHA-256 checksum..."
   want=$(awk -v f="$name" '{ n = $2; sub(/^\*/, "", n) } n == f { print $1; exit }' "$tmp/SHA256SUMS.txt")

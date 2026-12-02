@@ -209,7 +209,10 @@ function render() {
     // The install script is the other way to update, so the line names this system's shell and command.
     const windows = /Win/.test(navigator.platform);
     // On Linux the script runs sudo apt-get, which can ask for a password, so only macOS and Windows say "No prompt".
-    text("install-note", windows || /Mac/.test(navigator.platform) ? `No prompt: run this in ${windows ? "PowerShell" : "Terminal"} to install or update.` : "Run this in Terminal to install or update. sudo may ask for your password.");
+    let note = "Run this in Terminal to install or update. sudo may ask for your password.";
+    if (windows) note = "No prompt: run this in PowerShell to install or update.";
+    else if (/Mac/.test(navigator.platform)) note = "No prompt: run this in Terminal to install or update.";
+    text("install-note", note);
     text("install-command", windows ? "irm https://usage-harbor.vercel.app/install.ps1 | iex" : "curl -fsSL https://usage-harbor.vercel.app/install.sh | sh");
   }
   // One banner at a time: the survey prompt waits while a newer release is on offer.

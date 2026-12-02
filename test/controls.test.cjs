@@ -41,7 +41,7 @@ test("chart cells carry a readout label, not a mouse-only title", () => {
 
 test("the install line says No prompt on macOS and Windows only, as sudo can ask for a password on Linux", () => {
   // The lines are read out of app.js, so the test runs the code the window runs.
-  const lines = js.match(/const windows = [^\n]+\n(?:\s*\/\/[^\n]*\n)*\s*text\("install-note",[^\n]+/)[0];
+  const lines = js.match(/const windows = [^\n]+\n[\s\S]*?text\("install-note",[^\n]+/)[0];
   const note = platform => {
     let said;
     vm.runInNewContext(lines, { navigator: { platform }, text: (id, value) => { said = value; } });
