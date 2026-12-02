@@ -5,7 +5,8 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 // Reads the light :root block and the dark one inside prefers-color-scheme, as design.md Appendix A does.
-const css = readFileSync(join(__dirname, "..", "desktop", "app.css"), "utf8");
+// Windows runners check the file out with CRLF line endings, which would hide the blank lines between blocks.
+const css = readFileSync(join(__dirname, "..", "desktop", "app.css"), "utf8").replace(/\r\n/g, "\n");
 const [lightPart, darkPart] = css.split("@media (prefers-color-scheme: dark)");
 const tokens = block => Object.fromEntries([...block.matchAll(/--([a-z-]+):\s*(#[0-9A-Fa-f]{6})/g)].map(m => [m[1], m[2]]));
 const light = tokens(lightPart.slice(lightPart.indexOf(":root")));

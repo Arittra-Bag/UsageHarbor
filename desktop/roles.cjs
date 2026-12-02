@@ -79,7 +79,7 @@ const spawnText = row => row.alias ? `${row.alias} (${row.name})` : [row.id, row
 function pinsLine(tool) {
   const rows = ROLES.filter(row => row.tool === tool && row.alias);
   if (!rows.length) return null;
-  const env = Object.fromEntries([...new Map(rows.map(row => [`ANTHROPIC_DEFAULT_${row.alias.toUpperCase()}_MODEL`, row.id]))].sort());
+  const env = Object.fromEntries([...new Map(rows.map(row => [`ANTHROPIC_DEFAULT_${row.alias.toUpperCase()}_MODEL`, row.id]))].sort(([a], [b]) => a.localeCompare(b)));
   return JSON.stringify({ env }, null, 2);
 }
 
