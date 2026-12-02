@@ -109,3 +109,12 @@ test('devin-cli honours XDG_DATA_HOME and tolerates a store without message_node
   assert.equal(empty.summary.error, null);
   assert.equal(empty.rows.length, 0);
 });
+
+test('devin-cli does not take a Fusion profile on the session for a model', async (t) => {
+  const home = tempHome(t);
+  const db = store(join(home, '.local', 'share', 'devin', 'cli'));
+  db.prepare('UPDATE sessions SET model = ?').run('fusion-fixture-medium-sidekick-fixture-2-medium');
+  add(db, 1, assistant('r1', r1, { generation_model: undefined }));
+  db.close();
+  assert.deepEqual((await run(home)).rows.map((row) => row.model), [null]);
+});
