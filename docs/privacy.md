@@ -69,9 +69,11 @@ These files are read on their own schedule, not as usage logs.
 | Claude desktop app limits | `Claude/plan-usage-history.json` in `~/Library/Application Support` on macOS, `~/AppData/Roaming` on Windows and `~/.config` on Linux | The newest sample's 5 hour and weekly percent, its time and its organization id. The id only picks the Claude Code folder signed in to the same organization, so the reading counts for that account. A sample whose organization no folder has is skipped. The raw id is never stored. |
 | Statusline readings | `statusline/latest.json` in Usage Harbor's own folder | What the statusline script saved, only after you turn on **Show real Claude limits**. |
 
-### Session files, only when you click
+### Session files
 
-**Copy the session file first** on the **Continue on another folder** card looks for one Claude Code session in the `projects` folder, or one Codex session in the `sessions` folder, of the account you are leaving. It reads that file's lines to check the session id, then copies it into the same place in the other folder. It never overwrites a file and never follows a link out of either folder. Nothing is copied until you click.
+The **Continue in another folder** card names the session to resume by listing the session files of the folder you are leaving: the `projects` folder of a Claude Code folder, or the `sessions` folder of a Codex folder. Only file names and modification times are read, never the lines, and only for a folder found on disk.
+
+**Copy the session file first** on the **Continue in another folder** card looks for one Claude Code session in the `projects` folder, or one Codex session in the `sessions` folder, of the account you are leaving. It reads that file's lines to check the session id, then copies it into the same place in the other folder. It never overwrites a file and never follows a link out of either folder. Nothing is copied until you click.
 
 ## What it never reads
 
@@ -133,7 +135,7 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 | Statusline bridge | **Show real Claude limits** in **Sources and settings**, also offered unticked on first launch | Edits Claude Code's `settings.json` as described above |
 | Codex check | **Codex check** in **Sources and settings** | Starts your own Codex for plan limits |
 | OpenAI report | **Match your OpenAI bill** in **Sources and settings** | Sends your Admin key to `api.openai.com` |
-| Session copy | **Copy the session file first** on the **Continue on another folder** card | Copies one session file |
+| Session copy | **Copy the session file first** on the **Continue in another folder** card | Copies one session file |
 | Extra folders | **Add folder** in **Sources and settings** | Reads one more folder |
 
 ## What it never does
@@ -141,5 +143,5 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 - It never reads a login, as listed above.
 - It never sends telemetry, crash reports or analytics. There is no account. The fit survey link only opens a GitHub form in your browser, and the app sends nothing.
 - It never spends tokens. It does not call a model. The project plans and **Suggestions** are arithmetic on your own history. The Codex check asks Codex for limits only and starts no session. The relay only forwards calls your tools already make.
-- It never runs a coding agent for you. **Continue on another folder** gives you a command, and you run it yourself.
+- It never runs a coding agent for you. **Continue in another folder** gives you a command, and you run it yourself.
 - It never downloads or installs an update by itself.

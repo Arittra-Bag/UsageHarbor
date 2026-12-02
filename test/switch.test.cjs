@@ -2,10 +2,10 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
-const { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, writeFileSync } = require("node:fs");
+const { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const { tmpdir } = require("node:os");
-const { resumeCommand, crossesBoundary, copySession } = require("../desktop/switch.cjs");
+const { resumeCommand, crossesBoundary, copySession, latestSession } = require("../desktop/switch.cjs");
 
 const posix = { skip: process.platform === "win32" && "POSIX shell" };
 const ID = "0b9f6c1e-5d2a-4c3b-9e8f-1a2b3c4d5e6f";
@@ -163,4 +163,29 @@ test("copySession never writes through a link out of toDir", t => {
   assert.match(copySession({ tool: "claude", fromDir: from, toDir: to, sessionId: ID }).error, /points outside/);
   assert.deepEqual(readdirSync(outside), []);
   assert.equal(existsSync(join(outside, "-Users-me-app")), false);
+});
+
+test("latestSession picks the newest session file of the folder by its own root, and nothing else", posix, t => {
+  const { root, from, to, outside } = homes(t);
+  const aged = (file, text, seconds) => { put(file, text); utimesSync(file, seconds, seconds); };
+  assert.equal(latestSession({ tool: "claude", dir: from }), null);
+  aged(join(from, PROJECT, `${ID}.jsonl`), claudeLines(), 1000);
+  aged(join(from, "projects", "-Users-me-other", "newer-one.jsonl"), claudeLines("newer-one"), 2000);
+  // Not a session: a file outside projects, one in a deeper folder, a name that is no plain id, and a link out.
+  aged(join(from, "history.jsonl"), "", 9000);
+  aged(join(from, PROJECT, ID, "subagents", "agent-a.jsonl"), "", 9000);
+  aged(join(from, PROJECT, "a b.jsonl"), "", 9000);
+  aged(join(outside, "linked.jsonl"), claudeLines("linked"), 9000);
+  symlinkSync(join(outside, "linked.jsonl"), join(from, PROJECT, "linked.jsonl"));
+  // Another folder's newer session never counts for this one.
+  aged(join(to, PROJECT, "elsewhere.jsonl"), claudeLines("elsewhere"), 9000);
+  assert.deepEqual(latestSession({ tool: "claude", dir: from }), { id: "newer-one", at: new Date(2000000).toISOString() });
+  // Codex names the session in its rollout file, with or without a second id after it.
+  const day = join(to, "sessions", "2026", "11", "30");
+  aged(join(day, `rollout-2026-11-30T10-00-00-${ID}.jsonl`), codexLines(), 3000);
+  aged(join(day, "rollout-2026-11-30T11-00-00-11111111-2222-4333-8444-555555555555_0b9f.jsonl"), codexLines("x"), 4000);
+  aged(join(day, "rollout-2026-11-30T12-00-00-not-an-id.jsonl"), "", 9000);
+  assert.deepEqual(latestSession({ tool: "codex", dir: to }), { id: "11111111-2222-4333-8444-555555555555", at: new Date(4000000).toISOString() });
+  assert.equal(latestSession({ tool: "codex", dir: join(root, "missing") }), null);
+  assert.throws(() => latestSession({ tool: "toString", dir: from }), /Unknown tool/);
 });

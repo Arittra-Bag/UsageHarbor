@@ -375,24 +375,33 @@ test("the main process wiring", async t => {
     assert.equal(checks.length, 2);
   });
 
-  await t.test("switchCommand takes a home id, never a path, and says when a session crosses accounts", async () => {
+  await t.test("switchCommand resumes the newest session of the folder being left, by home ids only", async () => {
     const from = account(state, "claude", "default");
     const to = account(state, "claude", "work");
-    const input = { tool: "claude", fromSeat: from.seats[0].seat, toId: to.id, sessionId: SESSION };
+    const alt = account(state, "claude", "alt");
+    const input = { tool: "claude", fromId: from.id, toId: to.id };
+    // A newer session in the target folder belongs to it, so the default folder's own session is the one resumed.
+    put(join(to.dir, "projects", "-work-app", "work-newer.jsonl"), JSON.stringify({ type: "user", sessionId: "work-newer" }) + "\n");
     const result = await call("switch-command", input);
+    assert.equal(result.session.id, SESSION);
     assert.equal(result.posix, `CLAUDE_CONFIG_DIR='${to.dir}' claude --resume ${SESSION}`);
     assert.equal(result.powershell,
       `& { $old = $env:CLAUDE_CONFIG_DIR; try { $env:CLAUDE_CONFIG_DIR = '${to.dir}'; claude --resume ${SESSION} } finally { $env:CLAUDE_CONFIG_DIR = $old } }`);
     assert.equal(result.crosses, true);
     assert.match(result.notes[0], /from Personal to Acme/);
-    assert.equal((await call("switch-command", { ...input, fromSeat: to.seats[0].seat })).crosses, false);
-    assert.equal((await call("switch-command", { ...input, fromSeat: "0000000000000000" })).crosses, true);
+    // Leaving work resumes work's own session. The alt folder shares the default login, so that move crosses nothing.
+    assert.equal((await call("switch-command", { tool: "claude", fromId: to.id, toId: from.id })).session.id, "work-newer");
+    assert.equal((await call("switch-command", { ...input, toId: alt.id })).crosses, false);
+    // A folder with no session of its own gives no command.
+    assert.deepEqual(await call("switch-command", { tool: "claude", fromId: alt.id, toId: from.id }), { session: null });
+    rmSync(join(to.dir, "projects"), { recursive: true });
     for (const bad of [undefined, null, "claude", [], { ...input, tool: "cursor" }]) await assert.rejects(call("switch-command", bad), /Unknown tool/);
-    // A path, another tool's home and a folder added by hand that findHomes did not find are all refused.
-    for (const toId of [to.dir, "/etc", undefined, 7, account(state, "codex", "default").id, account(state, "claude", "side").id]) {
-      await assert.rejects(call("switch-command", { ...input, toId }), /Unknown folder/);
+    // A path, another tool's home and a folder added by hand that findHomes did not find are all refused, on either side.
+    for (const id of [to.dir, "/etc", undefined, 7, account(state, "codex", "default").id, account(state, "claude", "side").id]) {
+      await assert.rejects(call("switch-command", { ...input, toId: id }), /Unknown folder/);
+      await assert.rejects(call("switch-command", { ...input, fromId: id }), /Unknown folder/);
     }
-    await assert.rejects(call("switch-command", { ...input, sessionId: "x; rm -rf ~" }), /session id/);
+    await assert.rejects(call("switch-command", { ...input, toId: from.id }), /two different folders/);
   });
 
   await t.test("copySession copies between two known homes only", async () => {

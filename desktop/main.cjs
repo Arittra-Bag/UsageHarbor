@@ -798,19 +798,24 @@ async function initialize() {
     return { enabled: settings.codexCheck, ...codexCheck };
   });
   // Only text for the person to run. Nothing here starts a tool or touches a login.
+  // The session is the newest of the folder being left, found among its own files, never one the window names.
   handler("switch-command", input => {
-    const { tool, fromSeat, toId, sessionId } = fields(input);
+    const { tool, fromId, toId } = fields(input);
+    const leaving = knownHome(tool, fromId);
     const to = knownHome(tool, toId);
+    if (leaving.dir === to.dir) throw new Error("Choose two different folders.");
+    const session = switcher.latestSession({ tool, dir: leaving.dir });
+    if (!session) return { session: null };
     const seats = ledger.seats();
-    const seatOf = hash => {
-      const seat = seats.find(seat => seat.seat === hash);
+    const seatOf = dir => {
+      const seat = seats.find(seat => seat.seat === homeSeats.get(dir)?.seat);
       return seat ? { orgId: seat.seat, orgType: seat.orgType, name: seat.orgName ?? seat.label } : null;
     };
-    const from = seatOf(fromSeat);
-    const target = seatOf(homeSeats.get(to.dir)?.seat);
-    const command = shell => switcher.resumeCommand({ tool, targetDir: to.dir, sessionId, shell });
+    const from = seatOf(leaving.dir);
+    const target = seatOf(to.dir);
+    const command = shell => switcher.resumeCommand({ tool, targetDir: to.dir, sessionId: session.id, shell });
     const crosses = switcher.crossesBoundary(from, target);
-    return { posix: command("posix"), powershell: command("powershell"), crosses, notes: [
+    return { session, posix: command("posix"), powershell: command("powershell"), crosses, notes: [
       ...(!crosses ? [] : from?.name && target?.name
         ? [`This moves the session from ${from.name} to ${target.name}. Check that the work may go there.`]
         : ["Usage Harbor cannot tell that both folders use the same account, so treat this as a move to another account."]),

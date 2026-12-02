@@ -516,31 +516,39 @@ let switchTo = null;
 let switchAsk = null;
 let switchNow = null;
 let switchCopied = "";
+// Opened by the person while no seat is near a limit. An urgent offer is always open.
+let switchOpen = false;
 // The handoff strip: open (dashed), picked (drawn), done (the copy went through) or fail.
 let switchFlow = "open";
 
-// The first Claude Code or Codex seat at or above the first alert mark that has another folder of its tool to go to.
-function switchOffer() {
+const seatUse = reading => Math.max(0, ...reading.windows.map(w => w.usedPercent ?? 0));
+// A folder's highest use across the readings of its seat, or null without one. A seatless reading is the default folder's.
+function homeUse(kind, home) {
+  const mine = (state.limits?.[kind]?.bySeat ?? []).filter(r => r.seat ? home.seats.some(s => s.seat === r.seat) : home.isDefault);
+  return mine.length ? Math.max(...mine.map(seatUse)) : null;
+}
+
+// One offer per tool with two or more found folders, busiest first, so switching is always within reach. Each starts
+// from its seat with the highest usage and is urgent once that seat is at or above the first alert mark. Targets come
+// with their own use, the most room first: below the mark from the lowest, then no reading, then at or above the mark.
+function switchOffers() {
   const first = Math.min(...thresholdsOf());
+  const offers = [];
   for (const [kind, , toolName] of LIMIT_TOOLS.filter(([kind]) => SESSION_SOURCES[kind])) {
     // A folder added by hand outside the usual names is read, but main refuses it as a switch target.
     const homes = (state.accounts ?? []).filter(a => a.kind === kind && a.found);
-    for (const reading of state.limits?.[kind]?.bySeat ?? []) {
-      const used = Math.max(0, ...reading.windows.map(w => w.usedPercent ?? 0));
-      const from = seatHome(kind, reading.seat);
-      const targets = homes.filter(home => home !== from);
-      if (used >= first && targets.length) return { kind, toolName, reading, used, from, targets };
-    }
+    if (homes.length < 2) continue;
+    const top = (state.limits?.[kind]?.bySeat ?? []).reduce((best, r) => !best || seatUse(r) > seatUse(best) ? r : best, null);
+    // With no reading yet the default folder stands in, so the card still opens.
+    const reading = top ?? { seat: null, windows: [] };
+    const used = top ? seatUse(top) : null;
+    const from = seatHome(kind, reading.seat);
+    const rank = home => home.used === null ? 1 : home.used < first ? 0 : 2;
+    const targets = homes.filter(home => home !== from).map(home => ({ ...home, used: homeUse(kind, home) }))
+      .sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
+    offers.push({ kind, toolName, reading, used, from, targets, urgent: used !== null && used >= first, full: targets.every(home => rank(home) === 2), first });
   }
-  return null;
-}
-
-// The newest session of the tool. Sessions do not name their folder, so the card shows which one it picked.
-function latestSession(kind) {
-  const newest = (state.sessions ?? []).filter(s => s.source === SESSION_SOURCES[kind] && s.id)
-    .sort((a, b) => Date.parse(b.endedAt ?? b.startedAt) - Date.parse(a.endedAt ?? a.startedAt))[0];
-  const used = state.windowUse?.[kind]?.bySession?.find(s => s.session);
-  return newest ?? (used ? { id: used.session, folder: used.folder } : null);
+  return offers.sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
 }
 
 // The home folder is the one that holds the default Claude or Codex folder. A folder named by an environment variable
@@ -568,22 +576,46 @@ function shortCommand(command) {
 }
 
 function renderSwitch() {
-  const offer = switchOffer();
-  get("switch").hidden = !offer;
-  if (!offer) return;
+  const offers = switchOffers();
+  get("switch").hidden = !offers.length;
+  if (!offers.length) return;
+  // The folder picked decides the tool, so every tool with two folders stays reachable from one card.
+  const offer = offers.find(o => o.targets.some(home => home.id === switchTo)) ?? offers[0];
   const { kind, toolName, reading, used, from, targets } = offer;
-  if (!targets.some(home => home.id === switchTo)) switchTo = targets[0].id;
-  const to = targets.find(home => home.id === switchTo);
-  text("switch-title", `Continue on ${to.isDefault ? "the default folder" : to.label}`);
-  text("switch-why", `${toolName} on ${seatName(kind, reading.seat)} is at ${Math.round(used)}% of a plan limit. You can carry on in another folder signed in to another of your accounts. Usage Harbor runs nothing: you copy the command and run it yourself.`);
+  // Until the person picks one, the folder with the most room is picked.
+  const to = targets.find(home => home.id === switchTo) ?? targets[0];
+  const urgent = offers[0].urgent;
+  // The steps never fold away under the person's focus, as when a limit resets while they read the command.
+  if (!urgent && [get("switch-pick"), get("switch-more")].some(node => node.contains(document.activeElement))) switchOpen = true;
+  const open = urgent || switchOpen;
+  const toggle = get("switch-open");
+  toggle.hidden = urgent;
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.textContent = open ? "Hide the steps" : "Show the steps";
+  get("switch-pick").hidden = get("switch-more").hidden = !open;
+  const seat = seatName(kind, reading.seat);
+  const carry = offer.full ? `Every other ${toolName} folder is at or above ${offer.first}% too, so none has much room left.`
+    : "You can carry on in another folder signed in to another of your accounts.";
+  const folder = home => home.isDefault ? "the default folder" : home.label;
+  text("switch-title", urgent ? `Continue on ${folder(to)}` : "Continue in another folder");
+  text("switch-why", offer.urgent ? `${toolName} on ${seat} is at ${Math.round(used)}% of a plan limit. ${carry} Usage Harbor runs nothing: you copy the command and run it yourself.`
+    : used === null ? `No ${toolName} folder has a plan limit reading yet. ${carry}`
+    : `${toolName} is busiest on ${seat}, at ${Math.round(used)}% of a plan limit. ${carry}`);
   const select = get("switch-to");
   if (document.activeElement !== select) {
-    select.replaceChildren(...targets.map(home => {
-      const option = el("option", null, homeTitle(home));
-      option.value = home.id;
-      return option;
+    const option = home => {
+      const item = el("option", null, `${homeTitle(home)} · ${home.used === null ? "no reading yet" : `${Math.round(home.used)}% used`}`);
+      item.value = home.id;
+      return item;
+    };
+    // With more than one tool the folders are grouped under the tool's name.
+    select.replaceChildren(...offers.length < 2 ? targets.map(option) : offers.map(o => {
+      const group = el("optgroup");
+      group.label = o.toolName;
+      group.append(...o.targets.map(option));
+      return group;
     }));
-    select.value = switchTo;
+    select.value = to.id;
   }
   for (const radio of document.querySelectorAll("[name=switch-shell]")) radio.checked = radio.value === shell;
   // The strip's nodes carry the tool's mark and the same seat and folder names as the card, never an email.
@@ -595,29 +627,49 @@ function renderSwitch() {
   node("flow-from", from, from?.seats.find(s => s.seat === reading.seat));
   node("flow-to", to);
 
-  const session = latestSession(kind);
-  text("switch-session", session
-    ? `Your latest ${toolName} session: ${tilde(session.folder) ?? "no folder"}${session.endedAt ? `, ${ago(session.endedAt)}` : ""}.`
-    : `No ${toolName} session is known in this range, so there is no command to show yet. Pick a longer range or start a session first.`);
-  get("switch-body").hidden = get("switch-flow").hidden = !session;
-  if (!session) return;
-  const input = { tool: kind, fromSeat: reading.seat ?? from?.seats[0]?.seat ?? null, toId: to.id, sessionId: session.id };
+  // The session comes from the folder being left, and main looks only in a folder it found on disk.
+  if (!from?.found) {
+    text("switch-session", "Usage Harbor cannot tell which folder holds this account's sessions, so there is no command to show.");
+    get("switch-body").hidden = get("switch-flow").hidden = true;
+    return;
+  }
+  const input = { tool: kind, fromId: from.id, toId: to.id };
   const key = JSON.stringify(input);
-  if (switchAsk?.key !== key) {
-    switchAsk = { key, result: null };
-    switchCopied = "";
-    if (switchFlow !== "open") switchFlow = "picked";
-    const answer = result => { if (switchAsk.key === key) { switchAsk.result = result; renderSwitch(); } };
+  // An import can bring a newer session, so the folder is looked at again then.
+  if (switchAsk?.key !== key || switchAsk.at !== state.updatedAt) {
+    const last = switchAsk?.key === key ? switchAsk.result : null;
+    switchAsk = { key, at: state.updatedAt, result: last };
+    const answer = result => {
+      if (switchAsk.key !== key) return;
+      // Another pair of folders or another session starts the strip and the copy note over.
+      if (!last || last.session?.id !== result.session?.id) {
+        switchCopied = "";
+        if (switchFlow !== "open") switchFlow = "picked";
+      }
+      switchAsk.result = result;
+      renderSwitch();
+    };
     harbor.switchCommand(input).then(answer, error => answer({ error: errorText(error) }));
   }
+  const result = switchAsk.result;
+  const session = result?.session;
+  text("switch-session", !result ? "" : result.error ? switchProse(result.error, toolName) : session
+    ? `Your latest ${toolName} session in ${folder(from)}${sessionFolder(kind, session.id)}, ${ago(session.at)}.`
+    : `No ${toolName} session was found in ${folder(from)}, so there is no command to show.`);
+  get("switch-body").hidden = get("switch-flow").hidden = !session;
+  if (!session) return;
   get("switch-flow").className = "flow phase-" + switchFlow;
-  switchNow = { tool: kind, toolName, fromId: from?.id, toId: to.id, sessionId: session.id };
-  const result = switchAsk.result ?? {};
-  text("switch-command", result.error ? switchProse(result.error, toolName) : (shell === "windows" ? result.powershell : result.posix && shortCommand(result.posix)) ?? "");
+  switchNow = { tool: kind, toolName, fromId: from.id, toId: to.id, sessionId: session.id };
+  text("switch-command", shell === "windows" ? result.powershell : shortCommand(result.posix));
   get("switch-cross").hidden = !result.crosses;
   get("switch-notes").replaceChildren(...(result.notes ?? []).map(note => el("li", null, switchProse(note, toolName))));
-  get("switch-copy").disabled = !from;
-  text("switch-copied", from ? switchCopied : "Usage Harbor cannot tell which folder this seat's sessions are in, so it cannot copy one.");
+  text("switch-copied", switchCopied);
+}
+
+// The project folder of a session the ledger has read, for the card's line. A folder not yet added has none.
+function sessionFolder(kind, id) {
+  const folder = (state.sessions ?? []).find(s => s.source === SESSION_SOURCES[kind] && s.id === id)?.folder;
+  return folder ? `: ${tilde(folder)}` : "";
 }
 
 function renderWindowUse() {
@@ -1767,6 +1819,10 @@ get("folder-form").addEventListener("submit", async event => {
   } finally {
     button.disabled = false;
   }
+});
+get("switch-open").addEventListener("click", () => {
+  switchOpen = !switchOpen;
+  renderSwitch();
 });
 get("switch-to").addEventListener("change", event => {
   switchTo = event.target.value;
