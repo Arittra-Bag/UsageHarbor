@@ -71,3 +71,28 @@ test('reads the Windows roaming folder and GOOSE_PATH_ROOT', async () => {
   const custom = await run(home, { platform: 'linux', env: { GOOSE_PATH_ROOT: root } });
   assert.deepStrictEqual(custom.rows.map((row) => [row.extId, row.model]), [['goose:c1', null]]);
 });
+
+// Goose 1.61 schema: input is the whole prompt and the cache columns are parts of it (oi-kit-provider-types token_usage.rs).
+test('reads the cache split of current Goose builds', async () => {
+  const dir = path.join(home, '.local', 'share', 'goose', 'sessions');
+  fs.mkdirSync(dir, { recursive: true });
+  const file = path.join(dir, 'sessions.db');
+  let db = new DatabaseSync(file);
+  db.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, working_dir TEXT, created_at TIMESTAMP, updated_at TIMESTAMP,
+    accumulated_input_tokens INTEGER, accumulated_output_tokens INTEGER, accumulated_cache_read_tokens INTEGER,
+    accumulated_cache_write_tokens INTEGER, provider_name TEXT, model_config_json TEXT)`);
+  db.exec(`INSERT INTO sessions VALUES ('c1', '/w/app', '2026-11-01 10:00:00', '2026-11-01 10:05:00', 1000, 50, 700, 200, 'anthropic', '{"model_name":"claude-sonnet-4-5"}'),
+    ('old', '/w/app', '2026-11-01 09:00:00', '2026-11-01 09:05:00', 900, 40, 600, 0, 'anthropic', '{"model_name":"claude-sonnet-4-5"}')`);
+  db.close();
+  // A state saved before the cache columns were read holds input and output only.
+  const first = await run(home, { state: { [`goose:${file}`]: { seen: { old: [900, 40] } } } });
+  assert.deepStrictEqual(first.rows.map((row) => [row.extId, row.input, row.cached, row.cacheWrite, row.output]), [['goose:c1', 1000, 700, 200, 50]]);
+
+  db = new DatabaseSync(file);
+  db.exec(`UPDATE sessions SET accumulated_input_tokens = accumulated_input_tokens + 500, accumulated_output_tokens = accumulated_output_tokens + 10,
+    accumulated_cache_read_tokens = accumulated_cache_read_tokens + 400, updated_at = '2026-11-01 11:00:00'`);
+  db.close();
+  const grown = await run(home, { state: first.states });
+  assert.deepStrictEqual(grown.rows.map((row) => [row.extId, row.input, row.cached, row.cacheWrite, row.output]),
+    [['goose:c1:1050', 500, 400, 0, 10], ['goose:old:940', 500, 400, 0, 10]]);
+});
