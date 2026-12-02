@@ -352,6 +352,13 @@ async function main() {
     await tools.getByRole("heading", { name: /^Codex/ }).waitFor();
     await tools.getByRole("heading", { name: /^Copilot CLI/ }).waitFor();
     assert.notEqual(await page.locator("#suggest-summary").textContent(), "Working out suggestions.");
+    // Plan for opens on the folder with the most room, which need not be the default one, so the default folder's plan
+    // is picked before its lines are read.
+    const seatPick = page.locator("#sg-claude-seat");
+    const seatNames = await seatPick.locator("option").allTextContents();
+    const defaultSeat = seatNames.find(name => name.startsWith("Default folder"));
+    assert.ok(defaultSeat, `Plan for lists the default folder: ${seatNames.join(", ")}`);
+    await seatPick.selectOption({ label: defaultSeat });
     assert.equal(await page.locator("#sg-claude-main").textContent(), "/model claude-sonnet-5-5");
     assert.equal(await page.locator("#sg-codex-main").textContent(), 'model = "gpt-6.2-sol"');
     // The prompt and the pins name the same versions as the table, and each row shows its version's list price.
@@ -399,14 +406,33 @@ async function main() {
     await page.evaluate(() => refresh());
     assert.equal(await page.evaluate(() => document.activeElement.dataset.copy), "sg-claude-role-2", "A refresh must not take focus off Copy.");
     if (shots) await page.screenshot({ path: path.join(shots, "suggestions.png"), fullPage: true });
-    // Plan for shows another seat's plan. The work seat is past the first alert mark, so its plan leads with that limit,
-    // then starts Claude Code in the default folder, which has room, or moves to Haiku 5.5 where that folder has no reading.
-    await page.locator("#sg-claude-seat").selectOption({ label: "work · Acme · Standard" });
     const claudeCard = page.locator("[aria-labelledby=sg-claude-title]");
-    await claudeCard.locator(".answer .mid").getByText(/^The 5 hour limit is 96% used and resets at /).waitFor();
-    assert.match(await page.locator("#sg-claude-main").textContent(), process.platform === "win32"
-      ? /^& \{ \$old = \$env:CLAUDE_CONFIG_DIR; try \{ \$env:CLAUDE_CONFIG_DIR = '.+\\\.claude-work'; claude --model claude-haiku-5-5 \}/
-      : /^claude --model claude-sonnet-5-5$/);
+    const lead = claudeCard.locator(".answer .mid");
+    // A folder other than the default one starts Claude Code there through its folder variable, in either shell. The
+    // walk picks the shell in other views, so each form is drawn here and the walk's choice goes back after.
+    const side = seatNames.find(name => name.startsWith("side "));
+    if (side) {
+      await seatPick.selectOption({ label: side });
+      const run = "claude --model claude-sonnet-5-5";
+      const sideDir = path.join(home, ".claude-side");
+      const forms = { windows: `& { $old = $env:CLAUDE_CONFIG_DIR; try { $env:CLAUDE_CONFIG_DIR = '${sideDir}'; ${run} } finally { $env:CLAUDE_CONFIG_DIR = $old } }`,
+        posix: process.platform === "win32" ? `CLAUDE_CONFIG_DIR='${sideDir}' ${run}` : `CLAUDE_CONFIG_DIR=~/'.claude-side' ${run}` };
+      const walkShell = await page.evaluate(() => shell);
+      for (const [form, line] of Object.entries(forms)) {
+        await page.evaluate(value => { shell = value; renderSuggestions(); }, form);
+        assert.equal(await page.locator("#sg-claude-main").textContent(), line);
+      }
+      await page.evaluate(value => { shell = value; renderSuggestions(); }, walkShell);
+    }
+    // The work seat is past the first alert mark, so its plan leads with that limit. It then starts Claude Code in the
+    // folder the answer names, the one under the mark with the most room, or moves to Haiku 5.5 in the work folder when no
+    // other folder has a reading.
+    await seatPick.selectOption({ label: "work · Acme · Standard" });
+    await lead.getByText(/^The 5 hour limit is 96% used and resets at /).waitFor();
+    const roomy = /Switch to the (\w+) folder/.exec(await lead.textContent())?.[1];
+    const start = await page.locator("#sg-claude-main").textContent();
+    if (roomy === "default") assert.equal(start, "claude --model claude-sonnet-5-5");
+    else assert.match(start, new RegExp(`\\.claude-${roomy ?? "work"}'.* claude --model claude-${roomy ? "sonnet" : "haiku"}-5-5\\b`));
     await claudeCard.getByText(/^Run it in a terminal from your project's folder\./).waitFor();
     if (shots) await page.screenshot({ path: path.join(shots, "suggestions-seat.png"), fullPage: true });
     await page.locator('a[href="#overview"]').first().click();
