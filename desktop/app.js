@@ -75,16 +75,15 @@ const tone = id => "t-" + (COLOURED.has(id) ? id : "muted");
 const swatch = id => { const s = el("span", "swatch " + tone(id)); s.setAttribute("aria-hidden", "true"); return s; };
 
 // The files in icons/, named by source id or maker. test/ui-insight.test.cjs keeps this list in step with the folder.
-const ICONS = new Set(["amp", "antigravity", "claude-code", "cline", "codebuddy", "codex", "command-code", "copilot-chat", "copilot",
-  "gemini", "goose", "grok-build", "ibm-bob", "junie", "kilo-cli", "kimi", "maker-anthropic", "maker-deepseek", "maker-google", "maker-meta",
+const ICONS = new Set(["amp", "antigravity", "cline", "codebuddy", "codex", "command-code", "copilot-chat", "copilot",
+  "gemini", "goose", "grok-build", "ibm-bob", "junie", "kilo-cli", "kimi", "maker-deepseek", "maker-google", "maker-meta",
   "maker-mistral", "maker-moonshot", "maker-openai", "maker-qwen", "maker-xai", "maker-zhipu", "mistral-vibe", "openclaw", "opencode", "pi",
   "qwen", "zcode", "zed"]);
-// The Claude marks must keep their own colour, so they are images. The rest are masks in the text colour, for both themes.
-const OWN_COLOUR = new Set(["claude-code", "maker-anthropic"]);
+// Every drawn mark is a mask in the text colour, so all of them look alike in both themes and the colour dot names the series.
+// Claude Code and Anthropic have no drawing on purpose: Anthropic's trademark guidelines allow no recoloured logo (icons/NOTICE.md).
 function logo(file, name) {
   let mark;
-  if (OWN_COLOUR.has(file)) { mark = el("img", "logo"); mark.src = `icons/${file}.svg`; mark.alt = ""; }
-  else if (ICONS.has(file)) { mark = el("i", "logo mask"); mark.style.maskImage = `url("icons/${file}.svg")`; }
+  if (ICONS.has(file)) { mark = el("i", "logo mask"); mark.style.maskImage = `url("icons/${file}.svg")`; }
   else mark = el("i", "logo letter", (String(name ?? "").trim()[0] ?? "?").toUpperCase());
   mark.setAttribute("aria-hidden", "true");
   return mark;
@@ -1535,7 +1534,8 @@ for (const chip of document.querySelectorAll("[data-threshold]")) {
 }
 for (const radio of document.querySelectorAll("[name=window]")) {
   radio.addEventListener("change", () => { windowPick = radio.value; morph(renderWindowUse); });
-  radio.after(logo(radio.value === "claude" ? "claude-code" : "codex"));
+  const tool = radio.value === "claude" ? "claude-code" : "codex";
+  radio.after(logo(tool, TOOL_NAMES[tool]));
 }
 get("add-folder").addEventListener("click", () => {
   text("folder-error", "");

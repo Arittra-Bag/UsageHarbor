@@ -237,14 +237,15 @@ async function main() {
     assert.match(await page.locator("#chart-readout").textContent(), /Claude Code \$.* · Codex \$/);
     assert.equal(await page.locator("details, summary, [title]:is(.bar, .calendar span, .rhythm i)").count(), 0);
     if (shots) await page.screenshot({ path: path.join(shots, "overview.png"), fullPage: true });
-    // Tool and maker marks: Claude's own-colour images and masks in the text colour for the rest.
-    const claudeMark = page.locator("#legend img.logo[src$='claude-code.svg']");
+    // Tool and maker marks are masks in the text colour. Anthropic's guidelines allow no recoloured logo, so Claude Code
+    // and Claude models get a letter mark, as tools without a drawing do, and no mark keeps a colour of its own.
+    const claudeMark = page.locator("#legend li", { hasText: "Claude Code" }).locator(".logo.letter");
     await claudeMark.waitFor();
-    await page.waitForFunction(() => document.querySelector("#legend img.logo").naturalWidth > 0);
-    assert.equal(await claudeMark.getAttribute("aria-hidden"), "true");
+    assert.deepEqual([await claudeMark.textContent(), await claudeMark.getAttribute("aria-hidden")], ["C", "true"]);
+    assert.equal(await page.locator("img.logo, .logo[style*='claude'], .logo[style*='anthropic']").count(), 0);
     assert.match(await page.locator("#legend .logo.mask").first().evaluate(node => getComputedStyle(node).maskImage), /codex\.svg/);
-    assert.equal(await page.locator("#models img.logo[src$='maker-anthropic.svg']").count(), 1);
-    assert.match(await page.locator("#models .logo.mask").first().evaluate(node => getComputedStyle(node).maskImage), /maker-openai\.svg/);
+    assert.ok((await page.locator("#models .logo.letter").allTextContents()).includes("C"));
+    assert.ok(await page.locator("#models .logo.mask[style*='maker-openai.svg']").count() > 0);
     // A project row opens its plan in the slide-over: the suggestion, then every card, a quiet line where one has nothing yet.
     await page.locator("#projects .row-link").first().click();
     await page.locator("#sheet[open]").waitFor();
@@ -311,7 +312,7 @@ async function main() {
     await page.locator("#app-chips").getByRole("button", { name: "All apps" }).click();
     await page.locator("#app-chips").getByRole("button", { name: "All apps", pressed: true }).waitFor();
     assert.equal(await page.locator("#sessions tr").count(), all);
-    assert.equal(await page.locator("#sessions img.logo[src$='claude-code.svg']").count() > 0, true);
+    assert.ok((await page.locator("#sessions .logo.letter").allTextContents()).includes("C"));
     if (shots) await page.screenshot({ path: path.join(shots, "activity.png"), fullPage: true });
     await page.locator('a[href="#budgets"]').first().click();
     await page.locator("#plan-anthropic").fill("100");
