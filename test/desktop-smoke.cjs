@@ -359,9 +359,9 @@ async function main() {
     assert.equal(JSON.parse(await page.locator("#sg-claude-pins").textContent()).env.ANTHROPIC_DEFAULT_HAIKU_MODEL, "claude-haiku-5-5");
     assert.match(await page.locator("#sg-codex-prompt").textContent(), /\n- Research and search: gpt-6-luna, high effort\n/);
     assert.equal(await page.locator("#sg-codex-pins").count(), 0, "Codex takes full ids in a prompt, so it needs no pins.");
-    // Copilot CLI spells ids with dots, and its prompt says where the premium requests limit stands.
+    // Copilot CLI spells ids with dots, and its prompt says where the AI credits limit stands.
     assert.equal(await page.locator("#sg-copilot-main").textContent(), "/model claude-sonnet-5.5");
-    assert.match(await page.locator("#sg-copilot-prompt").textContent(), /\nMy premium requests limit is 25% used and resets [^\n]+\.\n[\s\S]*\n- Research and search: gpt-6-luna\n/);
+    assert.match(await page.locator("#sg-copilot-prompt").textContent(), /\nMy AI credits limit is 25% used and resets [^\n]+\.\n[\s\S]*\n- Research and search: gpt-6-luna\n/);
     assert.equal(await page.locator("#sg-copilot-pins").count(), 0, "Copilot takes full ids in a prompt, so it needs no pins.");
     await page.locator("[aria-labelledby=sg-copilot-title] .roles").getByText("Prompts over 272K tokens: $0.20 in, $0.75 out").waitFor();
     await page.locator("[aria-labelledby=sg-copilot-title]").getByText(/^Copilot bills tokens in AI credits worth \$0\.01 each/).waitFor();

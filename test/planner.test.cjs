@@ -321,7 +321,7 @@ test("each role row shows the list price of its exact version, with the long pro
 
 test("a Copilot CLI card names Copilot's own ids, dates its monthly reset and says how the allowance comes back", () => {
   const { models } = require("../desktop/pricing.cjs").loadCatalog();
-  // A week of two-hour sessions, a point of premium requests each, and a reset at the start of next month.
+  // A week of two-hour sessions, a point of AI credits each, and a reset at the start of next month.
   const reset = Date.parse("2027-01-01T00:00:00.000Z");
   const { calls } = work("copilot", "copilot", "premium requests", WEEK, { cost: 1, rise: 1, model: "claude-sonnet-5.5", readingsFor: [] });
   const readings = WEEK.flatMap(ago => [reading("copilot", "premium requests", NOW - ago * DAY, 30, reset),
@@ -329,7 +329,7 @@ test("a Copilot CLI card names Copilot's own ids, dates its monthly reset and sa
   const plan = used => suggestions({ calls, readings: [...readings, reading("copilot", "premium requests", NOW - 5 * MINUTE, used, reset)],
     prices: models, now: NOW, timeZone: "UTC", locale: "en-US" });
   const { summary, tools: [copilot] } = plan(40);
-  assert.equal(summary, "For your next long task, Copilot CLI has the most room. About 48 hours of work at your usual pace before its premium requests limit.");
+  assert.equal(summary, "For your next long task, Copilot CLI has the most room. About 48 hours of work at your usual pace before its AI credits limit.");
   assert.equal(copilot.name, "Copilot CLI");
   assert.deepEqual(copilot.main, { head: "Claude Sonnet 5.5.", line: "/model claude-sonnet-5.5",
     text: "Copilot CLI's default model, which its reference names for general-purpose coding. Your usual session fits in the room left." });
@@ -342,7 +342,7 @@ test("a Copilot CLI card names Copilot's own ids, dates its monthly reset and sa
   ]);
   // A reset a month away carries its date, since a weekday alone could name four of them.
   assert.equal(copilot.prompt, "Follow this model plan for the task below, so my Copilot CLI limits last until they reset.\n"
-    + "My premium requests limit is 40% used and resets Friday, January 1 at 12:00 AM.\n"
+    + "My AI credits limit is 40% used and resets Friday, January 1 at 12:00 AM.\n"
     + "When you start a subagent, set its model for its kind of work:\n- Research and search: gpt-6-luna\n"
     + "- Architecture and planning: claude-opus-5.5\n- Implementation: claude-sonnet-5.5\n- Review: claude-sonnet-5.5\n\nTask:");
   assert.equal(copilot.pins, null);
@@ -350,13 +350,34 @@ test("a Copilot CLI card names Copilot's own ids, dates its monthly reset and sa
   assert.deepEqual(copilot.resets, ["Copilot's allowance comes back at the monthly reset. Before then, more room takes a plan upgrade or a budget for extra usage, which on Business and Enterprise seats you ask your admin for."]);
   // Past the first alert mark the card leads with the limit and its dated reset, then moves to GPT-6 Luna.
   const [tight] = plan(90).tools;
-  assert.equal(tight.answer, "The premium requests limit is 90% used and resets Friday, January 1 at 12:00 AM. Use GPT-6 Luna until it resets.");
+  assert.equal(tight.answer, "The AI credits limit is 90% used and resets Friday, January 1 at 12:00 AM. Use GPT-6 Luna until it resets.");
   assert.deepEqual(tight.main, { head: "GPT-6 Luna.", line: "/model gpt-6-luna",
     text: "It has the lowest price per token of the models below. Claude Sonnet 5.5 again once it resets Friday, January 1 at 12:00 AM." });
   // A limit that reads 100% used, as the bar rounds it, waits for the reset.
-  assert.equal(plan(99.9).tools[0].answer, "The premium requests limit is 100% used and resets Friday, January 1 at 12:00 AM. Wait for the reset.");
+  assert.equal(plan(99.9).tools[0].answer, "The AI credits limit is 100% used and resets Friday, January 1 at 12:00 AM. Wait for the reset.");
   assert.match(planHeadroom({ calls, readings: [...readings, reading("copilot", "premium requests", NOW - 5 * MINUTE, 99.9, reset)], now: NOW,
     timeZone: "UTC", locale: "en-US", project: null }).lines.join(" "), /Resets Friday, January 1 at 12 AM\./);
+});
+
+test("sentences call Copilot's monthly window AI credits, as GitHub does, and readings keep the stored name", () => {
+  // https://docs.github.com/en/copilot/get-started/plans calls it a monthly allowance of AI credits.
+  const reset = Date.parse("2027-01-01T00:00:00.000Z");
+  const { calls } = work("copilot", "copilot", "premium requests", WEEK, { cost: 1, rise: 1, model: "claude-sonnet-5.5", readingsFor: [] });
+  const readings = WEEK.flatMap(ago => [reading("copilot", "premium requests", NOW - ago * DAY, 30, reset),
+    reading("copilot", "premium requests", NOW - ago * DAY + 2 * HOUR, 31, reset)]);
+  const data = used => ({ calls, readings: [...readings, reading("copilot", "premium requests", NOW - 5 * MINUTE, used, reset)],
+    prices: ROLE_PRICES, now: NOW, timeZone: "UTC", locale: "en-US", project: null });
+  const texts = used => {
+    const { summary, tools: [copilot] } = suggestions(data(used));
+    return [summary, copilot.answer, copilot.estimate, copilot.main.text, copilot.prompt, ...copilot.room.map(window => window.text),
+      ...planHeadroom(data(used)).lines, ...runway(data(used)).lines].filter(Boolean);
+  };
+  // Room to spare, past the first alert mark, and too full to rank.
+  for (const used of [40, 90, 99.9]) for (const line of texts(used)) assert.doesNotMatch(line, /premium requests/, line);
+  assert.ok(texts(40).includes("Copilot CLI AI credits: about 48 hours of work left."));
+  assert.match(suggestions(data(90)).tools[0].prompt, /\nWork without subagents until the AI credits limit resets\.\n/);
+  // The limit bars find each window's room note by the stored name.
+  assert.deepEqual(suggestions(data(40)).tools[0].room.map(window => window.name), ["premium requests"]);
 });
 
 test("suggestions hand searches to subagents only when main calls cost twice as much", () => {

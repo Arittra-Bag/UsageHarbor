@@ -86,6 +86,9 @@ function timed(rows, from, now, keep) {
 const activeHours = rows => new Set(rows.map(({ t }) => Math.floor(t / QUARTER))).size / 4;
 // A window's length from its name ("5 hour", "weekly", Copilot's monthly "premium requests"). An unknown name never expires.
 const windowMs = name => name === "weekly" ? 7 * DAY : name === "premium requests" ? 31 * DAY : parseFloat(name) * HOUR || Infinity;
+// A window's name as sentences print it. GitHub now calls Copilot's monthly allowance AI credits
+// (https://docs.github.com/en/copilot/get-started/plans). Readings keep the stored name, which windows are keyed on.
+const limitName = name => name === "premium requests" ? "AI credits" : name;
 const sameWindow = (a, b) => a.resetsAt === b.resetsAt || Math.abs(Date.parse(a.resetsAt) - Date.parse(b.resetsAt)) < SAME_WINDOW;
 
 // Planner open question 1: does limit use track API-equivalent cost? Per limit source and window name over the last
@@ -193,8 +196,8 @@ function planHeadroom(opts) {
   const lines = [];
   if (!pick) lines.push("No plan is the pick. Every plan with a limit reading is at 95% or more.");
   else {
-    const room = pick.binding.lasts ? `Its ${pick.binding.name} limit lasts until it resets.`
-      : `${capital(hrs(pick.hours))} of work ${pace(pick)} before its ${pick.binding.name} limit.`;
+    const room = pick.binding.lasts ? `Its ${limitName(pick.binding.name)} limit lasts until it resets.`
+      : `${capital(hrs(pick.hours))} of work ${pace(pick)} before its ${limitName(pick.binding.name)} limit.`;
     // Within 20 percent of each other is a tie.
     lines.push(next && next.hours >= pick.hours * 0.8 ? `For ${where}, ${pick.name} and ${next.name} both have room. ${pick.name}: ${room}`
       : `For ${where}, ${pick.name} has the most room. ${room}`);
@@ -203,8 +206,8 @@ function planHeadroom(opts) {
     if (plan === pick) continue;
     const { binding } = plan;
     const resets = binding.resets === null ? "" : ` Resets ${resetsText(binding.resets, now, opts)}.`;
-    lines.push(binding.lasts ? `${plan.name}: its ${binding.name} window lasts until it resets.${resets}`
-      : `${plan.name}: ${hrs(plan.hours)} ${pace(plan)} before its ${binding.name} window fills.${resets}`);
+    lines.push(binding.lasts ? `${plan.name}: its ${limitName(binding.name)} window lasts until it resets.${resets}`
+      : `${plan.name}: ${hrs(plan.hours)} ${pace(plan)} before its ${limitName(binding.name)} window fills.${resets}`);
   }
   for (const plan of all) if (plan.stale) lines.push(`${plan.name}: its limit reading is over 30 minutes old, so it is not ranked.`);
   if (ranked.some(plan => !plan.binding.byCost)) lines.push("Limit use did not follow cost closely, so pace here is limit percent per active hour.");
@@ -262,7 +265,7 @@ function runway(opts) {
     if (plan.stale) continue;
     for (const window of plan.windows) {
       if (window.hours === null) continue;
-      const head = `${plan.name} ${window.name}: ${hrs(window.hours)} of work left.`;
+      const head = `${plan.name} ${limitName(window.name)}: ${hrs(window.hours)} of work left.`;
       // A 5 hour window is too short for a rhythm.
       if (window.name !== "weekly" || window.resets === null) { lines.push(head); continue; }
       const week = weekly(calls, plan.tool, window, now, timeZone);
@@ -519,9 +522,9 @@ function priceText(entry) {
 // of the kind.
 function promptText(plan, rows, { hold, last, yes, now, zone }) {
   const limits = plan.windows.filter(window => !window.stale).map(window =>
-    `My ${window.name} limit is ${Math.round(window.usedPercent)}% used${window.resets ? ` and resets ${resetsExact(window.resets, now, zone)}` : ""}.`);
+    `My ${limitName(window.name)} limit is ${Math.round(window.usedPercent)}% used${window.resets ? ` and resets ${resetsExact(window.resets, now, zone)}` : ""}.`);
   const lines = [`Follow this model plan for the task below${last && limits.length ? `, so my ${plan.name} limits last until they reset` : ""}.`, ...limits];
-  if (hold) lines.push(`Work without subagents until the ${hold} limit resets.`);
+  if (hold) lines.push(`Work without subagents until the ${limitName(hold)} limit resets.`);
   else {
     if (yes) lines.push("Hand searches and research to subagents.");
     lines.push(plan.tool === "codex" ? "When you spawn a subagent, ask for the model and reasoning effort for its kind of work:"
@@ -607,8 +610,8 @@ function suggestions(opts) {
       }
       const pick = cheap ? research : main;
       const binding = plan.binding;
-      const lead = warn && `The ${warn.name} limit is ${Math.round(warn.usedPercent)}% used${warn.resets ? ` and resets ${resetsExact(warn.resets, now, opts)}` : ""}.`;
-      const answer = roomy ? `${lead} Switch to ${folderName(roomy.seat)}, which has used ${Math.round(roomy.top.usedPercent)}% of its ${roomy.top.name} limit.`
+      const lead = warn && `The ${limitName(warn.name)} limit is ${Math.round(warn.usedPercent)}% used${warn.resets ? ` and resets ${resetsExact(warn.resets, now, opts)}` : ""}.`;
+      const answer = roomy ? `${lead} Switch to ${folderName(roomy.seat)}, which has used ${Math.round(roomy.top.usedPercent)}% of its ${limitName(roomy.top.name)} limit.`
         : wait ? `${lead} Wait for the reset.`
         : warn ? `${lead} Use ${research.name} ${warn.resets ? "until it resets" : "for now"}.`
         : tight ? `${research.name} ${binding.resets ? `until ${at(binding.resets)}` : "for now"}, then ${main.name}`
@@ -618,7 +621,7 @@ function suggestions(opts) {
       const model = roomy ? { head: `${main.name}, in ${folderName(roomy.seat)}.`, text: there ? `The line below starts ${plan.name} there.` : `Start ${plan.name} there.`, start: there }
         : wait ? { head: "Wait for the reset.", text: `${main.name} again${after(warn)}.` }
         : warn ? { head: `${research.name}.`, text: `It has the lowest price per token of the models below. ${main.name} again${after(warn)}.`, ...line(research) }
-        : tight ? { head: `${research.name}.`, text: `Your usual session runs ${hrs(usual.hours)}, and the ${binding.name} limit has ${hrs(plan.hours)} of work left. ${main.name} again${after(binding)}.`, ...line(research) }
+        : tight ? { head: `${research.name}.`, text: `Your usual session runs ${hrs(usual.hours)}, and the ${limitName(binding.name)} limit has ${hrs(plan.hours)} of work left. ${main.name} again${after(binding)}.`, ...line(research) }
         : { head: `${main.name}.`, text: `${main.note}.${usual && plan.hours !== null && !plan.stale ? " Your usual session fits in the room left." : ""}`, ...line(main) };
       // What a usual session would cost here. Not shown when the work moves to another folder or waits for the reset.
       let estimate = null;
@@ -631,7 +634,7 @@ function suggestions(opts) {
           const pace = plan.pace[window.name];
           if (!pace || pace.hours < 4 || pace.rise < 10) return null;
           const share = pace.tracks ? cost * pace.k : usual.hours * pace.perHour;
-          return `${share < 1 ? "under 1%" : `about ${Math.round(share)}%`} of the ${window.name} limit`;
+          return `${share < 1 ? "under 1%" : `about ${Math.round(share)}%`} of the ${limitName(window.name)} limit`;
         }).filter(Boolean);
         estimate = `A session like your usual one runs ${hrs(usual.hours)}. On ${yes ? "these models" : "this model"} it would cost about ${usd(cost)} at API prices`
           + (shares.length ? ` and use ${shares.join(" and ")}.` : ".");
