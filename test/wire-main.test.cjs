@@ -54,8 +54,16 @@ test("two seats of one tool keep their own reading and the default account keeps
   const history = ledger.report({ now: new Date(now + 4000), days: 1, timeZone: "UTC" }).limitHistory.claude;
   assert.deepEqual(history.map(point => point.usedPercent), [45]);
   assert.deepEqual(ledger.plannerRows(iso(now - HOUR)).readings.map(reading => reading.usedPercent), [40, 45]);
+  // Suggestions read every seat, with the default account's readings marked mine.
+  assert.deepEqual(ledger.plannerRows(iso(now - HOUR), true).readings.map(reading => [reading.seat, reading.usedPercent, reading.mine]),
+    [[hash("org-home"), 40, 1], [hash("org-work"), 90, 0], [hash("org-home"), 45, 1]]);
   assert.deepEqual([ledger.limitAt("claude"), ledger.limitAt("claude", "statusline"), ledger.limitAt("claude", "codex-check")],
     [iso(now + 3000), iso(now + 3000), null]);
+  // Every write counts, so Suggestions can tell the ledger has not changed without reading it again.
+  const changes = ledger.changes();
+  assert.equal(ledger.changes(), changes);
+  ledger.setLimit("claude", { at: iso(now + 3500), seat: "org-home", windows: window(46) });
+  assert.ok(ledger.changes() > changes);
 });
 
 test("a reading with reset times beats a fresher one without, and other seats alone leave the default part empty", t => {
@@ -225,7 +233,7 @@ test("the main process wiring", async t => {
   const electron = {
     app: { setPath: (name, value) => { paths[name] = value; }, getPath: name => paths[name] ?? root, isPackaged: false,
       requestSingleInstanceLock: () => true, on: (name, fn) => events.set(name, fn), whenReady: () => Promise.resolve(), quit() {},
-      getLoginItemSettings: () => ({}), setLoginItemSettings() {}, setAppUserModelId() {} },
+      getLoginItemSettings: () => ({}), setLoginItemSettings() {}, setAppUserModelId() {}, getLocale: () => "en-US" },
     BrowserWindow: class {
       constructor(given) { options.push(given); this.webContents = webContents; }
       isDestroyed() { return false; } isMinimized() { return false; } once() {} on() {} loadFile() {} show() {} focus() {} setBackgroundColor() {}
@@ -471,8 +479,15 @@ test("the main process wiring", async t => {
   });
 
   await t.test("suggestions show the Codex check's banked resets, and only role table pages open", async () => {
-    const codex = (await call("suggestions")).tools.find(tool => tool.tool === "codex");
+    const { tools } = await call("suggestions");
+    const codex = tools.find(tool => tool.tool === "codex");
     assert.equal(codex.name, "Codex");
+    // Each Claude Code seat has a plan, the default account's first. The work folder has the most room, so the card
+    // shows its plan, whose lines start Claude Code in that folder.
+    const claude = tools.find(tool => tool.tool === "claude-code");
+    assert.deepEqual(claude.plans.map(plan => plan.seat), [hash("org-home"), hash("org-work")]);
+    assert.equal(claude.seat, hash("org-work"));
+    assert.equal(claude.main.start.posix, `CLAUDE_CONFIG_DIR='${join(home, ".claude-work")}' claude --model claude-sonnet-5-5`);
     assert.match(codex.resets[0], /^2 banked resets\. The first expires on [A-Z][a-z]+ \d{1,2}\.$/);
     // The banked resets sit in the reading without any account detail.
     const db = new DatabaseSync(join(profile, "usage.sqlite"), { readOnly: true });

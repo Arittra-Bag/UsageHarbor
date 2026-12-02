@@ -190,4 +190,4 @@ function price(row) {
   return bundled(row);
 }
 
-module.exports = { SOURCE, BUNDLED, trimCatalog, loadCatalog, lookup, createPricer, price, refreshCatalog };
+module.exports = { SOURCE, BUNDLED, trimCatalog, loadCatalog, lookup, costOf, createPricer, price, refreshCatalog };

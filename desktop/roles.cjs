@@ -66,6 +66,18 @@ const role = (tool, work) => ROLES.find(row => row.tool === tool && row.work ===
 const toml = row => [`model = "${row.id}"`, row.effort && `model_reasoning_effort = "${row.effort}"`].filter(Boolean).join("\n");
 // The setting for the main session: a slash command in Claude Code and Copilot CLI, config.toml keys in Codex.
 const sessionLine = row => row.tool === "codex" ? toml(row) : `/model ${row.id}`;
+// A command that starts a new session on a row's model, in another folder through the tool's own variable when dir is
+// given, for POSIX shells and PowerShell. Both tools take --model with a full id, and Codex an effort through -c, per
+// https://code.claude.com/docs/en/cli-reference and https://learn.chatgpt.com/docs/cli/reference (read 2026-12-02).
+const STARTS = { "claude-code": { command: "claude", variable: "CLAUDE_CONFIG_DIR" }, codex: { command: "codex", variable: "CODEX_HOME" } };
+function startLine(row, dir = null) {
+  const { command, variable } = STARTS[row.tool];
+  const run = [command, "--model", row.id, row.effort && `-c model_reasoning_effort=${row.effort}`].filter(Boolean).join(" ");
+  if (!dir) return { posix: run, powershell: run };
+  // Quoted as the switch card's command is. In PowerShell the variable lasts for this one command, as in POSIX.
+  return { posix: `${variable}='${dir.replace(/'/g, "'\\''")}' ${run}`,
+    powershell: `& { $old = $env:${variable}; try { $env:${variable} = '${dir.replace(/['‘’‚‛]/g, "$&$&")}'; ${run} } finally { $env:${variable} = $old } }` };
+}
 // The setting in one agent's own file: frontmatter in Claude Code and Copilot CLI, a custom agent file in Codex.
 const agentLine = row => row.tool === "codex" ? toml(row) : `model: ${row.id}`;
 // The setting for subagents doing this row's work: [agents] defaults in Codex, the one subagent's own file in Claude Code.
@@ -83,4 +95,4 @@ function pinsLine(tool) {
   return JSON.stringify({ env }, null, 2);
 }
 
-module.exports = { CHECKED, ROLES, WORK, NOTES, SOURCES, role, sessionLine, agentLine, defaultsLine, spawnText, pinsLine };
+module.exports = { CHECKED, ROLES, WORK, NOTES, SOURCES, role, sessionLine, startLine, agentLine, defaultsLine, spawnText, pinsLine };

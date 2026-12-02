@@ -1118,13 +1118,16 @@ async function loadSuggestions() {
   if (state) renderSuggestions();
 }
 
-// Where each copied line goes, in each tool's own terms.
+// Where each copied line goes, in each tool's own terms. {dir} is the folder of the seat the card plans for.
 const WHERE = {
   "claude-code": { main: "Type it in Claude Code. It switches this session and becomes the default for new ones.",
+    start: "Run it in a terminal from your project's folder. It starts a new Claude Code session with that folder's account and this model.",
     sub: "Goes in a subagent's file in .claude/agents.", roles: "Line for a subagent",
     prompt: "Paste it into Claude Code and write your task after Task:. Claude picks each subagent's model by these aliases.",
-    pins: "Add these to the env block of ~/.claude/settings.json and start a new session, so haiku, sonnet and opus stay on the versions above. Remove them to follow newer versions." },
-  codex: { main: "Goes near the top of ~/.codex/config.toml. New sessions use it.", sub: "Goes at the end of ~/.codex/config.toml.", roles: "Lines for an agent file",
+    pins: "Add these to the env block of {dir}/settings.json and start a new session, so haiku, sonnet and opus stay on the versions above. Remove them to follow newer versions." },
+  codex: { main: "Goes near the top of {dir}/config.toml. New sessions use it.",
+    start: "Run it in a terminal from your project's folder. It starts a new Codex session with that folder's account and this model.",
+    sub: "Goes at the end of {dir}/config.toml.", roles: "Lines for an agent file",
     prompt: "Paste it into Codex and write your task after Task:. A model and effort asked for in a prompt win over the [agents] defaults." },
   copilot: { main: "Type it in Copilot CLI. It switches this session only. Put --global after /model to make it the default for new sessions too.",
     sub: "Goes in the frontmatter of an agent file in ~/.copilot/agents or .github/agents, beside its description.", roles: "Line for an agent file",
@@ -1161,15 +1164,40 @@ function part(title, ...content) {
   return box;
 }
 
-// A verdict in bold, why, and the line to copy with where it goes.
+// A verdict in bold, why, and the line to copy with where it goes. A command that starts the tool comes in the shell
+// picked for the other commands.
 function advice(toolName, title, item, id, where) {
   const box = part(title);
   const why = el("p");
   if (item.head) why.append(el("b", null, item.head), " ");
   why.append(item.text);
   box.append(why);
-  if (item.line) box.append(codeBlock(id, item.line, `Copy the ${toolName} ${title.toLowerCase()} line`), el("p", "note", where));
+  const line = item.start ? (shell === "windows" ? item.start.powershell : shortCommand(item.start.posix)) : item.line;
+  if (line) box.append(codeBlock(id, line, `Copy the ${toolName} ${title.toLowerCase()} line`), el("p", "note", where));
   return box;
+}
+
+// The seat each card plans for once the person picks one, by limit source. Until then, or once that seat is gone, a
+// card plans for the seat with the most room.
+const plannedSeat = new Map();
+function seatPicker(tool, plan) {
+  const select = el("select");
+  select.id = `sg-${tool.source}-seat`;
+  select.append(...tool.plans.map((item, i) => {
+    const option = el("option", null, seatName(tool.source, item.seat));
+    option.value = String(i);
+    return option;
+  }));
+  select.value = String(tool.plans.findIndex(item => item.seat === plan.seat));
+  select.addEventListener("change", () => {
+    plannedSeat.set(tool.source, tool.plans[Number(select.value)].seat);
+    renderSuggestions();
+  });
+  const box = el("span", "select");
+  box.append(select);
+  const label = el("label", "field", "Plan for");
+  label.append(box);
+  return label;
 }
 
 function rolesTable(tool, id, where) {
@@ -1208,7 +1236,11 @@ function rolesTable(tool, id, where) {
 
 function toolCard(tool) {
   const id = `sg-${tool.source}`;
-  const where = WHERE[tool.tool];
+  const plan = tool.plans.find(item => plannedSeat.has(tool.source) && item.seat === plannedSeat.get(tool.source)) ?? tool;
+  // Files the lines go in sit in the planned seat's folder.
+  const home = seatHome(tool.source, plan.seat);
+  const dir = home ? tilde(home.dir) : `~/.${tool.source}`;
+  const where = Object.fromEntries(Object.entries(WHERE[tool.tool]).map(([key, value]) => [key, value.replace("{dir}", dir)]));
   const limit = state.limits?.[tool.source];
   const card = el("section", "card suggest");
   card.setAttribute("aria-labelledby", id + "-title");
@@ -1220,16 +1252,19 @@ function toolCard(tool) {
   head.append(name, el("span", "note", limit?.plan ? `${capital(limit.plan)} plan` : ""));
 
   const answer = el("div", "answer");
-  answer.append(el("p", "mid", tool.answer));
-  if (tool.estimate) answer.append(el("p", "note", tool.estimate));
+  if (tool.plans.length > 1) answer.append(seatPicker(tool, plan));
+  answer.append(el("p", "mid", plan.answer));
+  if (plan.estimate) answer.append(el("p", "note", plan.estimate));
 
-  // Every seat's bars. The planner reads the default account only, so only its bars carry hours left.
+  // Every seat's bars, each with the hours of work its own plan finds left.
   const room = part("Room left");
-  const notes = Object.fromEntries(tool.room.map(window => [window.name, window.text]));
   const seats = limit?.bySeat ?? [];
   if (seats.length) {
     const list = el("div", "seats");
-    list.append(...seats.map(reading => seatRow(tool.source, reading, tool.name, "sg-", limit.kind === "actual" && reading.seat === limit.seat ? notes : null)));
+    list.append(...seats.map(reading => {
+      const own = tool.plans.find(item => item.seat === reading.seat);
+      return seatRow(tool.source, reading, tool.name, "sg-", own && Object.fromEntries(own.room.map(window => [window.name, window.text])));
+    }));
     room.append(list);
   } else {
     const none = el("p", "note", `No limit reading from ${tool.name} yet. `);
@@ -1240,7 +1275,8 @@ function toolCard(tool) {
   }
 
   const models = el("div", "models");
-  models.append(advice(tool.name, "Main model", tool.main, id + "-main", where.main), advice(tool.name, "Subagents", tool.subagents, id + "-sub", where.sub));
+  models.append(advice(tool.name, "Main model", plan.main, id + "-main", plan.main.start ? where.start : where.main),
+    advice(tool.name, "Subagents", plan.subagents, id + "-sub", where.sub));
   // With two lines the first is the count and the second how to redeem, which reads as a note.
   const [first, ...rest] = tool.resets;
   const resets = part("Resets", el("p", rest.length ? null : "note", first), ...rest.map(line => el("p", "note", line)));
@@ -1250,7 +1286,7 @@ function toolCard(tool) {
     note.append(sourceLink(item)[0], `, checked ${fullDay.format(localDay(item.checked))}.`);
     return note;
   }));
-  const prompt = part("Prompt for your agent", codeBlock(id + "-prompt", tool.prompt, `Copy the ${tool.name} prompt`), el("p", "note", where.prompt));
+  const prompt = part("Prompt for your agent", codeBlock(id + "-prompt", plan.prompt, `Copy the ${tool.name} prompt`), el("p", "note", where.prompt));
   if (tool.pins) prompt.append(codeBlock(id + "-pins", tool.pins, `Copy the ${tool.name} version pins`), el("p", "note", where.pins));
   card.append(head, answer, room, models, roles, prompt, resets);
   return card;
@@ -1264,7 +1300,7 @@ function renderSuggestions() {
   text("suggest-summary", suggested.summary);
   const list = get("suggest-tools");
   // A redraw replaces every button and link, so keyboard focus moves to the same place in the new ones.
-  const focusable = () => [...list.querySelectorAll("button, a")];
+  const focusable = () => [...list.querySelectorAll("button, a, select")];
   const at = focusable().indexOf(document.activeElement);
   list.replaceChildren(...(suggested.tools.length ? suggested.tools.map(toolCard)
     : [el("p", "empty", "Use Claude Code, Codex or Copilot CLI on this computer and suggestions appear here.")]));
