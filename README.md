@@ -315,7 +315,7 @@ The installer workflow runs on native runners for each platform and architecture
 1. In a pull request, bump `version` in `package.json` and `package-lock.json` and add `docs/releases/<version>.md`.
 2. Merge it. Wait for the **Installer builds** push run on `main` to pass. It builds and smoke-tests all six installers, including upgrades from an earlier release.
 3. Run **Publish release** from `main` with that run's id: `gh workflow run release.yml -f run_id=<id>`. It checks that the run is a passing push build of the exact `main` commit, renames the installers, writes `SHA256SUMS.txt` and creates a draft release.
-4. Check the draft, publish it, then point the site's download links at the new version.
+4. Check the draft and publish it. The site links to `releases/latest/download`, so its download buttons serve the new version on their own.
 
 ## Contributing
 
