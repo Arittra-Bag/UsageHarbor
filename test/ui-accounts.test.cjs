@@ -4,7 +4,9 @@ const assert = require("node:assert");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vm = require("node:vm");
-const { page } = require("./page.cjs");
+const { page, APP } = require("./page.cjs");
+// app.js run against the stand-in page, so a test drives the code the window runs.
+const load = () => { const stub = page(); vm.runInNewContext(APP, stub.window, { filename: "app.js" }); return { ...stub, app: stub.window.app }; };
 
 // Static guards for the accounts and switch parts of the window. The smoke test drives them in Electron.
 const read = file => readFileSync(join(__dirname, "..", "desktop", file), "utf8");
@@ -147,7 +149,7 @@ const cardState = (three, updatedAt) => ({ accounts: [folder("claude", "default"
   limits: { claude: { bySeat: [reading("s-home", 91), reading("s-two", 30), reading("s-three", three)] } }, updatedAt });
 
 test("the folder picker and the command stay on the same folder when the picked one stops being a target", async () => {
-  const { app, get, document, harbor } = page();
+  const { app, get, document, harbor } = load();
   harbor.switchCommand = async input => ({ session: { id: "s1", at: new Date().toISOString() }, posix: `resume in ${input.toId}`, powershell: "" });
   const shown = async state => { app.state = state; app.renderSwitch(); await tick(); return [get("switch-to").value, get("switch-command").textContent]; };
   await shown(cardState(40, "t1"));
@@ -162,7 +164,7 @@ test("the folder picker and the command stay on the same folder when the picked 
 });
 
 test("a copy that ends after the card moved on to a newer session does not mark that session as copied", async () => {
-  const { app, get, harbor } = page();
+  const { app, get, harbor } = load();
   let session = "session-a";
   let finish;
   harbor.switchCommand = async () => ({ session: { id: session, at: new Date().toISOString() }, posix: `resume ${session}`, powershell: "" });

@@ -7,7 +7,10 @@ const { join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { openLedger } = require("../desktop/ledger.cjs");
 const { createPricer } = require("../desktop/pricing.cjs");
-const { page } = require("./page.cjs");
+const vm = require("node:vm");
+const { page, APP } = require("./page.cjs");
+// app.js run against the stand-in page, so a test drives the code the window runs.
+const load = () => { const stub = page(); vm.runInNewContext(APP, stub.window, { filename: "app.js" }); return { ...stub, app: stub.window.app }; };
 
 const HOUR = 3600000;
 const pricer = row => ({ cost: (row.input + (row.output ?? 0)) / 1e6, saved: null });
@@ -46,7 +49,7 @@ test("calls on a no-cost model are said to cost nothing, and only calls without 
   ledger.setPricer(createPricer());
   const now = new Date();
   const texts = () => {
-    const { app, get } = page();
+    const { app, get } = load();
     app.state = ledger.report({ now, days: 7, timeZone: "UTC" });
     app.renderChart();
     app.renderActivity();
