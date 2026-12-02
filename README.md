@@ -77,6 +77,14 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 | **Smaller download** | macOS disk images use lzma compression, about 23% smaller than before, and the app ships with English locale files only. |
 | **Looks at home** | System, Light and Dark appearance, native window chrome, real switches and radio buttons, and icons for tools and model makers. |
 
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/suggestions-dark.png">
+    <img src="docs/images/suggestions-light.png" width="100%" alt="Suggestions with made-up sample data: a work account's 5 hour limit is 96% used, so the Claude Code card points to the side folder with the most room, shows the room left in each account, and lists a model for each kind of work with its price and source">
+  </picture>
+</p>
+<p align="center"><sub>Suggestions, running on made-up sample data. It follows your light or dark setting.</sub></p>
+
 ## Install
 
 ### One line, no prompt

@@ -7,6 +7,7 @@
 // Each card is { id, title, lines, tone } with tone ok, amber or quiet, or null when the data is too thin to say anything.
 const { lookup, costOf } = require("./pricing.cjs");
 const { ROLES, WORK, NOTES, role, sessionLine, startLine, agentLine, defaultsLine, spawnText, pinsLine } = require("./roles.cjs");
+const { limitName } = require("./alerts.cjs");
 
 const MINUTE = 60000;
 const QUARTER = 15 * MINUTE;
@@ -86,9 +87,6 @@ function timed(rows, from, now, keep) {
 const activeHours = rows => new Set(rows.map(({ t }) => Math.floor(t / QUARTER))).size / 4;
 // A window's length from its name ("5 hour", "weekly", Copilot's monthly "premium requests"). An unknown name never expires.
 const windowMs = name => name === "weekly" ? 7 * DAY : name === "premium requests" ? 31 * DAY : parseFloat(name) * HOUR || Infinity;
-// A window's name as sentences print it. GitHub now calls Copilot's monthly allowance AI credits
-// (https://docs.github.com/en/copilot/get-started/plans). Readings keep the stored name, which windows are keyed on.
-const limitName = name => name === "premium requests" ? "AI credits" : name;
 const sameWindow = (a, b) => a.resetsAt === b.resetsAt || Math.abs(Date.parse(a.resetsAt) - Date.parse(b.resetsAt)) < SAME_WINDOW;
 
 // Planner open question 1: does limit use track API-equivalent cost? Per limit source and window name over the last

@@ -115,8 +115,9 @@ test("Claude shows each seat's tier as its plan, and each bridge control names i
   assert.deepStrictEqual(run(`[bridgeName({ isDefault: true, label: "default", installed: false }), bridgeName({ isDefault: false, label: "work", installed: true }),
     bridgeName({ isDefault: false, label: "lab", installed: false })]`), ["Show real limits from the default Claude Code folder",
     "Undo the limits line in the work Claude Code folder", "Show real limits from the lab Claude Code folder"]);
-  // Both plan labels go through the helper, so the Claude card and its Suggestions card agree.
+  // Both plan labels go through the helper. The Suggestions card names the planned account's plan, not the default one's.
   assert.equal(js.match(/planLabel\(/g).length, 3);
+  assert.match(js, /planLabel\(tool\.source, plan\.seat && plan\.seat !== limit\?\.seat \? \{ seat: plan\.seat \} : limit\)/);
 });
 
 test("Sources and settings starts every path at ~", () => {

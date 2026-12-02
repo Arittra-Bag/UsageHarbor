@@ -512,6 +512,9 @@ async function main() {
     if (shots) await page.screenshot({ path: path.join(shots, "suggestions.png"), fullPage: true });
     const claudeCard = page.locator("[aria-labelledby=sg-claude-title]");
     const lead = claudeCard.locator(".answer .mid");
+    // The card names the plan of the account it plans for.
+    const planName = claudeCard.locator(".card-head > .note");
+    assert.equal(await planName.textContent(), "Max plan");
     // A folder other than the default one starts Claude Code there through its folder variable, in either shell. The
     // walk picks the shell in other views, so each form is drawn here and the walk's choice goes back after.
     const side = seatNames.find(name => name.startsWith("side "));
@@ -533,6 +536,7 @@ async function main() {
     // other folder has a reading.
     await seatPick.selectOption({ label: "work · Acme · Standard" });
     await lead.getByText(/^The 5 hour limit is 96% used and resets at /).waitFor();
+    assert.equal(await planName.textContent(), "Standard plan");
     const roomy = /Switch to the (\w+) folder/.exec(await lead.textContent())?.[1];
     const start = await page.locator("#sg-claude-main").textContent();
     if (roomy === "default") assert.equal(start, "claude --model claude-sonnet-5-5");
@@ -645,6 +649,8 @@ async function main() {
     assert.equal(JSON.parse(readFileSync(path.join(profile, "settings.json"), "utf8")).surveyDismissed, true);
     // The README overview, taken once no banner or survey shows. The macOS command keeps the temp folder out of the picture.
     if (shots) {
+      // The last action's status line has nothing to do with the pictures.
+      await page.evaluate(() => say(""));
       await page.locator('a[href="#overview"]').first().click();
       await page.locator("[name=switch-shell][value=posix]").check();
       // The shot ends just under the window card, so no card is cut in half.
@@ -652,6 +658,14 @@ async function main() {
       const bottom = await page.locator("#window-use").evaluate(node => node.getBoundingClientRect().bottom + scrollY);
       await page.setViewportSize({ width: 1240, height: Math.ceil(bottom) + 12 });
       await shootThemes(page, shots, "readme-overview", "body");
+      // The README Suggestions shot ends under the first tool's table of models, so no card is cut mid row.
+      await page.locator('a[href="#suggestions"]').first().click();
+      const models = page.locator("#suggest-tools .card.suggest").first().locator("table");
+      await models.waitFor();
+      await page.setViewportSize({ width: 1240, height: 1900 });
+      const end = await models.evaluate(node => node.getBoundingClientRect().bottom + scrollY);
+      await page.setViewportSize({ width: 1240, height: Math.ceil(end) + 12 });
+      await shootThemes(page, shots, "readme-suggestions", "body");
     }
     assert.deepEqual(problems, []);
 

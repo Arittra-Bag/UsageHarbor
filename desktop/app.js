@@ -1254,7 +1254,8 @@ function toolCard(tool) {
   name.append(logo(tool.tool, tool.name), tool.name);
   if (tool.pick) name.append(el("span", "chip", "Most room"));
   const head = el("div", "card-head center");
-  head.append(name, el("span", "note", planLabel(tool.source, limit)));
+  // The plan named is the planned account's, as the lines below are. Only the default reading carries Codex's plan.
+  head.append(name, el("span", "note", planLabel(tool.source, plan.seat && plan.seat !== limit?.seat ? { seat: plan.seat } : limit)));
 
   const answer = el("div", "answer");
   if (tool.plans.length > 1) answer.append(seatPicker(tool, plan));
