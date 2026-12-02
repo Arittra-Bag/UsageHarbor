@@ -7,8 +7,6 @@ const path = require("node:path");
 const dir = path.join(__dirname, "../desktop/icons");
 const files = fs.readdirSync(dir).filter(name => name.endsWith(".svg"));
 const notice = fs.readFileSync(path.join(dir, "NOTICE.md"), "utf8");
-// The owner chose the official Claude logo, which must keep its own colour.
-const OFFICIAL_COLOUR = new Set(["claude-code.svg", "maker-anthropic.svg"]);
 
 test("icon set is present and named by source id or maker", () => {
   assert.ok(files.length > 0);
@@ -30,11 +28,9 @@ for (const name of files) {
     }
     assert.deepEqual(stack, []);
     assert.equal(svg.replace(/<[^>]*>|[^<>]+/g, ""), "", "only tags and text");
-    if (OFFICIAL_COLOUR.has(name)) assert.match(svg, /fill="#D97757"/);
-    else {
-      assert.match(svg, /^<svg [^>]*fill="currentColor"/);
-      assert.doesNotMatch(svg.replace(/fill="currentColor"/g, ""), /fill="(?!none")/, "no fixed colours");
-    }
+    // Every mark is one colour, the text colour, so no logo stands out from the rest.
+    assert.match(svg, /^<svg [^>]*fill="currentColor"/);
+    assert.doesNotMatch(svg.replace(/fill="currentColor"/g, ""), /fill="(?!none")/, "no fixed colours");
     assert.match(notice, new RegExp(`^\\| ${name.replace(".", "\\.")} \\| .+ \\| .+ \\| .+ (is a trademark|are trademarks) .+ Used only to identify the tool\\. \\|$`, "m"));
   });
 }

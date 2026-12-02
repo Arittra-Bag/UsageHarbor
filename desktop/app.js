@@ -79,12 +79,11 @@ const ICONS = new Set(["amp", "antigravity", "claude-code", "cline", "codebuddy"
   "gemini", "goose", "grok-build", "ibm-bob", "junie", "kilo-cli", "kimi", "maker-anthropic", "maker-deepseek", "maker-google", "maker-meta",
   "maker-mistral", "maker-moonshot", "maker-openai", "maker-qwen", "maker-xai", "maker-zhipu", "mistral-vibe", "openclaw", "opencode", "pi",
   "qwen", "zcode", "zed"]);
-// The Claude marks must keep their own colour, so they are images. The rest are masks in the text colour, for both themes.
-const OWN_COLOUR = new Set(["claude-code", "maker-anthropic"]);
+// Every drawn mark is a mask in the text colour, so all of them look alike in both themes and the colour dot names the series.
+// Marks only name each tool, and an owner who asks gets a letter mark instead (icons/NOTICE.md).
 function logo(file, name) {
   let mark;
-  if (OWN_COLOUR.has(file)) { mark = el("img", "logo"); mark.src = `icons/${file}.svg`; mark.alt = ""; }
-  else if (ICONS.has(file)) { mark = el("i", "logo mask"); mark.style.maskImage = `url("icons/${file}.svg")`; }
+  if (ICONS.has(file)) { mark = el("i", "logo mask"); mark.style.maskImage = `url("icons/${file}.svg")`; }
   else mark = el("i", "logo letter", (String(name ?? "").trim()[0] ?? "?").toUpperCase());
   mark.setAttribute("aria-hidden", "true");
   return mark;
@@ -1473,12 +1472,25 @@ get("app-chips").addEventListener("click", event => {
 get("session-search").addEventListener("input", () => { shown = 50; renderSessions(); });
 get("more-sessions").addEventListener("click", () => { shown += 50; renderSessions(); });
 
+// The button says Copied in place, then turns back, as copy buttons do elsewhere. The status line tells a screen reader.
+function copied(button) {
+  say("Copied.");
+  button.textContent = "Copied";
+  button.classList.add("copied");
+  clearTimeout(button.copiedTimer);
+  button.copiedTimer = setTimeout(() => {
+    button.textContent = "Copy";
+    button.classList.remove("copied");
+    if (get("status").textContent === "Copied.") say("");
+  }, 1500);
+}
+
 for (const button of document.querySelectorAll("[data-copy]")) {
   button.addEventListener("click", () => {
     const source = get(button.dataset.copy);
     // An address field copies its value and the snippet its text, both through the selection.
     if (source.select) { source.focus(); source.select(); } else getSelection().selectAllChildren(source);
-    if ((source.value ?? source.textContent) && document.execCommand("copy")) say("Copied.");
+    if ((source.value ?? source.textContent) && document.execCommand("copy")) copied(button);
     getSelection().removeAllRanges();
     button.focus();
   });
@@ -1535,7 +1547,8 @@ for (const chip of document.querySelectorAll("[data-threshold]")) {
 }
 for (const radio of document.querySelectorAll("[name=window]")) {
   radio.addEventListener("change", () => { windowPick = radio.value; morph(renderWindowUse); });
-  radio.after(logo(radio.value === "claude" ? "claude-code" : "codex"));
+  const tool = radio.value === "claude" ? "claude-code" : "codex";
+  radio.after(logo(tool, TOOL_NAMES[tool]));
 }
 get("add-folder").addEventListener("click", () => {
   text("folder-error", "");

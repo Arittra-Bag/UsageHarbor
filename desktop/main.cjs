@@ -61,7 +61,7 @@ const loginItemSupported = (process.platform === "darwin" || process.platform ==
 const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
-  codexCheck: false, firstRunAt: 0, surveyDismissed: false };
+  codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false };
 const THEMES = ["system", "light", "dark"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -325,6 +325,9 @@ function claudeDir() {
   return dirs[0] || join(scanHome, ".claude");
 }
 
+// The raw seat id of the default Claude folder's login, when it has one.
+const defaultClaudeSeat = () => homeSeats.get(homes.find(home => home.kind === "claude" && home.isDefault)?.dir)?.id;
+
 // The statusline script saves what Claude Code reports, so the real limit numbers need no token or network call.
 function readStatusline() {
   let latest;
@@ -336,10 +339,17 @@ function readStatusline() {
   statuslineNote = latest.hasRateLimits === false && latest.costUsd > 0
     ? "Your latest Claude Code session reported no plan limits, so it may be billed to an API key. Check whether ANTHROPIC_API_KEY is set where you start Claude Code."
     : null;
-  if (latest.windows?.length) {
-    // The script runs in the folder it was installed in, so its numbers belong to that folder's seat.
-    ledger.setLimit("claude", { ...latest, seat: homeSeats.get(resolve(claudeDir()))?.id });
-    checkAlerts();
+  const { folder, ...reading } = latest;
+  if (reading.windows?.length) {
+    // Sessions from any Claude folder can run the script, so the transcript path says whose numbers these are.
+    const dir = resolve(folder ?? claudeDir());
+    const home = homes.find(home => home.kind === "claude" && home.dir === dir);
+    const id = homeSeats.get(dir)?.id;
+    // As in readClaudeLimits: a folder with no known seat is skipped, so its numbers never land on another account.
+    if (home && (id || home.isDefault)) {
+      ledger.setLimit("claude", { ...reading, seat: id, isDefault: home.isDefault || id === defaultClaudeSeat() });
+      checkAlerts();
+    }
   }
   notify();
 }
@@ -378,7 +388,7 @@ function readAccounts() {
 // Claude Code and the Claude desktop app keep their last usage answer on disk, so limits need no setup and no network call.
 function readClaudeLimits() {
   const readings = [];
-  const own = homeSeats.get(homes.find(home => home.kind === "claude" && home.isDefault)?.dir)?.id;
+  const own = defaultClaudeSeat();
   for (const home of homes) {
     if (home.kind !== "claude") continue;
     const id = homeSeats.get(home.dir)?.id;
@@ -837,6 +847,12 @@ async function initialize() {
     } catch { /* The app still works from its window without a tray icon. */ }
   }
   readAccounts();
+  // Statusline readings used to go to the default folder's seat whichever folder's session sent them. With more than
+  // one Claude folder there is no telling whose the saved ones were, so they go once and the next session sends fresh ones.
+  if (!settings.limitsByFolder) {
+    if (homes.filter(home => home.kind === "claude").length > 1) ledger.forgetStatusline(defaultClaudeSeat());
+    saveSettings({ limitsByFolder: true });
+  }
   // showWindow reads them too, but the app can start hidden at login.
   readClaudeLimits();
   refreshSummary();
@@ -879,4 +895,4 @@ else {
   });
 }
 
-module.exports = { countsAsChange };
+module.exports = { countsAsChange, readStatusline };

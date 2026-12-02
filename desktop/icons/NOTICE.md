@@ -7,12 +7,12 @@ Sources, copied once on 2026-12-02:
 - Simple Icons 16.39.0, commit b272c440b09ea0d2518bc5f3f27bfd028382dcde, https://github.com/simple-icons/simple-icons, folder `icons/`
 - Lobe Icons static SVG 1.107.0, commit 5034719d101444e1e5931831bdc1a858c9111f8a, https://github.com/lobehub/lobe-icons, folder `packages/static-svg/icons/`
 
-Changes made: the `width`, `height`, `style` and `role` attributes were removed, `fill="currentColor"` was added where missing, and the OpenClaw full-canvas clip path was dropped. OpenClaw and DeepSeek path numbers were rounded to two decimals to stay under 2 KB. The Claude logo files keep their official colour `#D97757` and are otherwise unchanged.
+Changes made: the `width`, `height`, `style` and `role` attributes were removed, `fill="currentColor"` was added where missing, and the OpenClaw full-canvas clip path was dropped. OpenClaw and DeepSeek path numbers were rounded to two decimals to stay under 2 KB.
 
 | File | Source | License | Trademark |
 | --- | --- | --- | --- |
-| claude-code.svg | Lobe Icons `claude-color.svg` | MIT | Claude is a trademark of Anthropic PBC. Used only to identify the tool. |
-| maker-anthropic.svg | Lobe Icons `claude-color.svg` | MIT | Claude and Anthropic are trademarks of Anthropic PBC. Used only to identify the tool. |
+| claude-code.svg | Lobe Icons `claude.svg` | MIT | Claude and Claude Code are trademarks of Anthropic, PBC. Used only to identify the tool. |
+| maker-anthropic.svg | Lobe Icons `claude.svg` | MIT | Claude and Anthropic are trademarks of Anthropic, PBC. Used only to identify the tool. |
 | codex.svg | Lobe Icons `codex.svg` | MIT | Codex is a trademark of OpenAI. Used only to identify the tool. |
 | opencode.svg | Simple Icons `opencode.svg` | CC0 1.0 | OpenCode is a trademark of its owner. Used only to identify the tool. |
 | gemini.svg | Lobe Icons `geminicli.svg` | MIT | Gemini is a trademark of Google LLC. Used only to identify the tool. |
@@ -44,6 +44,8 @@ Changes made: the `width`, `height`, `style` and `role` attributes were removed,
 | maker-xai.svg | Lobe Icons `xai.svg` | MIT | xAI is a trademark of xAI. Used only to identify the tool. |
 | maker-deepseek.svg | Simple Icons `deepseek.svg` | CC0 1.0 | DeepSeek is a trademark of DeepSeek. Used only to identify the tool. |
 | maker-meta.svg | Simple Icons `meta.svg` | CC0 1.0 | Meta is a trademark of Meta Platforms, Inc. Used only to identify the tool. |
+
+Every mark, Anthropic's included, is drawn in the text colour with its shape unchanged, so no logo stands out from the rest. An owner who wants its mark removed can open an issue at https://github.com/Arittra-Bag/UsageHarbor/issues, and the tool will show a letter mark from the next release.
 
 Roo Code, Kilo Code (extension), Zoo Code and Cline CLI share the Cline source and its file. No file, so the app draws a letter mark: OpenClaude, OMP, DeepSeek Harness, Crush, Droid, Mux, Forge, Codebuff, MiMo Code, Prime Agent, Jcode, OpenCodeReview, Augment, Muse Code, fx, Senpi, Kimchi, gajae-code, Open Design, Reasonix and the rest of Tier 2 have no mark in either set. Hermes Agent, Devin CLI and Qoder have one, but it is over 2 KB.
 
