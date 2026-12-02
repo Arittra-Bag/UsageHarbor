@@ -63,7 +63,7 @@ These files are read on their own schedule, not as usage logs.
 
 | What | File | What is used |
 | --- | --- | --- |
-| Other Claude Code and Codex folders | The names of the entries in your home folder | Folders named `.claude-*` or `.codex-*` count when they hold `.claude.json` or `projects` (Claude Code), or `config.toml` or `sessions` (Codex). Only the names are checked. `.claude-swap-backup` is always skipped. Folders in `CLAUDE_CONFIG_DIR` and `CODEX_HOME` count too. |
+| Other Claude Code, Codex and Gemini CLI folders | The names of the entries in your home folder | Folders named `.claude-*` or `.codex-*` count when they hold `.claude.json` or `projects` (Claude Code), or `config.toml` or `sessions` (Codex). Folders named `.gemini-*` count when the `.gemini` folder inside holds `settings.json` or `tmp` (Gemini CLI). Only the names are checked. `.claude-swap-backup` is always skipped. Folders in `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME` count too. Nothing in a Gemini CLI folder names its account, so none is read. |
 | Claude Code account | `~/.claude.json` for the default folder, `.claude.json` inside each other Claude Code folder | From `oauthAccount`, only `emailAddress`, `organizationUuid`, `organizationName`, `organizationType`, `seatTier` and `organizationRole`. The file is parsed in memory and every other key is dropped. |
 | Claude Code limits | The same `.claude.json` files, every 5 minutes | Only `cachedUsageUtilization`: the percent used, reset time and when Claude Code fetched it. |
 | Claude desktop app limits | `Claude/plan-usage-history.json` in `~/Library/Application Support` on macOS, `~/AppData/Roaming` on Windows and `~/.config` on Linux | The newest sample's 5 hour and weekly percent, its time and its organization id. The id only picks the Claude Code folder signed in to the same organization, so the reading counts for that account. A sample whose organization no folder has is skipped. The raw id is never stored. |
@@ -71,13 +71,15 @@ These files are read on their own schedule, not as usage logs.
 
 ### Session files
 
-The **Continue in another folder** card names the session to resume by listing the session files of the folder you are leaving: the `projects` folder of a Claude Code folder, or the `sessions` folder of a Codex folder. Only file names and modification times are read, never the lines, and only for a folder found on disk.
+The **Continue in another folder** card names the session to resume by listing the session files of the folder you are leaving: the `projects` folder of a Claude Code folder, the `sessions` folder of a Codex folder, or the `tmp/*/chats` folders of a Gemini CLI folder. Only file names and modification times are read, and only for a folder found on disk. A Gemini CLI file name holds only part of the session id, so the card also reads the first line of the newest chat file, its header, and keeps only the session id from it. The rest of the file is not read.
 
-**Copy the session file first** on the **Continue in another folder** card looks for one Claude Code session in the `projects` folder, or one Codex session in the `sessions` folder, of the account you are leaving. It reads that file's lines to check the session id, then copies it into the same place in the other folder. It never overwrites a file and never follows a link out of either folder. Nothing is copied until you click.
+**Copy the session file first** on the **Continue in another folder** card looks for one Claude Code session in the `projects` folder, one Codex session in the `sessions` folder, or one Gemini CLI chat in the `tmp/*/chats` folders, of the account you are leaving. It reads that file's lines to check the session id, then copies it into the same place in the other folder. It never overwrites a file and never follows a link out of either folder. Nothing is copied until you click.
+
+For Gemini CLI the copy also reads the `.project_root` file beside the chat's folder, which holds the project's path, and the `.project_root` files under `tmp` and `history` in the other folder, to find the name that folder uses for the same project. When it has none, the copy makes a new folder under `tmp` and writes a `.project_root` file with the project's path into it, as Gemini CLI does itself. It never opens `oauth_creds.json`, `google_accounts.json` or `projects.json`.
 
 ## What it never reads
 
-- Login files. It never opens `auth.json`, `.credentials.json`, Amp's `secrets.json` or Augment's `session.json`, even in a folder you add.
+- Login files. It never opens `auth.json`, `.credentials.json`, Gemini CLI's `oauth_creds.json`, Amp's `secrets.json` or Augment's `session.json`, even in a folder you add.
 - Tokens and API keys. `.claude.json` can hold an API key next to the account fields. Usage Harbor parses that file in memory and keeps only the keys listed above, so a key in it is never stored or sent.
 - The OS keychain. Usage Harbor never asks for keychain access.
 - Prompts, answers and tool output for storage. Some logs hold them next to the token counts. Only the counts and the fields listed under [What it keeps](#what-it-keeps) are taken.

@@ -13,6 +13,11 @@ const PROJECT = join("projects", "-Users-me-app");
 const ROLLOUT = join("sessions", "2026", "11", "30", `rollout-2026-11-30T10-00-00-${ID}.jsonl`);
 const claudeLines = (id = ID) => `{"type":"summary","summary":"fixture"}\n{"type":"user","sessionId":"${id}","message":{"content":"hi"}}\n`;
 const codexLines = (id = ID) => `{"type":"session_meta","payload":{"id":"${id}","cwd":"/tmp"}}\n{"type":"turn_context","payload":{}}\n`;
+// Gemini CLI: tmp/<project short name>/chats/session-<time>-<first 8 of id>.jsonl, a header line first, and a
+// .project_root file in the short name's folder that holds the project's path.
+const CHAT = `session-2026-11-30T10-00-${ID.slice(0, 8)}.jsonl`;
+const APP = join("tmp", "app");
+const geminiLines = (id = ID, kind = "main") => `{"sessionId":"${id}","projectHash":"h","startTime":"2026-11-30T10:00:00.000Z","kind":"${kind}"}\n{"id":"m1","type":"user","content":"hi"}\n`;
 
 function homes(t) {
   const root = mkdtempSync(join(tmpdir(), "harbor switch "));
@@ -34,7 +39,7 @@ test("resumeCommand quotes the folder so a POSIX shell passes it through unchang
   const { root } = homes(t);
   const bin = join(root, "bin");
   mkdirSync(bin);
-  for (const [name, env] of [["claude", "CLAUDE_CONFIG_DIR"], ["codex", "CODEX_HOME"]]) {
+  for (const [name, env] of [["claude", "CLAUDE_CONFIG_DIR"], ["codex", "CODEX_HOME"], ["gemini", "GEMINI_CLI_HOME"]]) {
     writeFileSync(join(bin, name), `#!/bin/sh\nprintf '%s\\n' "$${env}" "$@"\n`);
     chmodSync(join(bin, name), 0o755);
   }
@@ -46,6 +51,10 @@ test("resumeCommand quotes the folder so a POSIX shell passes it through unchang
   const codex = resumeCommand({ tool: "codex", targetDir, sessionId: ID, shell: "posix" });
   assert.match(codex, /^CODEX_HOME='.*' codex resume 0b9f6c1e/);
   assert.equal(run(codex), `${targetDir}\nresume\n${ID}\n`);
+  // GEMINI_CLI_HOME names the folder that holds .gemini, so the command sets it to the parent of the data folder.
+  const gemini = resumeCommand({ tool: "gemini", targetDir: join(targetDir, ".gemini"), sessionId: ID, shell: "posix" });
+  assert.match(gemini, /^GEMINI_CLI_HOME='.*' gemini --resume 0b9f6c1e/);
+  assert.equal(run(gemini), `${targetDir}\n--resume\n${ID}\n`);
 });
 
 test("resumeCommand writes the PowerShell form with doubled quotes, set for the one command only", () => {
@@ -53,6 +62,8 @@ test("resumeCommand writes the PowerShell form with doubled quotes, set for the 
     "& { $old = $env:CLAUDE_CONFIG_DIR; try { $env:CLAUDE_CONFIG_DIR = 'C:\\Users\\o''brien\\.claude-work'; claude --resume abc_123 } finally { $env:CLAUDE_CONFIG_DIR = $old } }");
   assert.equal(resumeCommand({ tool: "codex", targetDir: "C:\\a\u2019b $x", sessionId: "abc", shell: "powershell" }),
     "& { $old = $env:CODEX_HOME; try { $env:CODEX_HOME = 'C:\\a\u2019\u2019b $x'; codex resume abc } finally { $env:CODEX_HOME = $old } }");
+  assert.equal(resumeCommand({ tool: "gemini", targetDir: join("/Users/o'brien/.gemini-work", ".gemini"), sessionId: "abc", shell: "powershell" }),
+    "& { $old = $env:GEMINI_CLI_HOME; try { $env:GEMINI_CLI_HOME = '/Users/o''brien/.gemini-work'; gemini --resume abc } finally { $env:GEMINI_CLI_HOME = $old } }");
 });
 
 test("resumeCommand refuses an id that is not plain, an unknown tool or shell, and an empty folder", () => {
@@ -127,7 +138,7 @@ test("copySession refuses a file that is not that session, a missing session and
   assert.match(copySession({ tool: "claude", fromDir: from, toDir: to, sessionId: ID }).error, /No claude session/);
   assert.match(copySession({ tool: "codex", fromDir: from, toDir: to, sessionId: ID }).error, /No codex session/);
   assert.match(copySession({ tool: "claude", fromDir: from, toDir: to, sessionId: "missing" }).error, /No claude session/);
-  assert.match(copySession({ tool: "gemini", fromDir: from, toDir: to, sessionId: ID }).error, /Unknown tool/);
+  assert.match(copySession({ tool: "copilot", fromDir: from, toDir: to, sessionId: ID }).error, /Unknown tool/);
   assert.match(copySession({ tool: "claude", fromDir: join(from, "nope"), toDir: to, sessionId: ID }).error, /ENOENT/);
   assert.deepEqual(files(to), []);
 });
@@ -188,4 +199,69 @@ test("latestSession picks the newest session file of the folder by its own root,
   assert.deepEqual(latestSession({ tool: "codex", dir: to }), { id: "11111111-2222-4333-8444-555555555555", at: new Date(4000000).toISOString() });
   assert.equal(latestSession({ tool: "codex", dir: join(root, "missing") }), null);
   assert.throws(() => latestSession({ tool: "toString", dir: from }), /Unknown tool/);
+});
+
+test("copySession puts a Gemini CLI chat in the target's folder for the same project, found by its marker", t => {
+  const { from, to } = homes(t);
+  put(join(from, APP, ".project_root"), "/Users/me/app");
+  put(join(from, APP, "chats", CHAT), geminiLines());
+  // The target opened the same project under another short name, and has another project under the source's name.
+  put(join(to, "tmp", "app-1", ".project_root"), "/Users/me/app");
+  put(join(to, "tmp", "app", ".project_root"), "/Users/me/elsewhere/app");
+  const result = copySession({ tool: "gemini", fromDir: from, toDir: to, sessionId: ID });
+  assert.deepEqual(result, { copied: join(realpathSync(to), "tmp", "app-1", "chats", CHAT) });
+  assert.equal(readFileSync(result.copied, "utf8"), geminiLines());
+  assert.deepEqual(files(to), [join("tmp", "app-1", ".project_root"), join("tmp", "app-1", "chats", CHAT), join("tmp", "app", ".project_root")]);
+  // A second copy never overwrites the first.
+  assert.match(copySession({ tool: "gemini", fromDir: from, toDir: to, sessionId: ID }).error, /already has a file/);
+});
+
+test("copySession gives a Gemini CLI chat a new marked folder when the target never opened the project", t => {
+  const { from, to } = homes(t);
+  put(join(from, APP, ".project_root"), "/Users/me/app\n");
+  put(join(from, APP, "chats", CHAT), geminiLines());
+  // Both names are taken by other projects, one only in history, so the copy takes the next free name.
+  put(join(to, "tmp", "app", ".project_root"), "/Users/me/elsewhere/app");
+  put(join(to, "history", "app-1", ".project_root"), "/Users/me/third/app");
+  const result = copySession({ tool: "gemini", fromDir: from, toDir: to, sessionId: ID });
+  assert.deepEqual(result, { copied: join(realpathSync(to), "tmp", "app-2", "chats", CHAT) });
+  assert.equal(readFileSync(join(to, "tmp", "app-2", ".project_root"), "utf8"), "/Users/me/app");
+  // A project known only in history keeps that name, and Gemini CLI adds the marker under tmp itself.
+  const other = homes(t);
+  put(join(other.from, APP, ".project_root"), "/Users/me/app");
+  put(join(other.from, APP, "chats", CHAT), geminiLines());
+  put(join(other.to, "history", "my-app", ".project_root"), "/Users/me/app");
+  assert.deepEqual(copySession({ tool: "gemini", fromDir: other.from, toDir: other.to, sessionId: ID }),
+    { copied: join(realpathSync(other.to), "tmp", "my-app", "chats", CHAT) });
+  assert.deepEqual(files(other.to), [join("history", "my-app", ".project_root"), join("tmp", "my-app", "chats", CHAT)]);
+});
+
+test("copySession refuses a Gemini CLI chat of another session, a subagent's, or one with no project marker", t => {
+  const { from, to } = homes(t);
+  put(join(from, APP, "chats", CHAT), geminiLines("0b9f6c1e-0000-4000-8000-000000000000"));
+  put(join(from, APP, ".project_root"), "/Users/me/app");
+  assert.match(copySession({ tool: "gemini", fromDir: from, toDir: to, sessionId: ID }).error, /No gemini session/);
+  put(join(from, APP, "chats", CHAT), geminiLines(ID, "subagent"));
+  assert.match(copySession({ tool: "gemini", fromDir: from, toDir: to, sessionId: ID }).error, /No gemini session/);
+  // The same chat outside chats is not a session file.
+  rmSync(join(from, APP, "chats"), { recursive: true });
+  put(join(from, APP, "logs", CHAT), geminiLines());
+  assert.match(copySession({ tool: "gemini", fromDir: from, toDir: to, sessionId: ID }).error, /No gemini session/);
+  put(join(from, APP, "chats", CHAT), geminiLines());
+  rmSync(join(from, APP, ".project_root"));
+  assert.match(copySession({ tool: "gemini", fromDir: from, toDir: to, sessionId: ID }).error, /no \.project_root file/);
+  assert.deepEqual(files(to), []);
+});
+
+test("latestSession reads a Gemini CLI chat's id from its first line and skips subagents and other folders", posix, t => {
+  const { from } = homes(t);
+  const aged = (file, text, seconds) => { put(file, text); utimesSync(file, seconds, seconds); };
+  aged(join(from, APP, "chats", CHAT), geminiLines(), 1000);
+  aged(join(from, "tmp", "other", "chats", "session-2026-11-30T11-00-11111111.jsonl"), geminiLines("11111111-2222-4333-8444-555555555555"), 2000);
+  // Newer, but a subagent chat one folder deeper, a session name outside chats, a subagent header and no header.
+  aged(join(from, APP, "chats", ID, "22222222-2222-4333-8444-555555555555.jsonl"), geminiLines("22222222-2222-4333-8444-555555555555", "subagent"), 9000);
+  aged(join(from, APP, "logs", "session-2026-11-30T12-00-33333333.jsonl"), geminiLines("33333333-2222-4333-8444-555555555555"), 9000);
+  aged(join(from, APP, "chats", "session-2026-11-30T13-00-44444444.jsonl"), geminiLines("44444444-2222-4333-8444-555555555555", "subagent"), 8000);
+  aged(join(from, APP, "chats", "session-2026-11-30T14-00-55555555.jsonl"), "", 7000);
+  assert.deepEqual(latestSession({ tool: "gemini", dir: from }), { id: "11111111-2222-4333-8444-555555555555", at: new Date(2000000).toISOString() });
 });

@@ -25,7 +25,7 @@ test("the switch card only shows a command and copies a session on a click", () 
 
 // switchOffers read out of app.js with what it needs, so the test runs the code the window runs.
 const pick = pattern => js.match(pattern)[0];
-const offerCode = [/const LIMIT_TOOLS = .*;/, /const SESSION_SOURCES = .*;/, /const thresholdsOf = .*;/, /const seatHome = .*;/,
+const offerCode = [/const LIMIT_TOOLS = .*;/, /const SWITCH_TOOLS = .*;/, /const thresholdsOf = .*;/, /const seatHome = .*;/,
   /const seatUse = .*;/, /function homeUse\(kind, home\) \{[\s\S]*?\n\}/, /function switchOffers\(\) \{[\s\S]*?\n\}/].map(pick).join("\n") + "\nswitchOffers();";
 const offersFor = state => vm.runInNewContext(offerCode, { state });
 const folder = (kind, label, seat) => ({ id: `${kind}-${label}`, kind, label, isDefault: label === "default", found: true, seats: seat ? [{ seat }] : [] });
@@ -54,6 +54,11 @@ test("the switch card stays reachable for every tool with two or more found fold
   // Both tools: each is offered, the busiest first, so the card opens for the one near its limit.
   const both = offersFor({ accounts: [...claude, ...codex], limits: { ...below.limits, codex: { bySeat: [reading(null, 97)] } } });
   assert.deepEqual(both.map(({ kind, urgent }) => [kind, urgent]), [["codex", true], ["claude", true]]);
+  // Gemini CLI has no limit reading, so its offer starts from the default folder, stays collapsed and comes last.
+  const gemini = [folder("gemini", "default"), folder("gemini", "work"), { ...folder("gemini", "hand"), found: false }];
+  const all = offersFor({ accounts: [...claude, ...codex, ...gemini], limits: below.limits });
+  assert.deepEqual(brief(all).at(-1), ["gemini", null, "default", ["work"], false]);
+  assert.deepEqual(all.map(({ kind, limited }) => [kind, limited]), [["claude", true], ["codex", true], ["gemini", false]]);
 });
 
 test("switch targets carry their room and the one with the most room comes first", () => {

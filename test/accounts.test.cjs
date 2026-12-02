@@ -5,7 +5,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
-const { findHomes, readClaudeAccount } = require('../desktop/accounts.cjs');
+const { findHomes, dataDir, readClaudeAccount } = require('../desktop/accounts.cjs');
 
 const ALLOWED = ['email', 'orgId', 'orgName', 'orgType', 'role', 'seatTier'];
 
@@ -53,6 +53,13 @@ function tempHome(t) {
   put('.codex-biz/config.toml');
   dir('.codex-empty');
   dir('elsewhere/codex-env');
+  // Gemini CLI keeps its data in .gemini inside the folder GEMINI_CLI_HOME names, so a sibling holds .gemini too.
+  dir('.gemini/tmp');
+  dir('.gemini-work/.gemini/tmp');
+  put('.gemini-alt/.gemini/settings.json', '{}');
+  dir('.gemini-bare/tmp');
+  dir('.gemini-empty/.gemini');
+  dir('elsewhere/gemini-env/.gemini');
   return home;
 }
 
@@ -61,6 +68,7 @@ test('findHomes lists default, named and sibling homes', (t) => {
   const env = {
     CLAUDE_CONFIG_DIR: ` ${path.join(home, 'elsewhere', 'claude-env')} , ${path.join(home, '.claude-work')},${path.join(home, 'missing')}`,
     CODEX_HOME: path.join(home, 'elsewhere', 'codex-env'),
+    GEMINI_CLI_HOME: path.join(home, 'elsewhere', 'gemini-env'),
   };
   const homes = findHomes({ home, env, platform: process.platform });
   const at = (...parts) => path.join(home, ...parts);
@@ -73,9 +81,17 @@ test('findHomes lists default, named and sibling homes', (t) => {
     { kind: 'codex', dir: at('elsewhere', 'codex-env'), label: 'default', isDefault: true },
     { kind: 'codex', dir: at('.codex-biz'), label: 'biz', isDefault: false },
     { kind: 'codex', dir: at('.codex-work'), label: 'work', isDefault: false },
+    // A sibling counts only with a marked .gemini inside, and the folder found is that .gemini.
+    { kind: 'gemini', dir: at('elsewhere', 'gemini-env', '.gemini'), label: 'default', isDefault: true },
+    { kind: 'gemini', dir: at('.gemini-alt', '.gemini'), label: 'alt', isDefault: false },
+    { kind: 'gemini', dir: at('.gemini-work', '.gemini'), label: 'work', isDefault: false },
   ]);
   // Without the variables the usual folders are the defaults and the rest are only offered.
-  assert.deepEqual(findHomes({ home, env: {} }).filter((found) => found.isDefault).map((found) => found.dir), [at('.claude'), at('.codex')]);
+  assert.deepEqual(findHomes({ home, env: {} }).filter((found) => found.isDefault).map((found) => found.dir), [at('.claude'), at('.codex'), at('.gemini')]);
+  // A Gemini CLI folder added by hand may be the GEMINI_CLI_HOME folder or the .gemini inside it.
+  assert.equal(dataDir('gemini', at('.gemini-work')), at('.gemini-work', '.gemini'));
+  assert.equal(dataDir('gemini', at('.gemini-work', '.gemini')), at('.gemini-work', '.gemini'));
+  assert.equal(dataDir('claude', at('.claude-work')), at('.claude-work'));
 });
 
 test('findHomes copes with an empty or missing home', (t) => {

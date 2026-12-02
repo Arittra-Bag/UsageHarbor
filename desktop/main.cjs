@@ -14,7 +14,7 @@ const statusline = require("./statusline.cjs");
 const { alertsToSend, isNewer, installerFor } = require("./alerts.cjs");
 const pricing = require("./pricing.cjs");
 const { runImport } = require("./importers/host.cjs");
-const { findHomes, readClaudeAccount } = require("./accounts.cjs");
+const { findHomes, dataDir, readClaudeAccount } = require("./accounts.cjs");
 const { readClaudeCache, readClaudeAppHistory } = require("./claude-cache.cjs");
 const { checkCodex } = require("./codex-check.cjs");
 const switcher = require("./switch.cjs");
@@ -47,7 +47,7 @@ const FOLDER_SOURCES = new Set(SOURCE_LIST.filter(source => source.folders).map(
 // Each source's read position keys start with its prefix, so a clean read can forget them even when it saw no files.
 const STATE_PREFIXES = Object.fromEntries(SOURCE_LIST.map(({ id, prefix }) => [id, prefix]));
 // The source whose extra folders are a second home of each kind of account.
-const HOME_SOURCES = { claude: "claude-code", codex: "codex" };
+const HOME_SOURCES = { claude: "claude-code", codex: "codex", gemini: "gemini" };
 const LIMIT_LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
 const index = join(__dirname, "index.html");
 const localPage = pathToFileURL(index).href;
@@ -355,11 +355,12 @@ function readStatusline() {
   notify();
 }
 
-// Every Claude and Codex home: the ones found on disk, offered until the person adds them, and the folders added by hand.
+// Every Claude Code, Codex and Gemini CLI home: the ones found on disk, offered until the person adds them, and the
+// folders added by hand.
 function listHomes() {
   const folders = settings.extraFolders.flatMap(folder => {
     const kind = Object.keys(HOME_SOURCES).find(kind => HOME_SOURCES[kind] === folder.source);
-    return kind ? [{ kind, dir: resolve(folder.path), label: folder.label, isDefault: false, added: true, found: false }] : [];
+    return kind ? [{ kind, dir: dataDir(kind, resolve(folder.path)), label: folder.label, isDefault: false, added: true, found: false }] : [];
   });
   const same = (a, b) => a.kind === b.kind && a.dir === b.dir;
   const found = findHomes({ home: scanHome, env: process.env }).map(home => {
@@ -820,8 +821,10 @@ async function initialize() {
         ? [`This moves the session from ${from.name} to ${target.name}. Check that the work may go there.`]
         : ["Usage Harbor cannot tell that both folders use the same account, so treat this as a move to another account."]),
       "The target folder needs its own copy of the session before the command can resume it.",
-      // Claude Code looks a session up under the folder it is started in.
-      ...(tool === "claude" ? ["Run the command from the project's folder."] : []),
+      // Claude Code and Gemini CLI look a session up under the folder they are started in.
+      ...(tool === "claude" || tool === "gemini" ? ["Run the command from the project's folder."] : []),
+      // With this set Gemini CLI keeps one login in the system keychain for every folder (see switch.cjs).
+      ...(tool === "gemini" ? ["If GEMINI_FORCE_ENCRYPTED_FILE_STORAGE is set to true, Gemini CLI keeps one login for every folder, so the command does not change the account."] : []),
     ] };
   });
   // Copies one session file between two known homes. The window calls this only from the person's own click.

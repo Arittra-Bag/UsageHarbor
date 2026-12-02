@@ -24,6 +24,8 @@ function freePort() {
   });
 }
 
+const mkdirp = dir => (mkdirSync(dir, { recursive: true }), dir);
+
 function writeLines(file, lines) {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, lines.map(line => JSON.stringify(line) + "\n").join(""));
@@ -84,6 +86,10 @@ function writeFixtureAccounts(home, now) {
   mkdirSync(path.join(home, ".claude-side"));
   writeFileSync(path.join(home, ".claude-side", ".claude.json"), JSON.stringify({ oauthAccount: login("org-smoke-side", "Side", "claude_pro", "pro"),
     cachedUsageUtilization: { fetchedAtMs: now - 120000, utilization: { five_hour: { utilization: 30, resets_at: resetsAt } } } }));
+  // Two Gemini CLI folders: a chat with no usage in the default one, and a second home that holds .gemini.
+  writeFileSync(path.join(mkdirp(path.join(home, ".gemini", "tmp", "smoke-project")), ".project_root"), "/work/smoke-project");
+  writeLines(path.join(home, ".gemini", "tmp", "smoke-project", "chats", "session-2026-12-01T10-00-smoke-ge.jsonl"), [{ sessionId: "smoke-gemini", kind: "main" }]);
+  mkdirp(path.join(home, ".gemini-team", ".gemini", "tmp"));
   const seat = createHash("sha256").update("org-smoke-work").digest("hex").slice(0, 16);
   return { [`claude|${seat}|5 hour|${Date.parse(resetsAt)}`]: 95 };
 }
@@ -126,7 +132,7 @@ async function main() {
   const relay = `http://127.0.0.1:${port}/v1/models`;
   const env = { ...process.env, USAGE_HARBOR_HOME: profile, USAGE_HARBOR_SCAN_HOME: home, USAGE_HARBOR_PORT: String(port) };
   // The app reads these folders too, so a real one set in the shell must not reach the test.
-  for (const name of ["OPENAI_ADMIN_KEY", "CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete env[name];
+  for (const name of ["OPENAI_ADMIN_KEY", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME"]) delete env[name];
   const app = await _electron.launch({ executablePath: require("electron"), args: [path.resolve(__dirname, "../desktop/main.cjs")], env });
   const shots = process.env.HARBOR_SCREENSHOTS;
   try {
@@ -169,8 +175,10 @@ async function main() {
     // shows each folder's room. The default folder has no reading yet, so it comes after.
     const switchCard = page.locator("#switch");
     await switchCard.getByRole("heading", { name: "Continue on side" }).waitFor();
+    // Gemini CLI has two folders too, so its folder follows in a group of its own. It has no limit reading.
+    assert.deepEqual(await page.locator("#switch-to optgroup").evaluateAll(groups => groups.map(group => group.label)), ["Claude Code", "Gemini CLI"]);
     assert.deepEqual(await page.locator("#switch-to option").allTextContents(),
-      ["side · Side · Pro · 30% used", "Default folder · Personal · Max · no reading yet"]);
+      ["side · Side · Pro · 30% used", "Default folder · Personal · Max · no reading yet", "team · no limit reading"]);
     // A timeout here names what the card shows instead, so a failure on another platform explains itself.
     const showCard = async error => { throw new Error(`The switch card shows: ${await switchCard.textContent()}`, { cause: error }); };
     // The command resumes the newest session among the work folder's own files, not the newest of any folder.
@@ -219,6 +227,23 @@ async function main() {
     if (shots) await shootThemes(page, shots, "switch-flow", "#switch", true);
     // The shell choice is shared with the relay snippet, so this platform's default goes back before that check.
     await page.locator(`[name=switch-shell][value=${process.platform === "win32" ? "windows" : "posix"}]`).check();
+    // Picking the Gemini CLI folder turns the card to Gemini CLI: GEMINI_CLI_HOME names the folder that holds .gemini.
+    await page.locator("#switch-to").selectOption({ index: 2 });
+    await page.waitForFunction(() => /gemini --resume smoke-gemini\b/.test(document.getElementById("switch-command").textContent)).catch(showCard);
+    assert.equal(await page.locator("#switch-why").textContent(),
+      "Usage Harbor reads no plan limit for Gemini CLI. You can carry on in another folder signed in to another of your accounts.");
+    assert.match(await page.locator("#switch-session").textContent(), /^Your latest Gemini CLI session in the default folder, /);
+    if (process.platform !== "win32") assert.equal(await page.locator("#switch-command").textContent(), "GEMINI_CLI_HOME=~/'.gemini-team' gemini --resume smoke-gemini");
+    assert.match(await page.locator("#switch-notes").textContent(), /GEMINI_FORCE_ENCRYPTED_FILE_STORAGE/);
+    await page.locator("#switch-copy").click();
+    await page.waitForFunction(text => document.getElementById("switch-copied").textContent === text,
+      `Copied the session file to ${path.join("~", ".gemini-team", ".gemini", "tmp", "smoke-project", "chats", "session-2026-12-01T10-00-smoke-ge.jsonl")}.`).catch(showCard);
+    assert.equal(readFileSync(path.join(home, ".gemini-team", ".gemini", "tmp", "smoke-project", ".project_root"), "utf8"), "/work/smoke-project");
+    if (shots) await shootThemes(page, shots, "switch-gemini", "#switch", true);
+    await page.locator("#switch-to").selectOption({ index: 0 });
+    await page.waitForFunction(() => /claude --resume smoke-work\b/.test(document.getElementById("switch-command").textContent)).catch(showCard);
+    // The steps stay open while focus is inside them, so focus leaves the Copy button before the card collapses.
+    await page.evaluate(() => document.activeElement.blur());
     // Below the first mark the card stays, collapsed: one line names the busiest seat and a button opens the rest.
     const switchOpen = page.locator("#switch-open");
     const collapse = async () => {
@@ -332,7 +357,7 @@ async function main() {
       await page.waitForFunction(() => document.getElementById("switch-why").textContent.includes(
         "Every other Claude Code folder is at or above 30% too, so none has much room left.")).catch(showCard);
       assert.deepEqual(await page.locator("#switch-to option").allTextContents(),
-        ["side · Side · Pro · 30% used", "Default folder · Personal · Max · 37% used"]);
+        ["side · Side · Pro · 30% used", "Default folder · Personal · Max · 37% used", "team · no limit reading"]);
       assert.ok(await page.locator("#switch-command").isVisible());
       if (shots) await shootThemes(page, shots, "switch-full", "#switch", true);
       await page.evaluate(() => harbor.setThresholds([80, 95]));

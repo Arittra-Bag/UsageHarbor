@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const Module = require("node:module");
 const net = require("node:net");
 const { createHash } = require("node:crypto");
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { pathToFileURL } = require("node:url");
@@ -14,6 +14,7 @@ const { alertsToSend } = require("../desktop/alerts.cjs");
 
 const HOUR = 3600000;
 const SESSION = "0b9f6c1e-5d2a-4c3b-9e8f-1a2b3c4d5e6f";
+const GEMINI_CHAT = `session-2026-11-30T10-00-${SESSION.slice(0, 8)}.jsonl`;
 const iso = ms => new Date(ms).toISOString();
 const hash = id => createHash("sha256").update(id).digest("hex").slice(0, 16);
 const LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
@@ -189,13 +190,18 @@ test("the main process wiring", async t => {
   // The same login in a second folder, read a little later than the default folder.
   put(join(home, ".claude-alt", ".claude.json"), { oauthAccount: login("org-home", "Personal", "claude_max"), cachedUsageUtilization: usage(86, now - 30000) });
   put(join(home, ".codex", "config.toml"), "");
+  // Gemini CLI: a chat in the default folder's project, and a second folder that holds .gemini, added by hand by its outer path.
+  put(join(home, ".gemini", "tmp", "app", ".project_root"), "/work/app");
+  put(join(home, ".gemini", "tmp", "app", "chats", GEMINI_CHAT), JSON.stringify({ sessionId: SESSION, kind: "main" }) + "\n");
+  mkdirSync(join(home, ".gemini-work", ".gemini", "tmp"), { recursive: true });
   // Windows only ever runs a plain codex.exe, so the stub carries the name each system looks for.
   const codexName = process.platform === "win32" ? "codex.exe" : "codex";
   put(join(bin, codexName), "");
   const releases = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
   const latestRelease = { version: "99.0.0", url: releases + "tag/v99.0.0", download: releases + "download/v99.0.0/UsageHarbor-99.0.0-macOS-arm64.dmg" };
   put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false, latestRelease,
-    extraFolders: [{ id: "f1", source: "claude-code", path: join(root, "elsewhere"), label: "side" }] });
+    extraFolders: [{ id: "f1", source: "claude-code", path: join(root, "elsewhere"), label: "side" },
+      { id: "f2", source: "gemini", path: join(home, ".gemini-work"), label: "gwork" }] });
   mkdirSync(join(root, "elsewhere"));
   // A 2.0.1 ledger filed every statusline reading under the default seat, whichever folder's session sent it.
   const seeded = openLedger(join(profile, "usage.sqlite"));
@@ -206,7 +212,7 @@ test("the main process wiring", async t => {
   });
   const savedEnv = { ...process.env };
   Object.assign(process.env, { USAGE_HARBOR_HOME: profile, USAGE_HARBOR_SCAN_HOME: home, USAGE_HARBOR_PORT: String(port), PATH: bin });
-  for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete process.env[name];
+  for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME"]) delete process.env[name];
 
   const handlers = new Map();
   const events = new Map();
@@ -272,9 +278,13 @@ test("the main process wiring", async t => {
   await t.test("accounts list every home with its seat, and offer the ones not added", () => {
     assert.deepEqual(state.accounts.map(({ label, kind, isDefault, added, seats }) => [kind, label, isDefault, added, seats.map(seat => seat.orgName)]), [
       ["claude", "default", true, true, ["Personal"]], ["claude", "alt", false, false, ["Personal"]], ["claude", "work", false, false, ["Acme"]],
-      ["codex", "default", true, true, []], ["claude", "side", false, true, []]]);
-    // Only homes found on disk are switch targets. The folder added by hand is not, and main refuses it below.
-    assert.deepEqual(state.accounts.map(({ label, found }) => [label, found]), [["default", true], ["alt", true], ["work", true], ["default", true], ["side", false]]);
+      ["codex", "default", true, true, []], ["gemini", "default", true, true, []], ["gemini", "gwork", false, true, []],
+      ["claude", "side", false, true, []]]);
+    // Only homes found on disk are switch targets. The folder added by hand is not, and main refuses it below. The Gemini
+    // CLI folder added by its outer path is the .gemini folder found inside it.
+    assert.deepEqual(state.accounts.map(({ label, found }) => [label, found]),
+      [["default", true], ["alt", true], ["work", true], ["default", true], ["default", true], ["gwork", true], ["side", false]]);
+    assert.equal(account(state, "gemini", "gwork").dir, join(home, ".gemini-work", ".gemini"));
     const work = account(state, "claude", "work");
     assert.equal(work.dir, join(home, ".claude-work"));
     assert.match(work.id, /^[0-9a-f]{16}$/);
@@ -283,7 +293,7 @@ test("the main process wiring", async t => {
       seatTier: "max", role: "member", email: "acme@example.com" });
     assert.ok(state.folderSources.includes("claude-code") && state.folderSources.includes("codex"));
     // The work folder was only offered: nothing added it to the folders that are read.
-    assert.deepEqual(state.settings.extraFolders.map(folder => folder.label), ["side"]);
+    assert.deepEqual(state.settings.extraFolders.map(folder => folder.label), ["side", "gwork"]);
   });
 
   await t.test("cached Claude usage gives limits per seat with no setup, and each seat alerts", () => {
@@ -419,6 +429,27 @@ test("the main process wiring", async t => {
     assert.ok(copied.endsWith(join(".claude-work", "projects", "-work-app", `${SESSION}.jsonl`)));
     assert.ok(existsSync(copied));
     assert.match((await call("copy-session", input)).error, /already has a file/);
+  });
+
+  await t.test("Gemini CLI switching sets GEMINI_CLI_HOME and copies into a marked project folder", async () => {
+    const from = account(state, "gemini", "default");
+    const to = account(state, "gemini", "gwork");
+    const input = { tool: "gemini", fromId: from.id, toId: to.id };
+    const result = await call("switch-command", input);
+    const outer = join(home, ".gemini-work");
+    assert.deepEqual([result.session.id, result.posix, result.crosses], [SESSION, `GEMINI_CLI_HOME='${outer}' gemini --resume ${SESSION}`, true]);
+    assert.equal(result.powershell,
+      `& { $old = $env:GEMINI_CLI_HOME; try { $env:GEMINI_CLI_HOME = '${outer}'; gemini --resume ${SESSION} } finally { $env:GEMINI_CLI_HOME = $old } }`);
+    assert.deepEqual(result.notes.slice(1, 3), ["The target folder needs its own copy of the session before the command can resume it.",
+      "Run the command from the project's folder."]);
+    assert.match(result.notes[3], /GEMINI_FORCE_ENCRYPTED_FILE_STORAGE/);
+    // The target has never opened the project, so the copy makes its folder with the marker Gemini CLI looks for.
+    const { copied } = await call("copy-session", { ...input, sessionId: SESSION });
+    assert.equal(copied, join(realpathSync(to.dir), "tmp", "app", "chats", GEMINI_CHAT));
+    assert.equal(readFileSync(join(to.dir, "tmp", "app", ".project_root"), "utf8"), "/work/app");
+    // Leaving the work folder now resumes the copy there, back in the default folder.
+    assert.equal((await call("switch-command", { tool: "gemini", fromId: to.id, toId: from.id })).posix, `GEMINI_CLI_HOME='${home}' gemini --resume ${SESSION}`);
+    await assert.rejects(call("switch-command", { ...input, toId: account(state, "claude", "work").id }), /Unknown folder/);
   });
 
   await t.test("projectPlan answers with cards and a pick for a named project only", async () => {
