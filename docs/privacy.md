@@ -69,7 +69,9 @@ These files are read on their own schedule, not as usage logs.
 | Claude desktop app limits | `Claude/plan-usage-history.json` in `~/Library/Application Support` on macOS, `~/AppData/Roaming` on Windows and `~/.config` on Linux | The newest sample's 5 hour and weekly percent, its time and its organization id. The id only picks the Claude Code folder signed in to the same organization, so the reading counts for that account. A sample whose organization no folder has is skipped. The raw id is never stored. |
 | Statusline readings | `statusline/latest.json` in Usage Harbor's own folder | What the statusline script saved, only after you turn on **Show real Claude limits**. |
 
-### Session files, only when you click
+### Session files
+
+The **Continue in another folder** card names the session to resume by listing the session files of the folder you are leaving: the `projects` folder of a Claude Code folder, or the `sessions` folder of a Codex folder. Only file names and modification times are read, never the lines, and only for a folder found on disk.
 
 **Copy the session file first** on the **Continue in another folder** card looks for one Claude Code session in the `projects` folder, or one Codex session in the `sessions` folder, of the account you are leaving. It reads that file's lines to check the session id, then copies it into the same place in the other folder. It never overwrites a file and never follows a link out of either folder. Nothing is copied until you click.
 

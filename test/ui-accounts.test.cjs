@@ -26,7 +26,7 @@ test("the switch card only shows a command and copies a session on a click", () 
 // switchOffers read out of app.js with what it needs, so the test runs the code the window runs.
 const pick = pattern => js.match(pattern)[0];
 const offerCode = [/const LIMIT_TOOLS = .*;/, /const SESSION_SOURCES = .*;/, /const thresholdsOf = .*;/, /const seatHome = .*;/,
-  /function switchOffers\(\) \{[\s\S]*?\n\}/].map(pick).join("\n") + "\nswitchOffers();";
+  /const seatUse = .*;/, /function homeUse\(kind, home\) \{[\s\S]*?\n\}/, /function switchOffers\(\) \{[\s\S]*?\n\}/].map(pick).join("\n") + "\nswitchOffers();";
 const offersFor = state => vm.runInNewContext(offerCode, { state });
 const folder = (kind, label, seat) => ({ id: `${kind}-${label}`, kind, label, isDefault: label === "default", found: true, seats: seat ? [{ seat }] : [] });
 const reading = (seat, usedPercent) => ({ seat, windows: [{ name: "5 hour", usedPercent }] });
@@ -54,6 +54,27 @@ test("the switch card stays reachable for every tool with two or more found fold
   // Both tools: each is offered, the busiest first, so the card opens for the one near its limit.
   const both = offersFor({ accounts: [...claude, ...codex], limits: { ...below.limits, codex: { bySeat: [reading(null, 97)] } } });
   assert.deepEqual(both.map(({ kind, urgent }) => [kind, urgent]), [["codex", true], ["claude", true]]);
+});
+
+test("switch targets carry their room and the one with the most room comes first", () => {
+  const homes = [folder("claude", "default", "s-home"), folder("claude", "two", "s-two"), folder("claude", "three", "s-three"), folder("claude", "four", "s-four")];
+  const room = (...used) => offersFor({ accounts: homes, limits: { claude: { bySeat: used.map((u, i) => u === null ? null : reading(homes[i].seats[0].seat, u)).filter(Boolean) } } })[0];
+  const order = offer => offer.targets.map(home => [home.label, home.used]);
+  // From two at 96%: below the mark lowest first, then no reading, then at or above the mark.
+  let offer = room(85, 96, 30, null);
+  assert.deepEqual(order(offer), [["three", 30], ["four", null], ["default", 85]]);
+  assert.equal(offer.full, false);
+  // A folder with no reading is not known to be full, so it still comes before one past the mark.
+  offer = room(85, 96, 90, null);
+  assert.deepEqual(order(offer), [["four", null], ["default", 85], ["three", 90]]);
+  assert.equal(offer.full, false);
+  // Every other folder at or above the mark: the offer says so and keeps its targets.
+  offer = room(85, 96, 90, 81);
+  assert.deepEqual([order(offer), offer.full, offer.first], [[["four", 81], ["default", 85], ["three", 90]], true, 80]);
+  // Two folders on one login share a seat, so both carry its reading.
+  const shared = offersFor({ accounts: [homes[0], { ...homes[1], seats: [{ seat: "s-home" }] }, homes[2]],
+    limits: { claude: { bySeat: [reading("s-home", 70), reading("s-three", 20)] } } })[0];
+  assert.deepEqual([shared.from.label, order(shared)], ["default", [["three", 20], ["two", 70]]]);
 });
 
 test("a collapsed switch card opens from a real button that says whether it is open", () => {

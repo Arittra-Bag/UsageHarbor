@@ -1,19 +1,21 @@
 "use strict";
 // Switch helper: the command that resumes a session under another profile, and the opt-in copy of one session file.
 // It never reads or writes a login or settings file and never runs a tool. The user runs the command.
-const { closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readSync, realpathSync } = require("node:fs");
-const { dirname, join, relative, resolve, sep } = require("node:path");
+const { closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, statSync } = require("node:fs");
+const { basename, dirname, join, relative, resolve, sep } = require("node:path");
 
 const TOOLS = {
   claude: {
     env: "CLAUDE_CONFIG_DIR", resume: "claude --resume", root: "projects", depth: 1,
     named: (name, id) => name === `${id}.jsonl`,
+    idOf: name => name.endsWith(".jsonl") && PLAIN_ID.test(name.slice(0, -6)) ? name.slice(0, -6) : null,
     owns: (line, id) => line.sessionId === id,
   },
   codex: {
     env: "CODEX_HOME", resume: "codex resume", root: "sessions", depth: 3,
     // sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl, newer files add _<second id> after the id.
     named: (name, id) => name.startsWith("rollout-") && name.endsWith(".jsonl") && name.includes(`-${id}`),
+    idOf: name => name.match(/^rollout-[\dT-]+?-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[^.]*)?\.jsonl$/i)?.[1] ?? null,
     owns: (line, id) => line.type === "session_meta" && line.payload?.id === id,
   },
 };
@@ -104,4 +106,17 @@ function copySession({ tool, fromDir, toDir, sessionId }) {
   }
 }
 
-module.exports = { resumeCommand, crossesBoundary, copySession };
+// The newest session file under a folder's own session root, so the card resumes a session of the folder being left.
+// Only names and modification times are read, never a file's lines.
+function latestSession({ tool, dir }) {
+  if (!Object.hasOwn(TOOLS, tool)) throw new Error(`Unknown tool ${tool}.`);
+  const t = TOOLS[tool];
+  let newest = null;
+  for (const file of find(join(resolve(dir), t.root), t.depth, name => t.idOf(name) !== null)) {
+    const at = statSync(file).mtimeMs;
+    if (!newest || at > newest.at) newest = { id: t.idOf(basename(file)), at };
+  }
+  return newest && { id: newest.id, at: new Date(newest.at).toISOString() };
+}
+
+module.exports = { resumeCommand, crossesBoundary, copySession, latestSession };
