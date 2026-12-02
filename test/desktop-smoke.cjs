@@ -1,7 +1,7 @@
 "use strict";
 
 const assert = require("node:assert/strict");
-const { mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } = require("node:fs");
+const { existsSync, mkdtempSync, mkdirSync, writeFileSync, readFileSync, rmSync } = require("node:fs");
 const { execFileSync } = require("node:child_process");
 const net = require("node:net");
 const path = require("node:path");
@@ -171,6 +171,11 @@ async function main() {
     // Codex and Copilot CLI both read their limits from logs.
     await limitsCard.getByText(/^Logs · /).nth(1).waitFor();
     assert.ok(!(await limitsCard.textContent()).includes("@example.com"), "The limits card must not show an email.");
+    // Claude names the default seat's tier as its plan, as Codex names its plan.
+    const claudePlan = limitsCard.locator(".limit-head", { hasText: "Claude Code" }).getByText(/ plan$/);
+    await claudePlan.waitFor();
+    // Three seats each show their tier in their own row, but the card head names one plan: the default seat's.
+    assert.deepEqual(await claudePlan.allTextContents(), ["Max plan"]);
     // The work seat is past the first mark, so the switch card opens. It pre-picks side, which has the most room, and
     // shows each folder's room. The default folder has no reading yet, so it comes after.
     const switchCard = page.locator("#switch");
@@ -341,7 +346,22 @@ async function main() {
     // then undo and find the settings as they were.
     if (process.platform !== "win32") {
       const settingsFile = path.join(home, ".claude", "settings.json");
-      await page.evaluate(() => harbor.setStatusline(true));
+      // Each Claude folder has its own control, named by its folder, and each writes only its own settings.
+      await page.locator('a[href="#settings"]').first().click();
+      const bridge = page.locator("#statusline-list");
+      const work = bridge.getByRole("button", { name: "Show real limits from the work Claude Code folder" });
+      await work.waitFor();
+      await bridge.getByRole("button", { name: "Show real limits from the side Claude Code folder" }).waitFor();
+      assert.equal(await bridge.getByRole("button").count(), 3);
+      assert.equal(await bridge.locator("li", { hasText: "work" }).locator("code").textContent(), "~/.claude-work");
+      await bridge.getByRole("button", { name: "Show real limits from the default Claude Code folder" }).click();
+      const undo = bridge.getByRole("button", { name: "Undo the limits line in the default Claude Code folder" });
+      await undo.waitFor();
+      assert.equal(await undo.textContent(), "Undo");
+      assert.ok(await work.isVisible());
+      for (const other of [".claude-work", ".claude-side"]) assert.ok(!existsSync(path.join(home, other, "settings.json")), "Only the default folder's settings change.");
+      if (shots) await shootThemes(page, shots, "bridge", "#statusline-list", true);
+      await page.locator('a[href="#overview"]').first().click();
       const command = JSON.parse(readFileSync(settingsFile, "utf8")).statusLine.command;
       assert.match(command, /usage-harbor-statusline/);
       const now = Math.floor(Date.now() / 1000);
@@ -369,8 +389,11 @@ async function main() {
       execFileSync("/bin/sh", ["-c", command], { input: JSON.stringify({ session_id: "smoke-key", cost: { total_cost_usd: 0.5 } }) });
       await page.waitForFunction(card, "ANTHROPIC_API_KEY", { timeout: 45000 });
       await page.locator("#limit-list").getByText("37% used").waitFor();
-      await page.evaluate(() => harbor.setStatusline(false));
+      await page.locator('a[href="#settings"]').first().click();
+      await undo.click();
+      await bridge.getByRole("button", { name: "Show real limits from the default Claude Code folder" }).waitFor();
       assert.equal(JSON.parse(readFileSync(settingsFile, "utf8")).statusLine, undefined);
+      await page.locator('a[href="#overview"]').first().click();
     }
 
     // The relay asks for credentials and explains retired 1.0.3 tokens.

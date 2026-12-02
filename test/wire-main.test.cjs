@@ -4,13 +4,14 @@ const assert = require("node:assert/strict");
 const Module = require("node:module");
 const net = require("node:net");
 const { createHash } = require("node:crypto");
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { pathToFileURL } = require("node:url");
 const { DatabaseSync } = require("node:sqlite");
 const { openLedger } = require("../desktop/ledger.cjs");
 const { alertsToSend } = require("../desktop/alerts.cjs");
+const statusline = require("../desktop/statusline.cjs");
 
 const HOUR = 3600000;
 const SESSION = "0b9f6c1e-5d2a-4c3b-9e8f-1a2b3c4d5e6f";
@@ -229,6 +230,8 @@ test("the main process wiring", async t => {
   const options = [];
   const opened = [];
   const paths = {};
+  // The folder the Add folder dialog answers with.
+  let picked = null;
   const webContents = { send() {}, setWindowOpenHandler() {}, on() {}, session: { setPermissionRequestHandler() {} } };
   const electron = {
     app: { setPath: (name, value) => { paths[name] = value; }, getPath: name => paths[name] ?? root, isPackaged: false,
@@ -242,7 +245,8 @@ test("the main process wiring", async t => {
     Notification: class { static isSupported() { return true; } constructor(given) { this.given = given; } show() { notices.push(this.given.title); } },
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on() {} },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
-    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); } },
+    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); },
+      showOpenDialog: async () => ({ canceled: false, filePaths: [picked] }) },
     shell: { openExternal: async url => { opened.push(url); } },
   };
   const reading = () => ({ origin: "codex-check", observedAt: new Date().toISOString(), planType: "pro", credits: null,
@@ -356,6 +360,58 @@ test("the main process wiring", async t => {
     const { claude } = (await call("state", 30)).limits;
     assert.deepEqual(claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
       [[hash("org-home"), "claude-cache", 86], [hash("org-work"), "statusline", 41]].sort());
+  });
+
+  await t.test("the statusline bridge goes into each Claude folder on its own, and into no other folder", async () => {
+    const read = dir => { try { return JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")); } catch { return null; } };
+    const [base, alt, work, side] = [".claude", ".claude-alt", ".claude-work"].map(name => join(home, name)).concat(join(root, "elsewhere"));
+    // The work folder already has a statusline of its own. A 2.0.1 install already sits in the default folder.
+    const own = { type: "command", command: "echo mine", padding: 1 };
+    put(join(work, "settings.json"), { statusLine: own, theme: "dark" });
+    statusline.install({ claudeDir: base, dataDir: profile });
+    let line = (await call("state", 30)).statusline;
+    const folder = label => line.folders.find(found => found.label === label);
+    assert.deepEqual(line.folders.map(found => [found.label, found.isDefault, found.installed, found.available]),
+      [["default", true, true, true], ["alt", false, false, true], ["work", false, false, true], ["side", false, false, true]]);
+    assert.deepEqual([line.id, line.installed], [folder("default").id, true]);
+    await call("set-statusline", true, folder("work").id);
+    await call("set-statusline", true, folder("side").id);
+    line = (await call("state", 30)).statusline;
+    assert.deepEqual(line.folders.map(found => [found.label, found.installed, found.previous]),
+      [["default", true, null], ["alt", false, null], ["work", true, own], ["side", true, null]]);
+    // Each install wrote only its own folder, chained to what was there and kept a backup of it.
+    assert.equal(read(alt), null);
+    assert.deepEqual({ ...read(work), statusLine: { ...read(work).statusLine, command: "x" } }, { statusLine: { ...own, command: "x" }, theme: "dark" });
+    assert.notEqual(read(work).statusLine.command, read(side).statusLine.command);
+    assert.deepEqual(JSON.parse(readFileSync(join(work, "settings.json.usage-harbor-backup"), "utf8")), { statusLine: own, theme: "dark" });
+    // A path, another tool's home, a made-up id and anything that is not an id are refused before a file is touched.
+    for (const bad of [undefined, null, 7, base, "/etc", account(state, "codex", "default").id, "0000000000000000", { id: folder("alt").id }]) {
+      await assert.rejects(call("set-statusline", true, bad), /Unknown folder/);
+    }
+    await assert.rejects(call("set-statusline", "yes", folder("alt").id), /Unknown statusline choice/);
+    assert.equal(read(alt), null);
+    // Undo puts each folder back as it was and leaves the others on.
+    await call("set-statusline", false, folder("work").id);
+    assert.deepEqual(read(work), { statusLine: own, theme: "dark" });
+    await call("set-statusline", false, folder("side").id);
+    assert.deepEqual(read(side), {});
+    line = (await call("state", 30)).statusline;
+    assert.deepEqual(line.folders.map(found => found.installed), [true, false, false, false]);
+    await call("set-statusline", false, folder("default").id);
+    assert.deepEqual([read(base), (await call("state", 30)).statusline.installed], [{}, false]);
+  });
+
+  await t.test("a folder already read is refused when added by hand, by its real path", async () => {
+    symlinkSync(join(home, ".claude"), join(root, "link"));
+    const before = (await call("state", 30)).settings.extraFolders;
+    // The default folder, a link to it, a folder added by hand and the default folder spelled another way.
+    for (const dir of [join(home, ".claude"), join(root, "link"), join(root, "elsewhere"), join(home, ".claude", "..", ".claude")]) {
+      picked = dir;
+      await assert.rejects(call("add-folder", "claude-code", "again"), /That folder is already read/, dir);
+    }
+    picked = join(home, ".codex");
+    await assert.rejects(call("add-folder", "codex", "again"), /That folder is already read/);
+    assert.deepEqual((await call("state", 30)).settings.extraFolders, before);
   });
 
   await t.test("a known newer release downloads this system's installer and keeps its notes one click away", async () => {

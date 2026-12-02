@@ -2,7 +2,7 @@
 const { join, dirname, resolve, delimiter } = require("node:path");
 const { homedir } = require("node:os");
 const { randomUUID, createHash } = require("node:crypto");
-const { chmodSync, existsSync, mkdirSync, readFileSync, statSync, watch, writeFileSync, renameSync } = require("node:fs");
+const { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, watch, writeFileSync, renameSync } = require("node:fs");
 const { pathToFileURL } = require("node:url");
 const { app, BrowserWindow, Menu, Notification, nativeTheme, ipcMain, dialog, shell } = require("electron");
 const { openLedger } = require("./ledger.cjs");
@@ -461,18 +461,36 @@ function runCodexCheck() {
   return codexRun;
 }
 
+// A symlinked folder and its target are one folder.
+function realDir(dir) {
+  try { return realpathSync(dir); } catch { return resolve(dir); }
+}
+
+// The bridge can go into every Claude folder: found, offered or added by hand. The window names one by its home id,
+// and main still checks its real path is one of the Claude homes, so a settings.json elsewhere is never written.
+function bridgeHome(id) {
+  const home = typeof id === "string" ? homes.find(home => home.kind === "claude" && home.id === id) : null;
+  if (!home || !listHomes().some(found => found.kind === "claude" && realDir(found.dir) === realDir(home.dir))) throw new Error("Unknown folder.");
+  return home;
+}
+
+// One entry per Claude folder. The top level is the default folder's, which the first launch offer turns on.
 function statuslineView() {
-  try {
-    const current = statusline.status({ claudeDir: claudeDir(), dataDir: directory });
-    let lastSeenAt = null;
-    try { lastSeenAt = statSync(join(directory, "statusline", "latest.json")).mtime.toISOString(); } catch { /* Not seen yet. */ }
-    // lastSeenAt is when Claude Code last ran. Sessions billed to an API key share no limits, so the last reading that
-    // carried limits has its own time.
-    return { available: existsSync(claudeDir()), installed: current.installed, previous: current.previous ?? null,
-      lastSeenAt, limitsSeenAt: ledger.limitAt("claude", "statusline"), error: current.error ?? null, note: statuslineNote };
-  } catch (error) {
-    return { available: false, installed: false, previous: null, lastSeenAt: null, limitsSeenAt: null, error: error.message, note: null };
-  }
+  let lastSeenAt = null;
+  try { lastSeenAt = statSync(join(directory, "statusline", "latest.json")).mtime.toISOString(); } catch { /* Not seen yet. */ }
+  const folders = homes.filter(home => home.kind === "claude").map(({ id, label, dir, isDefault }) => {
+    try {
+      const current = statusline.status({ claudeDir: dir, dataDir: directory });
+      return { id, label, dir, isDefault, available: existsSync(dir), installed: current.installed, previous: current.previous ?? null, error: current.error ?? null };
+    } catch (error) {
+      return { id, label, dir, isDefault, available: false, installed: false, previous: null, error: error.message };
+    }
+  });
+  const own = folders.find(folder => folder.dir === resolve(claudeDir())) ?? { id: null, available: false, installed: false, previous: null, error: null };
+  // lastSeenAt is when Claude Code last ran. Sessions billed to an API key share no limits, so the last reading that
+  // carried limits has its own time.
+  return { id: own.id, available: own.available, installed: own.installed, previous: own.previous, error: own.error, folders,
+    lastSeenAt, limitsSeenAt: ledger.limitAt("claude", "statusline"), note: statuslineNote };
 }
 
 function checkAlerts() {
@@ -749,9 +767,10 @@ async function initialize() {
   });
   handler("show-data-folder", () => shell.openPath(directory).then(() => undefined));
   // The person asked for this in the window: it changes Claude Code's own settings, with a backup and an undo.
-  handler("set-statusline", on => {
+  handler("set-statusline", (on, id) => {
     if (typeof on !== "boolean") throw new Error("Unknown statusline choice.");
-    const options = { claudeDir: claudeDir(), dataDir: directory, platform: process.platform };
+    // Only that folder's settings.json changes.
+    const options = { claudeDir: bridgeHome(id).dir, dataDir: directory, platform: process.platform };
     const result = on ? statusline.install(options) : statusline.uninstall(options);
     refreshSummary();
     notify();
@@ -771,9 +790,13 @@ async function initialize() {
       title: "Choose the folder", properties: ["openDirectory", "showHiddenFiles"],
     });
     if (canceled || !filePaths?.[0]) return null;
-    if (settings.extraFolders.some(folder => folder.source === source && folder.path === filePaths[0])) {
-      throw new Error("That folder is already added.");
-    }
+    // A folder already read, a default one included, would add an account that never gets calls. A folder only offered
+    // is not read yet, so it can still be added here under another name.
+    const picked = realDir(filePaths[0]);
+    const roots = [...settings.extraFolders.filter(folder => folder.source === source).map(folder => folder.path),
+      ...homes.filter(home => home.added && HOME_SOURCES[home.kind] === source).map(home => home.dir),
+      ...(importSummary?.sources.find(found => found.id === source)?.roots ?? [])];
+    if (roots.some(root => realDir(root) === picked)) throw new Error("That folder is already read.");
     const folder = { id: randomUUID(), source, path: filePaths[0], label: name };
     saveSettings({ extraFolders: [...settings.extraFolders, folder] });
     readAccounts();

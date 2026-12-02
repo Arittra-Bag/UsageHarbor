@@ -445,6 +445,11 @@ function sourceChip(reading) {
 // The folder a seat belongs to. A reading without a seat is the default folder's.
 const seatHome = (kind, seat) => (state.accounts ?? []).find(a => a.kind === kind && (seat ? a.seats.some(s => s.seat === seat) : a.isDefault));
 const homeName = home => home.isDefault ? "Default folder" : home.label;
+// Codex reports its plan with each reading. Claude's is the tier of the seat the reading belongs to.
+function planLabel(key, limit) {
+  const plan = limit?.plan ?? (key === "claude" ? seatHome("claude", limit?.seat)?.seats[0]?.seatTier : null);
+  return plan ? `${capital(plan)} plan` : "";
+}
 
 // Folder label, organization and seat tier. Never the email, which only Sources and settings shows.
 const seatInfo = (home, info = home.seats[0]) => [info?.orgName, capital(info?.seatTier)].filter(Boolean).join(" · ");
@@ -484,7 +489,7 @@ function renderLimits() {
     const actual = limit.kind !== "estimate";
     tag.append(swatch(sourceId), toolName, el("span", actual ? "chip" : "chip off", actual ? "Actual" : "Estimate"));
     if (limit.kind === "actual" && !perSeat) tag.append(sourceChip(limit));
-    head.append(tag, el("span", "note", limit.plan ? `${capital(limit.plan)} plan` : ""));
+    head.append(tag, el("span", "note", planLabel(key, limit)));
     item.append(head);
 
     // With a row per seat the default account's reading is one of them, so only an estimate shows on its own.
@@ -1249,7 +1254,7 @@ function toolCard(tool) {
   name.append(logo(tool.tool, tool.name), tool.name);
   if (tool.pick) name.append(el("span", "chip", "Most room"));
   const head = el("div", "card-head center");
-  head.append(name, el("span", "note", limit?.plan ? `${capital(limit.plan)} plan` : ""));
+  head.append(name, el("span", "note", planLabel(tool.source, limit)));
 
   const answer = el("div", "answer");
   if (tool.plans.length > 1) answer.append(seatPicker(tool, plan));
@@ -1425,7 +1430,7 @@ function renderSettings() {
       source.error ? "Problem" : !on ? "Off" : source.reading ? "Reading" : !source.found ? "Not found" : "Found"));
     body.append(title);
     const where = el("p");
-    where.append(el("code", null, source.roots?.[0] ?? "No folder"), " · ",
+    where.append(el("code", null, tilde(source.roots?.[0]) ?? "No folder"), " · ",
       source.reading ? readingText(source) : source.found
         ? `${plural(source.files ?? 0, "file", "files")} · ${plural(source.rows ?? 0, "call", "calls")}${source.lastAt ? " · latest " + ago(source.lastAt) : ""}`
         : on ? "Not on this computer" : "Turned off");
@@ -1580,7 +1585,7 @@ function folderParts(source, sources, settings) {
       const read = sources.find(s => s.id === source.id && s.account === folder.label);
       const item = el("li");
       const what = el("span");
-      what.append(el("b", null, folder.label), " · ", el("code", null, folder.path));
+      what.append(el("b", null, folder.label), " · ", el("code", null, tilde(folder.path)));
       if (read) what.append(el("span", read.error ? "error" : "muted", read.error ? ` · ${read.error}`
         : ` · ${plural(read.files ?? 0, "file", "files")} · ${plural(read.rows ?? 0, "call", "calls")}`));
       const remove = el("button", "btn small", "Remove");
@@ -1596,26 +1601,55 @@ function folderParts(source, sources, settings) {
   return parts;
 }
 
+// The bridge control's name says which folder it changes, as several folders each have one.
+const bridgeFolder = folder => folder.isDefault ? "default" : folder.label;
+const bridgeName = folder => folder.installed ? `Undo the limits line in the ${bridgeFolder(folder)} Claude Code folder`
+  : `Show real limits from the ${bridgeFolder(folder)} Claude Code folder`;
+
+// One control per Claude folder, each writing only that folder's settings. Redrawn only when a folder changes, so a
+// refresh never takes keyboard focus off its button.
+let bridgeKey = null;
 function renderStatusline() {
   const line = state.statusline ?? {};
-  const button = get("statusline-toggle");
-  button.textContent = line.installed ? "Undo" : "Show real limits";
-  button.className = line.installed ? "btn" : "btn primary";
-  button.disabled = !line.available && !line.installed;
+  const folders = line.folders ?? [];
+  const key = JSON.stringify([folders, homeFolder()]);
+  if (key !== bridgeKey) {
+    bridgeKey = key;
+    get("statusline-list").replaceChildren(...folders.map(folder => {
+      const item = el("li");
+      const body = el("div", "body");
+      const title = el("p", null, `Claude Code · ${homeName(folder)}`);
+      title.append(el("span", folder.installed ? "chip" : "chip off", folder.installed ? "On" : "Off"));
+      const where = el("p");
+      where.append(el("code", null, tilde(folder.dir)));
+      body.append(title, where);
+      if (folder.error) body.append(el("p", "error", tilde(folder.error)));
+      else if (folder.installed && folder.previous) body.append(el("p", "note", "Your own statusline still runs first."));
+      const button = el("button", folder.installed ? "btn small" : "btn small primary", folder.installed ? "Undo" : "Show real limits");
+      button.type = "button";
+      button.disabled = !folder.available && !folder.installed;
+      button.setAttribute("aria-label", bridgeName(folder));
+      const place = folder.isDefault ? "the default folder" : `the ${folder.label} folder`;
+      button.addEventListener("click", () => void act(button, () => harbor.setStatusline(!folder.installed, folder.id), !folder.installed
+        ? `Added the limits line to Claude Code in ${place}. Real numbers arrive the next time it runs.`
+        : `Removed the limits line from ${place}. Its statusline is back to how it was.`));
+      item.append(swatch("claude-code"), body, button);
+      return item;
+    }));
+  }
+  const on = folders.some(folder => folder.installed);
   const status = get("statusline-state");
-  status.className = "note" + (line.error ? " c-clay" : line.note ? " c-amber" : "");
-  const own = line.previous ? " Your own statusline still runs first." : "";
+  status.className = "note" + (on && line.note ? " c-amber" : "");
   // Without the bridge Claude limits come from the reading Claude Code saves, and only without one are they estimated.
   const unset = state.limits?.claude?.kind === "estimate" ? "Not installed. Plan limits for Claude are estimated from activity."
     : "Not installed. Claude limits come from the reading Claude Code saves, which can be a few minutes old.";
   // A session billed to an API key runs Claude Code without sharing limits, so running and sharing are told apart.
-  status.textContent = line.error ? line.error
-    : !line.available && !line.installed ? "Claude Code was not found on this computer."
-    : !line.installed ? unset
-    : line.note ? `Installed. ${line.note}${own}`
-    : line.limitsSeenAt ? `Installed. Claude Code last shared its limits ${ago(line.limitsSeenAt)}.${own}`
-    : line.lastSeenAt ? `Installed. Claude Code last ran ${ago(line.lastSeenAt)} without sharing plan limits.${own}`
-    : `Installed. Limits appear after Claude Code next runs.${own}`;
+  status.textContent = !folders.length ? "Claude Code was not found on this computer."
+    : !on ? unset
+    : line.note ? `Installed. ${line.note}`
+    : line.limitsSeenAt ? `Installed. Claude Code last shared its limits ${ago(line.limitsSeenAt)}.`
+    : line.lastSeenAt ? `Installed. Claude Code last ran ${ago(line.lastSeenAt)} without sharing plan limits.`
+    : "Installed. Limits appear after Claude Code next runs.";
 }
 
 const thresholdsOf = () => state.settings?.alertThresholds ?? [80, 95];
@@ -1852,11 +1886,6 @@ get("open-release").addEventListener("click", event => void act(event.currentTar
 get("open-release-notes").addEventListener("click", event => void act(event.currentTarget, () => harbor.openReleaseNotes()));
 for (const id of ["survey-answer", "settings-survey"]) get(id).addEventListener("click", event => void act(event.currentTarget, () => harbor.openSurvey()));
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
-get("statusline-toggle").addEventListener("click", event => {
-  const on = !state.statusline?.installed;
-  void act(event.currentTarget, () => harbor.setStatusline(on),
-    on ? "Added the limits line to Claude Code. Real numbers arrive the next time it runs." : "Removed the limits line. Claude Code's statusline is back to how it was.");
-});
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {
     const value = Number(chip.dataset.threshold);
@@ -1935,7 +1964,7 @@ get("show-folder").addEventListener("click", event => void act(event.currentTarg
 
 get("ob-login").addEventListener("change", event => void act(null, () => harbor.setSetting("openAtLogin", event.target.checked)));
 get("ob-tray").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked)));
-get("ob-statusline").addEventListener("change", event => void act(null, () => harbor.setStatusline(event.target.checked)));
+get("ob-statusline").addEventListener("change", event => void act(null, () => harbor.setStatusline(event.target.checked, state.statusline?.id)));
 get("finish").addEventListener("click", event => {
   history.replaceState(null, "", "#overview");
   route(false);
