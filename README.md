@@ -47,7 +47,7 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-    <img src="docs/images/overview-light.png" width="100%" alt="The Usage Harbor overview with made-up sample data: cost for the last 30 days, plan value, Claude Code and Codex plan limits marked Actual, and what used the current window">
+    <img src="docs/images/overview-light.png" width="100%" alt="The Usage Harbor overview with made-up sample data: cost for the last 30 days, plan value, Claude Code and Codex plan limits marked Actual, the card that offers to continue on another folder, and what used the current window">
   </picture>
 </p>
 <p align="center"><sub>The overview, running on made-up sample data. It follows your light or dark setting.</sub></p>
@@ -362,3 +362,5 @@ Others: [ccusage](https://github.com/ccusage/ccusage) reports usage from the sam
 ## License
 
 [MIT](LICENSE)
+
+Tool names and logos belong to their owners. The app shows them only to name each tool, and Usage Harbor is not affiliated with or endorsed by any of them. The MIT license covers this project's code, not those marks. [desktop/icons/NOTICE.md](desktop/icons/NOTICE.md) lists every logo file and its source, and an owner who wants its logo removed can [open an issue](https://github.com/Arittra-Bag/UsageHarbor/issues).
