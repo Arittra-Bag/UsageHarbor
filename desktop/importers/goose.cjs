@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { exists, extraRoots, iso, count, project, newSummary } = require('./jsonl.cjs');
+const { exists, extraRoots, iso, count, project, newSummary, importSessionTotals } = require('./jsonl.cjs');
 
 // Goose keeps only session totals, in the sessions table of <data dir>/sessions/sessions.db. Its paths come from etcetera's
 // choose_app_strategy (Block, Block, goose): XDG on macOS and Linux, %APPDATA%\Block\goose\data on Windows, and
@@ -95,50 +95,9 @@ async function importGoose({ home, env, platform, state, commit, onProgress, onl
   summary.found = dbs.length > 0;
   if (only) dbs = dbs.filter((db) => only.includes(db.file) || only.includes(`${db.file}-wal`));
   // One database at a time on purpose, so memory stays flat and commits land in order.
-  for (const db of dbs) await importDatabase(db, { state, commit, summary });
+  for (const db of dbs) await importSessionTotals(db, { state, commit, summary }, { source: 'goose', name: 'Goose', records: (db) => db.prepare('SELECT * FROM sessions').all(), toRow });
   onProgress?.({ source: 'goose', done: 1, total: 1, bytes: 0 });
   return summary;
-}
-
-async function importDatabase({ file, account }, { state, commit, summary }) {
-  summary.files++;
-  const key = `goose:${file}`;
-  summary.keys.push(key);
-  let db;
-  let commitError = null;
-  try {
-    const { DatabaseSync } = require('node:sqlite');
-    db = new DatabaseSync(file, { readOnly: true });
-    db.exec('PRAGMA busy_timeout = 3000');
-    const records = db.prepare('SELECT * FROM sessions').all();
-    const seen = { ...state[key]?.seen };
-    const rows = [];
-    for (const record of records) {
-      try {
-        const row = toRow(record, seen);
-        if (!row) continue;
-        row.account = account;
-        rows.push(row);
-        if (!summary.lastAt || row.at > summary.lastAt) summary.lastAt = row.at;
-      } catch {
-        summary.skipped++;
-      }
-    }
-    summary.rows += rows.length;
-    // shortcut: one commit per database, fine for thousands of sessions. Page it like opencode.cjs if that grows.
-    try {
-      await commit({ rows, states: { [key]: { seen } }, limits: null });
-    } catch (error) {
-      commitError = error;
-      throw error;
-    }
-  } catch {
-    // A commit failure is rethrown, a read failure only marks this source as unreadable.
-    if (commitError) throw commitError;
-    summary.error = 'Could not read the Goose database.';
-  } finally {
-    db?.close();
-  }
 }
 
 module.exports = { importGoose, sessionDirs, toRow };
