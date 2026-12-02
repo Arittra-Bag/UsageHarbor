@@ -62,8 +62,10 @@ test("resumeCommand writes the PowerShell form with doubled quotes, set for the 
     "& { $old = $env:CLAUDE_CONFIG_DIR; try { $env:CLAUDE_CONFIG_DIR = 'C:\\Users\\o''brien\\.claude-work'; claude --resume abc_123 } finally { $env:CLAUDE_CONFIG_DIR = $old } }");
   assert.equal(resumeCommand({ tool: "codex", targetDir: "C:\\a\u2019b $x", sessionId: "abc", shell: "powershell" }),
     "& { $old = $env:CODEX_HOME; try { $env:CODEX_HOME = 'C:\\a\u2019\u2019b $x'; codex resume abc } finally { $env:CODEX_HOME = $old } }");
-  assert.equal(resumeCommand({ tool: "gemini", targetDir: join("/Users/o'brien/.gemini-work", ".gemini"), sessionId: "abc", shell: "powershell" }),
-    "& { $old = $env:GEMINI_CLI_HOME; try { $env:GEMINI_CLI_HOME = '/Users/o''brien/.gemini-work'; gemini --resume abc } finally { $env:GEMINI_CLI_HOME = $old } }");
+  // The variable names the parent of .gemini, in this system's own path form.
+  const outer = join("/Users/o'brien/.gemini-work");
+  assert.equal(resumeCommand({ tool: "gemini", targetDir: join(outer, ".gemini"), sessionId: "abc", shell: "powershell" }),
+    `& { $old = $env:GEMINI_CLI_HOME; try { $env:GEMINI_CLI_HOME = '${outer.replace("'", "''")}'; gemini --resume abc } finally { $env:GEMINI_CLI_HOME = $old } }`);
 });
 
 test("resumeCommand refuses an id that is not plain, an unknown tool or shell, and an empty folder", () => {
