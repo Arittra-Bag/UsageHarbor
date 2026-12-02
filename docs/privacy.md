@@ -99,7 +99,7 @@ Usage Harbor keeps its data in the operating system's app data folder, or in `US
 
 - For each call: time, tool, model, provider, token counts (input, cache reads, cache writes, output, reasoning), the tool's own cost when it records one, the price worked out from the list, the folder name (not the full path), branch, session id, the app that started the session, and whether a subagent made the call.
 - The organization or account id a call was billed to, when the log names one, is kept only as the first 16 characters of its SHA-256 hash. The raw id never reaches the database.
-- Per account: the hashed id, folder label, organization name and type, seat tier, role and email. The email comes from `.claude.json` or from the Codex check. It shows only in **Sources and settings**, never in the overview, the menu bar or a notification.
+- Per account: the hashed id, folder label, organization name and type, seat tier, role and email. The email comes from `.claude.json` or from the Codex check. It shows only in **Sources and settings**, never in the overview, the menu bar or a notification. Anthropic names a personal organization after its email, so an organization name that holds an email is stored as Personal.
 - Limit readings: the percent used, when the window resets, where the reading came from, when it was seen and which account it belongs to. From the Codex check it also keeps how many banked resets you have, their type and when each expires.
 - Where it stopped reading each log file, under that file's path, so it never reads the same lines twice. Folders you add are kept in its settings the same way.
 - For relay calls, the last four characters of the API key, to tell keys apart. The key itself is never stored.
