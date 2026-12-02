@@ -379,11 +379,14 @@ function openLedger(filename) {
     const at = past(toIso(value.at) ?? toIso(value.observedAt)) ?? now;
     // A quick read can meet an old file, so an older reading never replaces a newer one.
     const seat = seatHash(value.seat);
-    const stored = toIso(storedLimit(source, seat)?.at);
+    const old = storedLimit(source, seat);
+    const stored = toIso(old?.at);
     // Saved with the time it was compared by, so a reading without one cannot slip past this check next time.
     const reading = { origin: LIMIT_ORIGINS.includes(value.origin) ? value.origin : origin, observedAt: past(toIso(value.observedAt)) ?? at,
       seat };
-    if (!stored || at >= stored) {
+    // A desktop app sample has no reset times, so it never replaces a live reading that has them, the order sourceLimit uses.
+    const keep = reading.origin === "claude-app" && old && liveLimit(source, Date.parse(now), old)?.windows.some(window => window.resetsAt);
+    if (!stored || (at >= stored && !keep)) {
       const json = JSON.stringify({ ...value, at, ...reading });
       if (seat) putSeatLimit.run(source, seat, value.isDefault === false ? 0 : 1, json);
       else putLimit.run(source, json);
