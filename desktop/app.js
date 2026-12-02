@@ -17,6 +17,7 @@ const clock = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-d
 const clockSeconds = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit", second: "2-digit" });
 const started = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", hour: "numeric", minute: "2-digit" });
 const weekdayShort = new Intl.DateTimeFormat(undefined, { weekday: "short" });
+const fullDay = new Intl.DateTimeFormat(undefined, { day: "numeric", month: "short", year: "numeric" });
 
 const count = value => value == null ? "0" : number.format(value);
 const compact = value => compactFormat.format(value || 0);
@@ -219,16 +220,19 @@ function render() {
   renderStatus();
   renderOverview();
   renderActivity();
+  renderSuggestions();
+  void loadSuggestions();
   renderBudgets();
   renderSettings();
 }
 
 // Navigation
 
-const VIEWS = ["overview", "activity", "budgets", "settings"];
+const VIEWS = ["overview", "activity", "suggestions", "budgets", "settings"];
 function route(moveFocus) {
   const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
   for (const name of VIEWS) get("view-" + name).hidden = name !== view;
+  void loadSuggestions();
   for (const link of document.querySelectorAll(".links a")) {
     if (link.dataset.view === view) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -336,9 +340,11 @@ function span(ms) {
   return plural(Math.round(minutes / 1440), "day", "days");
 }
 
+// Six or more days away a weekday alone could name two dates, as with Copilot's monthly reset, so the date shows instead.
 function when(value) {
   const date = new Date(value);
-  return date.toDateString() === new Date().toDateString() ? clock.format(date) : `${weekdayShort.format(date)} ${clock.format(date)}`;
+  if (date.toDateString() === new Date().toDateString()) return clock.format(date);
+  return Math.abs(date - Date.now()) >= 6 * 86400000 ? started.format(date) : `${weekdayShort.format(date)} ${clock.format(date)}`;
 }
 
 const windowName = w => {
@@ -346,8 +352,9 @@ const windowName = w => {
   return name.charAt(0).toUpperCase() + name.slice(1) + (w.windowMinutes ? " limit" : "");
 };
 
-// id names the tool and seat, so each bar keeps one view transition name across redraws.
-function limitWindow(w, toolName, id) {
+// id names the tool and seat, so each bar keeps one view transition name across redraws. A note from the planner takes
+// the place of the pace line, so one bar never shows two paces.
+function limitWindow(w, toolName, id, note) {
   const box = el("div", "window");
   const used = w.usedPercent;
   const tone = used >= 90 ? "clay" : used >= 75 ? "amber" : "";
@@ -364,7 +371,8 @@ function limitWindow(w, toolName, id) {
   const parts = [];
   if (w.used != null && w.entitlement) parts.push(`${count(w.used)} of ${count(w.entitlement)} used.`);
   if (w.resetsAt) parts.push(`Resets ${when(w.resetsAt)}.`);
-  if (w.runOutAt && w.resetsAt) parts.push(`At this pace you reach 100% at ${when(w.runOutAt)}, ${span(new Date(w.resetsAt) - new Date(w.runOutAt))} before it resets.`);
+  if (note) parts.push(note);
+  else if (w.runOutAt && w.resetsAt) parts.push(`At this pace you reach 100% at ${when(w.runOutAt)}, ${span(new Date(w.resetsAt) - new Date(w.runOutAt))} before it resets.`);
   box.append(row, track, el("p", "note", parts.join(" ")));
   return box;
 }
@@ -434,18 +442,22 @@ const homeName = home => home.isDefault ? "Default folder" : home.label;
 // Folder label, organization and seat tier. Never the email, which only Sources and settings shows.
 const seatInfo = (home, info = home.seats[0]) => [info?.orgName, capital(info?.seatTier)].filter(Boolean).join(" · ");
 const homeTitle = (home, info) => [homeName(home), seatInfo(home, info)].filter(Boolean).join(" · ");
+// A tool with no account folders, as Copilot CLI, has one reading for this computer, so it is never another account.
 function seatName(kind, seat) {
   const home = seatHome(kind, seat);
-  return home ? homeTitle(home, home.seats.find(s => s.seat === seat)) : "Another account";
+  if (home) return homeTitle(home, home.seats.find(s => s.seat === seat));
+  return (state.accounts ?? []).some(a => a.kind === kind) ? "Another account" : "This computer";
 }
 
-function seatRow(kind, reading, toolName) {
+// prefix keeps another view's copy of a bar apart for view transitions. notes holds a note per window name.
+function seatRow(kind, reading, toolName, prefix = "", notes = null) {
   const row = el("div", "seat");
   const name = seatName(kind, reading.seat);
   const tag = el("span", "tag");
   tag.append(name, sourceChip(reading));
   const grid = el("div", "windows");
-  grid.append(...reading.windows.filter(w => w.usedPercent != null || w.unlimited).map(w => limitWindow(w, `${toolName} ${name}`, `${kind}-${reading.seat ?? "default"}`)));
+  grid.append(...reading.windows.filter(w => w.usedPercent != null || w.unlimited)
+    .map(w => limitWindow(w, `${toolName} ${name}`, `${prefix}${kind}-${reading.seat ?? "default"}`, notes?.[w.name])));
   row.append(tag, grid);
   return row;
 }
@@ -1009,6 +1021,178 @@ function pick(chart, index) {
 // After a redraw the readout stays where the keyboard left it, or shows the latest cell.
 const settle = chart => pick(chart, chart === document.activeElement ? Number(chart.dataset.at) : Infinity);
 
+// Suggestions. Main works them out from the ledger when the view opens, then at most once a minute while it stays open.
+
+let suggested = null;
+let suggestedAt = 0;
+let suggesting = false;
+async function loadSuggestions() {
+  if (suggesting || get("view-suggestions").hidden || Date.now() - suggestedAt < 60000) return;
+  suggesting = true;
+  try {
+    suggested = await harbor.suggestions();
+    suggestedAt = Date.now();
+  } catch (error) {
+    say(errorText(error), true);
+  } finally {
+    suggesting = false;
+  }
+  if (state) renderSuggestions();
+}
+
+// Where each copied line goes, in each tool's own terms.
+const WHERE = {
+  "claude-code": { main: "Type it in Claude Code. It switches this session and becomes the default for new ones.",
+    sub: "Goes in a subagent's file in .claude/agents.", roles: "Line for a subagent",
+    prompt: "Paste it into Claude Code and write your task after Task:. Claude picks each subagent's model by these aliases.",
+    pins: "Add these to the env block of ~/.claude/settings.json and start a new session, so haiku, sonnet and opus stay on the versions above. Remove them to follow newer versions." },
+  codex: { main: "Goes near the top of ~/.codex/config.toml. New sessions use it.", sub: "Goes at the end of ~/.codex/config.toml.", roles: "Lines for an agent file",
+    prompt: "Paste it into Codex and write your task after Task:. A model and effort asked for in a prompt win over the [agents] defaults." },
+  copilot: { main: "Type it in Copilot CLI. It switches this session only. Put --global after /model to make it the default for new sessions too.",
+    sub: "Goes in the frontmatter of an agent file in ~/.copilot/agents or .github/agents, beside its description.", roles: "Line for an agent file",
+    prompt: "Paste it into Copilot CLI and write your task after Task:. A model asked for when a subagent starts wins over /subagents and agent files. One Copilot cannot use falls back to the session's model." },
+};
+
+function copyButton(id, label) {
+  const button = el("button", "btn small", "Copy");
+  button.type = "button";
+  button.dataset.copy = id;
+  button.setAttribute("aria-label", label);
+  return button;
+}
+
+function codeBlock(id, value, label) {
+  const code = el("div", "code");
+  const pre = el("pre", "mono", value);
+  pre.id = id;
+  code.append(pre, copyButton(id, label));
+  return code;
+}
+
+// A link to a vendor page, opened in the system browser, with the day it was read.
+function sourceLink(item) {
+  const link = el("a", null, item.title);
+  link.href = item.source;
+  link.dataset.source = "";
+  return [link, el("span", "sub", `Checked ${fullDay.format(localDay(item.checked))}`)];
+}
+
+function part(title, ...content) {
+  const box = el("div", "part");
+  box.append(el("h3", null, title), ...content);
+  return box;
+}
+
+// A verdict in bold, why, and the line to copy with where it goes.
+function advice(toolName, title, item, id, where) {
+  const box = part(title);
+  const why = el("p");
+  if (item.head) why.append(el("b", null, item.head), " ");
+  why.append(item.text);
+  box.append(why);
+  if (item.line) box.append(codeBlock(id, item.line, `Copy the ${toolName} ${title.toLowerCase()} line`), el("p", "note", where));
+  return box;
+}
+
+function rolesTable(tool, id, where) {
+  const head = el("tr");
+  head.append(...["Kind of work", "Model", where.roles, "Source"].map(label => { const th = el("th", null, label); th.scope = "col"; return th; }));
+  const body = el("tbody");
+  body.append(...tool.roles.map((row, i) => {
+    const kind = el("th", null, row.work);
+    kind.scope = "row";
+    const model = el("td", "strong", row.name);
+    if (row.effort) model.append(el("span", "sub", `${capital(row.effort)} effort`));
+    model.append(el("span", "sub", row.price?.text ?? "No price in the list yet"));
+    if (row.price?.tier) model.append(el("span", "sub", row.price.tier));
+    const code = el("code", null, row.line);
+    code.id = `${id}-role-${i}`;
+    const line = el("span", "copyline");
+    line.append(code, copyButton(code.id, `Copy the ${tool.name} line for ${row.work.toLowerCase()}`));
+    const cell = el("td");
+    cell.append(line);
+    // A row no doc settles says so instead of linking a page that does not back it.
+    const source = el("td");
+    if (row.own) source.append("Usage Harbor's own mapping", el("span", "sub", row.note));
+    else source.append(...sourceLink(row));
+    const tr = el("tr");
+    tr.append(kind, model, cell, source);
+    return tr;
+  }));
+  const thead = el("thead");
+  thead.append(head);
+  const table = el("table", "roles");
+  table.append(thead, body);
+  const scroll = el("div", "scroll");
+  scroll.append(table);
+  return scroll;
+}
+
+function toolCard(tool) {
+  const id = `sg-${tool.source}`;
+  const where = WHERE[tool.tool];
+  const limit = state.limits?.[tool.source];
+  const card = el("section", "card suggest");
+  card.setAttribute("aria-labelledby", id + "-title");
+  const name = el("h2", "tool-name");
+  name.id = id + "-title";
+  name.append(logo(tool.tool, tool.name), tool.name);
+  if (tool.pick) name.append(el("span", "chip", "Most room"));
+  const head = el("div", "card-head center");
+  head.append(name, el("span", "note", limit?.plan ? `${capital(limit.plan)} plan` : ""));
+
+  const answer = el("div", "answer");
+  answer.append(el("p", "mid", tool.answer));
+  if (tool.estimate) answer.append(el("p", "note", tool.estimate));
+
+  // Every seat's bars. The planner reads the default account only, so only its bars carry hours left.
+  const room = part("Room left");
+  const notes = Object.fromEntries(tool.room.map(window => [window.name, window.text]));
+  const seats = limit?.bySeat ?? [];
+  if (seats.length) {
+    const list = el("div", "seats");
+    list.append(...seats.map(reading => seatRow(tool.source, reading, tool.name, "sg-", limit.kind === "actual" && reading.seat === limit.seat ? notes : null)));
+    room.append(list);
+  } else {
+    const none = el("p", "note", `No limit reading from ${tool.name} yet. `);
+    const link = el("a", null, "See Sources and settings");
+    link.href = "#settings";
+    none.append(link, ".");
+    room.append(none);
+  }
+
+  const models = el("div", "models");
+  models.append(advice(tool.name, "Main model", tool.main, id + "-main", where.main), advice(tool.name, "Subagents", tool.subagents, id + "-sub", where.sub));
+  // With two lines the first is the count and the second how to redeem, which reads as a note.
+  const [first, ...rest] = tool.resets;
+  const resets = part("Resets", el("p", rest.length ? null : "note", first), ...rest.map(line => el("p", "note", line)));
+  const roles = part("A model for each kind of work", rolesTable(tool, id, where));
+  roles.append(...tool.notes.map(item => {
+    const note = el("p", "note", `${item.text} From `);
+    note.append(sourceLink(item)[0], `, checked ${fullDay.format(localDay(item.checked))}.`);
+    return note;
+  }));
+  const prompt = part("Prompt for your agent", codeBlock(id + "-prompt", tool.prompt, `Copy the ${tool.name} prompt`), el("p", "note", where.prompt));
+  if (tool.pins) prompt.append(codeBlock(id + "-pins", tool.pins, `Copy the ${tool.name} version pins`), el("p", "note", where.pins));
+  card.append(head, answer, room, models, roles, prompt, resets);
+  return card;
+}
+
+function renderSuggestions() {
+  const prices = state.prices ?? {};
+  text("suggest-prices", `Prices per 1M tokens are API list prices for each exact version, from ${/litellm/i.test(prices.source ?? "") || !prices.source
+    ? "the open LiteLLM price list" : prices.source}${prices.updatedAt ? `, updated ${dateTime.format(new Date(prices.updatedAt))}` : ""}.`);
+  if (!suggested) return;
+  text("suggest-summary", suggested.summary);
+  const list = get("suggest-tools");
+  // A redraw replaces every button and link, so keyboard focus moves to the same place in the new ones.
+  const focusable = () => [...list.querySelectorAll("button, a")];
+  const at = focusable().indexOf(document.activeElement);
+  list.replaceChildren(...(suggested.tools.length ? suggested.tools.map(toolCard)
+    : [el("p", "empty", "Use Claude Code, Codex or Copilot CLI on this computer and suggestions appear here.")]));
+  if (at >= 0) focusable()[at]?.focus({ preventScroll: true });
+}
+
 // Budgets
 
 function renderBudgets() {
@@ -1485,16 +1669,24 @@ function copied(button) {
   }, 1500);
 }
 
-for (const button of document.querySelectorAll("[data-copy]")) {
-  button.addEventListener("click", () => {
-    const source = get(button.dataset.copy);
-    // An address field copies its value and the snippet its text, both through the selection.
-    if (source.select) { source.focus(); source.select(); } else getSelection().selectAllChildren(source);
-    if ((source.value ?? source.textContent) && document.execCommand("copy")) copied(button);
-    getSelection().removeAllRanges();
-    button.focus();
-  });
-}
+// One listener for every Copy button, so buttons drawn later, as on Suggestions, copy too.
+document.addEventListener("click", event => {
+  const button = event.target.closest("[data-copy]");
+  if (!button) return;
+  const source = get(button.dataset.copy);
+  // An address field copies its value and the snippet its text, both through the selection.
+  if (source.select) { source.focus(); source.select(); } else getSelection().selectAllChildren(source);
+  if ((source.value ?? source.textContent) && document.execCommand("copy")) copied(button);
+  getSelection().removeAllRanges();
+  button.focus();
+});
+// The window never navigates, so a doc link opens in the browser through main, which only opens the role table's pages.
+document.addEventListener("click", event => {
+  const link = event.target.closest("a[data-source]");
+  if (!link) return;
+  event.preventDefault();
+  harbor.openSource(link.getAttribute("href")).catch(error => say(errorText(error), true));
+});
 for (const radio of document.querySelectorAll("[name=shell]")) radio.addEventListener("change", () => { shell = radio.value; renderBudgets(); renderSwitch(); });
 get("relay-on").addEventListener("change", event => void act(null, () => harbor.setSetting("relayPaused", !event.target.checked),
   event.target.checked ? "The relay is on." : "The relay is paused."));
@@ -1512,6 +1704,9 @@ get("import-now").addEventListener("click", event => void act(event.currentTarge
 get("auto-prices").addEventListener("change", event => void act(null, () => harbor.setSetting("autoPrices", event.target.checked),
   event.target.checked ? "Prices update once a day." : "Prices stay as they are until you update them."));
 get("update-prices").addEventListener("click", event => void act(event.currentTarget, () => harbor.updatePrices(), "Prices are up to date."));
+// New prices change each row's price and the plan's cost, so the next draw works the suggestions out again.
+get("suggest-update-prices").addEventListener("click", event => void act(event.currentTarget, async () => { await harbor.updatePrices(); suggestedAt = 0; },
+  "Prices are up to date."));
 get("project-id").addEventListener("input", () => { projectEdited = true; });
 get("bill-form").addEventListener("submit", event => {
   event.preventDefault();

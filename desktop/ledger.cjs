@@ -891,6 +891,13 @@ function openLedger(filename) {
       // ISO times compare as plain strings, so the greatest is the newest.
       return storedLimits(source).map(row => toIso(row.value.at)).filter(Boolean).reduce((newest, at) => (newest === null || at > newest ? at : newest), null);
     },
+    // Banked resets from the newest Codex check of the source's readings, with when it ran, or null. A log reading
+    // never carries them, so a fresher one does not hide them.
+    resetCredits(source) {
+      const checked = storedLimits(source).filter(row => row.isDefault).map(row => row.value).filter(value => value.origin === "codex-check" && value.resetCredits)
+        .reduce((newest, value) => !newest || String(value.observedAt) > String(newest.observedAt) ? value : newest, null);
+      return checked && { count: checked.resetCredits.count, credits: checked.resetCredits.credits ?? null, observedAt: toIso(checked.observedAt) };
+    },
     // What the planner cards read: the default account's calls and limit readings since a time, oldest first. The
     // desktop app's samples carry no reset times, which the planner needs to tell one window from the next.
     plannerRows(since) {

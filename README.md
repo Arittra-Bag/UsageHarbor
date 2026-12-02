@@ -70,6 +70,7 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 | **Cost by tool, model, project and session** | See which folder, branch or session the money went to, plus a 6 month calendar and a weekday by hour rhythm. |
 | **Labelled by app** | Sessions show the app that started them, such as the CLI, VS Code, a desktop app, T3 Code or an SDK. **Activity** can filter by tool and by app. |
 | **Project plans** | Click a project to see five cards: plan headroom, runway, model mix, subagent handoff and cache waste. They are worked out from your own history and spend no tokens. |
+| **Suggestions** | One tab plans your next Claude Code, Codex or Copilot CLI session: room left in each limit, a main model, whether subagents pay off, a model for each kind of work from the vendors' own docs with its version and list price, banked Codex resets, and the settings and a prompt to copy. It spends no tokens and changes no setting. |
 | **Plan value** | See what your Claude and ChatGPT plans delivered at API prices. |
 | **Optional daily caps** | A local relay that forwards each tool's own key and stops an app at its daily limit. |
 | **Update notice** | A check when the app starts and every 6 hours tells you when a newer release is out: a notice in the window, an item at the top of the menu bar or tray menu, and one notification per version. **Download** opens the installer for your computer in your browser. The app never downloads or runs anything by itself. |
@@ -199,7 +200,7 @@ The script saves the numbers for Usage Harbor and prints one line with today's s
 
 ### Codex check (opt-in)
 
-**Codex check** in **Sources and settings** is off by default. When you turn it on, Usage Harbor starts your own `codex app-server` about every 15 minutes while the window is open, asks it for your plan limits, account and workspace, and stops it. Codex uses its own login to answer. Usage Harbor never reads that login and never passes Codex the OpenAI Admin key.
+**Codex check** in **Sources and settings** is off by default. When you turn it on, Usage Harbor starts your own `codex app-server` about every 15 minutes while the window is open, asks it for your plan limits, banked resets, account and workspace, and stops it. Codex uses its own login to answer. Usage Harbor never reads that login and never passes Codex the OpenAI Admin key.
 
 ### Accounts and switching
 
@@ -216,6 +217,7 @@ When an account passes your first alert mark and you have another folder for the
 - **Next 7 days** estimates spend from the previous 56 full days. The range is a distribution-free bound (Cantelli's inequality), so actual spend can still fall outside it. When the range is too wide to help, the card says it is a rough guess instead.
 - **By model** marks the models that together make up 80% of cost. **Prompt cache** shows the share of input served from cache and what that saved.
 - **Project plans** read the project's last 30 days of calls and limit readings. They are plain arithmetic on your own history and call no model.
+- **Suggestions** read the last 30 days of calls and the default folder's limit readings. A usual session is the middle one by cost from the last 14 days, and its share of each limit comes from the pace you have shown. Model advice comes from a small table in `desktop/roles.cjs` that links each vendor page and the day it was checked. Every copied line names a full model id, never an alias, and each row's price is that exact version's list price. Copilot CLI bills those same per-token prices in AI credits, which a test checks against GitHub's own table.
 
 ## Privacy and security
 

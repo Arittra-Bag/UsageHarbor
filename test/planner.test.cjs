@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { costLink, planHeadroom, autoPick, runway, modelMix, handoff, cacheWaste } = require("../desktop/planner.cjs");
+const { costLink, planHeadroom, autoPick, runway, modelMix, handoff, cacheWaste, suggestions } = require("../desktop/planner.cjs");
 
 const MINUTE = 60000;
 const HOUR = 60 * MINUTE;
@@ -248,6 +248,157 @@ test("cache waste prices cold restarts and unused one-hour writes", () => {
   assert.equal(cacheWaste({ calls: breaks(3), project: "harbor-app", prices: {}, now: NOW }), null);
 });
 
+// The role table's models at round prices: each costs a fixed multiple of gpt-5 on every token.
+const ROLE_PRICES = { ...PRICES, "gpt-5": { provider: "openai", input: 1, output: 10 },
+  "gpt-6.2-sol": { provider: "openai", input: 2, output: 20 }, "gpt-6-luna": { provider: "openai", input: 0.1, output: 1 },
+  "claude-sonnet-5-5": { provider: "anthropic", input: 2, output: 20 }, "claude-haiku-5-5": { provider: "anthropic", input: 0.5, output: 5 } };
+const BANKED = { count: 2, credits: [{ type: "codexRateLimits", expiresAt: at(NOW + 7 * DAY) }, { type: "codexRateLimits", expiresAt: null }], observedAt: at(NOW) };
+const REDEEM = "Redeem one with /usage in the Codex CLI, or in the Codex app under Settings > Usage & billing, once a limit it covers has less than 80% left.";
+
+test("suggestions plan each tool from its room, usual session and the role table", () => {
+  const { summary, tools } = suggestions({ ...both(), prices: ROLE_PRICES, resets: { codex: BANKED }, checking: true });
+  assert.equal(summary, "For your next long task, Codex has the most room. About 30 hours of work at your usual pace before its weekly limit.");
+  assert.deepEqual(tools.map(tool => tool.name), ["Claude Code", "Codex"]);
+  const [claude, codex] = tools;
+  // Claude Code's 5 hour window has 1.5 hours left and a usual session runs 2, so the session moves to Haiku until the reset.
+  assert.equal(claude.pick, false);
+  assert.equal(claude.answer, "Haiku 5.5 until 2:00 pm, then Sonnet 5.5");
+  assert.deepEqual(claude.main, { head: "Haiku 5.5.", line: "/model claude-haiku-5-5",
+    text: "Your usual session runs about 2 hours, and the 5 hour limit has about 1.5 hours of work left. Sonnet 5.5 again once it resets at 2:00 pm." });
+  assert.deepEqual(claude.subagents, { head: "No.", text: "The whole session already runs on Haiku 5.5, so a subagent would save nothing." });
+  // The prompt says where the limit stands and asks for nothing the plan does not: the whole session stays on one model.
+  assert.equal(claude.prompt, "Follow this model plan for the task below, so my Claude Code limits last until they reset.\n"
+    + "My 5 hour limit is 70% used and resets at 2:00 pm.\nWork without subagents until the 5 hour limit resets.\n\nTask:");
+  assert.deepEqual(JSON.parse(claude.pins), { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5", ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5",
+    ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5" } });
+  assert.match(claude.notes[0].text, /Haiku 5\.5, Sonnet 5\.5 and Opus 5\.5 each have a 1M token window/);
+  assert.equal(claude.estimate, "A session like your usual one runs about 2 hours. On this model it would cost about $8.00 at API prices and use about 20% of the 5 hour limit.");
+  assert.deepEqual(claude.room, [{ name: "5 hour", text: "About 1.5 hours of work left at your usual pace." }]);
+  assert.deepEqual(claude.resets, ["Free resets, when offered, show in Settings > Usage on claude.ai and in the Claude desktop app. Usage Harbor cannot see them."]);
+  assert.equal(codex.pick, true);
+  assert.equal(codex.answer, "GPT-6.2 Sol");
+  assert.deepEqual(codex.main, { head: "GPT-6.2 Sol.", line: 'model = "gpt-6.2-sol"', text: "The Codex docs suggest it for everyday work such as editing code. Your usual session fits in the room left." });
+  // Codex marks no subagents in these rows, so there is nothing to judge.
+  assert.deepEqual(codex.subagents, { head: null, text: "Not enough long sessions in harbor-app to judge yet." });
+  assert.equal(codex.estimate, "A session like your usual one runs about 2 hours. On this model it would cost about $16 at API prices and use about 8% of the weekly limit.");
+  assert.deepEqual(codex.room, [{ name: "weekly", text: "About 30 hours of work left at your usual pace." }]);
+  assert.deepEqual(codex.resets, ["2 banked resets. The first expires on December 9.", REDEEM]);
+  assert.deepEqual(codex.roles.map(row => [row.work, row.name, row.line]), [
+    ["Research and search", "GPT-6 Luna", 'model = "gpt-6-luna"\nmodel_reasoning_effort = "high"'],
+    ["Architecture and planning", "GPT-6.2 Astra", 'model = "gpt-6.2-astra"'],
+    ["Implementation", "GPT-6.2 Sol", 'model = "gpt-6.2-sol"'],
+    ["Review", "GPT-6.2 Sol", 'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"'],
+  ]);
+  // Each row's price is the list price of that exact id, and a model the list lacks says so instead of borrowing one.
+  assert.deepEqual(codex.roles.map(row => row.price), [{ text: "$0.10 in, $1 out per 1M tokens", tier: null }, null,
+    { text: "$2 in, $20 out per 1M tokens", tier: null }, { text: "$2 in, $20 out per 1M tokens", tier: null }]);
+  // Codex takes full ids and efforts in a spawn request, so it needs no pins.
+  assert.equal(codex.prompt, "Follow this model plan for the task below, so my Codex limits last until they reset.\n"
+    + "My weekly limit is 40% used and resets Saturday 12:00 pm.\n"
+    + "When you spawn a subagent, ask for the model and reasoning effort for its kind of work:\n- Research and search: gpt-6-luna, high effort\n"
+    + "- Architecture and planning: gpt-6.2-astra\n- Implementation: gpt-6.2-sol\n- Review: gpt-6.2-sol, high effort\n\nTask:");
+  assert.equal(codex.pins, null);
+  assert.deepEqual(claude.roles.map(row => [row.line, row.own]), [["model: claude-haiku-5-5", false], ["model: claude-opus-5-5", false],
+    ["model: claude-sonnet-5-5", false], ["model: claude-sonnet-5-5", true]]);
+});
+
+test("each role row shows the list price of its exact version, with the long prompt tier", () => {
+  const { models } = require("../desktop/pricing.cjs").loadCatalog();
+  const calls = [0, 1, 2, 3, 4, 5].map(i => call({ source: "claude-code", model: "claude-sonnet-5-5", session: `s${i % 2}`, at: NOW - HOUR + i * MINUTE }));
+  const [claude] = suggestions({ calls, readings: [], prices: models, now: NOW, timeZone: "UTC" }).tools;
+  // Checked against Anthropic's pricing page on 2 December 2026.
+  assert.deepEqual(claude.roles.map(row => [row.name, row.price]), [
+    ["Haiku 5.5", { text: "$0.10 in, $0.50 out per 1M tokens", tier: "Prompts over 100K tokens: $0.50 in, $2.50 out" }],
+    ["Opus 5.5", { text: "$4 in, $20 out per 1M tokens", tier: null }],
+    ["Sonnet 5.5", { text: "$2 in, $10 out per 1M tokens", tier: null }],
+    ["Sonnet 5.5", { text: "$2 in, $10 out per 1M tokens", tier: null }],
+  ]);
+  // No limit reading: the prompt claims no limit, and without a verdict it only names a model per kind of work.
+  assert.equal(claude.prompt, "Follow this model plan for the task below.\nWhen you start a subagent, set its model for its kind of work:\n"
+    + "- Research and search: haiku (Haiku 5.5)\n- Architecture and planning: opus (Opus 5.5)\n- Implementation: sonnet (Sonnet 5.5)\n"
+    + "- Review: sonnet (Sonnet 5.5)\n\nTask:");
+});
+
+test("a Copilot CLI card names Copilot's own ids, dates its monthly reset and says how the allowance comes back", () => {
+  const { models } = require("../desktop/pricing.cjs").loadCatalog();
+  // A week of two-hour sessions, a point of premium requests each, and a reset at the start of next month.
+  const reset = Date.parse("2027-01-01T00:00:00.000Z");
+  const { calls } = work("copilot", "copilot", "premium requests", WEEK, { cost: 1, rise: 1, model: "claude-sonnet-5.5", readingsFor: [] });
+  const readings = WEEK.flatMap(ago => [reading("copilot", "premium requests", NOW - ago * DAY, 30, reset),
+    reading("copilot", "premium requests", NOW - ago * DAY + 2 * HOUR, 31, reset)]);
+  const plan = used => suggestions({ calls, readings: [...readings, reading("copilot", "premium requests", NOW - 5 * MINUTE, used, reset)],
+    prices: models, now: NOW, timeZone: "UTC" });
+  const { summary, tools: [copilot] } = plan(40);
+  assert.equal(summary, "For your next long task, Copilot CLI has the most room. About 48 hours of work at your usual pace before its premium requests limit.");
+  assert.equal(copilot.name, "Copilot CLI");
+  assert.deepEqual(copilot.main, { head: "Claude Sonnet 5.5.", line: "/model claude-sonnet-5.5",
+    text: "Copilot CLI's default model, which its reference names for general-purpose coding. Your usual session fits in the room left." });
+  // Copilot's prices match the list for these ids, which test/roles.test.cjs checks against GitHub's page.
+  assert.deepEqual(copilot.roles.map(row => [row.work, row.name, row.line, row.own, row.price.text, row.price.tier]), [
+    ["Research and search", "GPT-6 Luna", "model: gpt-6-luna", true, "$0.10 in, $0.50 out per 1M tokens", "Prompts over 272K tokens: $0.20 in, $0.75 out"],
+    ["Architecture and planning", "Claude Opus 5.5", "model: claude-opus-5.5", false, "$4 in, $20 out per 1M tokens", null],
+    ["Implementation", "Claude Sonnet 5.5", "model: claude-sonnet-5.5", false, "$2 in, $10 out per 1M tokens", null],
+    ["Review", "Claude Sonnet 5.5", "model: claude-sonnet-5.5", true, "$2 in, $10 out per 1M tokens", null],
+  ]);
+  // A reset a month away carries its date, since a weekday alone could name four of them.
+  assert.equal(copilot.prompt, "Follow this model plan for the task below, so my Copilot CLI limits last until they reset.\n"
+    + "My premium requests limit is 40% used and resets Friday, January 1 at 12:00 am.\n"
+    + "When you start a subagent, set its model for its kind of work:\n- Research and search: gpt-6-luna\n"
+    + "- Architecture and planning: claude-opus-5.5\n- Implementation: claude-sonnet-5.5\n- Review: claude-sonnet-5.5\n\nTask:");
+  assert.equal(copilot.pins, null);
+  assert.deepEqual(copilot.notes.map(note => note.title), ["Supported AI models", "Models and pricing"]);
+  assert.deepEqual(copilot.resets, ["Copilot's allowance comes back at the monthly reset. Before then, more room takes a plan upgrade or a budget for extra usage, which on Business and Enterprise seats you ask your admin for."]);
+  // Nearly out: the whole session moves to GPT-6 Luna until the dated reset.
+  const [tight] = plan(99.9).tools;
+  assert.equal(tight.answer, "GPT-6 Luna until Friday, January 1 at 12:00 am, then Claude Sonnet 5.5");
+  assert.match(tight.main.text, /Claude Sonnet 5\.5 again once it resets Friday, January 1 at 12:00 am\.$/);
+  assert.match(planHeadroom({ calls, readings: [...readings, reading("copilot", "premium requests", NOW - 5 * MINUTE, 99.9, reset)], now: NOW,
+    timeZone: "UTC", project: null }).lines.join(" "), /Resets Friday, January 1 at 12 am\./);
+});
+
+test("suggestions hand searches to subagents only when main calls cost twice as much", () => {
+  // Five long sessions from five days ago, with subagent calls at $0.06 or at $0.20.
+  const recent = subagentCost => sessions(5).map(row => ({ ...row, cost: row.agent === "subagent" ? subagentCost : row.cost, at: at(Date.parse(row.at) + 15 * DAY) }));
+  const [yes] = suggestions({ calls: recent(0.06), readings: [], prices: ROLE_PRICES, now: NOW, timeZone: "UTC" }).tools;
+  assert.equal(yes.answer, "Sonnet 5.5, with Haiku 5.5 subagents for searches");
+  assert.match(yes.prompt, /^Follow this model plan for the task below\.\nHand searches and research to subagents\.\nWhen you start a subagent/);
+  assert.deepEqual(yes.subagents, { head: "Yes, for searches.", line: "model: claude-haiku-5-5",
+    text: "Long sessions in harbor-app pass 100k tokens of context around call 21. After that a main call costs about $0.30 and a subagent call about $0.06." });
+  // No limit reading: no room, no shares, and the documented default with nothing claimed about the room.
+  assert.deepEqual(yes.main, { head: "Sonnet 5.5.", line: "/model claude-sonnet-5-5", text: "The Claude Code docs suggest it for most coding, and it costs less than Opus." });
+  assert.equal(yes.estimate, "A session like your usual one runs under 1 hour. On these models it would cost about $24 at API prices.");
+  assert.deepEqual(yes.room, []);
+  const [no] = suggestions({ calls: recent(0.2), readings: [], prices: ROLE_PRICES, now: NOW, timeZone: "UTC" }).tools;
+  assert.equal(no.answer, "Sonnet 5.5");
+  assert.doesNotMatch(no.prompt, /Hand searches/);
+  assert.deepEqual(no.subagents, { head: "No.",
+    text: "After call 21 in harbor-app, a main call costs about $0.30 and a subagent call about $0.20, so handing work off would save little." });
+});
+
+test("suggestions stay quiet when data is thin", () => {
+  assert.deepEqual(suggestions({ calls: [], readings: [], now: NOW, timeZone: "UTC" }), {
+    summary: "Usage Harbor needs a few hours of use with limit readings to compare plans.", tools: [] });
+  // Two short Codex sessions: a card with the documented default and no estimate, verdict or resets yet.
+  const calls = [0, 1, 2, 3, 4, 5].map(i => call({ session: `s${i % 2}`, at: NOW - HOUR + i * MINUTE }));
+  const [codex] = suggestions({ calls, readings: [], prices: ROLE_PRICES, now: NOW, timeZone: "UTC" }).tools;
+  assert.equal(codex.answer, "GPT-6.2 Sol");
+  assert.equal(codex.estimate, null);
+  assert.deepEqual(codex.subagents, { head: null, text: "Not enough long sessions in harbor-app to judge yet." });
+  assert.deepEqual(codex.resets, ["Banked resets show here once the Codex check is on in Sources and settings."]);
+  const banked = resets => suggestions({ calls, readings: [], now: NOW, timeZone: "UTC", resets: { codex: resets }, checking: true }).tools[0].resets;
+  assert.deepEqual(banked(null), ["Banked resets show here after the next Codex check."]);
+  assert.deepEqual(banked({ count: 0, credits: [], observedAt: at(NOW) }), ["No banked resets right now."]);
+  // The count alone when Codex lists no credits, and an expired credit is not named.
+  assert.deepEqual(banked({ count: 1, credits: null, observedAt: at(NOW) }), ["1 banked reset.", REDEEM]);
+  assert.deepEqual(banked({ count: 1, credits: [{ type: "unknown", expiresAt: null }], observedAt: at(NOW) }), ["1 banked reset. It does not expire.", REDEEM]);
+  assert.deepEqual(banked({ count: 1, credits: [{ type: "unknown", expiresAt: at(NOW - DAY) }], observedAt: at(NOW) }), ["1 banked reset.", REDEEM]);
+  // Use since a reading over 30 minutes old means no hours for that window.
+  const stale = both();
+  stale.readings = stale.readings.map(r => r.source === "codex" && r.at === at(NOW - 5 * MINUTE) ? { ...r, at: at(NOW - 2 * HOUR) } : r);
+  stale.calls.push(call({ at: NOW - HOUR }));
+  assert.deepEqual(suggestions({ ...stale, prices: ROLE_PRICES }).tools[1].room, [{ name: "weekly", text: "The reading is over 30 minutes old, so no hours are worked out." }]);
+});
+
 test("no card names a quality winner", () => {
   const data = both();
   const cards = [planHeadroom(data), autoPick(data), runway(data), modelMix(mixData()), handoff({ calls: sessions(5), project: "harbor-app", now: NOW }),
@@ -256,4 +407,8 @@ test("no card names a quality winner", () => {
     assert.deepEqual(Object.keys(card).filter(key => key !== "pick"), ["id", "title", "lines", "tone"]);
     for (const line of card.lines) assert.doesNotMatch(line, /\b(better|best|smarter|faster model|should|recommend|routine)\b/i);
   }
+  const plan = suggestions({ ...data, prices: ROLE_PRICES, resets: { codex: BANKED } });
+  const words = [plan.summary, ...plan.tools.flatMap(tool => [tool.answer, tool.estimate, tool.main.text, tool.subagents.text,
+    ...tool.room.map(window => window.text), ...tool.resets, ...tool.roles.map(row => row.note)])].filter(Boolean);
+  for (const line of words) assert.doesNotMatch(line, /\b(better|best|smarter|faster model|should|recommend|routine)\b/i);
 });

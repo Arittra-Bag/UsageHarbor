@@ -43,6 +43,12 @@ const LIMITS = {
     credits: { hasCredits: true, unlimited: false, balance: "12.50" },
   },
   rateLimitsByLimitId: null, accountId: "acct-fixture",
+  // Two banked resets, one without an expiry, and one already used.
+  rateLimitResetCredits: { availableCount: 2, credits: [
+    { id: "reset-1", resetType: "codexRateLimits", status: "available", grantedAt: 1796000000, expiresAt: 1796900000, title: "Fixture reset", description: "For the fixture" },
+    { id: "reset-2", resetType: "codexRateLimits", status: "available", grantedAt: 1796000000, expiresAt: null, title: "Fixture reset", description: null },
+    { id: "reset-3", resetType: "codexRateLimits", status: "redeemed", grantedAt: 1795000000, expiresAt: 1796900000, title: "Used", description: null },
+  ] },
 };
 const ACCOUNT = { account: { type: "chatgpt", email: "fixture@example.com", planType: "pro", workspaceName: "Fixture Team" }, requiresOpenaiAuth: true };
 
@@ -83,6 +89,8 @@ test("reads limits and account through the app-server without a thread or turn",
       { name: "weekly", usedPercent: 7, resetsAt: new Date(1796731200000).toISOString(), windowMinutes: 10080 },
     ],
     planType: "pro", credits: { hasCredits: true, unlimited: false, balance: "12.50" },
+    // Only the count, type and expiry of available resets: no ids, titles or grant times.
+    resetCredits: { count: 2, credits: [{ type: "codexRateLimits", expiresAt: new Date(1796900000000).toISOString() }, { type: "codexRateLimits", expiresAt: null }] },
     account: { id: "acct-fixture", email: "fixture@example.com", workspace: "Fixture Team" },
   });
   const [start, ...sent] = s.log();
@@ -141,9 +149,13 @@ test("limits still come back when account/read fails or the answer is sparse", p
   const s = stub(t, { results: { "account/rateLimits/read": { rateLimits: { primary: { usedPercent: 3 }, secondary: null } } } });
   const result = await checkCodex(s);
   assert.deepEqual(result.windows, [{ name: "weekly", usedPercent: 3, resetsAt: null, windowMinutes: null }]);
-  assert.deepEqual({ planType: result.planType, credits: result.credits, account: result.account },
-    { planType: null, credits: null, account: { id: null, email: null, workspace: null } });
+  // A Codex from before banked resets sends no rateLimitResetCredits.
+  assert.deepEqual({ planType: result.planType, credits: result.credits, resetCredits: result.resetCredits, account: result.account },
+    { planType: null, credits: null, resetCredits: null, account: { id: null, email: null, workspace: null } });
   assert.deepEqual(s.methods().slice(2), ["account/rateLimits/read", "account/read"]);
+  // Only the count when Codex lists no credits.
+  const counted = stub(t, { results: { "account/rateLimits/read": { ...LIMITS, rateLimitResetCredits: { availableCount: 1, credits: null } } } });
+  assert.deepEqual((await checkCodex(counted)).resetCredits, { count: 1, credits: null });
 });
 
 test("the module cannot open files, so it cannot read a login", () => {

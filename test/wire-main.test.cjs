@@ -232,6 +232,7 @@ test("the main process wiring", async t => {
     shell: { openExternal: async url => { opened.push(url); } },
   };
   const reading = () => ({ origin: "codex-check", observedAt: new Date().toISOString(), planType: "pro", credits: null,
+    resetCredits: { count: 2, credits: [{ type: "codexRateLimits", expiresAt: iso(Date.now() + 120 * HOUR) }, { type: "codexRateLimits", expiresAt: null }] },
     windows: [{ name: "weekly", usedPercent: 30, resetsAt: iso(Date.now() + 72 * HOUR), windowMinutes: 10080 }],
     account: { id: "acct-codex-raw", email: "codex@example.com", workspace: "Acme" } });
   const stubs = [[require.resolve("electron"), electron],
@@ -427,6 +428,20 @@ test("the main process wiring", async t => {
     await call("open-survey", "https://example.com/");
     assert.deepEqual(opened.slice(2), ["https://github.com/Arittra-Bag/UsageHarbor/issues/new?template=fit-survey.yml"]);
     assert.deepEqual([saved().surveyDismissed, (await call("state", 7)).survey], [true, false]);
+  });
+
+  await t.test("suggestions show the Codex check's banked resets, and only role table pages open", async () => {
+    const codex = (await call("suggestions")).tools.find(tool => tool.tool === "codex");
+    assert.equal(codex.name, "Codex");
+    assert.match(codex.resets[0], /^2 banked resets\. The first expires on [A-Z][a-z]+ \d{1,2}\.$/);
+    // The banked resets sit in the reading without any account detail.
+    const db = new DatabaseSync(join(profile, "usage.sqlite"), { readOnly: true });
+    const value = db.prepare("SELECT value FROM seat_limits WHERE source = 'codex'").all().map(row => JSON.parse(row.value)).find(found => found.origin === "codex-check");
+    db.close();
+    assert.deepEqual([value.resetCredits.count, Object.keys(value.resetCredits.credits[0])], [2, ["type", "expiresAt"]]);
+    for (const bad of ["https://example.com/", "file:///etc/hosts", undefined, { url: "x" }]) await assert.rejects(call("open-source", bad), /Unknown page/);
+    await call("open-source", "https://code.claude.com/docs/en/costs");
+    assert.deepEqual(opened.slice(3), ["https://code.claude.com/docs/en/costs"]);
   });
 
   // The last tests quit the app above and start it again over other profiles, so the seeded settings stay as they were.

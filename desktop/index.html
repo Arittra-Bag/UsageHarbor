@@ -15,6 +15,7 @@
       <ul class="links">
         <li><a href="#overview" data-view="overview"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 19V10M10 19V5M16 19v-6M21 19H3"/></svg>Overview</a></li>
         <li><a href="#activity" data-view="activity"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>Activity</a></li>
+        <li><a href="#suggestions" data-view="suggestions"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v2M12 10v2M12 17v4"/><path d="M6 5h10l3 2.5-3 2.5H6z"/><path d="M18 12H8l-3 2.5 3 2.5h10z"/></svg>Suggestions</a></li>
         <li><a href="#budgets" data-view="budgets"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/></svg>Budgets</a></li>
         <li><a href="#settings" data-view="settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Sources and settings</a></li>
       </ul>
@@ -219,6 +220,21 @@
             <p class="empty" id="sessions-empty" hidden></p>
             <button type="button" class="btn" id="more-sessions" hidden>Show 50 more</button>
           </section>
+        </section>
+
+        <!-- Suggestions. Worked out in main from the ledger only when this view is open. -->
+        <section id="view-suggestions" class="view" aria-labelledby="suggestions-title" hidden>
+          <header class="head">
+            <div><p class="kicker">Your next session, from this computer's logs</p><h1 id="suggestions-title">Suggestions</h1></div>
+            <p class="note lede">Worked out from local logs and limit readings. Nothing is sent, no tokens are spent, and no tool is started or switched.</p>
+          </header>
+          <section class="insight" aria-labelledby="suggest-summary-title">
+            <h2 id="suggest-summary-title">For your next long task</h2>
+            <p id="suggest-summary">Working out suggestions.</p>
+          </section>
+          <div class="suggest-list" id="suggest-tools"></div>
+          <p class="note">Model advice comes from each vendor's docs, and each row says when its page was checked. Hours, costs and shares come from your last 14 days at API prices. Each provider counts its limits in its own way, so treat them as a rough guide.</p>
+          <p class="note"><span id="suggest-prices"></span> <button class="btn small" id="suggest-update-prices" type="button">Update prices</button></p>
         </section>
 
         <!-- Budgets -->
