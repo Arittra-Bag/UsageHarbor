@@ -102,6 +102,10 @@ button, input, select { font: inherit; color: inherit; }
 .btn.primary:hover { filter: brightness(1.1); }
 .btn.large { min-height: 48px; padding: 0 22px; border-radius: 11px; font-size: 15px; }
 .btn.small { min-height: 36px; padding: 0 12px; }
+/* A copy button reads Copied for a moment. Its width holds, so nothing beside it moves. */
+.btn[data-copy] { min-width: calc(6ch + 28px); }
+.btn.copied { border-color: var(--harbor); color: var(--harbor); }
+@media (prefers-reduced-motion: no-preference) { .btn[data-copy] { transition: color var(--t-quick) var(--ease), border-color var(--t-quick) var(--ease); } }
 input[type="number"], input[type="search"], input[type="password"], input:not([type]), input.mono, select {
   min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); color: var(--ink); font-size: 13px; min-width: 0;
 }

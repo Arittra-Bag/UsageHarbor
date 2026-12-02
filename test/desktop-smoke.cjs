@@ -322,6 +322,18 @@ async function main() {
     assert.match(await snippet.textContent(), process.platform === "win32" ? /^\$env:OPENAI_BASE_URL="http/ : /^export OPENAI_BASE_URL=http/);
     await page.locator("[name=shell][value=windows]").check();
     assert.match(await snippet.textContent(), /^\$env:OPENAI_BASE_URL="http:\/\/127\.0\.0\.1:\d+\S*"\n\$env:ANTHROPIC_BASE_URL="http/);
+    // A copy button says Copied in place at the same width, then turns back. The walk leaves the real clipboard alone.
+    const copy = page.locator("[data-copy='connect-snippet']");
+    const label = text => document.querySelector("[data-copy='connect-snippet']").textContent === text;
+    const width = () => copy.evaluate(node => node.getBoundingClientRect().width);
+    const before = await width();
+    await page.evaluate(() => { document.execCommand = () => true; });
+    await copy.click();
+    await page.waitForFunction(label, "Copied");
+    assert.equal(await width(), before);
+    assert.equal(await page.locator("#status").textContent(), "Copied.");
+    await page.waitForFunction(label, "Copy", { timeout: 5000 });
+    assert.equal(await width(), before);
     if (shots) await page.screenshot({ path: path.join(shots, "budgets.png"), fullPage: true });
     await page.locator('a[href="#overview"]').first().click();
     await page.waitForFunction(() => document.getElementById("plan-ratio").textContent.trim() !== "");

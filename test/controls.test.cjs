@@ -51,3 +51,25 @@ test("the install line says No prompt on macOS and Windows only, as sudo can ask
     "No prompt: run this in Terminal to install or update.", "No prompt: run this in PowerShell to install or update.",
     "Run this in Terminal to install or update. sudo may ask for your password.", "Run this in Terminal to install or update. sudo may ask for your password."]);
 });
+
+test("a copy button says Copied, then turns back and clears only its own status line", () => {
+  // The function is read out of app.js, so the test runs the code the window runs.
+  const code = js.match(/function copied\(button\) \{[\s\S]*?\n\}/)[0];
+  const timers = [];
+  const cleared = [];
+  const status = { textContent: "" };
+  const classes = new Set();
+  const button = { textContent: "Copy", classList: { add: name => classes.add(name), remove: name => classes.delete(name) } };
+  const context = { button, get: () => status, say: value => { status.textContent = value; },
+    setTimeout: (fn, ms) => timers.push({ fn, ms }), clearTimeout: id => cleared.push(id) };
+  vm.runInNewContext(code + "\ncopied(button);", context);
+  assert.deepStrictEqual([button.textContent, [...classes], status.textContent, timers.map(timer => timer.ms)], ["Copied", ["copied"], "Copied.", [1500]]);
+  timers[0].fn();
+  assert.deepStrictEqual([button.textContent, [...classes], status.textContent], ["Copy", [], ""]);
+  // A second click restarts the timer, and a newer message on the status line stays when the label turns back.
+  vm.runInNewContext("copied(button); copied(button);", context);
+  assert.deepStrictEqual(cleared.slice(-1), [2]);
+  status.textContent = "Saved.";
+  timers[2].fn();
+  assert.deepStrictEqual([button.textContent, status.textContent], ["Copy", "Saved."]);
+});

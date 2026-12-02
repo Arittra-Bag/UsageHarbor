@@ -1472,12 +1472,25 @@ get("app-chips").addEventListener("click", event => {
 get("session-search").addEventListener("input", () => { shown = 50; renderSessions(); });
 get("more-sessions").addEventListener("click", () => { shown += 50; renderSessions(); });
 
+// The button says Copied in place, then turns back, as copy buttons do elsewhere. The status line tells a screen reader.
+function copied(button) {
+  say("Copied.");
+  button.textContent = "Copied";
+  button.classList.add("copied");
+  clearTimeout(button.copiedTimer);
+  button.copiedTimer = setTimeout(() => {
+    button.textContent = "Copy";
+    button.classList.remove("copied");
+    if (get("status").textContent === "Copied.") say("");
+  }, 1500);
+}
+
 for (const button of document.querySelectorAll("[data-copy]")) {
   button.addEventListener("click", () => {
     const source = get(button.dataset.copy);
     // An address field copies its value and the snippet its text, both through the selection.
     if (source.select) { source.focus(); source.select(); } else getSelection().selectAllChildren(source);
-    if ((source.value ?? source.textContent) && document.execCommand("copy")) say("Copied.");
+    if ((source.value ?? source.textContent) && document.execCommand("copy")) copied(button);
     getSelection().removeAllRanges();
     button.focus();
   });
