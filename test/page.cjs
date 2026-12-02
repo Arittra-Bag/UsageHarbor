@@ -5,8 +5,11 @@ const vm = require("node:vm");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
-// expose: the names from app.js a test reads or sets, written as the inside of an object literal.
-function page(expose) {
+// The names from app.js the tests read or set. A fixed list, so no caller's text is ever run.
+const EXPOSE = "renderChart, renderActivity, renderSwitch, set state(value) { state = value; }, get switchFlow() { return switchFlow; }";
+const APP = readFileSync(join(__dirname, "..", "desktop", "app.js"), "utf8");
+
+function page() {
   const nodes = new Map();
   const make = () => {
     const node = { children: [], dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} }, listeners: {}, hidden: false, textContent: "", value: "",
@@ -27,7 +30,7 @@ function page(expose) {
   const window = { document, harbor, navigator: { platform: "MacIntel" }, matchMedia: () => ({ matches: false, addEventListener() {} }),
     location: { hash: "#overview" }, history: { replaceState() {} }, addEventListener() {}, setInterval() {}, setTimeout, clearTimeout };
   window.window = window;
-  vm.runInNewContext(`${readFileSync(join(__dirname, "..", "desktop", "app.js"), "utf8")}\n;globalThis.app = { ${expose} };`, window, { filename: "app.js" });
+  vm.runInNewContext(APP + "\n;globalThis.app = { " + EXPOSE + " };", window, { filename: "app.js" });
   return { app: window.app, get, document, harbor };
 }
 

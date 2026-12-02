@@ -46,7 +46,7 @@ test("calls on a no-cost model are said to cost nothing, and only calls without 
   ledger.setPricer(createPricer());
   const now = new Date();
   const texts = () => {
-    const { app, get } = page("renderChart, renderActivity, set state(value) { state = value; }");
+    const { app, get } = page();
     app.state = ledger.report({ now, days: 7, timeZone: "UTC" });
     app.renderChart();
     app.renderActivity();

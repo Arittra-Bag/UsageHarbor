@@ -147,7 +147,7 @@ const cardState = (three, updatedAt) => ({ accounts: [folder("claude", "default"
   limits: { claude: { bySeat: [reading("s-home", 91), reading("s-two", 30), reading("s-three", three)] } }, updatedAt });
 
 test("the folder picker and the command stay on the same folder when the picked one stops being a target", async () => {
-  const { app, get, document, harbor } = page("renderSwitch, set state(value) { state = value; }");
+  const { app, get, document, harbor } = page();
   harbor.switchCommand = async input => ({ session: { id: "s1", at: new Date().toISOString() }, posix: `resume in ${input.toId}`, powershell: "" });
   const shown = async state => { app.state = state; app.renderSwitch(); await tick(); return [get("switch-to").value, get("switch-command").textContent]; };
   await shown(cardState(40, "t1"));
@@ -162,7 +162,7 @@ test("the folder picker and the command stay on the same folder when the picked 
 });
 
 test("a copy that ends after the card moved on to a newer session does not mark that session as copied", async () => {
-  const { app, get, harbor } = page("renderSwitch, set state(value) { state = value; }, get switchFlow() { return switchFlow; }");
+  const { app, get, harbor } = page();
   let session = "session-a";
   let finish;
   harbor.switchCommand = async () => ({ session: { id: session, at: new Date().toISOString() }, posix: `resume ${session}`, powershell: "" });
