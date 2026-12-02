@@ -128,10 +128,10 @@ test("session total rows count toward cost but not toward calls", t => {
 test("a ledger written by the released version opens with its data intact and the 2.0 columns added", t => {
   let released;
   try {
-    released = execFileSync("git", ["show", "origin/main:desktop/ledger.cjs"], { cwd: join(__dirname, ".."), stdio: ["ignore", "pipe", "ignore"] });
+    released = execFileSync("git", ["show", "v1.0.5:desktop/ledger.cjs"], { cwd: join(__dirname, ".."), stdio: ["ignore", "pipe", "ignore"] });
   } catch {
-    // A shallow checkout, as in CI, has no origin/main to read the released ledger from.
-    return t.skip("origin/main is not available");
+    // 2.0 upgrades from the last 1.x release, read from its tag. A shallow checkout, as in CI, has no tags.
+    return t.skip("the v1.0.5 tag is not available");
   }
   const folder = temp(t);
   writeFileSync(join(folder, "ledger-main.cjs"), released);
