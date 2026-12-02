@@ -39,5 +39,5 @@ for job, suffix in targets.items():
     stable = f"UsageHarbor-{suffix}"
     shutil.copyfile(output / target, output / stable)
     checksums.append(f"{digest}  {stable}")
-# newline keeps LF on Windows too, as sha256sum -c reads a CR as part of the name.
-(output / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n", newline="\n")
+# Bytes keep LF on Windows too, as sha256sum -c reads a CR as part of the name.
+(output / "SHA256SUMS.txt").write_bytes(("\n".join(checksums) + "\n").encode())
