@@ -52,7 +52,13 @@ function installerFor(assets, platform, arch) {
   const system = SYSTEMS[platform];
   if (!system || !Array.isArray(assets)) return null;
   const cpu = platform === "linux" && arch === "x64" ? "amd64" : arch;
-  const asset = assets.find(item => typeof item?.name === "string" && item.name.endsWith(`-${system[0]}-${cpu}${system[1]}`));
+  return releaseUrl(assets.find(item => typeof item?.name === "string" && item.name.endsWith(`-${system[0]}-${cpu}${system[1]}`)));
+}
+
+// The release's SHA256SUMS.txt, which Update and restart checks the installer against.
+const sumsFor = assets => (Array.isArray(assets) ? releaseUrl(assets.find(item => item?.name === "SHA256SUMS.txt")) : null);
+
+function releaseUrl(asset) {
   const url = typeof asset?.browser_download_url === "string" ? asset.browser_download_url : "";
   return url.startsWith(DOWNLOADS) && !url.includes("..") ? url : null;
 }
@@ -60,4 +66,4 @@ function installerFor(assets, platform, arch) {
 // Copilot's monthly window keeps the name its stored readings have, and shows under the name GitHub gives the allowance now.
 const limitName = name => name === "premium requests" ? "AI credits" : name;
 
-module.exports = { alertsToSend, limitName, isNewer, installerFor };
+module.exports = { alertsToSend, limitName, isNewer, installerFor, sumsFor };

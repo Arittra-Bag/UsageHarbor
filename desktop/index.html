@@ -30,7 +30,7 @@
       <div class="page">
         <p id="issue" class="banner warn" role="alert" hidden></p>
         <p id="status" class="toast" role="status" aria-live="polite"></p>
-        <div id="update" class="banner" hidden><p id="update-text"></p><span class="actions"><button type="button" class="btn small" id="open-release-notes">What is new</button><button type="button" class="btn small primary" id="open-release">Download</button></span>
+        <div id="update" class="banner" hidden><p id="update-text"></p><span class="actions"><button type="button" class="btn small" id="open-release-notes">What is new</button><button type="button" class="btn small primary" id="open-release">Download</button><button type="button" class="btn small primary" id="install-update" hidden>Update and restart</button></span>
           <p class="note install"><span id="install-note"></span><code id="install-command"></code><button type="button" class="btn small" data-copy="install-command" aria-label="Copy the install command">Copy</button></p></div>
         <div id="survey" class="banner" hidden><p><b>Would you miss Usage Harbor?</b> A few quick questions on GitHub help decide what comes next.</p><span class="actions"><button type="button" class="btn small" id="survey-later">Not now</button><button type="button" class="btn small primary" id="survey-answer">Answer on GitHub</button></span></div>
 
@@ -389,7 +389,7 @@
               </div></div>
               <label class="line"><span>Open Usage Harbor when I log in<span class="note block" id="login-note" hidden>Not available on this system.</span></span><input type="checkbox" role="switch" id="open-at-login"></label>
               <label class="line"><span>Show today's spend in the menu bar</span><input type="checkbox" role="switch" id="tray-title"></label>
-              <label class="line"><span>Check for updates<span class="note block">Looks for a newer release when the app starts and every 6 hours. Nothing about your usage is sent.</span></span><input type="checkbox" role="switch" id="check-updates"></label>
+              <label class="line"><span>Check for updates<span class="note block">Looks for a newer release when the app starts, every hour and when the computer wakes. Nothing about your usage is sent.</span></span><input type="checkbox" role="switch" id="check-updates"></label>
               <div class="line"><span>Your data</span><span class="actions"><button type="button" class="btn" id="export-csv">Export CSV</button><button type="button" class="btn" id="show-folder">Show folder</button></span></div>
               <div class="line"><span>Would you miss Usage Harbor?<span class="note block">A few quick questions on GitHub help decide what comes next.</span></span><button type="button" class="btn" id="settings-survey">Answer on GitHub</button></div>
               <p class="line note" id="trademarks">Tool names and logos belong to their owners and only name each tool. Usage Harbor is not affiliated with or endorsed by any of them.</p>

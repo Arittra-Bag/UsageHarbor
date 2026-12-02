@@ -21,6 +21,7 @@ contextBridge.exposeInMainWorld("harbor", {
   setThresholds: thresholds => ipcRenderer.invoke("harbor:set-thresholds", thresholds),
   openRelease: () => ipcRenderer.invoke("harbor:open-release"),
   openReleaseNotes: () => ipcRenderer.invoke("harbor:open-release-notes"),
+  installUpdate: () => ipcRenderer.invoke("harbor:install-update"),
   openSurvey: () => ipcRenderer.invoke("harbor:open-survey"),
   checkCodexNow: () => ipcRenderer.invoke("harbor:check-codex-now"),
   switchCommand: input => ipcRenderer.invoke("harbor:switch-command", input),

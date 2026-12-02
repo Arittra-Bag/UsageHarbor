@@ -92,6 +92,7 @@ Only these, and only when you ask, apart from the SQLite side files described un
 - **Show real Claude limits** adds a statusline command to Claude Code's `settings.json` (in `~/.claude` or the first folder of `CLAUDE_CONFIG_DIR`). It backs the file up first to `settings.json.usage-harbor-backup`, and **Undo** puts back the statusline you had. The script it adds lives in Usage Harbor's own folder and makes no network calls.
 - **Copy the session file first** copies one session file into another Claude Code or Codex folder, as described above.
 - **Export CSV** saves a file where you choose.
+- **Update and restart** downloads the new installer into a temp folder named `usage-harbor-update-…`, and deletes it when the update is done or fails. On a Mac it also copies the new app into a hidden `.usage-harbor-update-…` folder beside the installed one, then swaps the two once Usage Harbor has quit. Leftovers from an update that was cut off are deleted at the next start once they are an hour old.
 
 ## What it keeps
 
@@ -109,12 +110,13 @@ Nothing in the database leaves this machine unless you export it. **Export CSV**
 
 ## Every network request
 
-Usage Harbor sends two requests on its own. The price list goes at most once a day. The release check goes every 6 hours, and when the app starts if the last check is over an hour old. Both are on by default and both can be turned off.
+Usage Harbor sends two requests on its own. The price list goes at most once a day. The release check goes when the app starts, every hour, when the computer wakes and when you open the window, at most once in 10 minutes. Both are on by default and both can be turned off.
 
 | Request | Where it goes | What it sends | Setting |
 | --- | --- | --- | --- |
 | Price list | `raw.githubusercontent.com`, the LiteLLM `model_prices_and_context_window.json` file | A plain download. Nothing about your usage. | **Update daily** under Prices in **Sources and settings** |
-| Release check | `api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest` | A plain request with the user agent `UsageHarbor`. Nothing about your usage. It shows a notice, a menu item and one notification per version. Only when you click does your browser open the installer for your computer or the release notes, both on GitHub. The app downloads and runs nothing. | **Check for updates** under General in **Sources and settings** |
+| Release check | `api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest` | A plain request with the user agent `UsageHarbor`. Nothing about your usage. It shows a notice, a menu item and one notification per version. It downloads and installs nothing by itself. | **Check for updates** under General in **Sources and settings** |
+| Update and restart | `github.com/Arittra-Bag/UsageHarbor/releases/download/`, the release on offer, which GitHub serves from its own file host | Two plain downloads with the user agent `UsageHarbor`: the installer for your computer and the release's `SHA256SUMS.txt`. Nothing about your usage. Only when you click **Update and restart**. A file whose checksum does not match is deleted and nothing is installed. | None. It runs only on your click. Where it is not offered, **Download** opens the installer in your browser instead. |
 
 Three more features can reach the network, and only after you set them up.
 
@@ -146,4 +148,4 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 - It never sends telemetry, crash reports or analytics. There is no account. The fit survey link only opens a GitHub form in your browser, and the app sends nothing.
 - It never spends tokens. It does not call a model. The project plans and **Suggestions** are arithmetic on your own history. The Codex check asks Codex for limits only and starts no session. The relay only forwards calls your tools already make.
 - It never runs a coding agent for you. **Continue in another folder** gives you a command, and you run it yourself.
-- It never downloads or installs an update by itself.
+- It never downloads or installs an update by itself. **Update and restart** does both only when you click it, on Windows and on a Mac where the app sits in a folder you can write to, such as Applications. On Linux and in the Microsoft Store copy, updates stay with `apt-get` and the Store.

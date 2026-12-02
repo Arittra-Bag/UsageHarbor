@@ -212,6 +212,8 @@ test("the main process wiring", async t => {
     extraFolders: [{ id: "f1", source: "claude-code", path: join(root, "elsewhere"), label: "side" },
       { id: "f2", source: "gemini", path: join(home, ".gemini-work"), label: "gwork" }] });
   mkdirSync(join(root, "elsewhere"));
+  // A Mac swap that could not put the new app in place leaves this file for the next start.
+  put(join(profile, "update-failed"), "");
   // A 2.0.1 ledger filed every statusline reading under the default seat, whichever folder's session sent it.
   const seeded = openLedger(join(profile, "usage.sqlite"));
   seeded.setLimit("claude", { at: iso(now - 10000), seat: "org-home", windows: [{ name: "5 hour", usedPercent: 62, resetsAt: iso(now + HOUR), windowMinutes: 300 }] });
@@ -415,7 +417,12 @@ test("the main process wiring", async t => {
   });
 
   await t.test("a known newer release downloads this system's installer and keeps its notes one click away", async () => {
-    assert.deepEqual((await call("state", 7)).update, latestRelease);
+    // A copy run from source cannot replace itself, so it offers the download and never Update and restart.
+    const { update } = await call("state", 7);
+    assert.match(update.error, /^The new version could not take the old one's place\. .*Privacy & Security, App Management$/);
+    assert.deepEqual(update, { ...latestRelease, restart: false, progress: null, error: update.error });
+    assert.ok(!existsSync(join(profile, "update-failed")), "The banner tells it once.");
+    await assert.rejects(call("install-update"), /This copy cannot update itself/);
     await call("open-release");
     await call("open-release-notes");
     assert.deepEqual(opened, [latestRelease.download, latestRelease.url]);
@@ -575,7 +582,7 @@ test("the main process wiring", async t => {
     assert.deepEqual([await survey(false), await survey(true)], [false, true]);
   });
 
-  await t.test("a launch checks for a release once the last check is over an hour old", { timeout: 10000 }, async () => {
+  await t.test("a launch checks for a release once the last check is over ten minutes old", { timeout: 10000 }, async () => {
     const asked = [];
     const realFetch = globalThis.fetch;
     globalThis.fetch = async url => { asked.push(String(url)); return { ok: false }; };
@@ -584,8 +591,8 @@ test("the main process wiring", async t => {
         await relaunch("updates", { onboarded: true, autoPrices: false, checkUpdates: true, updatesCheckedAt: Date.now() - minutes * 60000 });
         return asked.splice(0).filter(url => url.startsWith("https://api.github.com/")).length;
       };
-      // The 6 hour checks after launch run from a timer, so only the launch rule shows here.
-      assert.deepEqual([await launch(59), await launch(61)], [0, 1]);
+      // The hourly checks after launch run from a timer, so only the launch rule shows here.
+      assert.deepEqual([await launch(9), await launch(11)], [0, 1]);
     } finally {
       globalThis.fetch = realFetch;
     }

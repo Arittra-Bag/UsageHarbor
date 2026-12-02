@@ -163,6 +163,24 @@ async function main() {
     assert.match(await page.locator("#install-note").textContent(), process.platform === "win32" ? /in PowerShell/ : /in Terminal/);
     assert.ok(await page.locator("#update [data-copy=install-command]").isVisible(), "The install command has a Copy button.");
     assert.ok(await page.locator("#survey").isHidden(), "The survey prompt waits while the update banner shows.");
+    // This copy runs from source, so it cannot replace itself. An installed one offers Update and restart in place of
+    // the download and shows how far it got.
+    const restart = await page.evaluate(() => {
+      const saved = state.update;
+      const seen = [];
+      for (const progress of [null, { step: "download", share: 0.42 }, { step: "install" }]) {
+        state.update = { ...saved, restart: true, progress };
+        render();
+        const button = document.getElementById("install-update");
+        seen.push([button.textContent, button.disabled, getComputedStyle(button).display !== "none",
+          getComputedStyle(document.getElementById("open-release")).display === "none"]);
+      }
+      state.update = saved;
+      render();
+      return seen;
+    });
+    assert.deepEqual(restart, [["Update and restart", false, true, true], ["Downloading 42%", true, true, true], ["Installing…", true, true, true]]);
+    assert.ok(await page.locator("#install-update").isHidden(), "A copy run from source keeps the download.");
     await page.waitForFunction(text => document.getElementById("cost").textContent === text, money(expected));
     await page.locator("#limit-list").getByText("42% used").waitFor();
     // Only the work and side seats have readings, so each gets its own row, named without the email, with its source and age.

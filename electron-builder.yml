@@ -31,7 +31,7 @@ afterAllArtifactBuild: ./scripts/lzma-dmg.cjs
 dmg:
   # lzfse, the strongest format electron-builder accepts. scripts/lzma-dmg.cjs then converts it to lzma.
   format: ULFO
-  # The app has no auto-updater, and the conversion would leave the blockmap and its hashes stale.
+  # Update and restart checks SHA256SUMS.txt, not this update info, and the conversion would leave the blockmap and its hashes stale.
   writeUpdateInfo: false
   title: Install Usage Harbor ${version}
   icon: build/UsageHarbor.icns
