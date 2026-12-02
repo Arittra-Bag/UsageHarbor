@@ -71,7 +71,7 @@ These files are read on their own schedule, not as usage logs.
 
 ### Session files, only when you click
 
-**Copy the session file first** on the **Continue on another folder** card looks for one Claude Code session in the `projects` folder, or one Codex session in the `sessions` folder, of the account you are leaving. It reads that file's lines to check the session id, then copies it into the same place in the other folder. It never overwrites a file and never follows a link out of either folder. Nothing is copied until you click.
+**Copy the session file first** on the **Continue in another folder** card looks for one Claude Code session in the `projects` folder, or one Codex session in the `sessions` folder, of the account you are leaving. It reads that file's lines to check the session id, then copies it into the same place in the other folder. It never overwrites a file and never follows a link out of either folder. Nothing is copied until you click.
 
 ## What it never reads
 
@@ -133,7 +133,7 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 | Statusline bridge | **Show real Claude limits** in **Sources and settings**, also offered unticked on first launch | Edits Claude Code's `settings.json` as described above |
 | Codex check | **Codex check** in **Sources and settings** | Starts your own Codex for plan limits |
 | OpenAI report | **Match your OpenAI bill** in **Sources and settings** | Sends your Admin key to `api.openai.com` |
-| Session copy | **Copy the session file first** on the **Continue on another folder** card | Copies one session file |
+| Session copy | **Copy the session file first** on the **Continue in another folder** card | Copies one session file |
 | Extra folders | **Add folder** in **Sources and settings** | Reads one more folder |
 
 ## What it never does
@@ -141,5 +141,5 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 - It never reads a login, as listed above.
 - It never sends telemetry, crash reports or analytics. There is no account. The fit survey link only opens a GitHub form in your browser, and the app sends nothing.
 - It never spends tokens. It does not call a model. The project plans and **Suggestions** are arithmetic on your own history. The Codex check asks Codex for limits only and starts no session. The relay only forwards calls your tools already make.
-- It never runs a coding agent for you. **Continue on another folder** gives you a command, and you run it yourself.
+- It never runs a coding agent for you. **Continue in another folder** gives you a command, and you run it yourself.
 - It never downloads or installs an update by itself.

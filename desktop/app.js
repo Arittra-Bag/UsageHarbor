@@ -516,23 +516,29 @@ let switchTo = null;
 let switchAsk = null;
 let switchNow = null;
 let switchCopied = "";
+// Opened by the person while no seat is near a limit. An urgent offer is always open.
+let switchOpen = false;
 // The handoff strip: open (dashed), picked (drawn), done (the copy went through) or fail.
 let switchFlow = "open";
 
-// The first Claude Code or Codex seat at or above the first alert mark that has another folder of its tool to go to.
-function switchOffer() {
+// One offer per tool with two or more found folders, busiest first, so switching is always within reach. Each starts
+// from its seat with the highest usage and is urgent once that seat is at or above the first alert mark.
+function switchOffers() {
   const first = Math.min(...thresholdsOf());
+  const usage = reading => Math.max(0, ...reading.windows.map(w => w.usedPercent ?? 0));
+  const offers = [];
   for (const [kind, , toolName] of LIMIT_TOOLS.filter(([kind]) => SESSION_SOURCES[kind])) {
     // A folder added by hand outside the usual names is read, but main refuses it as a switch target.
     const homes = (state.accounts ?? []).filter(a => a.kind === kind && a.found);
-    for (const reading of state.limits?.[kind]?.bySeat ?? []) {
-      const used = Math.max(0, ...reading.windows.map(w => w.usedPercent ?? 0));
-      const from = seatHome(kind, reading.seat);
-      const targets = homes.filter(home => home !== from);
-      if (used >= first && targets.length) return { kind, toolName, reading, used, from, targets };
-    }
+    if (homes.length < 2) continue;
+    const top = (state.limits?.[kind]?.bySeat ?? []).reduce((best, r) => !best || usage(r) > usage(best) ? r : best, null);
+    // With no reading yet the default folder stands in, so the card still opens.
+    const reading = top ?? { seat: null, windows: [] };
+    const used = top ? usage(top) : null;
+    const from = seatHome(kind, reading.seat);
+    offers.push({ kind, toolName, reading, used, from, targets: homes.filter(home => home !== from), urgent: used !== null && used >= first });
   }
-  return null;
+  return offers.sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
 }
 
 // The newest session of the tool. Sessions do not name their folder, so the card shows which one it picked.
@@ -568,20 +574,40 @@ function shortCommand(command) {
 }
 
 function renderSwitch() {
-  const offer = switchOffer();
-  get("switch").hidden = !offer;
-  if (!offer) return;
+  const offers = switchOffers();
+  get("switch").hidden = !offers.length;
+  if (!offers.length) return;
+  // The folder picked decides the tool, so every tool with two folders stays reachable from one card.
+  const offer = offers.find(o => o.targets.some(home => home.id === switchTo)) ?? offers[0];
   const { kind, toolName, reading, used, from, targets } = offer;
   if (!targets.some(home => home.id === switchTo)) switchTo = targets[0].id;
   const to = targets.find(home => home.id === switchTo);
-  text("switch-title", `Continue on ${to.isDefault ? "the default folder" : to.label}`);
-  text("switch-why", `${toolName} on ${seatName(kind, reading.seat)} is at ${Math.round(used)}% of a plan limit. You can carry on in another folder signed in to another of your accounts. Usage Harbor runs nothing: you copy the command and run it yourself.`);
+  const urgent = offers[0].urgent;
+  const open = urgent || switchOpen;
+  const toggle = get("switch-open");
+  toggle.hidden = urgent;
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.textContent = open ? "Hide the steps" : "Show the steps";
+  get("switch-pick").hidden = get("switch-more").hidden = !open;
+  const seat = seatName(kind, reading.seat);
+  const carry = "You can carry on in another folder signed in to another of your accounts.";
+  text("switch-title", urgent ? `Continue on ${to.isDefault ? "the default folder" : to.label}` : "Continue in another folder");
+  text("switch-why", urgent ? `${toolName} on ${seat} is at ${Math.round(used)}% of a plan limit. ${carry} Usage Harbor runs nothing: you copy the command and run it yourself.`
+    : used === null ? `No ${toolName} folder has a plan limit reading yet. ${carry}`
+    : `${toolName} is busiest on ${seat}, at ${Math.round(used)}% of a plan limit. ${carry}`);
   const select = get("switch-to");
   if (document.activeElement !== select) {
-    select.replaceChildren(...targets.map(home => {
-      const option = el("option", null, homeTitle(home));
-      option.value = home.id;
-      return option;
+    const option = home => {
+      const item = el("option", null, homeTitle(home));
+      item.value = home.id;
+      return item;
+    };
+    // With more than one tool the folders are grouped under the tool's name.
+    select.replaceChildren(...offers.length < 2 ? targets.map(option) : offers.map(o => {
+      const group = el("optgroup");
+      group.label = o.toolName;
+      group.append(...o.targets.map(option));
+      return group;
     }));
     select.value = switchTo;
   }
@@ -1767,6 +1793,10 @@ get("folder-form").addEventListener("submit", async event => {
   } finally {
     button.disabled = false;
   }
+});
+get("switch-open").addEventListener("click", () => {
+  switchOpen = !switchOpen;
+  renderSwitch();
 });
 get("switch-to").addEventListener("change", event => {
   switchTo = event.target.value;

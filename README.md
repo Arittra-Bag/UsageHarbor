@@ -61,7 +61,7 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 | **Accounts** | **Sources and settings** lists each Claude Code and Codex folder and the account it is signed in to: organization, seat tier and role. The email shows only there. |
 | **Real Claude limits with no setup** | Claude Code and the Claude desktop app save their last usage reading on disk. Usage Harbor reads it, so Claude limits are Actual without any setup when that reading exists. |
 | **Alerts before the wall** | Notifications at the levels you pick, 80% and 95% by default, once per window and level. |
-| **Continue on another folder** | When a Claude Code or Codex account passes your first alert mark and you have another folder for the same tool, a card offers a ready command to resume your latest session there. You run it yourself. |
+| **Continue in another folder** | When you have two or more folders for Claude Code or Codex, a card offers a ready command to resume your latest session in another one. It stays collapsed until you open it, and opens by itself once an account passes your first alert mark. You run the command yourself. |
 | **What used this window** | The current Claude or Codex window split by session, project, model and subagent, with its costly cache misses. |
 | **Nothing to set up** | It finds the logs your tools already keep. The first screen lists what it found. |
 | **Menu bar and tray** | Today's spend, plan limits, a relay switch and quick actions. It keeps running when you close the window on macOS and Windows. |
@@ -206,7 +206,7 @@ The script saves the numbers for Usage Harbor and prints one line with today's s
 
 Usage Harbor looks in your home folder for other Claude Code and Codex folders, such as `~/.claude-work` or `~/.codex-personal`, and offers each one. For each Claude Code folder it keeps the account fields from that folder's `.claude.json`: organization, seat tier, role and email. That file can also hold an API key, so it is parsed in memory and every other key is dropped. It never opens a login file. The email shows only in **Sources and settings**.
 
-When an account passes your first alert mark and you have another folder for the same tool, the overview shows **Continue on another folder**. It gives a ready command for macOS and Linux or for Windows that resumes your latest session in the other folder. It warns you when the move crosses from a work account to a personal one or between organizations. **Copy the session file first** copies that one session file into the other folder and never overwrites a file. Usage Harbor runs nothing. You run the command yourself.
+When you have two or more folders for Claude Code or Codex, the overview shows **Continue in another folder**. It names your busiest folder and stays collapsed until you open it. Once an account passes your first alert mark it opens by itself. It gives a ready command for macOS and Linux or for Windows that resumes your latest session in the other folder. It warns you when the move crosses from a work account to a personal one or between organizations. **Copy the session file first** copies that one session file into the other folder and never overwrites a file. Usage Harbor runs nothing. You run the command yourself.
 
 ## Understand the numbers
 

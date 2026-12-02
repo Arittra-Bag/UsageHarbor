@@ -201,6 +201,34 @@ async function main() {
     if (shots) await shootThemes(page, shots, "switch-flow", "#switch", true);
     // The shell choice is shared with the relay snippet, so this platform's default goes back before that check.
     await page.locator(`[name=switch-shell][value=${process.platform === "win32" ? "windows" : "posix"}]`).check();
+    // Below the first mark the card stays, collapsed: one line names the busiest seat and a button opens the rest.
+    const switchOpen = page.locator("#switch-open");
+    const collapse = async () => {
+      await page.evaluate(() => harbor.setThresholds([97]));
+      await switchCard.getByRole("heading", { name: "Continue in another folder" }).waitFor();
+      assert.equal(await switchOpen.getAttribute("aria-expanded"), "false");
+      assert.ok(await page.locator("#switch-pick").isHidden() && await page.locator("#switch-more").isHidden(), "Collapsed hides the picker and steps.");
+    };
+    await collapse();
+    assert.equal(await page.locator("#switch-why").textContent(),
+      "Claude Code is busiest on work · Acme · Standard, at 96% of a plan limit. You can carry on in another folder signed in to another of your accounts.");
+    if (shots) await shootThemes(page, shots, "switch-collapsed", "#switch", true);
+    // From the keyboard: Enter opens the picker, strip and command, focus stays on the button, and Enter closes them.
+    await switchOpen.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.getElementById("switch-open").getAttribute("aria-expanded") === "true");
+    assert.ok(await page.locator("#switch-pick").isVisible() && await page.locator("#switch-command").isVisible());
+    assert.equal(await page.evaluate(() => document.activeElement.id), "switch-open");
+    if (shots) await shootThemes(page, shots, "switch-opened", "#switch", true);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.getElementById("switch-open").getAttribute("aria-expanded") === "false");
+    // Back to the usual marks, the full card returns without the button.
+    const uncollapse = async () => {
+      await page.evaluate(() => harbor.setThresholds([80, 95]));
+      await switchCard.getByRole("heading", { name: "Continue on the default folder" }).waitFor();
+      assert.ok(await switchOpen.isHidden() && await page.locator("#switch-command").isVisible());
+    };
+    await uncollapse();
     // The Codex window is weekly, so its start and end fall on the same weekday and must show different dates.
     await page.locator("[name=window][value=codex]").check();
     await page.waitForFunction(() => document.getElementById("window-use-note").textContent.startsWith("Codex"));
@@ -442,6 +470,16 @@ async function main() {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${view} overflows at 420 px`);
       if (shots) await page.screenshot({ path: path.join(shots, `narrow-${view}.png`), fullPage: true });
     }
+    // The collapsed switch card, closed and opened, fits at 420 px too.
+    await page.locator('a[href="#overview"]').first().click();
+    await collapse();
+    for (const step of ["collapsed", "opened"]) {
+      if (step === "opened") await switchOpen.click();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `The ${step} switch card overflows at 420 px`);
+      if (shots) await switchCard.screenshot({ path: path.join(shots, `narrow-switch-${step}.png`) });
+    }
+    await switchOpen.click();
+    await uncollapse();
     // Overview, Activity and a project's plan in both themes, in a viewport tall enough to hold each view.
     if (shots) {
       // A tab change morphs, so each shot waits for its view.
@@ -504,7 +542,7 @@ async function main() {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
       assert.equal((await fetch(relay)).status, 401);
     }
-    console.log("PASS Electron first launch, log import, cost, plan limits per seat, switch card, accounts, statusline bridge, relay credentials, via chips, app filter, project plan sheet, suggestions, tool icons, scope morph, handoff strip, every view at two widths");
+    console.log("PASS Electron first launch, log import, cost, plan limits per seat, switch card full and collapsed, accounts, statusline bridge, relay credentials, via chips, app filter, project plan sheet, suggestions, tool icons, scope morph, handoff strip, every view at two widths");
   } finally {
     await app.close();
     rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });
