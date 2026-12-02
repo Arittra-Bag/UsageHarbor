@@ -6,24 +6,24 @@
     <meta name="theme-color" content="#0e1726" />
     <meta
       name="description"
-      content="Usage Harbor shows what your AI coding tools cost and how much of your plan limits is left. It reads the usage logs Claude Code, Codex and other tools already keep on your computer. Nothing to set up, and prompts are never stored."
+      content="Usage Harbor shows which of your Claude Code and Codex accounts has room left and warns you before the wall, without any app reading your login. It reads the usage logs your tools already keep on your computer. Nothing to set up, and prompts are never stored."
     />
-    <title>Usage Harbor: see what your AI coding tools cost</title>
+    <title>Usage Harbor: see which Claude Code and Codex account has room left</title>
     <link rel="canonical" href="https://usage-harbor.vercel.app/" />
     <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Usage Harbor" />
     <meta property="og:url" content="https://usage-harbor.vercel.app/" />
-    <meta property="og:title" content="Usage Harbor: see what your AI coding tools cost" />
-    <meta property="og:description" content="Install it, open it, and your AI usage is already there. Cost and plan limits for Claude Code, Codex, OpenCode, Gemini CLI and more. Free and open source for macOS, Windows and Linux." />
+    <meta property="og:title" content="Usage Harbor: see which Claude Code and Codex account has room left" />
+    <meta property="og:description" content="See which of your Claude Code and Codex accounts has room left, and get warned before the wall, without any app reading your login. Free and open source for macOS, Windows and Linux." />
     <meta property="og:image" content="https://usage-harbor.vercel.app/social-card.png" />
     <meta property="og:image:type" content="image/png" />
     <meta property="og:image:width" content="1200" />
     <meta property="og:image:height" content="630" />
     <meta property="og:image:alt" content="Usage Harbor. See what your AI tools cost, right on your computer." />
     <meta name="twitter:card" content="summary_large_image" />
-    <meta name="twitter:title" content="Usage Harbor: see what your AI coding tools cost" />
-    <meta name="twitter:description" content="Cost and plan limits for your AI coding tools, read from logs on your computer. Nothing to set up." />
+    <meta name="twitter:title" content="Usage Harbor: see which Claude Code and Codex account has room left" />
+    <meta name="twitter:description" content="See which of your Claude Code and Codex accounts has room left, and get warned before the wall, without any app reading your login. Nothing to set up." />
     <meta name="twitter:image" content="https://usage-harbor.vercel.app/social-card.png" />
     <meta name="twitter:image:alt" content="Usage Harbor. See what your AI tools cost, right on your computer." />
     <link rel="preconnect" href="https://fonts.googleapis.com" />
@@ -61,11 +61,12 @@
         <div class="wrap hero-grid">
           <div class="hero-copy">
             <p class="kicker eyebrow"><span class="dot"></span>NO SETUP · NO PROMPTS STORED · MIT</p>
-            <h1>See what your AI tools cost, <span class="mark">right on your computer.</span></h1>
+            <h1>See which account <span class="mark">has room left.</span></h1>
             <p class="hero-intro">
-              Install Usage Harbor, open it, and your AI usage is already there. It reads the usage logs that
+              Usage Harbor shows every Claude Code and Codex account side by side, says when each limit runs out
+              at your pace, and warns you before the wall. It never reads your login. It reads the usage logs that
               Claude Code, Codex, OpenCode, Gemini CLI, Copilot CLI, Cline, Roo Code, Kilo Code and Qwen Code
-              already keep on your computer. Then it shows what each call cost and how much of your plan limits is left.
+              already keep on your computer, and it also shows what each call cost.
               Want a hard daily cap for one app? The optional relay below does that with your own key.
             </p>
             <div class="actions">
@@ -329,6 +330,27 @@ x-usage-harbor-client: <span class="c-acc">old-client-name</span></pre>
               All releases
               <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M7 17 17 7" /><path d="M8 7h9v9" /></svg>
             </a>
+          </div>
+          <div class="section-head">
+            <div>
+              <p class="kicker">ONE LINE / MACOS AND LINUX</p>
+              <div class="cmd">
+                <pre><span class="c-dim prompt" aria-hidden="true">$ </span><span data-copy-target>curl -fsSL https://usage-harbor.vercel.app/install.sh | sh</span></pre>
+                <button class="copy" type="button" aria-label="Copy the install command for macOS and Linux" data-copy="curl -fsSL https://usage-harbor.vercel.app/install.sh | sh">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg>
+                </button>
+              </div>
+            </div>
+            <div>
+              <p class="kicker">ONE LINE / WINDOWS POWERSHELL</p>
+              <div class="cmd">
+                <pre><span class="c-dim prompt" aria-hidden="true">&gt; </span><span data-copy-target>irm https://usage-harbor.vercel.app/install.ps1 | iex</span></pre>
+                <button class="copy" type="button" aria-label="Copy the install command for Windows PowerShell" data-copy="irm https://usage-harbor.vercel.app/install.ps1 | iex">
+                  <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="9" y="9" width="12" height="12" rx="2" /><path d="M5 15V5a2 2 0 0 1 2-2h10" /></svg>
+                </button>
+              </div>
+            </div>
+            <p class="lede">One line installs Usage Harbor with no first launch prompt, and running it again updates the app. It checks the download against the release checksums. Read <a href="https://github.com/Arittra-Bag/UsageHarbor/blob/main/site/install.sh">install.sh</a> or <a href="https://github.com/Arittra-Bag/UsageHarbor/blob/main/site/install.ps1">install.ps1</a> first if you like, or download an installer below.</p>
           </div>
           <div class="platforms">
             <article class="platform" aria-labelledby="download-macos">

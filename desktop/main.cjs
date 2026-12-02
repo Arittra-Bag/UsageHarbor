@@ -34,6 +34,9 @@ const CLAUDE_LIMITS_EVERY = 300000;
 const CODEX_CHECK_EVERY = 900000;
 const PLAN_DAYS = 30;
 const RELEASES = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
+// The fit survey is a GitHub issue form. The app only opens it in the browser and sends nothing itself.
+const SURVEY = "https://github.com/Arittra-Bag/UsageHarbor/issues/new?template=fit-survey.yml";
+const SURVEY_AFTER = 7 * 86400000;
 const { SOURCES: SOURCE_LIST } = require("./sources.cjs");
 const SOURCES = SOURCE_LIST.map(({ id, name }) => [id, name]);
 // Sources whose history lives in a folder the person can point to a second time, for a second account.
@@ -56,7 +59,7 @@ const loginItemSupported = (process.platform === "darwin" || process.platform ==
 const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
-  codexCheck: false };
+  codexCheck: false, firstRunAt: 0, surveyDismissed: false };
 const THEMES = ["system", "light", "dark"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -578,6 +581,7 @@ function state(range) {
     },
     statusline: statuslineView(),
     update: settings.latestRelease && isNewer(settings.latestRelease.version, version) ? settings.latestRelease : null,
+    survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle, autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
@@ -601,7 +605,7 @@ function setSetting(name, value) {
     if (!(id in DEFAULTS.sources)) throw new Error("Unknown source.");
     saveSettings({ sources: { ...settings.sources, [id]: value } });
     if (value) void importNow();
-  } else if (["openAtLogin", "trayTitle", "autoPrices", "relayPaused", "checkUpdates", "codexCheck"].includes(name)) {
+  } else if (["openAtLogin", "trayTitle", "autoPrices", "relayPaused", "checkUpdates", "codexCheck", "surveyDismissed"].includes(name)) {
     saveSettings({ [name]: value });
     if (name === "openAtLogin" && settings.onboarded) applyLoginItem();
     if (name === "autoPrices" && value) void refreshPrices(false);
@@ -621,6 +625,8 @@ async function initialize() {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(directory, 0o700);
   settings = readSettings();
+  // Settings from 1.0.5 have no first-run time, so the week before the survey prompt starts at the upgrade.
+  if (!settings.firstRunAt) saveSettings({ firstRunAt: Date.now() });
   // Set before the first window so its first frame already has the chosen theme.
   nativeTheme.themeSource = THEMES.includes(settings.theme) ? settings.theme : "system";
   // The macOS glass sidebar needs a clear window: a solid background would cover it until the next restart.
@@ -806,6 +812,12 @@ async function initialize() {
     const opts = { ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString()), project, prices: catalog.models, now, timeZone };
     return { cards: [planner.planHeadroom, planner.runway, planner.modelMix, planner.handoff, planner.cacheWaste]
       .map(card => card(opts)).filter(Boolean), pick: planner.autoPick(opts) };
+  });
+  // A fixed address that takes nothing from the window. Opening the form once retires the prompt for good.
+  handler("open-survey", async () => {
+    await shell.openExternal(SURVEY);
+    saveSettings({ surveyDismissed: true });
+    notify();
   });
   handler("open-release-notes", () => openUpdate(false));
   handler("open-release", () => openUpdate());

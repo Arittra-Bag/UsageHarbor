@@ -339,4 +339,32 @@ test("the main process wiring", async t => {
     assert.ok(Array.isArray(plan.cards));
     assert.deepEqual([plan.pick.id, plan.pick.title], ["pick", "Suggested"]);
   });
+
+  await t.test("the fit survey opens one fixed address, and its settings start from their defaults", async () => {
+    const saved = () => JSON.parse(readFileSync(join(profile, "settings.json"), "utf8"));
+    // The seeded settings had no first-run time, as 1.0.5 wrote them, so the week before the prompt starts at this launch.
+    assert.ok(saved().firstRunAt >= now && saved().firstRunAt <= Date.now());
+    assert.deepEqual([saved().surveyDismissed, state.survey], [false, false]);
+    // Whatever the window passes, only the constant is opened.
+    await call("open-survey", "https://example.com/");
+    assert.deepEqual(opened.slice(2), ["https://github.com/Arittra-Bag/UsageHarbor/issues/new?template=fit-survey.yml"]);
+    assert.deepEqual([saved().surveyDismissed, (await call("state", 7)).survey], [true, false]);
+  });
+
+  // This one comes last: it quits the app above and starts it again over a second profile, so the seeded settings stay as they were.
+  await t.test("the survey prompt stays off until onboarding is done, even a week after the first run", async () => {
+    const fresh = join(root, "fresh");
+    const survey = async onboarded => {
+      events.get("will-quit")();
+      put(join(fresh, "settings.json"), { onboarded, autoPrices: false, checkUpdates: false, firstRunAt: Date.now() - 8 * 24 * HOUR });
+      process.env.USAGE_HARBOR_HOME = fresh;
+      delete require.cache[main];
+      handlers.clear();
+      require(main);
+      while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
+      return (await call("state", 7)).survey;
+    };
+    // The same first-run time shows the prompt once onboarding is done, so only the onboarding check keeps it off.
+    assert.deepEqual([await survey(false), await survey(true)], [false, true]);
+  });
 });

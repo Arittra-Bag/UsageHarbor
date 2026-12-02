@@ -137,7 +137,7 @@ The window itself cannot make network requests. Its content policy blocks every 
 ## What it never does
 
 - It never reads a login, as listed above.
-- It never sends telemetry, crash reports or analytics. There is no account.
+- It never sends telemetry, crash reports or analytics. There is no account. The fit survey link only opens a GitHub form in your browser, and the app sends nothing.
 - It never spends tokens. It does not call a model. The project plans are arithmetic on your own history. The Codex check asks Codex for limits only and starts no session. The relay only forwards calls your tools already make.
 - It never runs a coding agent for you. **Continue on another folder** gives you a command, and you run it yourself.
 - It never downloads or installs an update by itself.
