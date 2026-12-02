@@ -571,7 +571,7 @@ function openLedger(filename) {
     const earliest = Math.min(previousStart, midnight(calendarStart));
 
     // One pass over quarter hour sums feeds the series, totals, calendar and rhythm in the local time zone.
-    const quarters = db.prepare(`SELECT at, source, sum(cost) AS cost FROM rollup WHERE at >= ? AND at <= ?
+    const quarters = db.prepare(`SELECT at, source, sum(cost) AS cost, sum(calls) AS calls FROM rollup WHERE at >= ? AND at <= ?
       GROUP BY at, source`).all(iso(earliest), nowISO);
     const hourly = days === 1;
     const buckets = [];
@@ -585,7 +585,7 @@ function openLedger(filename) {
         buckets.push({ label: day, start: iso(midnight(day)) });
       }
     }
-    for (const bucket of buckets) { bucket.bySource = Object.fromEntries(SOURCES.map(source => [source, 0])); bucket.total = 0; }
+    for (const bucket of buckets) { bucket.bySource = Object.fromEntries(SOURCES.map(source => [source, 0])); bucket.total = 0; bucket.calls = 0; }
     const byDay = new Map(buckets.map(bucket => [bucket.label, bucket]));
     const calendar = new Map();
     const rhythm = Array.from({ length: 7 }, () => Array(24).fill(0));
@@ -596,18 +596,22 @@ function openLedger(filename) {
       const wall = new Date(ms + offset(ms));
       const day = wall.toISOString().slice(0, 10);
       const cost = row.cost;
-      calendar.set(day, (calendar.get(day) ?? 0) + cost);
+      // Calls count apart from cost, so a day of calls with no price yet still reads as used.
+      const used = calendar.get(day) ?? calendar.set(day, { cost: 0, calls: 0 }).get(day);
+      used.cost += cost;
+      used.calls += row.calls;
       if (ms >= rhythmStart) rhythm[(wall.getUTCDay() + 6) % 7][wall.getUTCHours()] += cost;
       if (ms < rangeStart) { if (ms >= previousStart) previousCost += cost; continue; }
       const bucket = hourly ? buckets[Math.floor((ms - rangeStart) / HOUR)] : byDay.get(day);
       if (!bucket) continue;
       bucket.bySource[row.source] = (bucket.bySource[row.source] ?? 0) + cost;
       bucket.total += cost;
+      bucket.calls += row.calls;
     }
     const rhythmTotal = rhythm.flat().reduce((sum, value) => sum + value, 0);
     const calendarDays = Array.from({ length: CALENDAR_DAYS }, (_, i) => {
       const day = addDays(calendarStart, i);
-      return { day, cost: calendar.get(day) ?? 0 };
+      return { day, cost: calendar.get(day)?.cost ?? 0, calls: calendar.get(day)?.calls ?? 0 };
     });
 
     const range = [iso(rangeStart), nowISO];
@@ -674,8 +678,9 @@ function openLedger(filename) {
       .map(({ top: _, ...row }) => ({ ...row, via: vias.get(row.source + "\n" + row.id) ?? null }));
 
     // Forecast from the complete local days before today, from the calendar sums.
-    const firstPriced = db.prepare("SELECT min(at) AS at FROM rollup WHERE cost > 0").get().at;
-    const historyDays = firstPriced ? Math.max(0, Math.round((Date.parse(today) - Date.parse(localDay(Date.parse(firstPriced)))) / DAY)) : 0;
+    // History starts at the first call, priced or not, so calls with no price yet still count as days of use.
+    const firstCall = db.prepare("SELECT min(at) AS at FROM rollup").get().at;
+    const historyDays = firstCall ? Math.max(0, Math.round((Date.parse(today) - Date.parse(localDay(Date.parse(firstCall)))) / DAY)) : 0;
     const daily = historyDays >= FORECAST_DAYS ? calendarDays.slice(-1 - FORECAST_DAYS, -1).map(day => day.cost) : [];
     // Unpriced calls in the forecast's own 56 days, so the window can say when the forecast leaves some out.
     const forecastUnpriced = daily.length ? db.prepare("SELECT coalesce(sum(unpriced), 0) AS n FROM rollup WHERE at >= ? AND at < ?")
@@ -732,7 +737,8 @@ function openLedger(filename) {
         forecast: forecast(daily),
         forecastDays: FORECAST_DAYS,
         forecastUnpriced,
-        historyDays: Math.min(historyDays, FORECAST_DAYS),
+        // Today counts as a day of history, though the forecast waits for complete days.
+        historyDays: firstCall ? Math.min(historyDays + 1, FORECAST_DAYS) : 0,
         longestStreak,
         biggestDay,
       },
