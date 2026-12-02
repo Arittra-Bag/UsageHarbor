@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { alertsToSend, isNewer, installerFor } = require("../desktop/alerts.cjs");
+const { alertsToSend, limitName, isNewer, installerFor } = require("../desktop/alerts.cjs");
 
 const LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
 const weekly = (usedPercent, resetsAt = "2026-12-04T15:00:20.000Z") =>
@@ -60,4 +60,9 @@ test("installerFor picks this system's installer from a release and only from th
   assert.equal(installerFor(null, "darwin", "arm64"), null);
   assert.equal(installerFor([{ name: "UsageHarbor-2.0.1-macOS-arm64.dmg", browser_download_url: "https://example.com/UsageHarbor-2.0.1-macOS-arm64.dmg" }], "darwin", "arm64"), null);
   assert.equal(installerFor([{ name: "UsageHarbor-2.0.1-macOS-arm64.dmg", browser_download_url: base + "../../../evil/UsageHarbor-2.0.1-macOS-arm64.dmg" }], "darwin", "arm64"), null);
+});
+
+test("Copilot's monthly window shows under GitHub's name for the allowance, and other windows keep theirs", () => {
+  // https://docs.github.com/en/copilot/get-started/plans calls it a monthly allowance of AI credits.
+  assert.deepEqual(["premium requests", "weekly", "5 hour"].map(limitName), ["AI credits", "weekly", "5 hour"]);
 });

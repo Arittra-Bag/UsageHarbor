@@ -51,7 +51,8 @@ const IMPORTERS = {
 };
 const SOURCES = LIST.map(({ id, name }) => [IMPORTERS[id], id, name]);
 
-// state: prior per-file states by key. commit({ rows, states, limits }) stores rows and states together and must
+// state: prior per-file states by key. commit({ rows, states, limits, drop }) stores rows and states together (drop
+// names stored calls to remove first) and must
 // resolve before reading goes on, so a saved offset never runs ahead of its rows.
 // enabled: { [source id]: false } skips a source the person turned off.
 // only: absolute file paths for a quick run, which reads just those files (each source still checks they are its own)

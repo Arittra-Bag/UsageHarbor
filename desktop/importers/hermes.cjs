@@ -65,7 +65,8 @@ function toRow(record, seen) {
     cacheWrite: write,
     cacheWrite1h: 0,
     output,
-    reasoning,
+    // Reasoning is a subset of output, but some providers report more of it than the output they bill.
+    reasoning: Math.min(reasoning, output),
     speed: null,
     geo: null,
     keyHint: null,

@@ -91,13 +91,14 @@ const history = {
   ],
 };
 
-test("readClaudeAppHistory returns the newest sample on each system path", t => {
+test("readClaudeAppHistory returns the newest sample and its org on each system path", t => {
   for (const platform of ["darwin", "win32", "linux"]) {
     const root = home(t);
     write(historyFile(root, platform), history);
     assert.deepEqual(readClaudeAppHistory({ home: root, platform }), {
       origin: "claude-app",
       observedAt: "2026-03-01T11:30:00.000Z",
+      org: "org-b",
       windows: [
         { name: "5 hour", usedPercent: 35, resetsAt: null, windowMinutes: 300 },
         { name: "weekly", usedPercent: 41, resetsAt: null, windowMinutes: 10080 },
@@ -111,8 +112,13 @@ test("readClaudeAppHistory skips broken samples and returns null on anything une
   const file = historyFile(root, "darwin");
   write(file, { samples: [{ t: "1", u: { fh: 99, sd: 99 } }, { t: 1772359200000, u: null }, { t: 1772355600000, u: { sd: 7 } }] });
   assert.deepEqual(readClaudeAppHistory({ home: root, platform: "darwin" }), {
-    origin: "claude-app", observedAt: "2026-03-01T09:00:00.000Z", windows: [{ name: "weekly", usedPercent: 7, resetsAt: null, windowMinutes: 10080 }],
+    origin: "claude-app", observedAt: "2026-03-01T09:00:00.000Z", org: null, windows: [{ name: "weekly", usedPercent: 7, resetsAt: null, windowMinutes: 10080 }],
   });
+  // An org that is not text counts as none, so it can never match a folder's seat.
+  for (const org of [7, "", { id: "org-a" }]) {
+    write(file, { samples: [{ t: 1772355600000, org, u: { sd: 7 } }] });
+    assert.equal(readClaudeAppHistory({ home: root, platform: "darwin" }).org, null, JSON.stringify(org));
+  }
   for (const value of ["{ not json", "null", "[]", { samples: {} }, { samples: [] }, { samples: [null, 3, "x"] }, { samples: [{ t: 1, u: { fh: "1" } }] }]) {
     write(file, value);
     assert.equal(readClaudeAppHistory({ home: root, platform: "darwin" }), null, JSON.stringify(value));

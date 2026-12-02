@@ -4,16 +4,18 @@ const assert = require("node:assert/strict");
 const Module = require("node:module");
 const net = require("node:net");
 const { createHash } = require("node:crypto");
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, rmSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { pathToFileURL } = require("node:url");
 const { DatabaseSync } = require("node:sqlite");
 const { openLedger } = require("../desktop/ledger.cjs");
 const { alertsToSend } = require("../desktop/alerts.cjs");
+const statusline = require("../desktop/statusline.cjs");
 
 const HOUR = 3600000;
 const SESSION = "0b9f6c1e-5d2a-4c3b-9e8f-1a2b3c4d5e6f";
+const GEMINI_CHAT = `session-2026-11-30T10-00-${SESSION.slice(0, 8)}.jsonl`;
 const iso = ms => new Date(ms).toISOString();
 const hash = id => createHash("sha256").update(id).digest("hex").slice(0, 16);
 const LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
@@ -53,8 +55,16 @@ test("two seats of one tool keep their own reading and the default account keeps
   const history = ledger.report({ now: new Date(now + 4000), days: 1, timeZone: "UTC" }).limitHistory.claude;
   assert.deepEqual(history.map(point => point.usedPercent), [45]);
   assert.deepEqual(ledger.plannerRows(iso(now - HOUR)).readings.map(reading => reading.usedPercent), [40, 45]);
+  // Suggestions read every seat, with the default account's readings marked mine.
+  assert.deepEqual(ledger.plannerRows(iso(now - HOUR), true).readings.map(reading => [reading.seat, reading.usedPercent, reading.mine]),
+    [[hash("org-home"), 40, 1], [hash("org-work"), 90, 0], [hash("org-home"), 45, 1]]);
   assert.deepEqual([ledger.limitAt("claude"), ledger.limitAt("claude", "statusline"), ledger.limitAt("claude", "codex-check")],
     [iso(now + 3000), iso(now + 3000), null]);
+  // Every write counts, so Suggestions can tell the ledger has not changed without reading it again.
+  const changes = ledger.changes();
+  assert.equal(ledger.changes(), changes);
+  ledger.setLimit("claude", { at: iso(now + 3500), seat: "org-home", windows: window(46) });
+  assert.ok(ledger.changes() > changes);
 });
 
 test("a reading with reset times beats a fresher one without, and other seats alone leave the default part empty", t => {
@@ -73,6 +83,21 @@ test("a reading with reset times beats a fresher one without, and other seats al
   assert.deepEqual([codex.kind, codex.usedPercent, codex.windows, codex.bySeat.map(seat => [seat.seat, seat.windows[0].usedPercent])],
     ["none", null, [], [[hash("acct-work"), 70]]]);
   assert.equal(copilot, null);
+});
+
+// Liveness is judged by the real clock, so these times follow it.
+test("a desktop app sample keeps its seat's live reading with reset times, and takes the seat once that reading has ended", t => {
+  const ledger = ledgerIn(t);
+  const now = Date.now();
+  const weekly = (usedPercent, resetsAt) => [{ name: "weekly", usedPercent, resetsAt, windowMinutes: 10080 }];
+  const seat = id => ledger.limits().claude.bySeat.filter(found => found.seat === hash(id))
+    .map(found => [found.origin, found.windows[0].usedPercent, found.windows[0].resetsAt]);
+  for (const [id, resetsAt] of [["org-work", iso(now + 48 * HOUR)], ["org-ended", iso(now - 1000)]]) {
+    ledger.setLimit("claude", { at: iso(now - 60000), origin: "claude-cache", seat: id, isDefault: false, windows: weekly(30, resetsAt) });
+    ledger.setLimit("claude", { at: iso(now - 1000), origin: "claude-app", seat: id, isDefault: false, windows: weekly(33, null) });
+  }
+  assert.deepEqual(seat("org-work"), [["claude-cache", 30, iso(now + 48 * HOUR)]]);
+  assert.deepEqual(seat("org-ended"), [["claude-app", 33, null]]);
 });
 
 test("readings in the shape the Codex check and the Claude cache return are stored under the time they were seen", t => {
@@ -96,6 +121,24 @@ test("readings in the shape the Codex check and the Claude cache return are stor
   assert.deepEqual([codex.origin, codex.at, codex.plan, codex.seat, codex.windows.map(window => [window.name, window.usedPercent, window.windowMinutes])],
     ["codex-check", iso(now), "pro", hash("acct-1"), [["5 hour", 35, 300], ["weekly", 10, 10080]]]);
   assert.deepEqual(codex.bySeat.map(seat => [seat.seat, seat.origin]), [[hash("acct-1"), "codex-check"]]);
+});
+
+test("forgetting statusline readings drops the seatless ones and one seat's, and keeps every other seat and origin", t => {
+  const ledger = ledgerIn(t);
+  const now = Date.parse("2026-12-01T12:00:00.000Z");
+  const window = usedPercent => [{ name: "5 hour", usedPercent, resetsAt: iso(now + HOUR), windowMinutes: 300 }];
+  const cache = { origin: "claude-cache", observedAt: iso(now - 2000), seat: "org-home", windows: window(30) };
+  ledger.setLimit("claude", cache);
+  ledger.setLimit("claude", { at: iso(now - 1000), seat: "org-home", windows: window(62) });
+  ledger.setLimit("claude", { at: iso(now - 500), windows: window(58) });
+  ledger.setLimit("claude", { at: iso(now - 1000), seat: "org-work", isDefault: false, windows: window(65) });
+  ledger.forgetStatusline("org-home");
+  const seats = () => ledger.limits(new Date(now)).claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort();
+  assert.deepEqual(seats(), [[hash("org-work"), "statusline", 65]]);
+  // The next cache read puts the default seat back over the history it kept, and the planner sees that history again.
+  ledger.setLimit("claude", cache);
+  assert.deepEqual(seats(), [[hash("org-home"), "claude-cache", 30], [hash("org-work"), "statusline", 65]].sort());
+  assert.deepEqual(ledger.plannerRows(iso(now - HOUR)).readings.map(reading => reading.usedPercent), [30]);
 });
 
 test("a ledger from before 2.0 reprices every call once after the upgrade", t => {
@@ -156,20 +199,31 @@ test("the main process wiring", async t => {
   // The same login in a second folder, read a little later than the default folder.
   put(join(home, ".claude-alt", ".claude.json"), { oauthAccount: login("org-home", "Personal", "claude_max"), cachedUsageUtilization: usage(86, now - 30000) });
   put(join(home, ".codex", "config.toml"), "");
+  // Gemini CLI: a chat in the default folder's project, and a second folder that holds .gemini, added by hand by its outer path.
+  put(join(home, ".gemini", "tmp", "app", ".project_root"), "/work/app");
+  put(join(home, ".gemini", "tmp", "app", "chats", GEMINI_CHAT), JSON.stringify({ sessionId: SESSION, kind: "main" }) + "\n");
+  mkdirSync(join(home, ".gemini-work", ".gemini", "tmp"), { recursive: true });
   // Windows only ever runs a plain codex.exe, so the stub carries the name each system looks for.
   const codexName = process.platform === "win32" ? "codex.exe" : "codex";
   put(join(bin, codexName), "");
   const releases = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
   const latestRelease = { version: "99.0.0", url: releases + "tag/v99.0.0", download: releases + "download/v99.0.0/UsageHarbor-99.0.0-macOS-arm64.dmg" };
   put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false, latestRelease,
-    extraFolders: [{ id: "f1", source: "claude-code", path: join(root, "elsewhere"), label: "side" }] });
+    extraFolders: [{ id: "f1", source: "claude-code", path: join(root, "elsewhere"), label: "side" },
+      { id: "f2", source: "gemini", path: join(home, ".gemini-work"), label: "gwork" }] });
   mkdirSync(join(root, "elsewhere"));
+  // A Mac swap that could not put the new app in place leaves this file for the next start.
+  put(join(profile, "update-failed"), "");
+  // A 2.0.1 ledger filed every statusline reading under the default seat, whichever folder's session sent it.
+  const seeded = openLedger(join(profile, "usage.sqlite"));
+  seeded.setLimit("claude", { at: iso(now - 10000), seat: "org-home", windows: [{ name: "5 hour", usedPercent: 62, resetsAt: iso(now + HOUR), windowMinutes: 300 }] });
+  seeded.close();
   const port = await new Promise(done => {
     const server = net.createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => done(port)); });
   });
   const savedEnv = { ...process.env };
   Object.assign(process.env, { USAGE_HARBOR_HOME: profile, USAGE_HARBOR_SCAN_HOME: home, USAGE_HARBOR_PORT: String(port), PATH: bin });
-  for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete process.env[name];
+  for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME"]) delete process.env[name];
 
   const handlers = new Map();
   const events = new Map();
@@ -178,11 +232,13 @@ test("the main process wiring", async t => {
   const options = [];
   const opened = [];
   const paths = {};
+  // The folder the Add folder dialog answers with.
+  let picked = null;
   const webContents = { send() {}, setWindowOpenHandler() {}, on() {}, session: { setPermissionRequestHandler() {} } };
   const electron = {
     app: { setPath: (name, value) => { paths[name] = value; }, getPath: name => paths[name] ?? root, isPackaged: false,
       requestSingleInstanceLock: () => true, on: (name, fn) => events.set(name, fn), whenReady: () => Promise.resolve(), quit() {},
-      getLoginItemSettings: () => ({}), setLoginItemSettings() {}, setAppUserModelId() {} },
+      getLoginItemSettings: () => ({}), setLoginItemSettings() {}, setAppUserModelId() {}, getLocale: () => "en-US" },
     BrowserWindow: class {
       constructor(given) { options.push(given); this.webContents = webContents; }
       isDestroyed() { return false; } isMinimized() { return false; } once() {} on() {} loadFile() {} show() {} focus() {} setBackgroundColor() {}
@@ -191,10 +247,12 @@ test("the main process wiring", async t => {
     Notification: class { static isSupported() { return true; } constructor(given) { this.given = given; } show() { notices.push(this.given.title); } },
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on() {} },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
-    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); } },
+    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); },
+      showOpenDialog: async () => ({ canceled: false, filePaths: [picked] }) },
     shell: { openExternal: async url => { opened.push(url); } },
   };
   const reading = () => ({ origin: "codex-check", observedAt: new Date().toISOString(), planType: "pro", credits: null,
+    resetCredits: { count: 2, credits: [{ type: "codexRateLimits", expiresAt: iso(Date.now() + 120 * HOUR) }, { type: "codexRateLimits", expiresAt: null }] },
     windows: [{ name: "weekly", usedPercent: 30, resetsAt: iso(Date.now() + 72 * HOUR), windowMinutes: 10080 }],
     account: { id: "acct-codex-raw", email: "codex@example.com", workspace: "Acme" } });
   const stubs = [[require.resolve("electron"), electron],
@@ -213,7 +271,7 @@ test("the main process wiring", async t => {
     Object.assign(process.env, savedEnv);
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
-  const { countsAsChange } = require(main);
+  const { countsAsChange, readClaudeLimits, readStatusline } = require(main);
   // Everything after the relay starts runs in one turn, so the last handler means the app is up.
   while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
 
@@ -234,9 +292,13 @@ test("the main process wiring", async t => {
   await t.test("accounts list every home with its seat, and offer the ones not added", () => {
     assert.deepEqual(state.accounts.map(({ label, kind, isDefault, added, seats }) => [kind, label, isDefault, added, seats.map(seat => seat.orgName)]), [
       ["claude", "default", true, true, ["Personal"]], ["claude", "alt", false, false, ["Personal"]], ["claude", "work", false, false, ["Acme"]],
-      ["codex", "default", true, true, []], ["claude", "side", false, true, []]]);
-    // Only homes found on disk are switch targets. The folder added by hand is not, and main refuses it below.
-    assert.deepEqual(state.accounts.map(({ label, found }) => [label, found]), [["default", true], ["alt", true], ["work", true], ["default", true], ["side", false]]);
+      ["codex", "default", true, true, []], ["gemini", "default", true, true, []], ["gemini", "gwork", false, true, []],
+      ["claude", "side", false, true, []]]);
+    // Only homes found on disk are switch targets. The folder added by hand is not, and main refuses it below. The Gemini
+    // CLI folder added by its outer path is the .gemini folder found inside it.
+    assert.deepEqual(state.accounts.map(({ label, found }) => [label, found]),
+      [["default", true], ["alt", true], ["work", true], ["default", true], ["default", true], ["gwork", true], ["side", false]]);
+    assert.equal(account(state, "gemini", "gwork").dir, join(home, ".gemini-work", ".gemini"));
     const work = account(state, "claude", "work");
     assert.equal(work.dir, join(home, ".claude-work"));
     assert.match(work.id, /^[0-9a-f]{16}$/);
@@ -245,12 +307,13 @@ test("the main process wiring", async t => {
       seatTier: "max", role: "member", email: "acme@example.com" });
     assert.ok(state.folderSources.includes("claude-code") && state.folderSources.includes("codex"));
     // The work folder was only offered: nothing added it to the folders that are read.
-    assert.deepEqual(state.settings.extraFolders.map(folder => folder.label), ["side"]);
+    assert.deepEqual(state.settings.extraFolders.map(folder => folder.label), ["side", "gwork"]);
   });
 
   await t.test("cached Claude usage gives limits per seat with no setup, and each seat alerts", () => {
     const { claude } = state.limits;
     // The alt folder shares the default folder's login. Its fresher reading is the default account's, under its name.
+    // The seeded statusline reading was fresher still, so this also shows it went at launch.
     assert.deepEqual([claude.kind, claude.origin, claude.seat, claude.name, claude.usedPercent], ["actual", "claude-cache", hash("org-home"), "5 hour", 86]);
     assert.deepEqual(claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
       [[hash("org-home"), "claude-cache", 86], [hash("org-work"), "claude-cache", 96]].sort());
@@ -261,8 +324,123 @@ test("the main process wiring", async t => {
     assert.ok(!JSON.stringify(state).includes("org-home"));
   });
 
+  await t.test("desktop app samples go to the seat with their org and keep its reset times, and an unknown org's never land", async () => {
+    // The desktop app keeps its samples in the system's app data folder.
+    const base = { darwin: ["Library", "Application Support"], win32: ["AppData", "Roaming"] }[process.platform] ?? [".config"];
+    const file = join(home, ...base, "Claude", "plan-usage-history.json");
+    const samples = [];
+    // Each read takes only the newest sample, so a newer one is added before every read. All are newer than the cache readings.
+    for (const [org, fh] of [["org-work", 50], ["org-stranger", 99], ["org-home", 70], [null, 75]]) {
+      samples.push({ t: Date.now() - (4 - samples.length) * 1000, ...(org && { org }), u: { fh, sd: 30 } });
+      put(file, { version: 1, samples });
+      readClaudeLimits();
+    }
+    const db = new DatabaseSync(join(profile, "usage.sqlite"), { readOnly: true });
+    const rows = db.prepare("SELECT seat, name, used_percent AS usedPercent FROM limit_history WHERE origin = 'claude-app' ORDER BY rowid").all();
+    db.close();
+    assert.deepEqual(rows.map(row => [row.seat, row.name, row.usedPercent]), [[hash("org-work"), "5 hour", 50], [hash("org-work"), "weekly", 30],
+      [hash("org-home"), "5 hour", 70], [hash("org-home"), "weekly", 30], [null, "5 hour", 75], [null, "weekly", 30]]);
+    // The samples have no reset times, so every seat keeps its cache reading.
+    const { claude } = (await call("state", 30)).limits;
+    assert.deepEqual([claude.origin, claude.usedPercent], ["claude-cache", 86]);
+    assert.deepEqual(claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
+      [[hash("org-home"), "claude-cache", 86], [hash("org-work"), "claude-cache", 96]].sort());
+    for (const secret of ["org-home", "org-work", "org-stranger"]) assert.ok(!stored().includes(secret), secret);
+  });
+
+  await t.test("statusline numbers go to the seat of the folder whose session sent them, and an unknown folder's never land", async () => {
+    // The seeded reading went once, and the saved setting keeps that from running at the next launch.
+    assert.equal(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).limitsByFolder, true);
+    const resetsAt = Math.floor((now + 2 * HOUR) / 1000);
+    const send = (folder, used) => {
+      put(join(profile, "statusline", "latest.json"), { session_id: SESSION, transcript_path: join(home, folder, "projects", "-work-app", `${SESSION}.jsonl`),
+        rate_limits: { five_hour: { used_percentage: used, resets_at: resetsAt } } });
+      readStatusline();
+    };
+    send(".claude-work", 41);
+    send(".claude-unknown", 42);
+    const { claude } = (await call("state", 30)).limits;
+    assert.deepEqual(claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
+      [[hash("org-home"), "claude-cache", 86], [hash("org-work"), "statusline", 41]].sort());
+    // From 2.1 each folder's command saves under its own id, so two sessions that report between two reads both land.
+    for (const [id, folder, used] of [["aaaaaaaaaaaa", ".claude-work", 43], ["bbbbbbbbbbbb", ".claude", 87]]) {
+      put(join(profile, "statusline", `latest-${id}.json`), { session_id: SESSION, transcript_path: join(home, folder, "projects", "-work-app", `${SESSION}.jsonl`),
+        rate_limits: { five_hour: { used_percentage: used, resets_at: resetsAt } } });
+    }
+    readStatusline();
+    assert.deepEqual((await call("state", 30)).limits.claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
+      [[hash("org-home"), "statusline", 87], [hash("org-work"), "statusline", 43]].sort());
+  });
+
+  await t.test("the statusline bridge goes into each Claude folder on its own, and into no other folder", async () => {
+    const read = dir => { try { return JSON.parse(readFileSync(join(dir, "settings.json"), "utf8")); } catch { return null; } };
+    const [base, alt, work, side] = [".claude", ".claude-alt", ".claude-work"].map(name => join(home, name)).concat(join(root, "elsewhere"));
+    // The work folder already has a statusline of its own. A 2.0.1 install already sits in the default folder.
+    const own = { type: "command", command: "echo mine", padding: 1 };
+    put(join(work, "settings.json"), { statusLine: own, theme: "dark" });
+    statusline.install({ claudeDir: base, dataDir: profile });
+    let line = (await call("state", 30)).statusline;
+    const folder = label => line.folders.find(found => found.label === label);
+    assert.deepEqual(line.folders.map(found => [found.label, found.isDefault, found.installed, found.available]),
+      [["default", true, true, true], ["alt", false, false, true], ["work", false, false, true], ["side", false, false, true]]);
+    assert.deepEqual([line.id, line.installed], [folder("default").id, true]);
+    await call("set-statusline", true, folder("work").id);
+    await call("set-statusline", true, folder("side").id);
+    line = (await call("state", 30)).statusline;
+    assert.deepEqual(line.folders.map(found => [found.label, found.installed, found.previous]),
+      [["default", true, null], ["alt", false, null], ["work", true, own], ["side", true, null]]);
+    // Each install wrote only its own folder, chained to what was there and kept a backup of it.
+    assert.equal(read(alt), null);
+    assert.deepEqual({ ...read(work), statusLine: { ...read(work).statusLine, command: "x" } }, { statusLine: { ...own, command: "x" }, theme: "dark" });
+    assert.notEqual(read(work).statusLine.command, read(side).statusLine.command);
+    assert.deepEqual(JSON.parse(readFileSync(join(work, "settings.json.usage-harbor-backup"), "utf8")), { statusLine: own, theme: "dark" });
+    // The line the script prints names the default account's limit, so of the folders with the script only the one on
+    // that account is given it. A work session prints its own numbers.
+    const lineFile = dir => join(profile, "statusline", `line-${read(dir).statusLine.command.split(" ").at(-1)}.txt`);
+    assert.match(readFileSync(lineFile(base), "utf8"), /^Today \$0\.00 · Claude 5 hour 87%/);
+    assert.deepEqual(readdirSync(join(profile, "statusline")).filter(name => /^line-/.test(name)), [lineFile(base).split(/[\\/]/).at(-1)]);
+    // A path, another tool's home, a made-up id and anything that is not an id are refused before a file is touched.
+    for (const bad of [undefined, null, 7, base, "/etc", account(state, "codex", "default").id, "0000000000000000", { id: folder("alt").id }]) {
+      await assert.rejects(call("set-statusline", true, bad), /Unknown folder/);
+    }
+    await assert.rejects(call("set-statusline", "yes", folder("alt").id), /Unknown statusline choice/);
+    assert.equal(read(alt), null);
+    // Undo puts each folder back as it was and leaves the others on.
+    await call("set-statusline", false, folder("work").id);
+    assert.deepEqual(read(work), { statusLine: own, theme: "dark" });
+    await call("set-statusline", false, folder("side").id);
+    assert.deepEqual(read(side), {});
+    line = (await call("state", 30)).statusline;
+    assert.deepEqual(line.folders.map(found => found.installed), [true, false, false, false]);
+    await call("set-statusline", false, folder("default").id);
+    assert.deepEqual([read(base), (await call("state", 30)).statusline.installed], [{}, false]);
+  });
+
+  await t.test("a folder already read is refused when added by hand, by its real path", async () => {
+    symlinkSync(join(home, ".claude"), join(root, "link"), "junction");
+    const before = (await call("state", 30)).settings.extraFolders;
+    // The default folder, a link to it, a folder added by hand and the default folder spelled another way.
+    for (const dir of [join(home, ".claude"), join(root, "link"), join(root, "elsewhere"), join(home, ".claude", "..", ".claude")]) {
+      picked = dir;
+      await assert.rejects(call("add-folder", "claude-code", "again"), /That folder is already read/, dir);
+    }
+    picked = join(home, ".codex");
+    await assert.rejects(call("add-folder", "codex", "again"), /That folder is already read/);
+    // A Gemini CLI folder is the one that holds .gemini or .gemini itself, so either spelling of one already read is refused.
+    for (const dir of [home, join(home, ".gemini"), join(home, ".gemini-work"), join(home, ".gemini-work", ".gemini")]) {
+      picked = dir;
+      await assert.rejects(call("add-folder", "gemini", "again"), /That folder is already read/, dir);
+    }
+    assert.deepEqual((await call("state", 30)).settings.extraFolders, before);
+  });
+
   await t.test("a known newer release downloads this system's installer and keeps its notes one click away", async () => {
-    assert.deepEqual((await call("state", 7)).update, latestRelease);
+    // A copy run from source cannot replace itself, so it offers the download and never Update and restart.
+    const { update } = await call("state", 7);
+    assert.match(update.error, /^The new version could not take the old one's place\. .*Privacy & Security, App Management$/);
+    assert.deepEqual(update, { ...latestRelease, restart: false, progress: null, error: update.error });
+    assert.ok(!existsSync(join(profile, "update-failed")), "The banner tells it once.");
+    await assert.rejects(call("install-update"), /This copy cannot update itself/);
     await call("open-release");
     await call("open-release-notes");
     assert.deepEqual(opened, [latestRelease.download, latestRelease.url]);
@@ -296,24 +474,33 @@ test("the main process wiring", async t => {
     assert.equal(checks.length, 2);
   });
 
-  await t.test("switchCommand takes a home id, never a path, and says when a session crosses accounts", async () => {
+  await t.test("switchCommand resumes the newest session of the folder being left, by home ids only", async () => {
     const from = account(state, "claude", "default");
     const to = account(state, "claude", "work");
-    const input = { tool: "claude", fromSeat: from.seats[0].seat, toId: to.id, sessionId: SESSION };
+    const alt = account(state, "claude", "alt");
+    const input = { tool: "claude", fromId: from.id, toId: to.id };
+    // A newer session in the target folder belongs to it, so the default folder's own session is the one resumed.
+    put(join(to.dir, "projects", "-work-app", "work-newer.jsonl"), JSON.stringify({ type: "user", sessionId: "work-newer" }) + "\n");
     const result = await call("switch-command", input);
+    assert.equal(result.session.id, SESSION);
     assert.equal(result.posix, `CLAUDE_CONFIG_DIR='${to.dir}' claude --resume ${SESSION}`);
     assert.equal(result.powershell,
       `& { $old = $env:CLAUDE_CONFIG_DIR; try { $env:CLAUDE_CONFIG_DIR = '${to.dir}'; claude --resume ${SESSION} } finally { $env:CLAUDE_CONFIG_DIR = $old } }`);
     assert.equal(result.crosses, true);
     assert.match(result.notes[0], /from Personal to Acme/);
-    assert.equal((await call("switch-command", { ...input, fromSeat: to.seats[0].seat })).crosses, false);
-    assert.equal((await call("switch-command", { ...input, fromSeat: "0000000000000000" })).crosses, true);
+    // Leaving work resumes work's own session. The alt folder shares the default login, so that move crosses nothing.
+    assert.equal((await call("switch-command", { tool: "claude", fromId: to.id, toId: from.id })).session.id, "work-newer");
+    assert.equal((await call("switch-command", { ...input, toId: alt.id })).crosses, false);
+    // A folder with no session of its own gives no command.
+    assert.deepEqual(await call("switch-command", { tool: "claude", fromId: alt.id, toId: from.id }), { session: null });
+    rmSync(join(to.dir, "projects"), { recursive: true });
     for (const bad of [undefined, null, "claude", [], { ...input, tool: "cursor" }]) await assert.rejects(call("switch-command", bad), /Unknown tool/);
-    // A path, another tool's home and a folder added by hand that findHomes did not find are all refused.
-    for (const toId of [to.dir, "/etc", undefined, 7, account(state, "codex", "default").id, account(state, "claude", "side").id]) {
-      await assert.rejects(call("switch-command", { ...input, toId }), /Unknown folder/);
+    // A path, another tool's home and a folder added by hand that findHomes did not find are all refused, on either side.
+    for (const id of [to.dir, "/etc", undefined, 7, account(state, "codex", "default").id, account(state, "claude", "side").id]) {
+      await assert.rejects(call("switch-command", { ...input, toId: id }), /Unknown folder/);
+      await assert.rejects(call("switch-command", { ...input, fromId: id }), /Unknown folder/);
     }
-    await assert.rejects(call("switch-command", { ...input, sessionId: "x; rm -rf ~" }), /session id/);
+    await assert.rejects(call("switch-command", { ...input, toId: from.id }), /two different folders/);
   });
 
   await t.test("copySession copies between two known homes only", async () => {
@@ -333,6 +520,27 @@ test("the main process wiring", async t => {
     assert.match((await call("copy-session", input)).error, /already has a file/);
   });
 
+  await t.test("Gemini CLI switching sets GEMINI_CLI_HOME and copies into a marked project folder", async () => {
+    const from = account(state, "gemini", "default");
+    const to = account(state, "gemini", "gwork");
+    const input = { tool: "gemini", fromId: from.id, toId: to.id };
+    const result = await call("switch-command", input);
+    const outer = join(home, ".gemini-work");
+    assert.deepEqual([result.session.id, result.posix, result.crosses], [SESSION, `GEMINI_CLI_HOME='${outer}' gemini --resume ${SESSION}`, true]);
+    assert.equal(result.powershell,
+      `& { $old = $env:GEMINI_CLI_HOME; try { $env:GEMINI_CLI_HOME = '${outer}'; gemini --resume ${SESSION} } finally { $env:GEMINI_CLI_HOME = $old } }`);
+    assert.deepEqual(result.notes.slice(1, 3), ["The target folder needs its own copy of the session before the command can resume it.",
+      "Run the command from the project's folder."]);
+    assert.match(result.notes[3], /GEMINI_FORCE_ENCRYPTED_FILE_STORAGE/);
+    // The target has never opened the project, so the copy makes its folder with the marker Gemini CLI looks for.
+    const { copied } = await call("copy-session", { ...input, sessionId: SESSION });
+    assert.equal(copied, join(realpathSync(to.dir), "tmp", "app", "chats", GEMINI_CHAT));
+    assert.equal(readFileSync(join(to.dir, "tmp", "app", ".project_root"), "utf8"), "/work/app");
+    // Leaving the work folder now resumes the copy there, back in the default folder.
+    assert.equal((await call("switch-command", { tool: "gemini", fromId: to.id, toId: from.id })).posix, `GEMINI_CLI_HOME='${home}' gemini --resume ${SESSION}`);
+    await assert.rejects(call("switch-command", { ...input, toId: account(state, "claude", "work").id }), /Unknown folder/);
+  });
+
   await t.test("projectPlan answers with cards and a pick for a named project only", async () => {
     for (const bad of [undefined, "", 7, { project: "x" }, "x".repeat(513)]) await assert.rejects(call("project-plan", bad), /Unknown project/);
     const plan = await call("project-plan", "/work/app");
@@ -349,6 +557,27 @@ test("the main process wiring", async t => {
     await call("open-survey", "https://example.com/");
     assert.deepEqual(opened.slice(2), ["https://github.com/Arittra-Bag/UsageHarbor/issues/new?template=fit-survey.yml"]);
     assert.deepEqual([saved().surveyDismissed, (await call("state", 7)).survey], [true, false]);
+  });
+
+  await t.test("suggestions show the Codex check's banked resets, and only role table pages open", async () => {
+    const { tools } = await call("suggestions");
+    const codex = tools.find(tool => tool.tool === "codex");
+    assert.equal(codex.name, "Codex");
+    // Each Claude Code seat has a plan, the default account's first. The work folder has the most room, so the card
+    // shows its plan, whose lines start Claude Code in that folder.
+    const claude = tools.find(tool => tool.tool === "claude-code");
+    assert.deepEqual(claude.plans.map(plan => plan.seat), [hash("org-home"), hash("org-work")]);
+    assert.equal(claude.seat, hash("org-work"));
+    assert.equal(claude.main.start.posix, `CLAUDE_CONFIG_DIR='${join(home, ".claude-work")}' claude --model claude-sonnet-5-5`);
+    assert.match(codex.resets[0], /^2 banked resets\. The first expires on [A-Z][a-z]+ \d{1,2}\.$/);
+    // The banked resets sit in the reading without any account detail.
+    const db = new DatabaseSync(join(profile, "usage.sqlite"), { readOnly: true });
+    const value = db.prepare("SELECT value FROM seat_limits WHERE source = 'codex'").all().map(row => JSON.parse(row.value)).find(found => found.origin === "codex-check");
+    db.close();
+    assert.deepEqual([value.resetCredits.count, Object.keys(value.resetCredits.credits[0])], [2, ["type", "expiresAt"]]);
+    for (const bad of ["https://example.com/", "file:///etc/hosts", undefined, { url: "x" }]) await assert.rejects(call("open-source", bad), /Unknown page/);
+    await call("open-source", "https://code.claude.com/docs/en/costs");
+    assert.deepEqual(opened.slice(3), ["https://code.claude.com/docs/en/costs"]);
   });
 
   // The last tests quit the app above and start it again over other profiles, so the seeded settings stay as they were.
@@ -371,7 +600,7 @@ test("the main process wiring", async t => {
     assert.deepEqual([await survey(false), await survey(true)], [false, true]);
   });
 
-  await t.test("a launch checks for a release once the last check is over an hour old", { timeout: 10000 }, async () => {
+  await t.test("a launch checks for a release once the last check is over ten minutes old", { timeout: 10000 }, async () => {
     const asked = [];
     const realFetch = globalThis.fetch;
     globalThis.fetch = async url => { asked.push(String(url)); return { ok: false }; };
@@ -380,10 +609,25 @@ test("the main process wiring", async t => {
         await relaunch("updates", { onboarded: true, autoPrices: false, checkUpdates: true, updatesCheckedAt: Date.now() - minutes * 60000 });
         return asked.splice(0).filter(url => url.startsWith("https://api.github.com/")).length;
       };
-      // The 6 hour checks after launch run from a timer, so only the launch rule shows here.
-      assert.deepEqual([await launch(59), await launch(61)], [0, 1]);
+      // The hourly checks after launch run from a timer, so only the launch rule shows here.
+      assert.deepEqual([await launch(9), await launch(11)], [0, 1]);
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+
+  await t.test("a folder that shares the login of any default Claude folder keeps that seat a default account", { timeout: 10000 }, async () => {
+    // CLAUDE_CONFIG_DIR names a second default folder, on another login than ~/.claude. A folder beside ~/.claude
+    // shares that login and has the fresher reading, so its reading is the one stored for the seat.
+    const named = join(root, "named");
+    put(join(named, ".claude.json"), { oauthAccount: login("org-named", "Beta", "claude_team"), cachedUsageUtilization: usage(40) });
+    put(join(home, ".claude-beta", ".claude.json"), { oauthAccount: login("org-named", "Beta", "claude_team"), cachedUsageUtilization: usage(41, now - 30000) });
+    process.env.CLAUDE_CONFIG_DIR = named;
+    await relaunch("seats", { onboarded: true, autoPrices: false, checkUpdates: false });
+    delete process.env.CLAUDE_CONFIG_DIR;
+    const db = new DatabaseSync(join(root, "seats", "usage.sqlite"), { readOnly: true });
+    const rows = db.prepare("SELECT is_default AS isDefault, value FROM seat_limits WHERE source = 'claude' AND seat = ?").all(hash("org-named"));
+    db.close();
+    assert.deepEqual(rows.map(row => [row.isDefault, JSON.parse(row.value).windows[0].usedPercent]), [[1, 41]]);
   });
 });

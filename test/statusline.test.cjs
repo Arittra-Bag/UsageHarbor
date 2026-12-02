@@ -131,29 +131,32 @@ test("the POSIX script saves the payload and prints the percentages, chaining th
 
   assert.equal(run(f.settingsFile, input), "theirs:1\n5h 23% | week 42%\n");
   const dir = join(f.dataDir, "statusline");
-  assert.equal(readFileSync(join(dir, "latest.json"), "utf8"), input);
-  assert.deepEqual(readdirSync(dir).filter(name => name.startsWith("latest.json.")), []);
+  // The payload is saved under the id the folder's command passes.
+  const latest = join(dir, `latest-${readJson(f.settingsFile).statusLine.command.split(" ").at(-1)}.json`);
+  assert.equal(readFileSync(latest, "utf8"), input);
+  assert.deepEqual(readdirSync(dir).filter(name => name.startsWith("latest")), [latest.slice(dir.length + 1)]);
 
   statusline.uninstall(f);
   writeFileSync(f.settingsFile, JSON.stringify({}));
   statusline.install({ ...f, platform: "linux" });
   assert.equal(run(f.settingsFile, payload()), "");
-  assert.equal(readJson(join(dir, "latest.json")).rate_limits, undefined);
+  assert.equal(readJson(latest).rate_limits, undefined);
   assert.equal(run(f.settingsFile, payload({ seven_day: { used_percentage: 5, resets_at: 9 } })), "week 5%\n");
 });
 
-test("the POSIX script prints line.txt while it is fresh", posix, t => {
+test("the POSIX script prints its folder's line while it is fresh", posix, t => {
   const f = folders(t);
   statusline.install({ ...f, platform: "darwin" });
   const input = payload({ five_hour: { used_percentage: 50, resets_at: 1 } });
-  statusline.writeLine(f.dataDir, "today $4.20\n5h 50%");
+  statusline.writeLine(f.dataDir, "today $4.20\n5h 50%", f.claudeDir);
   assert.equal(run(f.settingsFile, input), "today $4.20 5h 50%\n");
 
+  const [line] = readdirSync(join(f.dataDir, "statusline")).filter(name => name.startsWith("line"));
   const old = new Date(Date.now() - 16 * 60000);
-  utimesSync(join(f.dataDir, "statusline", "line.txt"), old, old);
+  utimesSync(join(f.dataDir, "statusline", line), old, old);
   assert.equal(run(f.settingsFile, input), "5h 50%\n");
-  statusline.writeLine(f.dataDir, "");
-  assert.equal(existsSync(join(f.dataDir, "statusline", "line.txt")), false);
+  statusline.writeLine(f.dataDir, "", f.claudeDir);
+  assert.deepEqual(readdirSync(join(f.dataDir, "statusline")).filter(name => name.startsWith("line")), []);
 });
 
 test("normalizePayload keeps live windows and drops expired or missing ones", () => {
@@ -166,7 +169,7 @@ test("normalizePayload keeps live windows and drops expired or missing ones", ()
     },
   }, at, NOW);
   assert.deepEqual(value, {
-    at, session: "session-fixture", costUsd: 0.5, hasRateLimits: true,
+    at, session: "session-fixture", costUsd: 0.5, hasRateLimits: true, folder: null,
     windows: [{ name: "5 hour", usedPercent: 12.5, resetsAt: "2026-03-01T14:00:00.000Z", windowMinutes: 300 }],
   });
 
@@ -175,7 +178,14 @@ test("normalizePayload keeps live windows and drops expired or missing ones", ()
   assert.equal(weekly.session, null);
 
   const none = statusline.normalizePayload({ cost: {} }, at, NOW);
-  assert.deepEqual(none, { at, windows: [], session: null, costUsd: null, hasRateLimits: false });
+  assert.deepEqual(none, { at, windows: [], session: null, costUsd: null, hasRateLimits: false, folder: null });
+
+  // The transcript path names the Claude folder the session ran in, on every system.
+  const folder = path => statusline.normalizePayload({ transcript_path: path }, at, NOW).folder;
+  assert.equal(folder("/Users/me/.claude-work/projects/-Users-me-app/abc.jsonl"), "/Users/me/.claude-work");
+  assert.equal(folder("C:\\Users\\me\\.claude\\projects\\C--app\\abc.jsonl"), "C:\\Users\\me\\.claude");
+  assert.equal(folder("/tmp/elsewhere/abc.jsonl"), null);
+  assert.equal(folder(42), null);
 
   // A six hour old reading is too old for the 5 hour window but still fine for the weekly one.
   const stale = statusline.normalizePayload({ rate_limits: {
@@ -186,18 +196,20 @@ test("normalizePayload keeps live windows and drops expired or missing ones", ()
   assert.equal(statusline.normalizePayload(null, at, NOW), null);
 });
 
-test("readLatest reads the saved payload and returns null without one", t => {
+test("readLatest reads the saved payloads and returns none without one", t => {
   const f = folders(t);
-  assert.equal(statusline.readLatest(f.dataDir), null);
+  assert.deepEqual(statusline.readLatest(f.dataDir), []);
+  assert.equal(statusline.lastSeen(f.dataDir), null);
   mkdirSync(join(f.dataDir, "statusline"), { recursive: true });
   const resets = Math.floor(Date.now() / 1000) + 3600;
   writeFileSync(join(f.dataDir, "statusline", "latest.json"), payload({ five_hour: { used_percentage: 33, resets_at: resets } }));
-  const value = statusline.readLatest(f.dataDir);
+  const [value, ...more] = statusline.readLatest(f.dataDir);
+  assert.deepEqual([more, statusline.lastSeen(f.dataDir)], [[], value.at]);
   assert.equal(value.hasRateLimits, true);
   assert.equal(value.costUsd, 1.25);
   assert.deepEqual(value.windows, [{ name: "5 hour", usedPercent: 33, resetsAt: new Date(resets * 1000).toISOString(), windowMinutes: 300 }]);
   writeFileSync(join(f.dataDir, "statusline", "latest.json"), "{ broken");
-  assert.equal(statusline.readLatest(f.dataDir), null);
+  assert.deepEqual(statusline.readLatest(f.dataDir), []);
 });
 
 test("installing again repairs an entry that points at another data folder and keeps undo working", t => {
@@ -227,4 +239,26 @@ test("a fresh install after an undo takes a fresh backup", t => {
   rmSync(f.dataDir, { recursive: true, force: true });
   statusline.uninstall(f);
   assert.deepEqual(readJson(f.settingsFile).statusLine, { type: "command", command: "echo second" });
+});
+
+test("each Claude folder keeps its own pending reading and prints only a line written for it", posix, t => {
+  const f = folders(t);
+  const work = { claudeDir: join(f.root, "claude work"), dataDir: f.dataDir, settingsFile: join(f.root, "claude work", "settings.json") };
+  for (const folder of [f, work]) statusline.install({ ...folder, platform: "darwin" });
+  const resets = Math.floor(Date.now() / 1000) + 3600;
+  const five = used => payload({ five_hour: { used_percentage: used, resets_at: resets } });
+  // The line names the default account's limit, so main writes it for that account's folders only.
+  statusline.writeLine(f.dataDir, "Today $4.20 · Claude 5 hour 86%");
+  statusline.writeLine(f.dataDir, "Today $4.20 · Claude 5 hour 86%", f.claudeDir);
+  // Both sessions report before the app reads again. The work session prints its own number, not the default account's.
+  assert.equal(run(work.settingsFile, five(96)), "5h 96%\n");
+  assert.equal(run(f.settingsFile, five(86)), "Today $4.20 · Claude 5 hour 86%\n");
+  assert.deepEqual(statusline.readLatest(f.dataDir).map(reading => reading.windows[0].usedPercent).sort(), [86, 96]);
+  // A line taken back from a folder is gone at once.
+  statusline.writeLine(f.dataDir, "", f.claudeDir);
+  assert.equal(run(f.settingsFile, five(87)), "5h 87%\n");
+  // A command from before the id was passed still prints line.txt, as its script always did.
+  const script = join(f.dataDir, "statusline", "usage-harbor-statusline.sh");
+  assert.equal(execFileSync("sh", [script], { input: five(50), encoding: "utf8" }), "Today $4.20 · Claude 5 hour 86%\n");
+  assert.deepEqual(statusline.readLatest(f.dataDir).map(reading => reading.windows[0].usedPercent).sort(), [50, 87, 96]);
 });

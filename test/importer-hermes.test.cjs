@@ -76,3 +76,10 @@ test('uses HERMES_HOME and the Windows local app data folder', async () => {
   assert.strictEqual(custom.rows.length, 1);
   assert.strictEqual((await run(home)).summary.found, false);
 });
+
+test('never reports more reasoning than output', async () => {
+  // Seen in a real Hermes 0.23 database: a provider reported more reasoning tokens than the output it billed.
+  makeDb(path.join(home, '.hermes', 'state.db'), [['s-odd', 'cli', 'fixture-model', '/fixture/app', 'fixture', 1796000000, 1796000100, 500, 40, 0, 0, 65, null, null]]);
+  const { rows } = await run(home);
+  assert.deepStrictEqual([rows[0].output, rows[0].reasoning], [40, 40]);
+});

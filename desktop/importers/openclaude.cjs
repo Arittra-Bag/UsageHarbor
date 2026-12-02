@@ -18,9 +18,12 @@ function toOpenClaudeRow(line, file) {
     session, endpoint: 'openclaude' };
 }
 
-async function importOpenClaude({ home, state, commit, onProgress, only, extra }) {
+async function importOpenClaude({ home, env, state, commit, onProgress, only, extra }) {
   const projects = (base) => path.join(base, 'projects');
+  const moved = env?.OPENCLAUDE_CONFIG_DIR?.trim();
   const roots = [
+    // OPENCLAUDE_CONFIG_DIR moves the whole folder (src/utils/envUtils.ts).
+    ...(moved ? [{ dir: projects(path.resolve(moved)), account: null }] : []),
     { dir: projects(path.join(home, '.openclaude')), account: null },
     ...extraRoots(extra, 'openclaude', (base) => [projects(base), projects(path.join(base, '.openclaude'))]),
   ].filter((root) => exists(root.dir));

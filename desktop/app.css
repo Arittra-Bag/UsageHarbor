@@ -71,7 +71,8 @@ main { flex: 1; min-width: 0; }
   .shell { flex-direction: column; }
   .side { position: sticky; z-index: 2; height: auto; flex: none; padding: 10px 12px 8px; gap: 6px; border-right: 0; border-bottom: 1px solid var(--line); }
   .brand { padding: 0 4px; }
-  .links { flex-direction: row; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+  /* The links wrap to a second row, so a narrow window never cuts a label mid word. */
+  .links { flex-direction: row; flex-wrap: wrap; gap: 2px; }
   .links a { min-height: 40px; padding: 0 10px; font-size: 13px; gap: 6px; }
   .links svg { width: 16px; height: 16px; }
   .status-block { display: none; }
@@ -102,6 +103,10 @@ button, input, select { font: inherit; color: inherit; }
 .btn.primary:hover { filter: brightness(1.1); }
 .btn.large { min-height: 48px; padding: 0 22px; border-radius: 11px; font-size: 15px; }
 .btn.small { min-height: 36px; padding: 0 12px; }
+/* A copy button reads Copied for a moment. Its width holds, so nothing beside it moves. */
+.btn[data-copy] { min-width: calc(6ch + 28px); }
+.btn.copied { border-color: var(--harbor); color: var(--harbor); }
+@media (prefers-reduced-motion: no-preference) { .btn[data-copy] { transition: color var(--t-quick) var(--ease), border-color var(--t-quick) var(--ease); } }
 input[type="number"], input[type="search"], input[type="password"], input:not([type]), input.mono, select {
   min-height: 40px; padding: 0 12px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); color: var(--ink); font-size: 13px; min-width: 0;
 }
@@ -249,7 +254,7 @@ h3 { margin: 0 0 10px; font: 600 13px/1.4 var(--sans); color: var(--muted); }
 .rank li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; }
 .rank .name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .rank .name > span:first-of-type:not(.swatch) { font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rank .sub { min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rank .sub { flex-shrink: 0; max-width: 50%; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rank .cost { font-weight: 650; font-variant-numeric: tabular-nums; }
 .rank .meter { grid-column: 1 / -1; display: flex; gap: 1px; height: 6px; border-radius: 99px; overflow: hidden; background: var(--track); }
 .rank .meter i { display: block; height: 100%; }
@@ -283,6 +288,10 @@ caption { text-align: left; padding-bottom: 8px; font-weight: 600; }
 th { text-align: left; padding: 8px 10px; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); white-space: nowrap; }
 td { padding: 11px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 td.session { white-space: normal; overflow-wrap: anywhere; min-width: 160px; }
+/* A long folder name ends in an ellipsis, with the full name in its title, so the number columns keep their room. */
+#misses td.session { min-width: 0; max-width: 11em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* When the table scrolls inside a narrow card, the cost column stays pinned at the right edge. */
+#misses-wrap th:last-child, #misses-wrap td:last-child { position: sticky; right: 0; padding-left: 12px; background: var(--surface); }
 .row-link { padding: 0; border: 0; background: none; text-align: left; }
 .row-link:hover b { text-decoration: underline; }
 th:first-child, td:first-child { padding-left: 0; }
@@ -327,11 +336,31 @@ pre { margin: 0; padding: 12px 84px 12px 14px; border-radius: 10px; background: 
 .chip.quiet.stale { color: var(--amber); }
 .seat { display: flex; flex-direction: column; gap: 10px; padding-left: 18px; }
 .seat > .tag { flex-wrap: wrap; font-size: 13px; }
+
+/* Suggestions */
+.lede { max-width: 44ch; }
+.suggest-list { display: flex; flex-direction: column; gap: 16px; }
+.card.suggest { gap: 20px; }
+.tool-name { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.tool-name .chip { font-family: var(--sans); letter-spacing: 0; }
+.answer, .part { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.part h3 { margin: 0; }
+.seats { display: flex; flex-direction: column; gap: 18px; }
+.seats .seat { padding-left: 0; }
+.models { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 20px 28px; }
+.copyline { display: inline-flex; align-items: center; gap: 8px; }
+.copyline code { padding: 6px 8px; border-radius: 8px; background: var(--well); white-space: pre; }
+.roles th[scope="row"] { padding: 11px 10px 11px 0; color: var(--ink); font-weight: 400; }
+/* Prices and source notes wrap, so the table fits the card. The line to copy keeps its own nowrap. */
+.roles td { white-space: normal; }
+
 #switch-copied { min-width: 0; overflow-wrap: anywhere; }
 .notes { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .notes:empty { display: none; }
 #switch-to { min-width: 200px; }
-#account-list > li > .swatch { align-self: flex-start; margin-top: 5px; }
+#switch-open { align-self: flex-start; }
+#switch-more { display: contents; }
+#account-list > li > .swatch, #statusline-list > li > .swatch { align-self: flex-start; margin-top: 5px; }
 
 /* Settings */
 .folders { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

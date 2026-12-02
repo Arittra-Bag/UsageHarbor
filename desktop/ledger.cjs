@@ -244,6 +244,7 @@ function openLedger(filename) {
     known_cost, cost, saved, agent, account, via, seat, granularity) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT (ext_id) WHERE ext_id IS NOT NULL DO NOTHING`);
   const existingCall = db.prepare("SELECT * FROM calls WHERE ext_id = ?");
+  const deleteCall = db.prepare("DELETE FROM calls WHERE id = ?");
   const takeRelay = db.prepare(`UPDATE calls SET source = ?, client = ?, endpoint = ?, status = ?, milliseconds = ?, key_hint = ?,
     input = ?, cached = ?, cache_write = ?, cache_write_1h = ?, output = ?, reasoning = ?, speed = ?, geo = ?, known_cost = ?,
     cost = ?, saved = ?, project = coalesce(?, project), branch = coalesce(?, branch), session = coalesce(?, session) WHERE id = ?`);
@@ -379,11 +380,14 @@ function openLedger(filename) {
     const at = past(toIso(value.at) ?? toIso(value.observedAt)) ?? now;
     // A quick read can meet an old file, so an older reading never replaces a newer one.
     const seat = seatHash(value.seat);
-    const stored = toIso(storedLimit(source, seat)?.at);
+    const old = storedLimit(source, seat);
+    const stored = toIso(old?.at);
     // Saved with the time it was compared by, so a reading without one cannot slip past this check next time.
     const reading = { origin: LIMIT_ORIGINS.includes(value.origin) ? value.origin : origin, observedAt: past(toIso(value.observedAt)) ?? at,
       seat };
-    if (!stored || at >= stored) {
+    // A desktop app sample has no reset times, so it never replaces a live reading that has them, the order sourceLimit uses.
+    const keep = reading.origin === "claude-app" && old && liveLimit(source, Date.parse(now), old)?.windows.some(window => window.resetsAt);
+    if (!stored || (at >= stored && !keep)) {
       const json = JSON.stringify({ ...value, at, ...reading });
       if (seat) putSeatLimit.run(source, seat, value.isDefault === false ? 0 : 1, json);
       else putLimit.run(source, json);
@@ -568,7 +572,7 @@ function openLedger(filename) {
     const earliest = Math.min(previousStart, midnight(calendarStart));
 
     // One pass over quarter hour sums feeds the series, totals, calendar and rhythm in the local time zone.
-    const quarters = db.prepare(`SELECT at, source, sum(cost) AS cost FROM rollup WHERE at >= ? AND at <= ?
+    const quarters = db.prepare(`SELECT at, source, sum(cost) AS cost, sum(calls) AS calls, sum(unpriced) AS unpriced FROM rollup WHERE at >= ? AND at <= ?
       GROUP BY at, source`).all(iso(earliest), nowISO);
     const hourly = days === 1;
     const buckets = [];
@@ -582,7 +586,7 @@ function openLedger(filename) {
         buckets.push({ label: day, start: iso(midnight(day)) });
       }
     }
-    for (const bucket of buckets) { bucket.bySource = Object.fromEntries(SOURCES.map(source => [source, 0])); bucket.total = 0; }
+    for (const bucket of buckets) { bucket.bySource = Object.fromEntries(SOURCES.map(source => [source, 0])); bucket.total = 0; bucket.calls = 0; }
     const byDay = new Map(buckets.map(bucket => [bucket.label, bucket]));
     const calendar = new Map();
     const rhythm = Array.from({ length: 7 }, () => Array(24).fill(0));
@@ -593,18 +597,24 @@ function openLedger(filename) {
       const wall = new Date(ms + offset(ms));
       const day = wall.toISOString().slice(0, 10);
       const cost = row.cost;
-      calendar.set(day, (calendar.get(day) ?? 0) + cost);
+      // Calls count apart from cost, so a day of calls with no price yet still reads as used. The unpriced count
+      // tells those from calls on a no-cost model.
+      const used = calendar.get(day) ?? calendar.set(day, { cost: 0, calls: 0, unpriced: 0 }).get(day);
+      used.cost += cost;
+      used.calls += row.calls;
+      used.unpriced += row.unpriced;
       if (ms >= rhythmStart) rhythm[(wall.getUTCDay() + 6) % 7][wall.getUTCHours()] += cost;
       if (ms < rangeStart) { if (ms >= previousStart) previousCost += cost; continue; }
       const bucket = hourly ? buckets[Math.floor((ms - rangeStart) / HOUR)] : byDay.get(day);
       if (!bucket) continue;
       bucket.bySource[row.source] = (bucket.bySource[row.source] ?? 0) + cost;
       bucket.total += cost;
+      bucket.calls += row.calls;
     }
     const rhythmTotal = rhythm.flat().reduce((sum, value) => sum + value, 0);
     const calendarDays = Array.from({ length: CALENDAR_DAYS }, (_, i) => {
       const day = addDays(calendarStart, i);
-      return { day, cost: calendar.get(day) ?? 0 };
+      return { day, cost: 0, calls: 0, unpriced: 0, ...calendar.get(day) };
     });
 
     const range = [iso(rangeStart), nowISO];
@@ -671,8 +681,9 @@ function openLedger(filename) {
       .map(({ top: _, ...row }) => ({ ...row, via: vias.get(row.source + "\n" + row.id) ?? null }));
 
     // Forecast from the complete local days before today, from the calendar sums.
-    const firstPriced = db.prepare("SELECT min(at) AS at FROM rollup WHERE cost > 0").get().at;
-    const historyDays = firstPriced ? Math.max(0, Math.round((Date.parse(today) - Date.parse(localDay(Date.parse(firstPriced)))) / DAY)) : 0;
+    // History starts at the first call, priced or not, so calls with no price yet still count as days of use.
+    const firstCall = db.prepare("SELECT min(at) AS at FROM rollup").get().at;
+    const historyDays = firstCall ? Math.max(0, Math.round((Date.parse(today) - Date.parse(localDay(Date.parse(firstCall)))) / DAY)) : 0;
     const daily = historyDays >= FORECAST_DAYS ? calendarDays.slice(-1 - FORECAST_DAYS, -1).map(day => day.cost) : [];
     // Unpriced calls in the forecast's own 56 days, so the window can say when the forecast leaves some out.
     const forecastUnpriced = daily.length ? db.prepare("SELECT coalesce(sum(unpriced), 0) AS n FROM rollup WHERE at >= ? AND at < ?")
@@ -729,7 +740,8 @@ function openLedger(filename) {
         forecast: forecast(daily),
         forecastDays: FORECAST_DAYS,
         forecastUnpriced,
-        historyDays: Math.min(historyDays, FORECAST_DAYS),
+        // Today counts as a day of history, though the forecast waits for complete days.
+        historyDays: firstCall ? Math.min(historyDays + 1, FORECAST_DAYS) : 0,
         longestStreak,
         biggestDay,
       },
@@ -754,8 +766,16 @@ function openLedger(filename) {
     },
     // An import run's rows, per file read positions and rate limits land together or not at all.
     // Importers send null for parts a batch does not have.
-    commitImport({ rows, states, limits } = {}) {
+    // drop: [{ source, extId }] names stored calls an importer has learned were copies, removed before the rows go in.
+    commitImport({ rows, states, limits, drop } = {}) {
       return transaction(() => {
+        for (const item of drop ?? []) {
+          const old = typeof item?.extId === "string" ? existingCall.get(item.extId) : null;
+          if (!old || old.source !== item.source) continue;
+          deleteCall.run(old.id);
+          rollup(old, -1);
+          budgets.clear();
+        }
         const inserted = (rows ?? []).reduce((count, row) => count + insertOne(row), 0);
         for (const [key, value] of Object.entries(states ?? {})) setState.run(key, JSON.stringify(value));
         for (const [source, value] of Object.entries(limits ?? {})) if (value && source in LIMIT_SOURCES) storeLimit(source, value, "log");
@@ -775,6 +795,18 @@ function openLedger(filename) {
     // A limit reading as section 2 of the contract describes, from the statusline bridge or an importer.
     setLimit(source, value) {
       transaction(() => storeLimit(source, value, "statusline"));
+    },
+    // Drops Claude's statusline readings that are seatless or under the given seat, with the ones from before 2.0 that
+    // name no origin. Every other seat and origin stays, so the next read of a cache puts its reading back.
+    forgetStatusline(seat) {
+      const hash = seatHash(seat);
+      const fromStatusline = value => Boolean(value) && (value.origin ?? "statusline") === "statusline";
+      transaction(() => {
+        db.prepare(`DELETE FROM limit_history WHERE source = 'claude' AND (origin IS NULL OR origin = 'statusline')
+          AND (seat IS NULL OR seat IS ?)`).run(hash ?? null);
+        if (fromStatusline(storedLimit("claude"))) db.prepare("DELETE FROM limits WHERE source = 'claude'").run();
+        if (hash && fromStatusline(storedLimit("claude", hash))) db.prepare("DELETE FROM seat_limits WHERE source = 'claude' AND seat = ?").run(hash);
+      });
     },
     // Stores what is known about a seat under the hash of its raw id and returns the hash. A field left out keeps its
     // stored value and null clears it, so an owner can remove an email. The email never leaves this machine.
@@ -876,15 +908,29 @@ function openLedger(filename) {
       // ISO times compare as plain strings, so the greatest is the newest.
       return storedLimits(source).map(row => toIso(row.value.at)).filter(Boolean).reduce((newest, at) => (newest === null || at > newest ? at : newest), null);
     },
-    // What the planner cards read: the default account's calls and limit readings since a time, oldest first. The
-    // desktop app's samples carry no reset times, which the planner needs to tell one window from the next.
-    plannerRows(since) {
+    // Banked resets from the newest Codex check of the source's readings, with when it ran, or null. A log reading
+    // never carries them, so a fresher one does not hide them.
+    resetCredits(source) {
+      const checked = storedLimits(source).filter(row => row.isDefault).map(row => row.value).filter(value => value.origin === "codex-check" && value.resetCredits)
+        .reduce((newest, value) => !newest || String(value.observedAt) > String(newest.observedAt) ? value : newest, null);
+      return checked && { count: checked.resetCredits.count, credits: checked.resetCredits.credits ?? null, observedAt: toIso(checked.observedAt) };
+    },
+    // What the planner cards read: the default account's calls and limit readings since a time, oldest first, or with
+    // every set those of every account, where mine marks the default account's readings. The desktop app's samples carry
+    // no reset times, which the planner needs to tell one window from the next.
+    plannerRows(since, every = false) {
       return {
         calls: db.prepare(`SELECT source, model, project, session, agent, input, cached, cache_write AS cacheWrite,
-          cache_write_1h AS cacheWrite1h, output, cost, at FROM calls WHERE at >= ? AND account IS NULL ORDER BY at`).all(since),
-        readings: db.prepare(`SELECT source, name, used_percent AS usedPercent, resets_at AS resetsAt, at FROM limit_history
-          WHERE at >= ? AND ${DEFAULT_ACCOUNT} AND origin IS NOT 'claude-app' ORDER BY at`).all(since),
+          cache_write_1h AS cacheWrite1h, output, cost, granularity, account, at FROM calls WHERE at >= ?
+          ${every ? "" : "AND account IS NULL"} ORDER BY at`).all(since),
+        readings: db.prepare(`SELECT source, name, used_percent AS usedPercent, resets_at AS resetsAt, seat, ${DEFAULT_ACCOUNT} AS mine, at
+          FROM limit_history WHERE at >= ? ${every ? "" : `AND ${DEFAULT_ACCOUNT}`} AND origin IS NOT 'claude-app' ORDER BY at`).all(since),
       };
+    },
+    // Rows this connection has written, deleted or changed since it opened. Every write goes through it, so a reader can
+    // tell the ledger has not changed without reading it again.
+    changes() {
+      return db.prepare("SELECT total_changes() AS n").get().n;
     },
     // Stored calls per source and account (null for the default folders), for the sources list. The
     // (source, account, at) index answers it without reading rows.

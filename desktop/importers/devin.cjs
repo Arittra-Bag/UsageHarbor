@@ -24,7 +24,7 @@ function toRow(record) {
   if (!at) throw new Error('created_at');
   const session = String(record.session_id);
   const request = text(metadata.request_id);
-  // "adaptive" is a routing mode of the session, not a model.
+  // "adaptive" and the Fusion profiles ("fusion-...") are routing modes of the session, not models (tokscale devin.rs).
   const fallback = text(record.session_model);
   return {
     source: 'devin-cli',
@@ -32,7 +32,7 @@ function toRow(record) {
     extId: `devin-cli:${session}:${request ?? 'row:' + record.row_id}`,
     at,
     provider: 'devin',
-    model: text(metadata.generation_model) ?? (fallback === 'adaptive' ? null : fallback),
+    model: text(metadata.generation_model) ?? (/^(adaptive|fusion(-.*)?)$/i.test(fallback ?? '') ? null : fallback),
     client: 'Devin CLI',
     project: project(record.working_directory),
     branch: null,

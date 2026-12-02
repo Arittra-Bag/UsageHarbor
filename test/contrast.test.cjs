@@ -5,7 +5,8 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 
 // Reads the light :root block and the dark one inside prefers-color-scheme, as design.md Appendix A does.
-const css = readFileSync(join(__dirname, "..", "desktop", "app.css"), "utf8");
+// Windows runners check the file out with CRLF line endings, which would hide the blank lines between blocks.
+const css = readFileSync(join(__dirname, "..", "desktop", "app.css"), "utf8").replace(/\r\n/g, "\n");
 const [lightPart, darkPart] = css.split("@media (prefers-color-scheme: dark)");
 const tokens = block => Object.fromEntries([...block.matchAll(/--([a-z-]+):\s*(#[0-9A-Fa-f]{6})/g)].map(m => [m[1], m[2]]));
 const light = tokens(lightPart.slice(lightPart.indexOf(":root")));
@@ -29,6 +30,14 @@ const parts = [
   ["harbor", "track"], ["amber", "track"], ["clay", "track"], ["harbor", "well"], ["sub", "surface"],
   ...["cc", "cx", "oc", "api", "gm", "cp", "cl", "qw"].map(tool => [tool, "surface"]),
 ];
+// The Suggestions tab sets code on well and row headings in ink on the card, both pairs above. A new colour there needs a pair.
+test("the Suggestions styles add no unchecked colour pair", () => {
+  const start = css.indexOf("/* Suggestions */");
+  const block = css.slice(start, css.indexOf("\n\n", start));
+  assert.deepEqual([...block.matchAll(/(?:color|background):\s*var\(--([a-z-]+)\)/g)].map(m => m[1]), ["well", "ink"]);
+  for (const [fg, bg] of [["ink", "well"], ["ink", "surface"]]) assert.ok(text.some(pair => pair[0] === fg && pair[1] === bg), `${fg} on ${bg}`);
+});
+
 // Chart colours design.md names as too close in lightness, which must differ by 1.3:1.
 const apart = { light: [["api", "cp"]], dark: [["cx", "api"], ["cp", "cl"], ["cc", "api"], ["cc", "cp"], ["oc", "gm"]] };
 

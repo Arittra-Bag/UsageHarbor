@@ -31,7 +31,9 @@ function toRow(message, meta, fallbackAt) {
   const output = count(usage.output_tokens) ?? 0;
   const reasoning = count(usage.reasoning_output_tokens);
   const split = usage.cache_creation_input_tokens != null || read > reported;
-  const input = split ? reported + read + write : reported;
+  // Jcode 1.4 stores the whole prompt of the request as prompt_tokens, which settles it without the guess.
+  const prompt = count(usage.prompt_tokens);
+  const input = prompt === null ? (split ? reported + read + write : reported) : Math.max(prompt, read + write);
   if (input + output + (reasoning ?? 0) === 0) return null;
   const at = iso(message.timestamp) ?? fallbackAt;
   if (!at) throw new Error('timestamp');
@@ -47,7 +49,7 @@ function toRow(message, meta, fallbackAt) {
     session: meta.session,
     endpoint: 'jcode',
     status: 200,
-    milliseconds: null,
+    milliseconds: count(usage.request_elapsed_ms),
     input,
     cached: read,
     cacheWrite: write,

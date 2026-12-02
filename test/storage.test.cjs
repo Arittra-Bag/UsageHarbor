@@ -212,13 +212,13 @@ test("report buckets follow the time zone across a DST change", t => {
   assert.deepEqual(report.series.buckets.slice(-3).map(bucket => [bucket.label, bucket.start, bucket.total, bucket.bySource["claude-code"]]), [
     ["2026-10-31", "2026-10-31T04:00:00.000Z", 1, 1], ["2026-11-01", "2026-11-01T04:00:00.000Z", 4, 4], ["2026-11-02", "2026-11-02T05:00:00.000Z", 0, 0]]);
   assert.equal(report.calendar.length, 182);
-  assert.deepEqual(report.calendar.at(-1), { day: "2026-11-02", cost: 0 });
-  assert.deepEqual(report.calendar.at(-2), { day: "2026-11-01", cost: 4 });
+  assert.deepEqual(report.calendar.at(-1), { day: "2026-11-02", cost: 0, calls: 0, unpriced: 0 });
+  assert.deepEqual(report.calendar.at(-2), { day: "2026-11-01", cost: 4, calls: 4, unpriced: 0 });
   // Oct 31 2026 is a Saturday (row 5), Nov 1 a Sunday (row 6).
   assert.equal(report.rhythm[5][23], 0.2);
   assert.equal(report.rhythm[6][1], 0.4);
   assert.equal(report.insights.longestStreak, 2);
-  assert.deepEqual(report.insights.biggestDay, { day: "2026-11-01", cost: 4 });
+  assert.deepEqual(report.insights.biggestDay, { day: "2026-11-01", cost: 4, calls: 4, unpriced: 0 });
   assert.deepEqual(report.insights.busiest, { from: 22, to: 2, share: 1 });
   // Half hour zones split at the local midnight, not the UTC hour.
   const india = ledger.report({ now, days: 7, timeZone: "Asia/Kolkata" });
@@ -308,6 +308,22 @@ test("the Claude 5 hour block starts at the hour of the first call after a 5 hou
   assert.deepEqual(limits("2026-11-30T14:00:00.000Z"), { kind: "estimate", usedPercent: null, resetsAt: "2026-11-30T18:00:00.000Z",
     start: "2026-11-30T13:00:00.000Z", end: "2026-11-30T18:00:00.000Z", cost: 2, calls: 1 });
   assert.equal(limits("2026-11-30T18:00:00.000Z"), null);
+});
+
+test("calls with no price still count as use, and today counts as a day of history", t => {
+  const ledger = priced(t);
+  ledger.setPricer(entry => entry.model === "mystery" ? { cost: null, saved: null } : pricer(entry));
+  const now = new Date("2026-11-30T12:00:00.000Z");
+  ledger.insert([row({ extId: "u1", model: "mystery", at: "2026-11-30T09:00:00.000Z" }), row({ extId: "u2", model: "mystery", at: "2026-11-30T09:05:00.000Z" })]);
+  let report = ledger.report({ now, days: 7, timeZone: "UTC" });
+  assert.deepEqual([report.series.buckets.at(-1).total, report.series.buckets.at(-1).calls], [0, 2]);
+  assert.deepEqual(report.calendar.at(-1), { day: "2026-11-30", cost: 0, calls: 2, unpriced: 2 });
+  assert.deepEqual(report.models.map(model => [model.name, model.cost, model.unpriced]), [["mystery", 0, 2]]);
+  // Calls today are one day of history, not zero, priced or not.
+  assert.equal(report.insights.historyDays, 1);
+  ledger.insert([row({ extId: "p1", at: "2026-11-28T10:00:00.000Z" })]);
+  report = ledger.report({ now, days: 7, timeZone: "UTC" });
+  assert.equal(report.insights.historyDays, 3);
 });
 
 test("report ranks models, tools, projects and sessions and forecasts from 56 full days", t => {

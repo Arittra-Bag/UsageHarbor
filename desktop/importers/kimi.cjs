@@ -79,6 +79,7 @@ function toRow(line, ctx, info, cliModel) {
   let usage;
   let at;
   let model;
+  let side = false;
   if (info.code) {
     // usage.record carries only the configured alias. The llm.request before it names the real model.
     if (line.type === 'llm.request') {
@@ -89,8 +90,10 @@ function toRow(line, ctx, info, cliModel) {
       }
       return null;
     }
-    // usageScope session records are running totals of the turn records beside them.
-    if (line.type !== 'usage.record' || (line.usageScope !== undefined && line.usageScope !== 'turn')) return null;
+    // Every record is one call. usageScope names where it ran: turn, or outside one for session (compaction and
+    // other operations) and prediction (agent-core-v2 usageAgentModel.ts). Kimi Code sums them all.
+    if (line.type !== 'usage.record') return null;
+    side = line.usageScope !== undefined && line.usageScope !== 'turn';
     const raw = line.usage;
     if (!raw || typeof raw !== 'object') return null;
     usage = { input: raw.inputOther, cached: raw.inputCacheRead, cacheWrite: raw.inputCacheCreation, output: raw.output };
@@ -109,10 +112,11 @@ function toRow(line, ctx, info, cliModel) {
   // Status updates without spend are context readings, not calls.
   if (!tokens.input && !tokens.cached && !tokens.cacheWrite && !tokens.output) return null;
   if (!at) throw new Error('time');
-  ctx.n++;
+  // Calls outside a turn keep their own counter, so the ids of turn calls stay what earlier versions gave them.
+  const ordinal = side ? `s${(ctx.s = (ctx.s ?? 0) + 1)}` : ++ctx.n;
   return {
     source: 'kimi',
-    extId: `kimi:${info.code ? 'code' : 'cli'}:${info.session}:${info.agentId}:${ctx.n}`,
+    extId: `kimi:${info.code ? 'code' : 'cli'}:${info.session}:${info.agentId}:${ordinal}`,
     at,
     provider: 'moonshot',
     model,
@@ -163,7 +167,9 @@ async function importKimi({ home, env, platform, state, commit, onProgress, only
   const infos = new Map();
   const source = {
     id: 'kimi',
-    keyPrefix: 'kimi',
+    // :2 so that 2.0.1's positions are not found and each wire is read once more from the top, for the calls outside a
+    // turn it skipped. Turn calls get the ids they had, so the ledger adds only what is new.
+    keyPrefix: 'kimi:2',
     wants,
     newCtx: () => ({ n: 0, model: null, aliases: {} }),
     onLine(line, ctx, emit, file) {
