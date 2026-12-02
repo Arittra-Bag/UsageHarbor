@@ -73,7 +73,7 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 | **Suggestions** | One tab plans your next Claude Code, Codex or Copilot CLI session: room left in each limit, a main model, whether subagents pay off, a model for each kind of work from the vendors' own docs with its version and list price, banked Codex resets, and the settings and a prompt to copy. It spends no tokens and changes no setting. |
 | **Plan value** | See what your Claude and ChatGPT plans delivered at API prices. |
 | **Optional daily caps** | A local relay that forwards each tool's own key and stops an app at its daily limit. |
-| **Update notice** | A check when the app starts and every 6 hours tells you when a newer release is out: a notice in the window, an item at the top of the menu bar or tray menu, and one notification per version. **Download** opens the installer for your computer in your browser. The app never downloads or runs anything by itself. |
+| **Update notice** | A check when the app starts, every hour and when the computer wakes tells you when a newer release is out: a notice in the window, an item at the top of the menu bar or tray menu, and one notification per version. On Windows, and on a Mac with the app in Applications, **Update and restart** downloads the new version from GitHub, checks it against the release's `SHA256SUMS.txt`, puts it in place and opens it. Your history and settings stay. Elsewhere **Download** opens the installer for your computer in your browser. Nothing is downloaded until you click. |
 | **Smaller download** | macOS disk images use lzma compression, about 23% smaller than before, and the app ships with English locale files only. |
 | **Looks at home** | System, Light and Dark appearance, native window chrome, real switches and radio buttons, and icons for tools and model makers. |
 
@@ -123,7 +123,7 @@ This applies to an installer you downloaded in a browser. The one line install a
 
 The installers are not yet signed by Apple or Microsoft, so each system asks once. Check the file against `SHA256SUMS.txt` from the release first.
 
-- **macOS**: drag Usage Harbor to Applications and open it. macOS blocks it once, and again after each update. Open **System Settings → Privacy & Security**, click **Open Anyway**, and confirm with your password. On macOS 15 and later, right-click → Open no longer skips this step. The disk image window shows the same three steps, and on a Mac the download page has an **Open Privacy & Security** button that jumps straight to the right settings page. [Apple guide](https://support.apple.com/en-us/102445)
+- **macOS**: drag Usage Harbor to Applications and open it. macOS blocks it once. Open **System Settings → Privacy & Security**, click **Open Anyway**, and confirm with your password. On macOS 15 and later, right-click → Open no longer skips this step. The disk image window shows the same three steps, and on a Mac the download page has an **Open Privacy & Security** button that jumps straight to the right settings page. [Apple guide](https://support.apple.com/en-us/102445)
 - **Windows**: if SmartScreen shows "Windows protected your PC", click **More info**, then **Run anyway**.
 - **Ubuntu and Debian**: no extra step.
 
@@ -237,7 +237,7 @@ Gemini CLI has no limit reading in Usage Harbor, so its card starts from the def
 - No account, no telemetry and no keychain prompts. Usage Harbor never uses the OS keychain and never opens a tool's `auth.json` or other login file. A key that sits inside `.claude.json` is dropped in memory and never stored or sent.
 - The relay listens on 127.0.0.1 only, refuses other host names and any browser origin, and blocks OpenAI organization endpoints. Do not expose its port on a network or through a tunnel.
 - The window loads only local files under a strict content policy, with the spellchecker off so it never downloads dictionaries.
-- Two requests go out on their own: the daily price list from GitHub, and a check of the latest release through the GitHub API when the app starts and every 6 hours. The check only shows a notice and, when you click, opens the installer for your computer or the release notes in your browser. **Update daily** and **Check for updates** turn them off.
+- Two requests go out on their own: the daily price list from GitHub, and a check of the latest release through the GitHub API when the app starts, every hour and when the computer wakes. The check only shows a notice. The new installer and its `SHA256SUMS.txt` are downloaded from the GitHub release only when you click **Update and restart**. **Update daily** and **Check for updates** turn the two checks off.
 - App data lives in the operating system's app data folder. **Show folder** in **Sources and settings** opens it, and **Export CSV** saves every call.
 
 ## Optional: hard daily limits with the relay
@@ -293,13 +293,13 @@ No. Cost is what the tokens would cost at public API prices. On a subscription, 
 <details>
 <summary><b>Why does macOS or Windows warn me when I open it?</b></summary>
 <br>
-macOS builds are ad hoc signed without notarization, and Windows builds are unsigned, so each system asks once. macOS asks again after each update. The steps are under <a href="#first-launch">First launch</a>. Check the file against <code>SHA256SUMS.txt</code> first.
+macOS builds are ad hoc signed without notarization, and Windows builds are unsigned, so each system asks once. <b>Update and restart</b> and the one-line installers update without asking again. If macOS ever says Usage Harbor was prevented from modifying apps, allow it under <b>Privacy & Security → App Management</b>, or run the one-line installer. The steps are under <a href="#first-launch">First launch</a>. Check the file against <code>SHA256SUMS.txt</code> first.
 </details>
 
 <details>
 <summary><b>Does it send my data anywhere?</b></summary>
 <br>
-No. Your usage stays on your computer, and prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and a release check every 6 hours, and you can turn both off. The relay, the OpenAI Admin key and the Codex check only talk to the providers you already use, and only when you set them up. <a href="docs/privacy.md">docs/privacy.md</a> has the full list.
+No. Your usage stays on your computer, and prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and an hourly release check, and you can turn both off. The relay, the OpenAI Admin key and the Codex check only talk to the providers you already use, and only when you set them up. <a href="docs/privacy.md">docs/privacy.md</a> has the full list.
 </details>
 
 <details>

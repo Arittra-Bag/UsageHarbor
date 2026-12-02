@@ -40,17 +40,28 @@ test("chart cells carry a readout label, not a mouse-only title", () => {
   }
 });
 
-test("the install line says No prompt on macOS and Windows only, as sudo can ask for a password on Linux", () => {
-  // The lines are read out of app.js, so the test runs the code the window runs.
-  const lines = js.match(/const windows = [^\n]+\n[\s\S]*?text\("install-note",[^\n]+/)[0];
-  const note = platform => {
-    let said;
-    vm.runInNewContext(lines, { navigator: { platform }, text: (id, value) => { said = value; } });
-    return said;
-  };
-  assert.deepStrictEqual(["MacIntel", "Win32", "Linux x86_64", "Linux aarch64"].map(note), [
+test("the update banner's words fit each system and each way to update", () => {
+  // The function is read out of app.js, so the test runs the code the window runs.
+  const words = vm.runInNewContext(js.match(/function updateWords\([\s\S]*?\n\}/)[0] + "; updateWords");
+  const systems = ["MacIntel", "Win32", "Linux x86_64", "Linux aarch64"];
+  // The download: sudo can ask for a password on Linux, so only macOS and Windows say No prompt.
+  assert.deepStrictEqual(systems.map(platform => words({ version: "9.0.0" }, platform).note), [
     "Or skip the download, and the prompt: run this in Terminal to install or update.", "No prompt: run this in PowerShell to install or update.",
     "Run this in Terminal to install or update. sudo may ask for your password.", "Run this in Terminal to install or update. sudo may ask for your password."]);
+  // The macOS download note ties the Privacy & Security step to the download.
+  assert.match(words({ version: "9.0.0" }, "MacIntel").text, /With the download, quit Usage Harbor[^"]*Privacy & Security/);
+  assert.equal(words({ version: "9.0.0" }, "Win32").text, "Usage Harbor 9.0.0 is out.");
+  // Update and restart makes no system prompt, so its text drops the Privacy & Security step and the line is the other way.
+  const restart = words({ version: "9.0.0", restart: true }, "MacIntel");
+  assert.doesNotMatch(restart.text, /Privacy & Security/);
+  assert.match(restart.text, /checks it against the release's checksums/);
+  assert.equal(restart.note, "Or run this in Terminal to install or update.");
+  assert.equal(words({ version: "9.0.0", restart: true }, "Win32").note, "Or run this in PowerShell to install or update.");
+  assert.match(words({ version: "9.0.0", restart: true }, "Win32").command, /^irm /);
+  // A failure says what went wrong once, ends in one full stop and says nothing changed.
+  assert.equal(words({ version: "9.0.0", restart: true, error: "GitHub answered 404 for SHA256SUMS.txt." }, "MacIntel").text,
+    "Usage Harbor 9.0.0 is out. The update did not finish: GitHub answered 404 for SHA256SUMS.txt. Nothing changed. Try again, or use the line below.");
+  assert.match(words({ version: "9.0.0", restart: true, error: "fetch failed" }, "Win32").text, /fetch failed\. Nothing changed/);
 });
 
 test("a copy button says Copied, then turns back and clears only its own status line", () => {
@@ -73,11 +84,6 @@ test("a copy button says Copied, then turns back and clears only its own status 
   status.textContent = "Saved.";
   timers[2].fn();
   assert.deepStrictEqual([button.textContent, status.textContent], ["Copy", "Saved."]);
-});
-
-test("the macOS update banner ties the Privacy & Security step to the download and the no prompt line to Terminal", () => {
-  const banner = js.match(/text\("update-text",[^\n]+/)[0];
-  assert.match(banner, /With the download, quit Usage Harbor[^"]*Privacy & Security/);
 });
 
 test("a failed copy says so and names the shortcut for this system", () => {

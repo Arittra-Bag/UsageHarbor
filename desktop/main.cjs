@@ -1,17 +1,19 @@
 "use strict";
 const { join, dirname, resolve, delimiter } = require("node:path");
-const { homedir } = require("node:os");
+const { homedir, tmpdir } = require("node:os");
 const { randomUUID, createHash } = require("node:crypto");
-const { chmodSync, existsSync, mkdirSync, readFileSync, realpathSync, statSync, watch, writeFileSync, renameSync } = require("node:fs");
+const { accessSync, chmodSync, constants: fsConstants, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, watch, writeFileSync, renameSync } = require("node:fs");
+const { mkdtemp, rm } = require("node:fs/promises");
 const { pathToFileURL } = require("node:url");
-const { app, BrowserWindow, Menu, Notification, nativeTheme, ipcMain, dialog, shell } = require("electron");
+const { app, BrowserWindow, Menu, Notification, nativeTheme, ipcMain, dialog, shell, powerMonitor } = require("electron");
 const { openLedger } = require("./ledger.cjs");
 const { startRelay } = require("./relay.cjs");
 const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
 const { createTray } = require("./tray.cjs");
 const statusline = require("./statusline.cjs");
-const { alertsToSend, limitName, isNewer, installerFor } = require("./alerts.cjs");
+const { alertsToSend, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
+const updater = require("./updater.cjs");
 const pricing = require("./pricing.cjs");
 const { runImport } = require("./importers/host.cjs");
 const { findHomes, dataDir, readClaudeAccount } = require("./accounts.cjs");
@@ -30,9 +32,9 @@ const version = require("../package.json").version;
 const QUICK_EVERY = 20000;
 const FULL_EVERY = 600000;
 const PRICES_EVERY = 86400000;
-const UPDATES_EVERY = 6 * 3600000;
-// A launch checks sooner, so a release that came out while the computer was off shows up soon after it starts.
-const UPDATES_AT_LAUNCH = 3600000;
+const UPDATES_EVERY = 3600000;
+// A launch, a wake from sleep and a return to the window check sooner, so a new release shows up soon after.
+const UPDATES_SOON = 600000;
 const CLAUDE_LIMITS_EVERY = 300000;
 const CODEX_CHECK_EVERY = 900000;
 const PLAN_DAYS = 30;
@@ -92,6 +94,9 @@ let ledgerIssue = null;
 let notice;
 // Electron can drop a notification nothing holds, and then its click never arrives.
 let updateNote = null;
+// Update and restart: its step while it runs, and why the last try failed.
+let updating = null;
+let updateError = null;
 let summaryNotice;
 let statuslineSeen = null;
 let statuslineNote = null;
@@ -192,7 +197,7 @@ async function refreshPrices(force) {
 }
 
 // Opens the installer for this system in the browser, or the release page. The browser downloads it, and the
-// person runs it. The app itself never downloads or runs anything.
+// person runs it. Copies that can replace themselves offer Update and restart instead.
 async function openUpdate(installer = true) {
   const { url, download } = settings.latestRelease ?? {};
   const target = installer && typeof download === "string" && download.startsWith(RELEASES) ? download : url;
@@ -200,7 +205,41 @@ async function openUpdate(installer = true) {
   throw new Error("No newer version is known.");
 }
 
-// Only tells the person and points the browser at the installer. Nothing is downloaded or run by the app.
+// How this copy can replace itself, or null. See desktop/updater.cjs.
+function canRestart() {
+  const writable = dir => { try { accessSync(dir, fsConstants.W_OK); return true; } catch { return false; } };
+  return updater.inPlace({ platform: process.platform, isPackaged: app.isPackaged, execPath: process.execPath,
+    windowsStore: process.windowsStore, writable });
+}
+
+// Update and restart. Only a click starts it: it downloads this computer's installer, checks it against the release's
+// SHA256SUMS.txt, hands over to it and quits. The new version opens on its own.
+async function installUpdate() {
+  const release = settings.latestRelease;
+  const plan = canRestart();
+  if (!release?.sums || !isNewer(release.version, version) || !plan) throw new Error("This copy cannot update itself. Use the download or the line below.");
+  if (updating) return;
+  updating = { step: "download", share: 0 };
+  updateError = null;
+  notify();
+  let dir = null;
+  try {
+    dir = await mkdtemp(join(tmpdir(), updater.PREFIX));
+    const file = await updater.fetchVerified(release, dir, { signal: quitting.signal, progress: share => { updating.share = share; notify(); } });
+    updating = { step: "install" };
+    notify();
+    await updater.handOver(plan, file, dir, process.pid, join(directory, updater.FAILED));
+  } catch (error) {
+    updating = null;
+    updateError = error.message;
+    if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
+    notify();
+    throw error;
+  }
+  app.quit();
+}
+
+// Tells the person about a newer release. Downloading and installing it waits for their click.
 async function checkForUpdate(every = UPDATES_EVERY) {
   if (!settings.checkUpdates || Date.now() - settings.updatesCheckedAt < every) return;
   saveSettings({ updatesCheckedAt: Date.now() });
@@ -218,14 +257,17 @@ async function checkForUpdate(every = UPDATES_EVERY) {
     // An x64 build running under Apple's or Windows' translation on an Arm machine gets the Arm installer.
     // A Store install updates through the Store, so it is never offered the NSIS installer.
     const download = newer && !process.windowsStore ? installerFor(release.assets, process.platform, app.runningUnderARM64Translation ? "arm64" : process.arch) : null;
-    saveSettings({ latestRelease: newer ? { version: latest, url, download } : null });
+    const sums = download ? sumsFor(release.assets) : null;
+    saveSettings({ latestRelease: newer ? { version: latest, url, download, sums } : null });
     // One system notification per new version, so a person who lives in the menu bar still hears of it.
     if (newer && settings.notifiedRelease !== latest) {
       saveSettings({ notifiedRelease: latest });
       if (Notification.isSupported()) {
+        // A click on the notice opens the window, where Update and restart waits. It never installs by itself.
+        const restart = Boolean(sums && canRestart());
         updateNote = new Notification({ title: `Usage Harbor ${latest} is out`,
-          body: download ? "Click to download the installer for this computer." : "Click to see what is new." });
-        updateNote.on("click", () => void openUpdate().catch(() => {}));
+          body: restart ? "Open Usage Harbor to update and restart." : download ? "Click to download the installer for this computer." : "Click to see what is new." });
+        updateNote.on("click", () => (restart ? showWindow() : void openUpdate().catch(() => {})));
         updateNote.show();
       }
     }
@@ -513,7 +555,7 @@ function refreshSummary() {
     // A source where only other seats have readings has nothing to say about the default account.
     const limits = Object.fromEntries(Object.entries(today.limits).map(([source, limit]) => [source, limit?.kind === "none" ? null : limit]));
     const update = settings.latestRelease && isNewer(settings.latestRelease.version, version) ? settings.latestRelease.version : null;
-    tray.update({ today: today.totals.cost, tools: today.tools, limits, update,
+    tray.update({ today: today.totals.cost, tools: today.tools, limits, update, restart: Boolean(update && settings.latestRelease.sums && canRestart()),
       relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle });
   }
   const parts = [`Today ${money(today.totals.cost)}`];
@@ -548,6 +590,7 @@ function showWindow() {
   window.once("ready-to-show", () => window.show());
   window.on("focus", () => {
     importChanged();
+    void checkForUpdate(UPDATES_SOON);
     if (Date.now() - lastFullImport > 120000) void importNow();
   });
   window.loadFile(index);
@@ -636,7 +679,8 @@ function state(range) {
       autoUpdate: settings.autoPrices, error: pricesError,
     },
     statusline: statuslineView(),
-    update: settings.latestRelease && isNewer(settings.latestRelease.version, version) ? settings.latestRelease : null,
+    update: settings.latestRelease && isNewer(settings.latestRelease.version, version)
+      ? { ...settings.latestRelease, restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
     survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle, autoPrices: settings.autoPrices,
@@ -909,12 +953,19 @@ async function initialize() {
   });
   handler("open-release-notes", () => openUpdate(false));
   handler("open-release", () => openUpdate());
+  handler("install-update", () => installUpdate());
 
   if (keepsRunning) {
     try {
       tray = createTray({
         open: showWindow,
-        openUpdate: () => void openUpdate().catch(() => {}),
+        // With Update and restart on offer the menu item starts it and shows the window, where its progress and any
+        // error appear. Otherwise it opens the download.
+        openUpdate: () => {
+          if (!(settings.latestRelease?.sums && canRestart())) return void openUpdate().catch(() => {});
+          showWindow();
+          void installUpdate().catch(() => {});
+        },
         toggleRelay: () => setSetting("relayPaused", !settings.relayPaused),
         importNow,
         quit: () => app.quit(),
@@ -940,8 +991,18 @@ async function initialize() {
   // refreshPrices and checkForUpdate record their own failures, so these runs need no handler.
   void refreshPrices(false);
   setInterval(() => void refreshPrices(false), 3600000).unref();
-  void checkForUpdate(UPDATES_AT_LAUNCH);
-  setInterval(() => void checkForUpdate(), 3600000).unref();
+  void checkForUpdate(UPDATES_SOON);
+  setInterval(() => void checkForUpdate(), UPDATES_SOON).unref();
+  powerMonitor?.on("resume", () => void checkForUpdate(UPDATES_SOON));
+  // Clears what an earlier update left behind once it is over an hour old.
+  const plan = canRestart();
+  void updater.sweep([tmpdir(), ...(plan?.kind === "mac" ? [dirname(plan.bundle)] : [])], process.execPath).catch(() => {});
+  // The Mac swap leaves this file when the new app could not take the old one's place, so the banner can say why.
+  if (existsSync(join(directory, updater.FAILED))) {
+    updateError = "The new version could not take the old one's place. If macOS said Usage Harbor was prevented from modifying apps, "
+      + "allow it in System Settings under Privacy & Security, App Management";
+    try { rmSync(join(directory, updater.FAILED), { force: true }); } catch {}
+  }
   setInterval(refreshSummary, 60000).unref();
 }
 

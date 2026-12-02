@@ -132,6 +132,25 @@ async function act(button, fn, done) {
   await refresh();
 }
 
+// The update banner's words for this system. Update and restart fetches and checks the file itself, so it involves
+// no browser download and no system prompt. Finder will not replace an app that is still running, so the Mac download
+// note says to quit from the menu bar first. The install script is the other way to update. On Linux it runs sudo
+// apt-get, which can ask for a password, so only macOS and Windows say "No prompt".
+function updateWords({ version: next, restart, error }, platform) {
+  const mac = /Mac/.test(platform);
+  const windows = /Win/.test(platform);
+  let about = "";
+  if (error) about = ` The update did not finish: ${error.replace(/\.?$/, ".")} Nothing changed. Try again, or use the line below.`;
+  else if (restart) about = " Update and restart downloads it from GitHub, checks it against the release's checksums and opens the new version. Your history and settings stay.";
+  else if (mac) about = " With the download, quit Usage Harbor from the menu bar before you replace it in Applications. macOS then asks you to allow it once more in Privacy & Security, as it did the first time.";
+  let note = "Run this in Terminal to install or update. sudo may ask for your password.";
+  if (restart) note = `Or run this in ${windows ? "PowerShell" : "Terminal"} to install or update.`;
+  else if (windows) note = "No prompt: run this in PowerShell to install or update.";
+  else if (mac) note = "Or skip the download, and the prompt: run this in Terminal to install or update.";
+  const command = windows ? "irm https://usage-harbor.vercel.app/install.ps1 | iex" : "curl -fsSL https://usage-harbor.vercel.app/install.sh | sh";
+  return { text: `Usage Harbor ${next} is out.${about}`, note, command };
+}
+
 // Motion. Only a scope change the person makes morphs. Background redraws, a hidden window and reduced motion land at once.
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
 let morphing = false;
@@ -201,19 +220,19 @@ function render() {
   get("update").hidden = !state.update;
   // Every unsigned macOS download needs the same one-time permission, so the notice says so before it surprises.
   if (state.update) {
-    // Finder will not replace an app that is still running, so the Mac note says to quit from the menu bar first.
-    text("update-text", `Usage Harbor ${state.update.version} is out.${/Mac/.test(navigator.platform) ? " With the download, quit Usage Harbor from the menu bar before you replace it in Applications. macOS then asks you to allow it once more in Privacy & Security, as it did the first time." : ""}`);
+    const { version: next, restart, progress } = state.update;
+    const words = updateWords(state.update, navigator.platform);
+    text("update-text", words.text);
     // With this system's installer known, the button downloads it and the notes sit beside it. Without, it opens the notes.
-    text("open-release", state.update.download ? `Download ${state.update.version}` : "See what is new");
+    text("open-release", state.update.download ? `Download ${next}` : "See what is new");
+    get("open-release").hidden = restart;
     get("open-release-notes").hidden = !state.update.download;
-    // The install script is the other way to update, so the line names this system's shell and command.
-    const windows = /Win/.test(navigator.platform);
-    // On Linux the script runs sudo apt-get, which can ask for a password, so only macOS and Windows say "No prompt".
-    let note = "Run this in Terminal to install or update. sudo may ask for your password.";
-    if (windows) note = "No prompt: run this in PowerShell to install or update.";
-    else if (/Mac/.test(navigator.platform)) note = "Or skip the download, and the prompt: run this in Terminal to install or update.";
-    text("install-note", note);
-    text("install-command", windows ? "irm https://usage-harbor.vercel.app/install.ps1 | iex" : "curl -fsSL https://usage-harbor.vercel.app/install.sh | sh");
+    const install = get("install-update");
+    install.hidden = !restart;
+    install.disabled = Boolean(progress);
+    text("install-update", !progress ? "Update and restart" : progress.step === "download" ? `Downloading ${Math.round(progress.share * 100)}%` : "Installing…");
+    text("install-note", words.note);
+    text("install-command", words.command);
   }
   // One banner at a time: the survey prompt waits while a newer release is on offer.
   get("survey").hidden = !state.survey || !!state.update;
@@ -1885,9 +1904,11 @@ get("bill-form").addEventListener("submit", event => {
 });
 get("open-at-login").addEventListener("change", event => void act(null, () => harbor.setSetting("openAtLogin", event.target.checked)));
 get("check-updates").addEventListener("change", event => void act(null, () => harbor.setSetting("checkUpdates", event.target.checked),
-  event.target.checked ? "Usage Harbor looks for updates now and every 6 hours." : "Usage Harbor no longer looks for updates."));
+  event.target.checked ? "Usage Harbor looks for updates now, every hour and when the computer wakes." : "Usage Harbor no longer looks for updates."));
 get("open-release").addEventListener("click", event => void act(event.currentTarget, () => harbor.openRelease()));
 get("open-release-notes").addEventListener("click", event => void act(event.currentTarget, () => harbor.openReleaseNotes()));
+// Progress and any failure show in the banner itself, so the status line stays quiet.
+get("install-update").addEventListener("click", () => void harbor.installUpdate().catch(() => {}).finally(refresh));
 for (const id of ["survey-answer", "settings-survey"]) get(id).addEventListener("click", event => void act(event.currentTarget, () => harbor.openSurvey()));
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
 for (const chip of document.querySelectorAll("[data-threshold]")) {

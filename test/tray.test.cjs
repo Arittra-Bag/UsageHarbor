@@ -94,6 +94,11 @@ test("a newer release leads the menu with a download item until it is installed"
   assert.deepEqual(shown(menu).slice(0, 2), ["Download Usage Harbor 2.0.1", "separator"]);
   menu[0].click();
   assert.equal(opened, 1);
+  // A copy that can replace itself names Update and restart, and the same action runs it.
+  tray.update({ ...state, update: "2.0.1", restart: true });
+  assert.deepEqual(shown(menus.at(-1)).slice(0, 2), ["Update to 2.0.1 and restart", "separator"]);
+  menus.at(-1)[0].click();
+  assert.equal(opened, 2);
   tray.update({ ...state, update: null });
-  assert.ok(!shown(menus.at(-1)).some(label => String(label).startsWith("Download")));
+  assert.ok(!shown(menus.at(-1)).some(label => /^(Download|Update to)/.test(String(label))));
 });
