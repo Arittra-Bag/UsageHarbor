@@ -342,14 +342,24 @@ async function main() {
     await tools.getByRole("heading", { name: "Claude Code" }).waitFor();
     await tools.getByRole("heading", { name: /^Codex/ }).waitFor();
     assert.notEqual(await page.locator("#suggest-summary").textContent(), "Working out suggestions.");
-    assert.equal(await page.locator("#sg-claude-main").textContent(), "/model sonnet");
+    assert.equal(await page.locator("#sg-claude-main").textContent(), "/model claude-sonnet-5-5");
     assert.equal(await page.locator("#sg-codex-main").textContent(), 'model = "gpt-6.2-sol"');
+    // The prompt and the pins name the same versions as the table, and each row shows its version's list price.
+    assert.match(await page.locator("#sg-claude-prompt").textContent(), /^Follow this model plan for the task below[\s\S]*\n- Research and search: haiku \(Haiku 5\.5\)\n[\s\S]*\nTask:$/);
+    assert.equal(JSON.parse(await page.locator("#sg-claude-pins").textContent()).env.ANTHROPIC_DEFAULT_HAIKU_MODEL, "claude-haiku-5-5");
+    assert.match(await page.locator("#sg-codex-prompt").textContent(), /\n- Research and search: gpt-6-luna, high effort\n/);
+    assert.equal(await page.locator("#sg-codex-pins").count(), 0, "Codex takes full ids in a prompt, so it needs no pins.");
+    await page.locator("[aria-labelledby=sg-claude-title] .roles").getByText("$0.10 in, $0.50 out per 1M tokens").waitFor();
+    await page.locator("[aria-labelledby=sg-claude-title] .roles").getByText("Prompts over 100K tokens: $0.50 in, $2.50 out").waitFor();
+    await page.locator("[aria-labelledby=sg-codex-title] .roles").getByText("$8 in, $40 out per 1M tokens").waitFor();
+    assert.match(await page.locator("#suggest-prices").textContent(), /^Prices per 1M tokens are API list prices for each exact version, from /);
     assert.ok(await page.locator("[aria-labelledby=sg-codex-title] [role=meter]").count() > 0, "Codex shows its room left.");
     for (const source of ["claude", "codex"]) assert.equal(await page.locator(`[aria-labelledby=sg-${source}-title] .roles tbody tr`).count(), 4);
     await page.locator("[aria-labelledby=sg-claude-title] .roles").getByText("Usage Harbor's own mapping").waitFor();
     for (const link of await tools.locator("a[data-source]").all()) {
       assert.match(await link.getAttribute("href"), /^https:\/\/(code\.claude\.com\/docs\/|learn\.chatgpt\.com\/docs\/)/);
-      assert.match(await link.locator("xpath=following-sibling::span").textContent(), /^Checked /);
+      // A row's link has the day it was read beside it, and a window note says it right after the link.
+      assert.match(await link.evaluate(a => a.nextSibling?.textContent ?? ""), /^(Checked |, checked )/);
     }
     await page.locator("[aria-labelledby=sg-claude-title]").getByText(/^Free resets, when offered, show in Settings > Usage on claude\.ai/).waitFor();
     await page.locator("[aria-labelledby=sg-codex-title]").getByText("Banked resets show here once the Codex check is on in Sources and settings.").waitFor();
@@ -359,6 +369,8 @@ async function main() {
     await page.keyboard.press("Enter");
     await page.waitForFunction(() => document.querySelector("[data-copy='sg-codex-role-0']").textContent === "Copied");
     assert.equal(await page.locator("#status").textContent(), "Copied.");
+    await tools.getByRole("button", { name: "Copy the Claude Code prompt" }).click();
+    await page.waitForFunction(() => document.querySelector("[data-copy='sg-claude-prompt']").textContent === "Copied");
     await page.locator("[data-copy='sg-claude-role-2']").focus();
     await page.evaluate(() => refresh());
     assert.equal(await page.evaluate(() => document.activeElement.dataset.copy), "sg-claude-role-2", "A refresh must not take focus off Copy.");

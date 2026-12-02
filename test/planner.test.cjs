@@ -262,10 +262,16 @@ test("suggestions plan each tool from its room, usual session and the role table
   const [claude, codex] = tools;
   // Claude Code's 5 hour window has 1.5 hours left and a usual session runs 2, so the session moves to Haiku until the reset.
   assert.equal(claude.pick, false);
-  assert.equal(claude.answer, "Haiku until 2:00 pm, then Sonnet");
-  assert.deepEqual(claude.main, { head: "Haiku.", line: "/model haiku",
-    text: "Your usual session runs about 2 hours, and the 5 hour limit has about 1.5 hours of work left. Sonnet again once it resets at 2:00 pm." });
-  assert.deepEqual(claude.subagents, { head: "No.", text: "The whole session already runs on Haiku, so a subagent would save nothing." });
+  assert.equal(claude.answer, "Haiku 5.5 until 2:00 pm, then Sonnet 5.5");
+  assert.deepEqual(claude.main, { head: "Haiku 5.5.", line: "/model claude-haiku-5-5",
+    text: "Your usual session runs about 2 hours, and the 5 hour limit has about 1.5 hours of work left. Sonnet 5.5 again once it resets at 2:00 pm." });
+  assert.deepEqual(claude.subagents, { head: "No.", text: "The whole session already runs on Haiku 5.5, so a subagent would save nothing." });
+  // The prompt says where the limit stands and asks for nothing the plan does not: the whole session stays on one model.
+  assert.equal(claude.prompt, "Follow this model plan for the task below, so my Claude Code limits last until they reset.\n"
+    + "My 5 hour limit is 70% used and resets at 2:00 pm.\nWork without subagents until the 5 hour limit resets.\n\nTask:");
+  assert.deepEqual(JSON.parse(claude.pins), { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5", ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5",
+    ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5" } });
+  assert.match(claude.window.text, /Haiku 5\.5, Sonnet 5\.5 and Opus 5\.5 each have a 1M token window/);
   assert.equal(claude.estimate, "A session like your usual one runs about 2 hours. On this model it would cost about $8.00 at API prices and use about 20% of the 5 hour limit.");
   assert.deepEqual(claude.room, [{ name: "5 hour", text: "About 1.5 hours of work left at your usual pace." }]);
   assert.deepEqual(claude.resets, ["Free resets, when offered, show in Settings > Usage on claude.ai and in the Claude desktop app. Usage Harbor cannot see them."]);
@@ -283,22 +289,51 @@ test("suggestions plan each tool from its room, usual session and the role table
     ["Implementation", "GPT-6.2 Sol", 'model = "gpt-6.2-sol"'],
     ["Review", "GPT-6.2 Sol", 'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"'],
   ]);
-  assert.deepEqual(claude.roles.map(row => [row.line, row.own]), [["model: haiku", false], ["model: opus", false], ["model: sonnet", false], ["model: sonnet", true]]);
+  // Each row's price is the list price of that exact id, and a model the list lacks says so instead of borrowing one.
+  assert.deepEqual(codex.roles.map(row => row.price), [{ text: "$0.10 in, $1 out per 1M tokens", tier: null }, null,
+    { text: "$2 in, $20 out per 1M tokens", tier: null }, { text: "$2 in, $20 out per 1M tokens", tier: null }]);
+  // Codex takes full ids and efforts in a spawn request, so it needs no pins.
+  assert.equal(codex.prompt, "Follow this model plan for the task below, so my Codex limits last until they reset.\n"
+    + "My weekly limit is 40% used and resets Saturday 12:00 pm.\n"
+    + "When you spawn a subagent, ask for the model and reasoning effort for its kind of work:\n- Research and search: gpt-6-luna, high effort\n"
+    + "- Architecture and planning: gpt-6.2-astra\n- Implementation: gpt-6.2-sol\n- Review: gpt-6.2-sol, high effort\n\nTask:");
+  assert.equal(codex.pins, null);
+  assert.deepEqual(claude.roles.map(row => [row.line, row.own]), [["model: claude-haiku-5-5", false], ["model: claude-opus-5-5", false],
+    ["model: claude-sonnet-5-5", false], ["model: claude-sonnet-5-5", true]]);
+});
+
+test("each role row shows the list price of its exact version, with the long prompt tier", () => {
+  const { models } = require("../desktop/pricing.cjs").loadCatalog();
+  const calls = [0, 1, 2, 3, 4, 5].map(i => call({ source: "claude-code", model: "claude-sonnet-5-5", session: `s${i % 2}`, at: NOW - HOUR + i * MINUTE }));
+  const [claude] = suggestions({ calls, readings: [], prices: models, now: NOW, timeZone: "UTC" }).tools;
+  // Checked against Anthropic's pricing page on 2 December 2026.
+  assert.deepEqual(claude.roles.map(row => [row.name, row.price]), [
+    ["Haiku 5.5", { text: "$0.10 in, $0.50 out per 1M tokens", tier: "Prompts over 100K tokens: $0.50 in, $2.50 out" }],
+    ["Opus 5.5", { text: "$4 in, $20 out per 1M tokens", tier: null }],
+    ["Sonnet 5.5", { text: "$2 in, $10 out per 1M tokens", tier: null }],
+    ["Sonnet 5.5", { text: "$2 in, $10 out per 1M tokens", tier: null }],
+  ]);
+  // No limit reading: the prompt claims no limit, and without a verdict it only names a model per kind of work.
+  assert.equal(claude.prompt, "Follow this model plan for the task below.\nWhen you start a subagent, set its model for its kind of work:\n"
+    + "- Research and search: haiku (Haiku 5.5)\n- Architecture and planning: opus (Opus 5.5)\n- Implementation: sonnet (Sonnet 5.5)\n"
+    + "- Review: sonnet (Sonnet 5.5)\n\nTask:");
 });
 
 test("suggestions hand searches to subagents only when main calls cost twice as much", () => {
   // Five long sessions from five days ago, with subagent calls at $0.06 or at $0.20.
   const recent = subagentCost => sessions(5).map(row => ({ ...row, cost: row.agent === "subagent" ? subagentCost : row.cost, at: at(Date.parse(row.at) + 15 * DAY) }));
   const [yes] = suggestions({ calls: recent(0.06), readings: [], prices: ROLE_PRICES, now: NOW, timeZone: "UTC" }).tools;
-  assert.equal(yes.answer, "Sonnet, with Haiku subagents for searches");
-  assert.deepEqual(yes.subagents, { head: "Yes, for searches.", line: "model: haiku",
+  assert.equal(yes.answer, "Sonnet 5.5, with Haiku 5.5 subagents for searches");
+  assert.match(yes.prompt, /^Follow this model plan for the task below\.\nHand searches and research to subagents\.\nWhen you start a subagent/);
+  assert.deepEqual(yes.subagents, { head: "Yes, for searches.", line: "model: claude-haiku-5-5",
     text: "Long sessions in harbor-app pass 100k tokens of context around call 21. After that a main call costs about $0.30 and a subagent call about $0.06." });
   // No limit reading: no room, no shares, and the documented default with nothing claimed about the room.
-  assert.deepEqual(yes.main, { head: "Sonnet.", line: "/model sonnet", text: "The Claude Code docs suggest it for most coding, and it costs less than Opus." });
+  assert.deepEqual(yes.main, { head: "Sonnet 5.5.", line: "/model claude-sonnet-5-5", text: "The Claude Code docs suggest it for most coding, and it costs less than Opus." });
   assert.equal(yes.estimate, "A session like your usual one runs under 1 hour. On these models it would cost about $24 at API prices.");
   assert.deepEqual(yes.room, []);
   const [no] = suggestions({ calls: recent(0.2), readings: [], prices: ROLE_PRICES, now: NOW, timeZone: "UTC" }).tools;
-  assert.equal(no.answer, "Sonnet");
+  assert.equal(no.answer, "Sonnet 5.5");
+  assert.doesNotMatch(no.prompt, /Hand searches/);
   assert.deepEqual(no.subagents, { head: "No.",
     text: "After call 21 in harbor-app, a main call costs about $0.30 and a subagent call about $0.20, so handing work off would save little." });
 });

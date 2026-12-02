@@ -1038,8 +1038,12 @@ async function loadSuggestions() {
 
 // Where each copied line goes, in each tool's own terms.
 const WHERE = {
-  "claude-code": { main: "Type it in Claude Code to switch the session you are in.", sub: "Goes in a subagent's file in .claude/agents.", roles: "Line for a subagent" },
-  codex: { main: "Goes near the top of ~/.codex/config.toml. New sessions use it.", sub: "Goes at the end of ~/.codex/config.toml.", roles: "Lines for an agent file" },
+  "claude-code": { main: "Type it in Claude Code. It switches this session and becomes the default for new ones.",
+    sub: "Goes in a subagent's file in .claude/agents.", roles: "Line for a subagent",
+    prompt: "Paste it into Claude Code and write your task after Task:. Claude picks each subagent's model by these aliases.",
+    pins: "Add these to the env block of ~/.claude/settings.json and start a new session, so haiku, sonnet and opus stay on the versions above. Remove them to follow newer versions." },
+  codex: { main: "Goes near the top of ~/.codex/config.toml. New sessions use it.", sub: "Goes at the end of ~/.codex/config.toml.", roles: "Lines for an agent file",
+    prompt: "Paste it into Codex and write your task after Task:. A model and effort asked for in a prompt win over the [agents] defaults." },
 };
 
 function copyButton(id, label) {
@@ -1048,6 +1052,22 @@ function copyButton(id, label) {
   button.dataset.copy = id;
   button.setAttribute("aria-label", label);
   return button;
+}
+
+function codeBlock(id, value, label) {
+  const code = el("div", "code");
+  const pre = el("pre", "mono", value);
+  pre.id = id;
+  code.append(pre, copyButton(id, label));
+  return code;
+}
+
+// A link to a vendor page, opened in the system browser, with the day it was read.
+function sourceLink(item) {
+  const link = el("a", null, item.title);
+  link.href = item.source;
+  link.dataset.source = "";
+  return [link, el("span", "sub", `Checked ${fullDay.format(localDay(item.checked))}`)];
 }
 
 function part(title, ...content) {
@@ -1063,13 +1083,7 @@ function advice(toolName, title, item, id, where) {
   if (item.head) why.append(el("b", null, item.head), " ");
   why.append(item.text);
   box.append(why);
-  if (item.line) {
-    const code = el("div", "code");
-    const pre = el("pre", "mono", item.line);
-    pre.id = id;
-    code.append(pre, copyButton(id, `Copy the ${toolName} ${title.toLowerCase()} line`));
-    box.append(code, el("p", "note", where));
-  }
+  if (item.line) box.append(codeBlock(id, item.line, `Copy the ${toolName} ${title.toLowerCase()} line`), el("p", "note", where));
   return box;
 }
 
@@ -1082,6 +1096,8 @@ function rolesTable(tool, id, where) {
     kind.scope = "row";
     const model = el("td", "strong", row.name);
     if (row.effort) model.append(el("span", "sub", `${capital(row.effort)} effort`));
+    model.append(el("span", "sub", row.price?.text ?? "No price in the list yet"));
+    if (row.price?.tier) model.append(el("span", "sub", row.price.tier));
     const code = el("code", null, row.line);
     code.id = `${id}-role-${i}`;
     const line = el("span", "copyline");
@@ -1091,12 +1107,7 @@ function rolesTable(tool, id, where) {
     // A row no doc settles says so instead of linking a page that does not back it.
     const source = el("td");
     if (row.own) source.append("Usage Harbor's own mapping", el("span", "sub", row.note));
-    else {
-      const link = el("a", null, row.title);
-      link.href = row.source;
-      link.dataset.source = "";
-      source.append(link, el("span", "sub", `Checked ${fullDay.format(localDay(row.checked))}`));
-    }
+    else source.append(...sourceLink(row));
     const tr = el("tr");
     tr.append(kind, model, cell, source);
     return tr;
@@ -1148,11 +1159,23 @@ function toolCard(tool) {
   // With two lines the first is the count and the second how to redeem, which reads as a note.
   const [first, ...rest] = tool.resets;
   const resets = part("Resets", el("p", rest.length ? null : "note", first), ...rest.map(line => el("p", "note", line)));
-  card.append(head, answer, room, models, part("A model for each kind of work", rolesTable(tool, id, where)), resets);
+  const roles = part("A model for each kind of work", rolesTable(tool, id, where));
+  if (tool.window) {
+    const [link] = sourceLink(tool.window);
+    const note = el("p", "note", `${tool.window.text} From `);
+    note.append(link, `, checked ${fullDay.format(localDay(tool.window.checked))}.`);
+    roles.append(note);
+  }
+  const prompt = part("Prompt for your agent", codeBlock(id + "-prompt", tool.prompt, `Copy the ${tool.name} prompt`), el("p", "note", where.prompt));
+  if (tool.pins) prompt.append(codeBlock(id + "-pins", tool.pins, `Copy the ${tool.name} version pins`), el("p", "note", where.pins));
+  card.append(head, answer, room, models, roles, prompt, resets);
   return card;
 }
 
 function renderSuggestions() {
+  const prices = state.prices ?? {};
+  text("suggest-prices", `Prices per 1M tokens are API list prices for each exact version, from ${/litellm/i.test(prices.source ?? "") || !prices.source
+    ? "the open LiteLLM price list" : prices.source}${prices.updatedAt ? `, updated ${dateTime.format(new Date(prices.updatedAt))}` : ""}.`);
   if (!suggested) return;
   text("suggest-summary", suggested.summary);
   const list = get("suggest-tools");
@@ -1675,6 +1698,9 @@ get("import-now").addEventListener("click", event => void act(event.currentTarge
 get("auto-prices").addEventListener("change", event => void act(null, () => harbor.setSetting("autoPrices", event.target.checked),
   event.target.checked ? "Prices update once a day." : "Prices stay as they are until you update them."));
 get("update-prices").addEventListener("click", event => void act(event.currentTarget, () => harbor.updatePrices(), "Prices are up to date."));
+// New prices change each row's price and the plan's cost, so the next draw works the suggestions out again.
+get("suggest-update-prices").addEventListener("click", event => void act(event.currentTarget, async () => { await harbor.updatePrices(); suggestedAt = 0; },
+  "Prices are up to date."));
 get("project-id").addEventListener("input", () => { projectEdited = true; });
 get("bill-form").addEventListener("submit", event => {
   event.preventDefault();

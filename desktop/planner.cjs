@@ -6,7 +6,7 @@
 // prices is the catalog's models map in USD per 1M tokens. Money is at API prices. Nothing here judges the work itself.
 // Each card is { id, title, lines, tone } with tone ok, amber or quiet, or null when the data is too thin to say anything.
 const { lookup } = require("./pricing.cjs");
-const { ROLES, WORK, role, sessionLine, agentLine, defaultsLine } = require("./roles.cjs");
+const { ROLES, WORK, WINDOWS, role, sessionLine, agentLine, defaultsLine, spawnText, pinsLine } = require("./roles.cjs");
 
 const MINUTE = 60000;
 const QUARTER = 15 * MINUTE;
@@ -40,6 +40,9 @@ function clock(ms, timeZone, options) {
 }
 const dayHour = (ms, timeZone) => clock(ms, timeZone, { weekday: "long", hour: "numeric" });
 const resetsText = (ms, now, timeZone) => ms - now < DAY ? `at ${clock(ms, timeZone, { hour: "numeric", minute: "2-digit" })}` : dayHour(ms, timeZone);
+// Suggestions name a reset to the minute, as the limit bars beside them do, so a prompt never rounds 8:05 down to 8.
+const exactAt = (ms, now, timeZone) => clock(ms, timeZone, ms - now < DAY ? { hour: "numeric", minute: "2-digit" } : { weekday: "long", hour: "numeric", minute: "2-digit" });
+const resetsExact = (ms, now, timeZone) => `${ms - now < DAY ? "at " : ""}${exactAt(ms, now, timeZone)}`;
 
 // Local minus UTC in ms at one moment. One offset serves a whole range, so days sit an hour off across a clock change.
 function zoneOffset(timeZone, ms) {
@@ -487,6 +490,32 @@ function resetLines(found, checking, now, timeZone) {
     "Redeem one with /usage in the Codex CLI, or in the Codex app under Settings > Usage & billing, once a limit it covers has less than 80% left."];
 }
 const CLAUDE_RESETS = "Free resets, when offered, show in Settings > Usage on claude.ai and in the Claude desktop app. Usage Harbor cannot see them.";
+// A list price per 1M tokens as people read it: cents under $1, whole dollars when the price is whole.
+const rate = value => `$${value < 1 || !Number.isInteger(value) ? value.toFixed(2) : value}`;
+const tokens = n => n >= 1e6 ? `${n / 1e6}M` : `${Math.round(n / 1000)}K`;
+
+// The price list entry for one model id as two short lines, or null when the list has no price for it.
+function priceText(entry) {
+  if (!entry || entry.input == null || entry.output == null) return null;
+  const tier = entry.tiers?.find(t => t.input != null && t.output != null);
+  return { text: `${rate(entry.input)} in, ${rate(entry.output)} out per 1M tokens`,
+    tier: tier ? `Prompts over ${tokens(tier.above)} tokens: ${rate(tier.input)} in, ${rate(tier.output)} out` : null };
+}
+
+// A prompt to paste before a task. It asks only for what an agent can do itself, which is to pick each subagent's model,
+// and says where the limits stand, so the agent knows what the work has to last until.
+function promptText(plan, rows, { tight, yes, now, timeZone }) {
+  const limits = plan.windows.filter(window => !window.stale).map(window =>
+    `My ${window.name} limit is ${Math.round(window.usedPercent)}% used${window.resets ? ` and resets ${resetsExact(window.resets, now, timeZone)}` : ""}.`);
+  const lines = [`Follow this model plan for the task below${limits.length ? `, so my ${plan.name} limits last until they reset` : ""}.`, ...limits];
+  if (tight) lines.push(`Work without subagents until the ${plan.binding.name} limit resets.`);
+  else {
+    if (yes) lines.push("Hand searches and research to subagents.");
+    lines.push(plan.tool === "codex" ? "When you spawn a subagent, ask for the model and reasoning effort for its kind of work:"
+      : "When you start a subagent, set its model for its kind of work:", ...rows.map(row => `- ${WORK[row.work]}: ${spawnText(row)}`));
+  }
+  return [...lines, "", "Task:"].join("\n");
+}
 
 // The Suggestions tab. For each tool with a role table and some use or a limit reading: room left per window, a main
 // model and a subagent verdict from the role table and card 4's numbers, what a usual session would cost on those
@@ -496,12 +525,13 @@ function suggestions(opts) {
   const { calls, readings, prices = {}, now = Date.now(), timeZone, resets = {}, checking = false } = opts;
   const headroom = planHeadroom({ ...opts, project: null });
   const link = costLink(calls, readings, { now });
-  const at = ms => ms - now < DAY ? clock(ms, timeZone, { hour: "numeric", minute: "2-digit" }) : dayHour(ms, timeZone);
+  const at = ms => exactAt(ms, now, timeZone);
   const tools = [];
   for (const plan of plans({ ...opts, project: null })) {
     const main = role(plan.tool, "implementation");
     const research = role(plan.tool, "research");
     if (!main || !research) continue;
+    const rows = ROLES.filter(row => row.tool === plan.tool);
     const own = calls.filter(call => call.source === plan.tool);
     const recent = timed(own, now - 14 * DAY, now, () => true);
     if (!plan.windows.length && !recent.length) continue;
@@ -522,7 +552,7 @@ function suggestions(opts) {
     }
     const pick = tight ? research : main;
     const binding = plan.binding;
-    const until = binding?.resets ? ` once it resets ${resetsText(binding.resets, now, timeZone)}` : " once it resets";
+    const until = binding?.resets ? ` once it resets ${resetsExact(binding.resets, now, timeZone)}` : " once it resets";
     const why = tight ? `Your usual session runs ${hrs(usual.hours)}, and the ${binding.name} limit has ${hrs(plan.hours)} of work left. ${main.name} again${until}.`
       : `${main.note}.${usual && plan.hours !== null && !plan.stale ? " Your usual session fits in the room left." : ""}`;
     const answer = tight ? `${research.name} ${binding.resets ? `until ${at(binding.resets)}` : "for now"}, then ${main.name}`
@@ -555,8 +585,9 @@ function suggestions(opts) {
     });
     tools.push({ source: plan.source, tool: plan.tool, name: plan.name, pick: headroom?.pick === plan.source, answer, estimate, room,
       main: { head: `${pick.name}.`, text: why, line: sessionLine(pick) }, subagents,
-      roles: ROLES.filter(row => row.tool === plan.tool).map(row => ({ work: WORK[row.work], name: row.name, effort: row.effort ?? null,
-        line: agentLine(row), title: row.title, source: row.source, checked: row.checked, own: row.own, note: row.note })),
+      roles: rows.map(row => ({ work: WORK[row.work], name: row.name, effort: row.effort ?? null, line: agentLine(row),
+        price: priceText(lookup(prices, row.id)), title: row.title, source: row.source, checked: row.checked, own: row.own, note: row.note })),
+      window: WINDOWS[plan.tool] ?? null, prompt: promptText(plan, rows, { tight, yes, now, timeZone }), pins: pinsLine(plan.tool),
       resets: plan.tool === "codex" ? resetLines(resets.codex, checking, now, timeZone) : [CLAUDE_RESETS] });
   }
   return { summary: headroom ? headroom.lines[0] : NEEDS, tools };

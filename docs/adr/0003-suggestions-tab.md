@@ -35,6 +35,9 @@ For each tool with a plan, it shows:
 4. The estimated cost of the plan at API prices and the share of each window it would use at the past pace, from the cost to limit link the planner already measures.
 5. Resets. For Codex, the count and expiry from the opt-in check. For Claude, one line saying free resets, when offered, are in Settings > Usage on claude.ai and the desktop app, which this app cannot see.
 6. Settings to copy: `/model` for the session, a `model:` line for a subagent definition, and the Codex config keys. Each Copy button says Copied for a moment, as elsewhere in the app.
+7. A prompt to copy beside the settings. It says where each limit stands and when it resets, and asks the agent for a model per kind of subagent work, which is the one choice an agent makes itself. Codex takes a full model id and effort in a spawn request. Claude Code's Agent tool takes only an alias, so the Claude Code card adds `ANTHROPIC_DEFAULT_*_MODEL` pins for `settings.json` that hold each alias on the version shown.
+
+Every line names a full model id, such as `claude-sonnet-5-5`, never an alias. An alias follows the provider's newest model and differs by provider (on Bedrock `sonnet` is Sonnet 4.5), so a line with one could run a version other than the one shown. Each role row shows the list price of its exact version from the price list, with any long prompt tier, and the tab says when that list was updated and can update it. Context windows come from each tool's own docs, with a source link and check date, not from the price list: the list gives the API maximum, and a tool can start lower, as Codex starts GPT-6.2 Sol at 500K of its 1M.
 
 It stays quiet when data is thin, as the auto-pick does today.
 
@@ -103,6 +106,9 @@ B keeps the promises of 2.0 (no login read, zero tokens, nothing sent) and adds 
 - Claude Code statusline fields: https://code.claude.com/docs/en/statusline
 - Claude Code costs and model guidance: https://code.claude.com/docs/en/costs
 - Claude Code subagent models: https://code.claude.com/docs/en/sub-agents
+- Claude Code aliases, pins, context windows and version needs: https://code.claude.com/docs/en/model-config
+- Claude API prices, checked against the price list on 2 December: https://platform.claude.com/docs/en/about-claude/pricing
+- OpenAI API prices, checked against the price list on 2 December: https://developers.openai.com/api/docs/pricing
 - Codex banked resets: https://help.openai.com/en/articles/20001498-how-banked-codex-resets-work
 - Codex rate limit response: https://github.com/openai/codex/blob/main/codex-rs/app-server-protocol/schema/typescript/v2/GetAccountRateLimitsResponse.ts
 - Codex models and credits: https://learn.chatgpt.com/docs/models.md and https://learn.chatgpt.com/docs/pricing.md

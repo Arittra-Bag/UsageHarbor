@@ -346,6 +346,8 @@ pre { margin: 0; padding: 12px 84px 12px 14px; border-radius: 10px; background: 
 .copyline { display: inline-flex; align-items: center; gap: 8px; }
 .copyline code { padding: 6px 8px; border-radius: 8px; background: var(--well); white-space: pre; }
 .roles th[scope="row"] { padding: 11px 10px 11px 0; color: var(--ink); font-weight: 400; }
+/* Prices and source notes wrap, so the table fits the card. The line to copy keeps its own nowrap. */
+.roles td { white-space: normal; }
 
 #switch-copied { min-width: 0; overflow-wrap: anywhere; }
 .notes { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
