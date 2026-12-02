@@ -168,3 +168,14 @@ test("a ledger written by the released version opens with its data intact and th
   assert.equal(ledger.insert([row({ extId: "d", via: "cli", seat: "org_raw_123", granularity: "session" })]), 1);
   assert.equal(ledger.report({ now, days: 7, timeZone: "UTC" }).totals.cost, 7);
 });
+
+test("an import batch can drop stored calls of its own source, with their place in the rollup", t => {
+  const { ledger, db } = open(t);
+  ledger.insert([row({ extId: "keep" }), row({ extId: "copy" }), row({ extId: "other" })]);
+  const before = { ...db.prepare("SELECT sum(calls) AS calls, sum(input) AS input FROM rollup").get() };
+  const source = db.prepare("SELECT source FROM calls WHERE ext_id = 'copy'").get().source;
+  ledger.commitImport({ rows: [], drop: [{ source, extId: "copy" }, { source: "not-" + source, extId: "other" }, { source, extId: "missing" }, null] });
+  assert.deepEqual(db.prepare("SELECT ext_id FROM calls ORDER BY ext_id").all().map(value => value.ext_id), ["keep", "other"]);
+  const after = { ...db.prepare("SELECT sum(calls) AS calls, sum(input) AS input FROM rollup").get() };
+  assert.deepEqual(after, { calls: before.calls - 1, input: before.input * 2 / 3 });
+});

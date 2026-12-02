@@ -244,6 +244,7 @@ function openLedger(filename) {
     known_cost, cost, saved, agent, account, via, seat, granularity) VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT (ext_id) WHERE ext_id IS NOT NULL DO NOTHING`);
   const existingCall = db.prepare("SELECT * FROM calls WHERE ext_id = ?");
+  const deleteCall = db.prepare("DELETE FROM calls WHERE id = ?");
   const takeRelay = db.prepare(`UPDATE calls SET source = ?, client = ?, endpoint = ?, status = ?, milliseconds = ?, key_hint = ?,
     input = ?, cached = ?, cache_write = ?, cache_write_1h = ?, output = ?, reasoning = ?, speed = ?, geo = ?, known_cost = ?,
     cost = ?, saved = ?, project = coalesce(?, project), branch = coalesce(?, branch), session = coalesce(?, session) WHERE id = ?`);
@@ -757,8 +758,16 @@ function openLedger(filename) {
     },
     // An import run's rows, per file read positions and rate limits land together or not at all.
     // Importers send null for parts a batch does not have.
-    commitImport({ rows, states, limits } = {}) {
+    // drop: [{ source, extId }] names stored calls an importer has learned were copies, removed before the rows go in.
+    commitImport({ rows, states, limits, drop } = {}) {
       return transaction(() => {
+        for (const item of drop ?? []) {
+          const old = typeof item?.extId === "string" ? existingCall.get(item.extId) : null;
+          if (!old || old.source !== item.source) continue;
+          deleteCall.run(old.id);
+          rollup(old, -1);
+          budgets.clear();
+        }
         const inserted = (rows ?? []).reduce((count, row) => count + insertOne(row), 0);
         for (const [key, value] of Object.entries(states ?? {})) setState.run(key, JSON.stringify(value));
         for (const [source, value] of Object.entries(limits ?? {})) if (value && source in LIMIT_SOURCES) storeLimit(source, value, "log");

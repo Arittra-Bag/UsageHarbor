@@ -118,3 +118,30 @@ test('Kimi honours KIMI_CODE_HOME, KIMI_SHARE_DIR and KIMI_MODEL_NAME and skips 
   assert.equal(rows.filter((row) => row.session === 'env').length, 3);
   assert.ok(rows.filter((row) => row.client === 'Kimi CLI').every((row) => row.model === 'kimi-k2-turbo'));
 });
+
+// What 2.0.1 left behind: the turn call under its id, and a read position at the end of the wire under the old key.
+test('an upgrade reads a Kimi Code wire once more and adds only the call outside the turn', async (t) => {
+  const { openLedger } = require('../desktop/ledger.cjs');
+  const { DatabaseSync } = require('node:sqlite');
+  const home = tempHome(t);
+  codeSession(join(home, '.kimi-code'), 'session_abc');
+  const wire = join(home, '.kimi-code', 'sessions', 'wd_harbor_0123456789ab', 'session_abc', 'agents', 'main', 'wire.jsonl');
+  const stat = fs.statSync(wire, { bigint: true });
+  const ledgerFile = join(home, 'ledger.sqlite');
+  const ledger = openLedger(ledgerFile);
+  ledger.commitImport({
+    rows: [{ source: 'kimi', extId: 'kimi:code:abc:main:1', at: new Date(1796000000200).toISOString(), provider: 'moonshot', model: 'kimi-k2.6',
+      client: 'Kimi Code', session: 'abc', endpoint: 'kimi', status: 200, input: 135, cached: 25, cacheWrite: 10, output: 40 }],
+    states: { [`kimi:${wire}`]: { size: Number(stat.size), mtimeMs: fs.statSync(wire).mtimeMs, offset: Number(stat.size),
+      ctx: { n: 1, model: 'kimi-k2.6', aliases: {} }, identity: `${stat.dev}:${stat.ino}` } },
+  });
+  const state = ledger.getStates();
+  const summary = await importKimi({ home, env: {}, platform: 'linux', extra: [], state, commit: async (batch) => { ledger.commitImport(batch); } });
+  const db = new DatabaseSync(ledgerFile);
+  const calls = db.prepare("SELECT ext_id, input FROM calls WHERE session = 'abc' AND ext_id LIKE '%:main:%' ORDER BY ext_id").all().map((row) => [row.ext_id, row.input]);
+  db.close();
+  assert.deepEqual(calls, [['kimi:code:abc:main:1', 135], ['kimi:code:abc:main:s1', 700]]);
+  ledger.pruneStates(['kimi:'], summary.keys);
+  assert.ok(Object.keys(ledger.getStates()).every((key) => key.startsWith('kimi:2:')));
+  ledger.close();
+});

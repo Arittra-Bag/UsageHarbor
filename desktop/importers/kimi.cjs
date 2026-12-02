@@ -167,7 +167,9 @@ async function importKimi({ home, env, platform, state, commit, onProgress, only
   const infos = new Map();
   const source = {
     id: 'kimi',
-    keyPrefix: 'kimi',
+    // :2 so that 2.0.1's positions are not found and each wire is read once more from the top, for the calls outside a
+    // turn it skipped. Turn calls get the ids they had, so the ledger adds only what is new.
+    keyPrefix: 'kimi:2',
     wants,
     newCtx: () => ({ n: 0, model: null, aliases: {} }),
     onLine(line, ctx, emit, file) {
