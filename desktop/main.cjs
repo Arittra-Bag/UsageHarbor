@@ -372,30 +372,35 @@ function claudeDir() {
 
 // The raw seat id of the default Claude folder's login, when it has one.
 const defaultClaudeSeat = () => homeSeats.get(homes.find(home => home.kind === "claude" && home.isDefault)?.dir)?.id;
+// ~/.claude and every CLAUDE_CONFIG_DIR folder are default folders, so each of their logins is a default account.
+const defaultClaudeSeats = () => new Set(homes.filter(home => home.kind === "claude" && home.isDefault).map(home => homeSeats.get(home.dir)?.id).filter(Boolean));
 
 // The statusline script saves what Claude Code reports, so the real limit numbers need no token or network call.
 function readStatusline() {
-  let latest;
-  try { latest = statusline.readLatest(directory); } catch { return; }
-  if (!latest) return;
-  const key = JSON.stringify(latest);
+  let waiting;
+  try { waiting = statusline.readLatest(directory); } catch { return; }
+  if (!waiting.length) return;
+  const key = JSON.stringify(waiting);
   if (key === statuslineSeen) return;
   statuslineSeen = key;
+  const latest = waiting.at(-1);
   statuslineNote = latest.hasRateLimits === false && latest.costUsd > 0
     ? "Your latest Claude Code session reported no plan limits, so it may be billed to an API key. Check whether ANTHROPIC_API_KEY is set where you start Claude Code."
     : null;
-  const { folder, ...reading } = latest;
-  if (reading.windows?.length) {
+  // One reading per folder that ran the script. The ledger keeps the newest of a seat, so one read again changes nothing.
+  let landed = false;
+  for (const { folder, ...reading } of waiting) {
+    if (!reading.windows?.length) continue;
     // Sessions from any Claude folder can run the script, so the transcript path says whose numbers these are.
     const dir = resolve(folder ?? claudeDir());
     const home = homes.find(home => home.kind === "claude" && home.dir === dir);
     const id = homeSeats.get(dir)?.id;
     // As in readClaudeLimits: a folder with no known seat is skipped, so its numbers never land on another account.
-    if (home && (id || home.isDefault)) {
-      ledger.setLimit("claude", { ...reading, seat: id, isDefault: home.isDefault || id === defaultClaudeSeat() });
-      checkAlerts();
-    }
+    if (!home || !(id || home.isDefault)) continue;
+    ledger.setLimit("claude", { ...reading, seat: id, isDefault: home.isDefault || defaultClaudeSeats().has(id) });
+    landed = true;
   }
+  if (landed) checkAlerts();
   notify();
 }
 
@@ -434,7 +439,7 @@ function readAccounts() {
 // Claude Code and the Claude desktop app keep their last usage answer on disk, so limits need no setup and no network call.
 function readClaudeLimits() {
   const readings = [];
-  const own = defaultClaudeSeat();
+  const own = defaultClaudeSeats();
   for (const home of homes) {
     if (home.kind !== "claude") continue;
     const id = homeSeats.get(home.dir)?.id;
@@ -442,8 +447,8 @@ function readClaudeLimits() {
     if (!id && !home.isDefault) continue;
     // Only ~/.claude keeps its settings file beside it in home, as in readClaudeAccount.
     const reading = readClaudeCache(join(home.dir === resolve(scanHome, ".claude") ? scanHome : home.dir, ".claude.json"));
-    // Another folder signed in to the default folder's login reads the same account, so its reading stays the default's.
-    if (reading) readings.push({ ...reading, seat: id, isDefault: home.isDefault || id === own });
+    // Another folder signed in to a default folder's login reads the same account, so its reading stays the default's.
+    if (reading) readings.push({ ...reading, seat: id, isDefault: home.isDefault || own.has(id) });
   }
   const app = readClaudeAppHistory({ home: scanHome, platform: process.platform });
   if (app) {
@@ -452,7 +457,7 @@ function readClaudeLimits() {
     // whose org no folder has is skipped. A sample with no org stays seatless.
     if (!org) readings.push(sample);
     else if (homes.some(home => home.kind === "claude" && homeSeats.get(home.dir)?.id === org)) {
-      readings.push({ ...sample, seat: org, isDefault: org === own });
+      readings.push({ ...sample, seat: org, isDefault: own.has(org) });
     }
   }
   if (!readings.length) return;
@@ -518,8 +523,7 @@ function bridgeHome(id) {
 
 // One entry per Claude folder. The top level is the default folder's, which the first launch offer turns on.
 function statuslineView() {
-  let lastSeenAt = null;
-  try { lastSeenAt = statSync(join(directory, "statusline", "latest.json")).mtime.toISOString(); } catch { /* Not seen yet. */ }
+  const lastSeenAt = statusline.lastSeen(directory);
   const folders = homes.filter(home => home.kind === "claude").map(({ id, label, dir, isDefault }) => {
     try {
       const current = statusline.status({ claudeDir: dir, dataDir: directory });
@@ -563,7 +567,16 @@ function refreshSummary() {
     const limit = today.limits?.[source];
     if (limit?.kind === "actual" && limit.usedPercent != null) parts.push(`${label} ${limitName(limit.name)} ${Math.round(limit.usedPercent)}%`);
   }
-  try { statusline.writeLine(directory, parts.join(" · ")); } catch { /* The script falls back to its own numbers. */ }
+  // The line names the default account's Claude limit, so only the Claude folders on that account print it. A session
+  // in any other folder prints its own numbers. line.txt is what a script from before 2.1 prints.
+  const shown = today.limits?.claude?.kind === "actual" ? today.limits.claude.seat : null;
+  const mine = home => (shown ? homeSeats.get(home.dir)?.seat === shown : home.isDefault);
+  const claude = homes.filter(home => home.kind === "claude");
+  try {
+    statusline.writeLine(directory, parts.join(" · "));
+    // Folders that link to one settings.json share one line, so a folder on another account takes it back last.
+    for (const home of [...claude.filter(mine), ...claude.filter(home => !mine(home))]) statusline.writeLine(directory, mine(home) ? parts.join(" · ") : "", home.dir);
+  } catch { /* The script falls back to its own numbers. */ }
 }
 
 function showWindow() {
@@ -836,11 +849,14 @@ async function initialize() {
     if (canceled || !filePaths?.[0]) return null;
     // A folder already read, a default one included, would add an account that never gets calls. A folder only offered
     // is not read yet, so it can still be added here under another name.
-    const picked = realDir(filePaths[0]);
+    // A Gemini CLI folder may be picked as the folder that holds .gemini or as .gemini itself, which are one folder.
+    const kind = Object.keys(HOME_SOURCES).find(kind => HOME_SOURCES[kind] === source);
+    const real = dir => realDir(kind ? dataDir(kind, resolve(dir)) : dir);
+    const picked = real(filePaths[0]);
     const roots = [...settings.extraFolders.filter(folder => folder.source === source).map(folder => folder.path),
       ...homes.filter(home => home.added && HOME_SOURCES[home.kind] === source).map(home => home.dir),
       ...(importSummary?.sources.find(found => found.id === source)?.roots ?? [])];
-    if (roots.some(root => realDir(root) === picked)) throw new Error("That folder is already read.");
+    if (roots.some(root => real(root) === picked)) throw new Error("That folder is already read.");
     const folder = { id: randomUUID(), source, path: filePaths[0], label: name };
     saveSettings({ extraFolders: [...settings.extraFolders, folder] });
     readAccounts();

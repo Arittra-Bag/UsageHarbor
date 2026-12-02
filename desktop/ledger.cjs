@@ -572,7 +572,7 @@ function openLedger(filename) {
     const earliest = Math.min(previousStart, midnight(calendarStart));
 
     // One pass over quarter hour sums feeds the series, totals, calendar and rhythm in the local time zone.
-    const quarters = db.prepare(`SELECT at, source, sum(cost) AS cost, sum(calls) AS calls FROM rollup WHERE at >= ? AND at <= ?
+    const quarters = db.prepare(`SELECT at, source, sum(cost) AS cost, sum(calls) AS calls, sum(unpriced) AS unpriced FROM rollup WHERE at >= ? AND at <= ?
       GROUP BY at, source`).all(iso(earliest), nowISO);
     const hourly = days === 1;
     const buckets = [];
@@ -597,10 +597,12 @@ function openLedger(filename) {
       const wall = new Date(ms + offset(ms));
       const day = wall.toISOString().slice(0, 10);
       const cost = row.cost;
-      // Calls count apart from cost, so a day of calls with no price yet still reads as used.
-      const used = calendar.get(day) ?? calendar.set(day, { cost: 0, calls: 0 }).get(day);
+      // Calls count apart from cost, so a day of calls with no price yet still reads as used. The unpriced count
+      // tells those from calls on a no-cost model.
+      const used = calendar.get(day) ?? calendar.set(day, { cost: 0, calls: 0, unpriced: 0 }).get(day);
       used.cost += cost;
       used.calls += row.calls;
+      used.unpriced += row.unpriced;
       if (ms >= rhythmStart) rhythm[(wall.getUTCDay() + 6) % 7][wall.getUTCHours()] += cost;
       if (ms < rangeStart) { if (ms >= previousStart) previousCost += cost; continue; }
       const bucket = hourly ? buckets[Math.floor((ms - rangeStart) / HOUR)] : byDay.get(day);
@@ -612,7 +614,7 @@ function openLedger(filename) {
     const rhythmTotal = rhythm.flat().reduce((sum, value) => sum + value, 0);
     const calendarDays = Array.from({ length: CALENDAR_DAYS }, (_, i) => {
       const day = addDays(calendarStart, i);
-      return { day, cost: calendar.get(day)?.cost ?? 0, calls: calendar.get(day)?.calls ?? 0 };
+      return { day, cost: 0, calls: 0, unpriced: 0, ...calendar.get(day) };
     });
 
     const range = [iso(rangeStart), nowISO];

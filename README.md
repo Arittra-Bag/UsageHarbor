@@ -66,7 +66,7 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 | **Nothing to set up** | It finds the logs your tools already keep. The first screen lists what it found. |
 | **Menu bar and tray** | Today's spend, plan limits, a relay switch and quick actions. It keeps running when you close the window on macOS and Windows. |
 | **About 45 tools** | 35 sources, from Claude Code, Codex and Gemini CLI to Cline, Roo Code, Kilo Code, Zed, Amp, Goose and Kimi. The full list is under [What it reads](#what-it-reads). |
-| **Every call priced** | The bundled LiteLLM price list covers 1,642 models from Anthropic, OpenAI, Google, xAI, DeepSeek, Moonshot, Alibaba, Mistral, Zhipu, Groq, Fireworks, Together, OpenRouter and Bedrock. It prices cache reads, 5 minute and 1 hour cache writes, long prompt tiers and fast mode. Your own prices win. |
+| **Every call priced** | The bundled LiteLLM price list covers 1,650 models from Anthropic, OpenAI, Google, xAI, DeepSeek, Moonshot, Alibaba, Mistral, Zhipu, Groq, Fireworks, Together, OpenRouter and Bedrock. It prices cache reads, 5 minute and 1 hour cache writes, long prompt tiers and fast mode. Your own prices win. |
 | **Cost by tool, model, project and session** | See which folder, branch or session the money went to, plus a 6 month calendar and a weekday by hour rhythm. |
 | **Labelled by app** | Sessions show the app that started them, such as the CLI, VS Code, a desktop app, T3 Code or an SDK. **Activity** can filter by tool and by app. |
 | **Project plans** | Click a project to see five cards: plan headroom, runway, model mix, subagent handoff and cache waste. They are worked out from your own history and spend no tokens. |
@@ -204,7 +204,7 @@ When several readings exist, the one the tool saw last wins. When there is none 
 
 Claude Code reports your real 5 hour and weekly limit use to its statusline command. **Show real Claude limits** in **Sources and settings** adds a small script to that statusline, with one click and your OK. Each Claude Code folder Usage Harbor reads has its own button, so every account can share fresh limits, and each button changes only that folder's `settings.json`. First launch offers it for the default folder, unticked until you choose.
 
-The script saves the numbers for Usage Harbor and prints one line with today's spend and your limits. Your own statusline keeps running and prints first. Before the first change Usage Harbor backs up `settings.json` to `settings.json.usage-harbor-backup`, and **Undo** puts back the exact statusline you had. The script needs nothing installed, makes no network calls, and keeps working when the app is closed.
+The script saves the numbers for Usage Harbor and prints one line with today's spend and your limits. In a folder signed in to another account it prints that account's own limits. Your own statusline keeps running and prints first. Before the first change Usage Harbor backs up `settings.json` to `settings.json.usage-harbor-backup`, and **Undo** puts back the exact statusline you had. The script needs nothing installed, makes no network calls, and keeps working when the app is closed.
 
 ### Codex check (opt-in)
 

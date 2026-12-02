@@ -6,6 +6,8 @@ const { mkdtempSync, rmSync, readFileSync, readdirSync } = require("node:fs");
 const { join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { openLedger } = require("../desktop/ledger.cjs");
+const { createPricer } = require("../desktop/pricing.cjs");
+const { page } = require("./page.cjs");
 
 const HOUR = 3600000;
 const pricer = row => ({ cost: (row.input + (row.output ?? 0)) / 1e6, saved: null });
@@ -34,4 +36,25 @@ test("the icon list in app.js matches the icon files", () => {
   const listed = JSON.parse(app.match(/const ICONS = new Set\((\[[^\]]*\])\)/)[1]);
   const files = readdirSync(join(__dirname, "../desktop/icons")).filter(name => name.endsWith(".svg")).map(name => name.slice(0, -4));
   assert.deepEqual([...listed].sort(), files.sort());
+});
+
+test("calls on a no-cost model are said to cost nothing, and only calls without a price to have none", t => {
+  const folder = mkdtempSync(join(tmpdir(), "usage-harbor-free-"));
+  const ledger = openLedger(join(folder, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(folder, { recursive: true, force: true }); });
+  // The real pricer: a model named free costs nothing, and one no price list knows has no price.
+  ledger.setPricer(createPricer());
+  const now = new Date();
+  const texts = () => {
+    const { app, get } = page("renderChart, renderActivity, set state(value) { state = value; }");
+    app.state = ledger.report({ now, days: 7, timeZone: "UTC" });
+    app.renderChart();
+    app.renderActivity();
+    return [get("chart-empty").textContent, get("calendar-note").textContent];
+  };
+  ledger.insert([row({ extId: "free", model: "deepseek-v4-flash-free", at: new Date(now - HOUR).toISOString() })]);
+  assert.deepEqual(texts(), ["1 call in this range cost nothing, so there is no cost to chart.", "Calls on 1 day cost nothing, so the calendar has no cost to shade."]);
+  ledger.insert([row({ extId: "none", model: "no-such-model-x1", at: new Date(now - HOUR).toISOString() })]);
+  assert.deepEqual(texts(), ["1 call in this range has no price yet, so there is no cost to chart. By model names each model without a price.",
+    "Calls on 1 day, with no price yet, so the calendar has no cost to shade."]);
 });

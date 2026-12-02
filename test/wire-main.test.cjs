@@ -362,6 +362,14 @@ test("the main process wiring", async t => {
     const { claude } = (await call("state", 30)).limits;
     assert.deepEqual(claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
       [[hash("org-home"), "claude-cache", 86], [hash("org-work"), "statusline", 41]].sort());
+    // From 2.1 each folder's command saves under its own id, so two sessions that report between two reads both land.
+    for (const [id, folder, used] of [["aaaaaaaaaaaa", ".claude-work", 43], ["bbbbbbbbbbbb", ".claude", 87]]) {
+      put(join(profile, "statusline", `latest-${id}.json`), { session_id: SESSION, transcript_path: join(home, folder, "projects", "-work-app", `${SESSION}.jsonl`),
+        rate_limits: { five_hour: { used_percentage: used, resets_at: resetsAt } } });
+    }
+    readStatusline();
+    assert.deepEqual((await call("state", 30)).limits.claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
+      [[hash("org-home"), "statusline", 87], [hash("org-work"), "statusline", 43]].sort());
   });
 
   await t.test("the statusline bridge goes into each Claude folder on its own, and into no other folder", async () => {
@@ -386,6 +394,11 @@ test("the main process wiring", async t => {
     assert.deepEqual({ ...read(work), statusLine: { ...read(work).statusLine, command: "x" } }, { statusLine: { ...own, command: "x" }, theme: "dark" });
     assert.notEqual(read(work).statusLine.command, read(side).statusLine.command);
     assert.deepEqual(JSON.parse(readFileSync(join(work, "settings.json.usage-harbor-backup"), "utf8")), { statusLine: own, theme: "dark" });
+    // The line the script prints names the default account's limit, so of the folders with the script only the one on
+    // that account is given it. A work session prints its own numbers.
+    const lineFile = dir => join(profile, "statusline", `line-${read(dir).statusLine.command.split(" ").at(-1)}.txt`);
+    assert.match(readFileSync(lineFile(base), "utf8"), /^Today \$0\.00 · Claude 5 hour 87%/);
+    assert.deepEqual(readdirSync(join(profile, "statusline")).filter(name => /^line-/.test(name)), [lineFile(base).split(/[\\/]/).at(-1)]);
     // A path, another tool's home, a made-up id and anything that is not an id are refused before a file is touched.
     for (const bad of [undefined, null, 7, base, "/etc", account(state, "codex", "default").id, "0000000000000000", { id: folder("alt").id }]) {
       await assert.rejects(call("set-statusline", true, bad), /Unknown folder/);
@@ -404,7 +417,7 @@ test("the main process wiring", async t => {
   });
 
   await t.test("a folder already read is refused when added by hand, by its real path", async () => {
-    symlinkSync(join(home, ".claude"), join(root, "link"));
+    symlinkSync(join(home, ".claude"), join(root, "link"), "junction");
     const before = (await call("state", 30)).settings.extraFolders;
     // The default folder, a link to it, a folder added by hand and the default folder spelled another way.
     for (const dir of [join(home, ".claude"), join(root, "link"), join(root, "elsewhere"), join(home, ".claude", "..", ".claude")]) {
@@ -413,6 +426,11 @@ test("the main process wiring", async t => {
     }
     picked = join(home, ".codex");
     await assert.rejects(call("add-folder", "codex", "again"), /That folder is already read/);
+    // A Gemini CLI folder is the one that holds .gemini or .gemini itself, so either spelling of one already read is refused.
+    for (const dir of [home, join(home, ".gemini"), join(home, ".gemini-work"), join(home, ".gemini-work", ".gemini")]) {
+      picked = dir;
+      await assert.rejects(call("add-folder", "gemini", "again"), /That folder is already read/, dir);
+    }
     assert.deepEqual((await call("state", 30)).settings.extraFolders, before);
   });
 
@@ -596,5 +614,20 @@ test("the main process wiring", async t => {
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+
+  await t.test("a folder that shares the login of any default Claude folder keeps that seat a default account", { timeout: 10000 }, async () => {
+    // CLAUDE_CONFIG_DIR names a second default folder, on another login than ~/.claude. A folder beside ~/.claude
+    // shares that login and has the fresher reading, so its reading is the one stored for the seat.
+    const named = join(root, "named");
+    put(join(named, ".claude.json"), { oauthAccount: login("org-named", "Beta", "claude_team"), cachedUsageUtilization: usage(40) });
+    put(join(home, ".claude-beta", ".claude.json"), { oauthAccount: login("org-named", "Beta", "claude_team"), cachedUsageUtilization: usage(41, now - 30000) });
+    process.env.CLAUDE_CONFIG_DIR = named;
+    await relaunch("seats", { onboarded: true, autoPrices: false, checkUpdates: false });
+    delete process.env.CLAUDE_CONFIG_DIR;
+    const db = new DatabaseSync(join(root, "seats", "usage.sqlite"), { readOnly: true });
+    const rows = db.prepare("SELECT is_default AS isDefault, value FROM seat_limits WHERE source = 'claude' AND seat = ?").all(hash("org-named"));
+    db.close();
+    assert.deepEqual(rows.map(row => [row.isDefault, JSON.parse(row.value).windows[0].usedPercent]), [[1, 41]]);
   });
 });

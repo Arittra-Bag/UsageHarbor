@@ -93,7 +93,7 @@ test('Mux reads a hostile project path in linear time', async (t) => {
 test('Mux reads the renamed ~/.xum home once and honours XUM_ROOT', async (t) => {
   const home = tempHome(t);
   fixture(join(home, '.xum'));
-  fs.symlinkSync(join(home, '.xum'), join(home, '.mux'));
+  fs.symlinkSync(join(home, '.xum'), join(home, '.mux'), 'junction');
   const { rows, summary } = await run({ home });
   assert.equal(summary.found, true);
   assert.equal(summary.files, 2);

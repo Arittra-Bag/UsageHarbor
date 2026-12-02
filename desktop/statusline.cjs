@@ -2,10 +2,12 @@
 // Opt-in bridge into the Claude Code status line: a tiny shell script saves the JSON Claude Code passes on stdin
 // for the app and prints one short line. Install and uninstall edit the user's settings.json with great care.
 const { createHash } = require("node:crypto");
-const { copyFileSync, existsSync, mkdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
+const { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
 const { join, resolve } = require("node:path");
 
 const MARKER = "usage-harbor-statusline";
+// Our command in settings.json ends with the id of the folder it was installed from.
+const ENTRY = new RegExp(`${MARKER}.* ([0-9a-f]{12})$`);
 const FRESH_MINUTES = 15;
 
 const POSIX_SCRIPT = `#!/bin/sh
@@ -13,17 +15,19 @@ const POSIX_SCRIPT = `#!/bin/sh
 exec 2>/dev/null
 umask 077
 dir=\${0%/*}
+# Each Claude folder's command passes its own id, so its reading and its line stay apart from another folder's.
+key=\${1:+-$1}
 input=$(cat)
 if [ -n "$input" ]; then
-  tmp="$dir/latest.json.$$"
-  if printf '%s' "$input" > "$tmp"; then mv -f "$tmp" "$dir/latest.json" || rm -f "$tmp"; fi
+  tmp="$dir/latest$key.json.$$"
+  if printf '%s' "$input" > "$tmp"; then mv -f "$tmp" "$dir/latest$key.json" || rm -f "$tmp"; fi
 fi
 prev="$dir/previous-$1.txt"
 if [ -n "$1" ] && [ -s "$prev" ]; then
   if command -v bash >/dev/null; then run=bash; else run=sh; fi
   printf '%s' "$input" | "$run" "$prev"
 fi
-line="$dir/line.txt"
+line="$dir/line$key.txt"
 if [ -n "$(find "$line" -mmin -${FRESH_MINUTES})" ]; then
   printf '%s\\n' "$(cat "$line")"
   exit 0
@@ -45,12 +49,14 @@ $ErrorActionPreference = 'SilentlyContinue'
 $utf8 = New-Object System.Text.UTF8Encoding $false
 try { [Console]::InputEncoding = $utf8; [Console]::OutputEncoding = $utf8; $OutputEncoding = $utf8 } catch {}
 $dir = $PSScriptRoot
+# Each Claude folder's command passes its own id, so its reading and its line stay apart from another folder's.
+$key = if ($args[0]) { '-' + $args[0] } else { '' }
 $raw = ''
 try { $raw = [Console]::In.ReadToEnd() } catch {}
 try {
   if ($raw) {
-    $tmp = Join-Path $dir ('latest.json.' + $PID)
-    $dest = Join-Path $dir 'latest.json'
+    $tmp = Join-Path $dir ('latest' + $key + '.json.' + $PID)
+    $dest = Join-Path $dir ('latest' + $key + '.json')
     [IO.File]::WriteAllText($tmp, $raw, $utf8)
     if (Test-Path -LiteralPath $dest) { [IO.File]::Replace($tmp, $dest, $null) } else { [IO.File]::Move($tmp, $dest) }
   }
@@ -71,7 +77,7 @@ try {
   }
 } catch {}
 try {
-  $line = Join-Path $dir 'line.txt'
+  $line = Join-Path $dir ('line' + $key + '.txt')
   $item = Get-Item -LiteralPath $line
   if ($item -and ((Get-Date) - $item.LastWriteTime).TotalMinutes -lt ${FRESH_MINUTES}) {
     Write-Output ([IO.File]::ReadAllText($line).TrimEnd())
@@ -113,14 +119,26 @@ function normalizePayload(payload, at, now = Date.now()) {
   };
 }
 
+// The payloads waiting for the app, oldest first: one per Claude folder, named by the id its command passes, so a
+// reading from one folder never replaces another's before it is read. A script from before 2.1 writes latest.json.
+const PENDING = /^latest(-[0-9a-f]{12})?\.json$/;
+function pending(dataDir) {
+  const dir = join(dataDir, "statusline");
+  let names = [];
+  try { names = readdirSync(dir); } catch { /* Nothing saved yet. */ }
+  return names.filter(name => PENDING.test(name)).flatMap(name => {
+    try { return [{ file: join(dir, name), at: statSync(join(dir, name)).mtime.toISOString() }]; } catch { return []; }
+  }).sort((a, b) => a.at.localeCompare(b.at));
+}
+
+// When Claude Code last ran the script, in any folder, or null.
+const lastSeen = dataDir => pending(dataDir).at(-1)?.at ?? null;
+
+// Every waiting payload as a reading, oldest first. One that cannot be read is left out.
 function readLatest(dataDir, now = Date.now()) {
-  const file = join(dataDir, "statusline", "latest.json");
-  try {
-    const at = statSync(file).mtime.toISOString();
-    return normalizePayload(JSON.parse(readFileSync(file, "utf8")), at, now);
-  } catch {
-    return null;
-  }
+  return pending(dataDir).flatMap(({ file, at }) => {
+    try { return [normalizePayload(JSON.parse(readFileSync(file, "utf8")), at, now)].filter(Boolean); } catch { return []; }
+  });
 }
 
 function writeAtomic(file, text, mode) {
@@ -134,12 +152,18 @@ function writeAtomic(file, text, mode) {
   }
 }
 
-function writeLine(dataDir, text) {
+// The line the script prints while it is fresh. With claudeDir it is that folder's own line, named by the id its
+// installed command passes, and a folder without the script has none. Without claudeDir it is line.txt, which a
+// script from before 2.1 prints in whichever folder runs it.
+function writeLine(dataDir, text, claudeDir) {
+  const id = claudeDir === undefined ? "" : readSettings(join(claudeDir, "settings.json")).settings?.statusLine?.command?.match?.(ENTRY)?.[1];
+  if (id === undefined) return;
   const dir = join(dataDir, "statusline");
   mkdirSync(dir, { recursive: true });
+  const file = join(dir, `line${id && "-" + id}.txt`);
   const line = String(text ?? "").replace(/[\r\n]+/g, " ").trim();
-  if (line) writeAtomic(join(dir, "line.txt"), line);
-  else rmSync(join(dir, "line.txt"), { force: true });
+  if (line) writeAtomic(file, line);
+  else rmSync(file, { force: true });
 }
 
 function paths({ claudeDir, dataDir }) {
@@ -274,4 +298,4 @@ function uninstall({ claudeDir, dataDir }) {
   return status({ claudeDir, dataDir });
 }
 
-module.exports = { status, install, uninstall, readLatest, writeLine, normalizePayload, MARKER };
+module.exports = { status, install, uninstall, readLatest, lastSeen, writeLine, normalizePayload, MARKER };

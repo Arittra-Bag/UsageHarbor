@@ -575,10 +575,11 @@ function switchOffers() {
     const homes = (state.accounts ?? []).filter(a => a.kind === kind && a.found);
     if (homes.length < 2) continue;
     const top = (state.limits?.[kind]?.bySeat ?? []).reduce((best, r) => !best || seatUse(r) > seatUse(best) ? r : best, null);
-    // With no reading yet the default folder stands in, so the card still opens.
+    // With no reading yet the default folder stands in, so the card still opens. Without a default folder, as when
+    // every folder has a name of its own, the first one found does.
     const reading = top ?? { seat: null, windows: [] };
     const used = top ? seatUse(top) : null;
-    const from = seatHome(kind, reading.seat);
+    const from = seatHome(kind, reading.seat) ?? (top ? undefined : homes[0]);
     const rank = home => home.used === null ? 1 : home.used < first ? 0 : 2;
     const targets = homes.filter(home => home !== from).map(home => ({ ...home, used: homeUse(kind, home) }))
       .sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
@@ -640,7 +641,9 @@ function renderSwitch() {
     : used === null ? `No ${toolName} folder has a plan limit reading yet. ${carry}`
     : `${toolName} is busiest on ${seat}, at ${Math.round(used)}% of a plan limit. ${carry}`);
   const select = get("switch-to");
-  if (document.activeElement !== select) {
+  // The options stay as they are under the person's focus, unless the folder they show is no longer the one the
+  // command below goes to.
+  if (document.activeElement !== select || select.value !== to.id) {
     const option = (home, o) => {
       const room = home.used !== null ? `${Math.round(home.used)}% used` : o.limited ? "no reading yet" : "no limit reading";
       const item = el("option", null, `${homeTitle(home)} · ${room}`);
@@ -789,10 +792,13 @@ function renderChart() {
   get("chart-readout").hidden = empty;
   get("axis").hidden = empty;
   get("chart-empty").hidden = !empty;
-  // Calls decide whether anything was used, so calls with no price yet say so instead of "Nothing was used".
+  // Calls decide whether anything was used, so calls with no price yet say so instead of "Nothing was used". A call
+  // on a no-cost model has its price, so only the unpriced count says a price is missing.
   const calls = buckets.reduce((sum, b) => sum + (b.calls ?? 0), 0);
-  text("chart-empty", calls ? `${plural(calls, "call", "calls")} in this range ${calls === 1 ? "has" : "have"} no price yet, so there is no cost to chart. By model names each model without a price.`
-    : "Nothing was used in this range. Pick a longer range or come back after your next session.");
+  const unpriced = state.totals?.unpriced ?? 0;
+  text("chart-empty", !calls ? "Nothing was used in this range. Pick a longer range or come back after your next session."
+    : unpriced ? `${plural(unpriced, "call", "calls")} in this range ${unpriced === 1 ? "has" : "have"} no price yet, so there is no cost to chart. By model names each model without a price.`
+    : `${plural(calls, "call", "calls")} in this range cost nothing, so there is no cost to chart.`);
   if (empty) return;
 
   const height = 184;
@@ -998,11 +1004,15 @@ function renderActivity() {
   const active = days.filter(d => d.cost > 0);
   get("calendar").setAttribute("aria-label", `Daily spend over the last 26 weeks. ${money(active.reduce((s, d) => s + d.cost, 0))} across ${plural(active.length, "active day", "active days")}. Use the arrow keys to read each day.`);
   const { longestStreak, biggestDay } = state.insights ?? {};
-  // Calls decide whether anything was used, so days with calls but no price yet are not called empty.
+  // Calls decide whether anything was used, so days with calls but no price yet are not called empty. A call on a
+  // no-cost model has its price, so only the unpriced count says one is missing.
   const used = days.filter(d => d.calls > 0).length;
+  const unpriced = days.some(d => d.unpriced > 0);
   text("calendar-note", active.length
     ? `Longest streak: ${plural(longestStreak ?? 0, "day", "days in a row")}.` + (biggestDay ? ` Biggest day: ${money(biggestDay.cost)} on ${dayMonth.format(localDay(biggestDay.day))}.` : "")
-    : used ? `Calls on ${plural(used, "day", "days")}, with no price yet, so the calendar has no cost to shade.` : "No usage in the last six months yet.");
+    : !used ? "No usage in the last six months yet."
+    : unpriced ? `Calls on ${plural(used, "day", "days")}, with no price yet, so the calendar has no cost to shade.`
+    : `Calls on ${plural(used, "day", "days")} cost nothing, so the calendar has no cost to shade.`);
 
   const rhythm = state.rhythm ?? [];
   const peak = Math.max(0, ...rhythm.flat());
@@ -1964,20 +1974,26 @@ for (const radio of document.querySelectorAll("[name=switch-shell]")) radio.addE
 get("switch-copy").addEventListener("click", async event => {
   const button = event.currentTarget;
   const key = switchAsk?.key;
+  const { toolName, ...input } = switchNow;
   let copied = false;
+  let note;
   button.disabled = true;
   try {
-    const { toolName, ...input } = switchNow;
     const result = await harbor.copySession(input);
     copied = Boolean(result.copied);
-    switchCopied = switchProse(copied ? `Copied the session file to ${result.copied}.` : result.error, toolName);
+    note = switchProse(copied ? `Copied the session file to ${result.copied}.` : result.error, toolName);
   } catch (error) {
-    switchCopied = switchProse(errorText(error), switchNow.toolName);
+    note = switchProse(errorText(error), toolName);
   }
   button.disabled = false;
-  // The token travels only now, after the copy resolved, and only if it went through.
-  if (switchAsk?.key === key) { switchFlow = copied ? "done" : "fail"; renderSwitch(); }
-  say(switchCopied, !copied);
+  // The token travels only now, after the copy resolved, and only if it went through. The card may show other folders
+  // or a newer session by then, and the result of this copy is then said but not kept on the card.
+  if (switchAsk?.key === key && switchAsk.result?.session?.id === input.sessionId) {
+    switchCopied = note;
+    switchFlow = copied ? "done" : "fail";
+    renderSwitch();
+  }
+  say(note, !copied);
 });
 get("codex-check").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheck", event.target.checked),
   event.target.checked ? "The Codex check is on." : "The Codex check is off."));

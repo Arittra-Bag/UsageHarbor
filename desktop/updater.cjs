@@ -135,6 +135,8 @@ while kill -0 "$pid" 2>/dev/null; do
   [ "$waited" -le 60 ] || break
   sleep 0.5
 done
+# A signal between the two moves would leave the folder without an app, so none stops the swap from here on.
+trap '' HUP INT TERM
 # macOS can refuse the move under Privacy & Security, App Management. The old app then stays where it was.
 if ! kill -0 "$pid" 2>/dev/null && [ -d "$stage/$bundle" ] && mkdir "$stage/old" && mv "$app" "$stage/old/$bundle"; then
   # The old app is only deleted once the new one is in place. A failed move puts it back.
@@ -147,18 +149,23 @@ open "$app"
 rm -rf "$tmp"
 `;
 
+// Starts a program that outlives this one. A file the system will not run, as one an antivirus removed after its
+// checksum passed, fails here, so the caller never quits for an installer that did not start.
+const launch = (file, args) => new Promise((done, fail) => {
+  const child = spawn(file, args, { detached: true, stdio: "ignore", windowsHide: true });
+  child.once("error", fail);
+  child.once("spawn", () => { child.unref(); done(); });
+});
+
 // Hands over to the installer once this process quits. The caller quits the app right after.
 async function handOver(plan, file, dir, pid, failed) {
-  if (plan.kind === "nsis") {
-    // The flags electron-updater uses: --updated lets the app exit before the installer closes it, /S installs
-    // silently into the same folder, and --force-run opens the new version.
-    spawn(file, ["--updated", "/S", "--force-run"], { detached: true, stdio: "ignore", windowsHide: true }).unref();
-    return;
-  }
+  // The flags electron-updater uses: --updated lets the app exit before the installer closes it, /S installs
+  // silently into the same folder, and --force-run opens the new version.
+  if (plan.kind === "nsis") return launch(file, ["--updated", "/S", "--force-run"]);
   const stage = await stageMac(file, plan.bundle, dir);
   const script = path.join(dir, "swap.sh");
   await fs.writeFile(script, SWAP, { mode: 0o700 });
-  spawn("/bin/sh", [script, String(pid), stage, plan.bundle, dir, failed], { detached: true, stdio: "ignore" }).unref();
+  await launch("/bin/sh", [script, String(pid), stage, plan.bundle, dir, failed]);
 }
 
 // Deletes what an earlier update left behind: temp folders and macOS staging folders named with PREFIX and older

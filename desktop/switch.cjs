@@ -35,11 +35,13 @@ const TOOLS = {
   //   of the folder it runs with and matches sessionId in the file (packages/cli/src/utils/sessionUtils.ts
   //   resolveSessionById()). The first line of a session file is its header with sessionId and kind
   //   (packages/core/src/services/chatRecordingService.ts). Subagent chats sit one folder deeper and are left out.
+  // - Older builds wrote one object per session to session-*.json, which --resume still reads. A resume writes the
+  //   session again as .jsonl beside it and keeps the .json (chatRecordingService.ts).
   gemini: {
     env: "GEMINI_CLI_HOME", resume: "gemini --resume", root: "tmp", depth: 2, folder: "chats",
     home: dir => dirname(dir),
-    named: (name, id) => name.startsWith("session-") && name.endsWith(`-${id.slice(0, 8)}.jsonl`),
-    listed: name => name.startsWith("session-") && name.endsWith(".jsonl"),
+    named: (name, id) => name.startsWith("session-") && [".jsonl", ".json"].some(end => name.endsWith(`-${id.slice(0, 8)}${end}`)),
+    listed: name => name.startsWith("session-") && /\.jsonl?$/.test(name),
     idOf: file => {
       let id = null;
       holds(file, line => { id = typeof line?.sessionId === "string" && line.kind !== "subagent" ? line.sessionId : null; return true; });
@@ -97,7 +99,9 @@ const parses = (parts, test) => {
 };
 
 // Reads a line at a time and stops at the first match, so a session file of any size is never held whole.
+// A .json file is one object over many lines, as Gemini CLI's older session files are, so it is read whole.
 function holds(file, test) {
+  if (file.endsWith(".json")) return parses([readFileSync(file)], test);
   const fd = openSync(file, "r");
   try {
     const chunk = Buffer.alloc(1 << 20);
@@ -119,8 +123,10 @@ function holds(file, test) {
   }
 }
 
-// A tool's session files under a folder, in the folder they must sit in.
-const sessionFiles = (t, dir, named) => find(join(dir, t.root), t.depth, named).filter(file => !t.folder || basename(dirname(file)) === t.folder);
+// A tool's session files under a folder, in the folder they must sit in. A .json with a .jsonl beside it is the older
+// copy of that session, so it is left out.
+const sessionFiles = (t, dir, named) => find(join(dir, t.root), t.depth, named)
+  .filter(file => (!t.folder || basename(dirname(file)) === t.folder) && !(file.endsWith(".json") && existsSync(file + "l")));
 
 function copySession({ tool, fromDir, toDir, sessionId }) {
   try {

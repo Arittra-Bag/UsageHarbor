@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } = require("node:fs");
-const { dirname, join } = require("node:path");
+const { dirname, join, resolve } = require("node:path");
 const { tmpdir } = require("node:os");
 const { resumeCommand, crossesBoundary, copySession, latestSession } = require("../desktop/switch.cjs");
 
@@ -267,3 +267,26 @@ test("latestSession reads a Gemini CLI chat's id from its first line and skips s
   aged(join(from, APP, "chats", "session-2026-11-30T14-00-55555555.jsonl"), "", 7000);
   assert.deepEqual(latestSession({ tool: "gemini", dir: from }), { id: "11111111-2222-4333-8444-555555555555", at: new Date(2000000).toISOString() });
 });
+
+// Gemini CLI v0.72.0 still resumes the one-object session-*.json files older builds wrote (packages/cli/src/utils/
+// sessionUtils.ts resolveSessionById()), and writes a .jsonl beside one when it does (chatRecordingService.ts).
+test("a Gemini CLI session kept as one .json object is found and copied, and its .jsonl copy wins once there is one", t => {
+  const { from, to } = homes(t);
+  const old = CHAT.slice(0, -1);
+  const record = JSON.stringify({ sessionId: ID, projectHash: "h", startTime: "2026-11-30T10:00:00.000Z", messages: [{ id: "m1", type: "user", content: "hi" }] }, null, 2);
+  put(join(from, APP, ".project_root"), "/Users/me/app");
+  put(join(from, APP, "chats", old), record);
+  assert.equal(latestSession({ tool: "gemini", dir: from }).id, ID);
+  assert.deepEqual(copySession({ tool: "gemini", fromDir: from, toDir: to, sessionId: ID }), { copied: join(realpathSync(to), APP, "chats", old) });
+  assert.equal(readFileSync(join(to, APP, "chats", old), "utf8"), record);
+  // Resumed since: the .jsonl is the session and the .json its older copy, so there is still one session to copy.
+  const next = homes(t);
+  put(join(from, APP, "chats", CHAT), geminiLines());
+  assert.deepEqual(copySession({ tool: "gemini", fromDir: from, toDir: next.to, sessionId: ID }), { copied: join(realpathSync(next.to), APP, "chats", CHAT) });
+  // A .json of another session or a subagent's is not this one.
+  put(join(next.from, APP, ".project_root"), "/Users/me/app");
+  put(join(next.from, APP, "chats", old), JSON.stringify({ sessionId: ID, kind: "subagent", messages: [] }, null, 2));
+  assert.equal(latestSession({ tool: "gemini", dir: next.from }), null);
+  assert.match(copySession({ tool: "gemini", fromDir: next.from, toDir: to, sessionId: ID }).error, /No gemini session/);
+});
+

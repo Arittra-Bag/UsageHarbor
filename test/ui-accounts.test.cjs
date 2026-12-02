@@ -4,6 +4,7 @@ const assert = require("node:assert");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vm = require("node:vm");
+const { page } = require("./page.cjs");
 
 // Static guards for the accounts and switch parts of the window. The smoke test drives them in Electron.
 const read = file => readFileSync(join(__dirname, "..", "desktop", file), "utf8");
@@ -59,6 +60,11 @@ test("the switch card stays reachable for every tool with two or more found fold
   const all = offersFor({ accounts: [...claude, ...codex, ...gemini], limits: below.limits });
   assert.deepEqual(brief(all).at(-1), ["gemini", null, "default", ["work"], false]);
   assert.deepEqual(all.map(({ kind, limited }) => [kind, limited]), [["claude", true], ["codex", true], ["gemini", false]]);
+  // No default folder, as when every Gemini CLI folder has a name of its own: the first one found stands in.
+  assert.deepEqual(brief(offersFor({ accounts: [folder("gemini", "one"), folder("gemini", "two")], limits: {} })), [["gemini", null, "one", ["two"], false]]);
+  // A reading whose seat no folder has still names no folder to leave.
+  assert.deepEqual(brief(offersFor({ accounts: [folder("claude", "one", "s-one"), folder("claude", "two", "s-two")], limits: { claude: { bySeat: [reading("s-gone", 50)] } } })),
+    [["claude", 50, undefined, ["one", "two"], false]]);
 });
 
 test("switch targets carry their room and the one with the most room comes first", () => {
@@ -133,4 +139,47 @@ test("Sources and settings starts every path at ~", () => {
   const folders = [...settings.matchAll(/el\("code", null, ([^)]*\b(?:path|dir|roots)\b[^)]*)\)/g)];
   assert.ok(folders.length >= 3);
   for (const match of folders) assert.match(match[1], /^tilde\(/, match[0]);
+});
+
+// The switch card itself, run on a stand-in page: three Claude Code folders, the default one past the first mark.
+const tick = () => new Promise(done => setTimeout(done, 5));
+const cardState = (three, updatedAt) => ({ accounts: [folder("claude", "default", "s-home"), folder("claude", "two", "s-two"), folder("claude", "three", "s-three")],
+  limits: { claude: { bySeat: [reading("s-home", 91), reading("s-two", 30), reading("s-three", three)] } }, updatedAt });
+
+test("the folder picker and the command stay on the same folder when the picked one stops being a target", async () => {
+  const { app, get, document, harbor } = page("renderSwitch, set state(value) { state = value; }");
+  harbor.switchCommand = async input => ({ session: { id: "s1", at: new Date().toISOString() }, posix: `resume in ${input.toId}`, powershell: "" });
+  const shown = async state => { app.state = state; app.renderSwitch(); await tick(); return [get("switch-to").value, get("switch-command").textContent]; };
+  await shown(cardState(40, "t1"));
+  // The person picks three and the picker keeps the focus, so its options are left alone on later redraws.
+  const select = get("switch-to");
+  document.activeElement = select;
+  select.value = "claude-three";
+  select.listeners.change[0]({ target: select });
+  assert.deepEqual(await shown(cardState(40, "t2")), ["claude-three", "resume in claude-three"]);
+  // Three is now the busiest seat, so it is the folder being left and the command goes to two. The picker follows.
+  assert.deepEqual(await shown(cardState(96, "t3")), ["claude-two", "resume in claude-two"]);
+});
+
+test("a copy that ends after the card moved on to a newer session does not mark that session as copied", async () => {
+  const { app, get, harbor } = page("renderSwitch, set state(value) { state = value; }, get switchFlow() { return switchFlow; }");
+  let session = "session-a";
+  let finish;
+  harbor.switchCommand = async () => ({ session: { id: session, at: new Date().toISOString() }, posix: `resume ${session}`, powershell: "" });
+  harbor.copySession = input => new Promise(done => { finish = () => done({ copied: `/copied/${input.sessionId}.jsonl` }); });
+  const shown = async updatedAt => { app.state = cardState(40, updatedAt); app.renderSwitch(); await tick(); };
+  const copy = () => get("switch-copy").listeners.click[0]({ currentTarget: get("switch-copy") });
+  await shown("t1");
+  let click = copy();
+  // An import brings a newer session of the same folder before the copy of the first one ends.
+  session = "session-b";
+  await shown("t2");
+  finish();
+  await click;
+  assert.deepEqual([get("switch-command").textContent, get("switch-copied").textContent, app.switchFlow], ["resume session-b", "", "open"]);
+  // A copy of the session the card still shows is kept on it.
+  click = copy();
+  finish();
+  await click;
+  assert.deepEqual([get("switch-copied").textContent, app.switchFlow], ["Copied the session file to /copied/session-b.jsonl.", "done"]);
 });

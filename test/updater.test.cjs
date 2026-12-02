@@ -213,3 +213,21 @@ test("from a real disk image, the hand-over stages the new app, swaps it in afte
   assert.deepEqual(readdirSync(apps), [updater.BUNDLE], "No staging folder or old copy is left.");
   assert.ok(!existsSync(work) && !existsSync(failed));
 });
+
+test("an installer the system will not start fails the hand-over, so the app does not quit for nothing", async t => {
+  const root = temp(t);
+  // Removed after its checksum passed, as an antivirus can: the hand-over must say so instead of returning.
+  await assert.rejects(updater.handOver({ kind: "nsis" }, path.join(root, "UsageHarbor-9.9.9-Windows-x64.exe"), root, 1, path.join(root, updater.FAILED)),
+    { code: "ENOENT" });
+});
+
+test("a signal between the swap's two moves never leaves the folder without an app", { skip: process.platform === "win32" }, async t => {
+  const { root, app, stage, failed, run } = swapFolders(t);
+  // A stand-in for mv that lets the old app move aside, then has the swap signalled before the new app is moved in.
+  writeFileSync(path.join(root, "bin", "mv"), `#!/bin/sh\ncase "$1" in "${stage}/${updater.BUNDLE}") kill -TERM "$PPID"; sleep 0.3; exit 1 ;; esac\nexec /bin/mv "$@"\n`);
+  chmodSync(path.join(root, "bin", "mv"), 0o755);
+  await new Promise(done => run(999999).on("exit", done));
+  assert.equal(readFileSync(path.join(app, "Contents", "mark"), "utf8"), "old");
+  assert.equal(readFileSync(path.join(root, "opened"), "utf8"), app);
+  assert.ok(existsSync(failed));
+});
