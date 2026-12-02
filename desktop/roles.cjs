@@ -50,10 +50,10 @@ const NOTES = {
   "claude-code": [{ source: CLAUDE_MODELS, title: "Model configuration", checked: CHECKED,
     text: "On the Anthropic API, Haiku 5.5, Sonnet 5.5 and Opus 5.5 each have a 1M token window in Claude Code. Sonnet 5.5 needs Claude Code 2.1.284 or later, Opus 5.5 2.1.280 and Haiku 5.5 2.1.293, so run claude update if one is refused." }],
   codex: [{ source: CODEX_MODELS, title: "Models", checked: CHECKED,
-    text: "Codex starts GPT-6.2 Sol with a 500K token window and GPT-6.2 Astra with 272K. Both take up to 1M with model_context_window in config.toml." }],
+    text: "Codex starts GPT-6.2 Sol with a 500K token window and GPT-6.2 Astra with 272K. Both take up to 1M with model_context_window in config.toml. Codex lists both for its app and CLI, and names gpt-6.1-sol for a config shared with the IDE extension." }],
   copilot: [
     { source: COPILOT_MODELS, title: "Supported AI models", checked: CHECKED,
-      text: "Copilot lists a 1M token window for GPT-6 Luna, Claude Opus 5.5 and Claude Sonnet 5.5." },
+      text: "Copilot lists a 1M token window for GPT-6 Luna, Claude Opus 5.5 and Claude Sonnet 5.5. Its plan table leaves Claude Opus 5.5 out of Copilot Pro, and Copilot Free and Student get models through auto model selection only." },
     // test/roles.test.cjs holds Copilot's own prices from that day, so a price list that moves away from them fails.
     { source: COPILOT_PRICING, title: "Models and pricing", checked: CHECKED,
       text: "Copilot bills tokens in AI credits worth $0.01 each, at its own per-token prices, which matched the prices shown." },
