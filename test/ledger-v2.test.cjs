@@ -129,8 +129,9 @@ test("a ledger written by the released version opens with its data intact and th
   let released;
   try {
     released = execFileSync("git", ["show", "v1.0.5:desktop/ledger.cjs"], { cwd: join(__dirname, ".."), stdio: ["ignore", "pipe", "ignore"] });
-  } catch {
-    // 2.0 upgrades from the last 1.x release, read from its tag. A shallow checkout, as in CI, has no tags.
+  } catch (error) {
+    // 2.0 upgrades from the last 1.x release, read from its tag. CI fetches the tag, so only a clone without tags skips.
+    if (process.env.CI) throw error;
     return t.skip("the v1.0.5 tag is not available");
   }
   const folder = temp(t);

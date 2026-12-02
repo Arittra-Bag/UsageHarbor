@@ -1,10 +1,11 @@
-"""Rename the six verified CI installers for a release and write SHA256SUMS.txt.
+"""Rename the six verified CI installers for a release, add a copy of each without the version, and write SHA256SUMS.txt.
 
 Usage: prepare-release.py <downloaded artifacts> <output folder> <version>
 """
 import hashlib
 from pathlib import Path
 import re
+import shutil
 import sys
 
 root, output = map(Path, sys.argv[1:3])
@@ -30,9 +31,13 @@ for job, suffix in targets.items():
     # electron-builder puts the package.json version in every installer name.
     if version not in source.name:
         raise SystemExit(f"{source.name} was not built as version {version}")
-    with source.open("rb") as installer:
-        digest = hashlib.file_digest(installer, "sha256").hexdigest()
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
     target = f"UsageHarbor-{version}-{suffix}"
     source.rename(output / target)
     checksums.append(f"{digest}  {target}")
-(output / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n")
+    # The same file without the version, so releases/latest/download/<name> always serves the newest installer.
+    stable = f"UsageHarbor-{suffix}"
+    shutil.copyfile(output / target, output / stable)
+    checksums.append(f"{digest}  {stable}")
+# Bytes keep LF on Windows too, as sha256sum -c reads a CR as part of the name.
+(output / "SHA256SUMS.txt").write_bytes(("\n".join(checksums) + "\n").encode())

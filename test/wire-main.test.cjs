@@ -351,20 +351,39 @@ test("the main process wiring", async t => {
     assert.deepEqual([saved().surveyDismissed, (await call("state", 7)).survey], [true, false]);
   });
 
-  // This one comes last: it quits the app above and starts it again over a second profile, so the seeded settings stay as they were.
+  // The last tests quit the app above and start it again over other profiles, so the seeded settings stay as they were.
+  const relaunch = async (name, seeded) => {
+    events.get("will-quit")();
+    put(join(root, name, "settings.json"), seeded);
+    process.env.USAGE_HARBOR_HOME = join(root, name);
+    delete require.cache[main];
+    handlers.clear();
+    require(main);
+    while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
+  };
+
   await t.test("the survey prompt stays off until onboarding is done, even a week after the first run", { timeout: 10000 }, async () => {
-    const fresh = join(root, "fresh");
     const survey = async onboarded => {
-      events.get("will-quit")();
-      put(join(fresh, "settings.json"), { onboarded, autoPrices: false, checkUpdates: false, firstRunAt: Date.now() - 8 * 24 * HOUR });
-      process.env.USAGE_HARBOR_HOME = fresh;
-      delete require.cache[main];
-      handlers.clear();
-      require(main);
-      while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
+      await relaunch("fresh", { onboarded, autoPrices: false, checkUpdates: false, firstRunAt: Date.now() - 8 * 24 * HOUR });
       return (await call("state", 7)).survey;
     };
     // The same first-run time shows the prompt once onboarding is done, so only the onboarding check keeps it off.
     assert.deepEqual([await survey(false), await survey(true)], [false, true]);
+  });
+
+  await t.test("a launch checks for a release once the last check is over an hour old", { timeout: 10000 }, async () => {
+    const asked = [];
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async url => { asked.push(String(url)); return { ok: false }; };
+    try {
+      const launch = async minutes => {
+        await relaunch("updates", { onboarded: true, autoPrices: false, checkUpdates: true, updatesCheckedAt: Date.now() - minutes * 60000 });
+        return asked.splice(0).filter(url => url.startsWith("https://api.github.com/")).length;
+      };
+      // The 6 hour checks after launch run from a timer, so only the launch rule shows here.
+      assert.deepEqual([await launch(59), await launch(61)], [0, 1]);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 });
