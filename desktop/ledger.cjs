@@ -776,6 +776,18 @@ function openLedger(filename) {
     setLimit(source, value) {
       transaction(() => storeLimit(source, value, "statusline"));
     },
+    // Drops Claude's statusline readings that are seatless or under the given seat, with the ones from before 2.0 that
+    // name no origin. Every other seat and origin stays, so the next read of a cache puts its reading back.
+    forgetStatusline(seat) {
+      const hash = seatHash(seat);
+      const fromStatusline = value => Boolean(value) && (value.origin ?? "statusline") === "statusline";
+      transaction(() => {
+        db.prepare(`DELETE FROM limit_history WHERE source = 'claude' AND (origin IS NULL OR origin = 'statusline')
+          AND (seat IS NULL OR seat IS ?)`).run(hash ?? null);
+        if (fromStatusline(storedLimit("claude"))) db.prepare("DELETE FROM limits WHERE source = 'claude'").run();
+        if (hash && fromStatusline(storedLimit("claude", hash))) db.prepare("DELETE FROM seat_limits WHERE source = 'claude' AND seat = ?").run(hash);
+      });
+    },
     // Stores what is known about a seat under the hash of its raw id and returns the hash. A field left out keeps its
     // stored value and null clears it, so an owner can remove an email. The email never leaves this machine.
     upsertSeat(input) {

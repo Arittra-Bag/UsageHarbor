@@ -88,6 +88,8 @@ exit 0
 
 const WINDOWS = [["five_hour", "5 hour", 300], ["seven_day", "weekly", 10080]];
 const finite = value => typeof value === "number" && Number.isFinite(value);
+// The Claude folder a session ran in, from its transcript path: <folder>/projects/<project>/<session>.jsonl.
+const folderOf = path => typeof path === "string" ? path.match(/^(.+)[\\/]projects[\\/]/)?.[1] ?? null : null;
 
 // Turns one status line payload into the ledger's `claude` limit value; `at` is when Claude Code sent it.
 function normalizePayload(payload, at, now = Date.now()) {
@@ -106,6 +108,8 @@ function normalizePayload(payload, at, now = Date.now()) {
     session: typeof payload.session_id === "string" ? payload.session_id : null,
     costUsd: finite(payload.cost?.total_cost_usd) ? payload.cost.total_cost_usd : null,
     hasRateLimits: WINDOWS.some(([key]) => limits[key] && typeof limits[key] === "object"),
+    // Every Claude folder's sessions can run the script, so main picks the seat by this. It is not stored.
+    folder: folderOf(payload.transcript_path),
   };
 }
 

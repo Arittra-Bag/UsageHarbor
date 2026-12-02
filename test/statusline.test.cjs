@@ -166,7 +166,7 @@ test("normalizePayload keeps live windows and drops expired or missing ones", ()
     },
   }, at, NOW);
   assert.deepEqual(value, {
-    at, session: "session-fixture", costUsd: 0.5, hasRateLimits: true,
+    at, session: "session-fixture", costUsd: 0.5, hasRateLimits: true, folder: null,
     windows: [{ name: "5 hour", usedPercent: 12.5, resetsAt: "2026-03-01T14:00:00.000Z", windowMinutes: 300 }],
   });
 
@@ -175,7 +175,14 @@ test("normalizePayload keeps live windows and drops expired or missing ones", ()
   assert.equal(weekly.session, null);
 
   const none = statusline.normalizePayload({ cost: {} }, at, NOW);
-  assert.deepEqual(none, { at, windows: [], session: null, costUsd: null, hasRateLimits: false });
+  assert.deepEqual(none, { at, windows: [], session: null, costUsd: null, hasRateLimits: false, folder: null });
+
+  // The transcript path names the Claude folder the session ran in, on every system.
+  const folder = path => statusline.normalizePayload({ transcript_path: path }, at, NOW).folder;
+  assert.equal(folder("/Users/me/.claude-work/projects/-Users-me-app/abc.jsonl"), "/Users/me/.claude-work");
+  assert.equal(folder("C:\\Users\\me\\.claude\\projects\\C--app\\abc.jsonl"), "C:\\Users\\me\\.claude");
+  assert.equal(folder("/tmp/elsewhere/abc.jsonl"), null);
+  assert.equal(folder(42), null);
 
   // A six hour old reading is too old for the 5 hour window but still fine for the weekly one.
   const stale = statusline.normalizePayload({ rate_limits: {

@@ -98,6 +98,24 @@ test("readings in the shape the Codex check and the Claude cache return are stor
   assert.deepEqual(codex.bySeat.map(seat => [seat.seat, seat.origin]), [[hash("acct-1"), "codex-check"]]);
 });
 
+test("forgetting statusline readings drops the seatless ones and one seat's, and keeps every other seat and origin", t => {
+  const ledger = ledgerIn(t);
+  const now = Date.parse("2026-12-01T12:00:00.000Z");
+  const window = usedPercent => [{ name: "5 hour", usedPercent, resetsAt: iso(now + HOUR), windowMinutes: 300 }];
+  const cache = { origin: "claude-cache", observedAt: iso(now - 2000), seat: "org-home", windows: window(30) };
+  ledger.setLimit("claude", cache);
+  ledger.setLimit("claude", { at: iso(now - 1000), seat: "org-home", windows: window(62) });
+  ledger.setLimit("claude", { at: iso(now - 500), windows: window(58) });
+  ledger.setLimit("claude", { at: iso(now - 1000), seat: "org-work", isDefault: false, windows: window(65) });
+  ledger.forgetStatusline("org-home");
+  const seats = () => ledger.limits(new Date(now)).claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort();
+  assert.deepEqual(seats(), [[hash("org-work"), "statusline", 65]]);
+  // The next cache read puts the default seat back over the history it kept, and the planner sees that history again.
+  ledger.setLimit("claude", cache);
+  assert.deepEqual(seats(), [[hash("org-home"), "claude-cache", 30], [hash("org-work"), "statusline", 65]].sort());
+  assert.deepEqual(ledger.plannerRows(iso(now - HOUR)).readings.map(reading => reading.usedPercent), [30]);
+});
+
 test("a ledger from before 2.0 reprices every call once after the upgrade", t => {
   const folder = mkdtempSync(join(tmpdir(), "harbor-reprice-"));
   const file = join(folder, "ledger.sqlite");
@@ -164,6 +182,10 @@ test("the main process wiring", async t => {
   put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false, latestRelease,
     extraFolders: [{ id: "f1", source: "claude-code", path: join(root, "elsewhere"), label: "side" }] });
   mkdirSync(join(root, "elsewhere"));
+  // A 2.0.1 ledger filed every statusline reading under the default seat, whichever folder's session sent it.
+  const seeded = openLedger(join(profile, "usage.sqlite"));
+  seeded.setLimit("claude", { at: iso(now - 10000), seat: "org-home", windows: [{ name: "5 hour", usedPercent: 62, resetsAt: iso(now + HOUR), windowMinutes: 300 }] });
+  seeded.close();
   const port = await new Promise(done => {
     const server = net.createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => done(port)); });
   });
@@ -213,7 +235,7 @@ test("the main process wiring", async t => {
     Object.assign(process.env, savedEnv);
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
-  const { countsAsChange } = require(main);
+  const { countsAsChange, readStatusline } = require(main);
   // Everything after the relay starts runs in one turn, so the last handler means the app is up.
   while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
 
@@ -251,6 +273,7 @@ test("the main process wiring", async t => {
   await t.test("cached Claude usage gives limits per seat with no setup, and each seat alerts", () => {
     const { claude } = state.limits;
     // The alt folder shares the default folder's login. Its fresher reading is the default account's, under its name.
+    // The seeded statusline reading was fresher still, so this also shows it went at launch.
     assert.deepEqual([claude.kind, claude.origin, claude.seat, claude.name, claude.usedPercent], ["actual", "claude-cache", hash("org-home"), "5 hour", 86]);
     assert.deepEqual(claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
       [[hash("org-home"), "claude-cache", 86], [hash("org-work"), "claude-cache", 96]].sort());
@@ -259,6 +282,22 @@ test("the main process wiring", async t => {
     // Only the usage key and the approved account fields are kept. Raw ids are stored as hashes.
     for (const secret of ["sk-never-kept", "org-home", "org-work", "acct-org-home"]) assert.ok(!stored().includes(secret), secret);
     assert.ok(!JSON.stringify(state).includes("org-home"));
+  });
+
+  await t.test("statusline numbers go to the seat of the folder whose session sent them, and an unknown folder's never land", async () => {
+    // The seeded reading went once, and the saved setting keeps that from running at the next launch.
+    assert.equal(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).limitsByFolder, true);
+    const resetsAt = Math.floor((now + 2 * HOUR) / 1000);
+    const send = (folder, used) => {
+      put(join(profile, "statusline", "latest.json"), { session_id: SESSION, transcript_path: join(home, folder, "projects", "-work-app", `${SESSION}.jsonl`),
+        rate_limits: { five_hour: { used_percentage: used, resets_at: resetsAt } } });
+      readStatusline();
+    };
+    send(".claude-work", 41);
+    send(".claude-unknown", 42);
+    const { claude } = (await call("state", 30)).limits;
+    assert.deepEqual(claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
+      [[hash("org-home"), "claude-cache", 86], [hash("org-work"), "statusline", 41]].sort());
   });
 
   await t.test("a known newer release downloads this system's installer and keeps its notes one click away", async () => {
