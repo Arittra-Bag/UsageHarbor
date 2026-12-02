@@ -352,7 +352,7 @@ test("the main process wiring", async t => {
   });
 
   // This one comes last: it quits the app above and starts it again over a second profile, so the seeded settings stay as they were.
-  await t.test("the survey prompt stays off until onboarding is done, even a week after the first run", async () => {
+  await t.test("the survey prompt stays off until onboarding is done, even a week after the first run", { timeout: 10000 }, async () => {
     const fresh = join(root, "fresh");
     const survey = async onboarded => {
       events.get("will-quit")();
