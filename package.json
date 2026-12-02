@@ -1,7 +1,7 @@
 {
   "name": "usage-harbor",
   "productName": "Usage Harbor",
-  "version": "2.0.0",
+  "version": "2.0.1",
   "description": "See what your AI coding tools cost, with nothing to set up",
   "main": "desktop/main.cjs",
   "author": {
