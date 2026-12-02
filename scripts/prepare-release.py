@@ -1,10 +1,11 @@
-"""Rename the six verified CI installers for a release and write SHA256SUMS.txt.
+"""Rename the six verified CI installers for a release, add a copy of each without the version, and write SHA256SUMS.txt.
 
 Usage: prepare-release.py <downloaded artifacts> <output folder> <version>
 """
 import hashlib
 from pathlib import Path
 import re
+import shutil
 import sys
 
 root, output = map(Path, sys.argv[1:3])
@@ -35,4 +36,8 @@ for job, suffix in targets.items():
     target = f"UsageHarbor-{version}-{suffix}"
     source.rename(output / target)
     checksums.append(f"{digest}  {target}")
+    # The same file without the version, so releases/latest/download/<name> always serves the newest installer.
+    stable = f"UsageHarbor-{suffix}"
+    shutil.copyfile(output / target, output / stable)
+    checksums.append(f"{digest}  {stable}")
 (output / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n")
