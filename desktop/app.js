@@ -340,9 +340,11 @@ function span(ms) {
   return plural(Math.round(minutes / 1440), "day", "days");
 }
 
+// Six or more days away a weekday alone could name two dates, as with Copilot's monthly reset, so the date shows instead.
 function when(value) {
   const date = new Date(value);
-  return date.toDateString() === new Date().toDateString() ? clock.format(date) : `${weekdayShort.format(date)} ${clock.format(date)}`;
+  if (date.toDateString() === new Date().toDateString()) return clock.format(date);
+  return Math.abs(date - Date.now()) >= 6 * 86400000 ? started.format(date) : `${weekdayShort.format(date)} ${clock.format(date)}`;
 }
 
 const windowName = w => {
@@ -440,9 +442,11 @@ const homeName = home => home.isDefault ? "Default folder" : home.label;
 // Folder label, organization and seat tier. Never the email, which only Sources and settings shows.
 const seatInfo = (home, info = home.seats[0]) => [info?.orgName, capital(info?.seatTier)].filter(Boolean).join(" · ");
 const homeTitle = (home, info) => [homeName(home), seatInfo(home, info)].filter(Boolean).join(" · ");
+// A tool with no account folders, as Copilot CLI, has one reading for this computer, so it is never another account.
 function seatName(kind, seat) {
   const home = seatHome(kind, seat);
-  return home ? homeTitle(home, home.seats.find(s => s.seat === seat)) : "Another account";
+  if (home) return homeTitle(home, home.seats.find(s => s.seat === seat));
+  return (state.accounts ?? []).some(a => a.kind === kind) ? "Another account" : "This computer";
 }
 
 // prefix keeps another view's copy of a bar apart for view transitions. notes holds a note per window name.
@@ -1044,6 +1048,9 @@ const WHERE = {
     pins: "Add these to the env block of ~/.claude/settings.json and start a new session, so haiku, sonnet and opus stay on the versions above. Remove them to follow newer versions." },
   codex: { main: "Goes near the top of ~/.codex/config.toml. New sessions use it.", sub: "Goes at the end of ~/.codex/config.toml.", roles: "Lines for an agent file",
     prompt: "Paste it into Codex and write your task after Task:. A model and effort asked for in a prompt win over the [agents] defaults." },
+  copilot: { main: "Type it in Copilot CLI. It switches this session only. Put --global after /model to make it the default for new sessions too.",
+    sub: "Goes in the frontmatter of an agent file in ~/.copilot/agents or .github/agents, beside its description.", roles: "Line for an agent file",
+    prompt: "Paste it into Copilot CLI and write your task after Task:. A model asked for when a subagent starts wins over /subagents and agent files. One Copilot cannot use falls back to the session's model." },
 };
 
 function copyButton(id, label) {
@@ -1160,12 +1167,11 @@ function toolCard(tool) {
   const [first, ...rest] = tool.resets;
   const resets = part("Resets", el("p", rest.length ? null : "note", first), ...rest.map(line => el("p", "note", line)));
   const roles = part("A model for each kind of work", rolesTable(tool, id, where));
-  if (tool.window) {
-    const [link] = sourceLink(tool.window);
-    const note = el("p", "note", `${tool.window.text} From `);
-    note.append(link, `, checked ${fullDay.format(localDay(tool.window.checked))}.`);
-    roles.append(note);
-  }
+  roles.append(...tool.notes.map(item => {
+    const note = el("p", "note", `${item.text} From `);
+    note.append(sourceLink(item)[0], `, checked ${fullDay.format(localDay(item.checked))}.`);
+    return note;
+  }));
   const prompt = part("Prompt for your agent", codeBlock(id + "-prompt", tool.prompt, `Copy the ${tool.name} prompt`), el("p", "note", where.prompt));
   if (tool.pins) prompt.append(codeBlock(id + "-pins", tool.pins, `Copy the ${tool.name} version pins`), el("p", "note", where.pins));
   card.append(head, answer, room, models, roles, prompt, resets);
@@ -1183,7 +1189,7 @@ function renderSuggestions() {
   const focusable = () => [...list.querySelectorAll("button, a")];
   const at = focusable().indexOf(document.activeElement);
   list.replaceChildren(...(suggested.tools.length ? suggested.tools.map(toolCard)
-    : [el("p", "empty", "Use Claude Code or Codex on this computer and suggestions appear here.")]));
+    : [el("p", "empty", "Use Claude Code, Codex or Copilot CLI on this computer and suggestions appear here.")]));
   if (at >= 0) focusable()[at]?.focus({ preventScroll: true });
 }
 

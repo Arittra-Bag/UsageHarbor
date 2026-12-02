@@ -6,7 +6,7 @@
 // prices is the catalog's models map in USD per 1M tokens. Money is at API prices. Nothing here judges the work itself.
 // Each card is { id, title, lines, tone } with tone ok, amber or quiet, or null when the data is too thin to say anything.
 const { lookup } = require("./pricing.cjs");
-const { ROLES, WORK, WINDOWS, role, sessionLine, agentLine, defaultsLine, spawnText, pinsLine } = require("./roles.cjs");
+const { ROLES, WORK, NOTES, role, sessionLine, agentLine, defaultsLine, spawnText, pinsLine } = require("./roles.cjs");
 
 const MINUTE = 60000;
 const QUARTER = 15 * MINUTE;
@@ -39,9 +39,13 @@ function clock(ms, timeZone, options) {
   return new Intl.DateTimeFormat("en-US", { timeZone, ...options }).format(ms).replace(/\s([AP]M)$/, (all, half) => ` ${half.toLowerCase()}`);
 }
 const dayHour = (ms, timeZone) => clock(ms, timeZone, { weekday: "long", hour: "numeric" });
-const resetsText = (ms, now, timeZone) => ms - now < DAY ? `at ${clock(ms, timeZone, { hour: "numeric", minute: "2-digit" })}` : dayHour(ms, timeZone);
+// Six days or more ahead a weekday alone could name two dates, as with Copilot's monthly reset, so the date joins it.
+const far = (ms, now) => ms - now >= 6 * DAY ? { month: "long", day: "numeric" } : {};
+const resetsText = (ms, now, timeZone) => ms - now < DAY ? `at ${clock(ms, timeZone, { hour: "numeric", minute: "2-digit" })}`
+  : clock(ms, timeZone, { weekday: "long", hour: "numeric", ...far(ms, now) });
 // Suggestions name a reset to the minute, as the limit bars beside them do, so a prompt never rounds 8:05 down to 8.
-const exactAt = (ms, now, timeZone) => clock(ms, timeZone, ms - now < DAY ? { hour: "numeric", minute: "2-digit" } : { weekday: "long", hour: "numeric", minute: "2-digit" });
+const exactAt = (ms, now, timeZone) => clock(ms, timeZone, ms - now < DAY ? { hour: "numeric", minute: "2-digit" }
+  : { weekday: "long", hour: "numeric", minute: "2-digit", ...far(ms, now) });
 const resetsExact = (ms, now, timeZone) => `${ms - now < DAY ? "at " : ""}${exactAt(ms, now, timeZone)}`;
 
 // Local minus UTC in ms at one moment. One offset serves a whole range, so days sit an hour off across a clock change.
@@ -490,6 +494,8 @@ function resetLines(found, checking, now, timeZone) {
     "Redeem one with /usage in the Codex CLI, or in the Codex app under Settings > Usage & billing, once a limit it covers has less than 80% left."];
 }
 const CLAUDE_RESETS = "Free resets, when offered, show in Settings > Usage on claude.ai and in the Claude desktop app. Usage Harbor cannot see them.";
+// From GitHub's usage-based billing page for individuals, and the banner it describes for Business and Enterprise seats.
+const COPILOT_RESETS = "Copilot's allowance comes back at the monthly reset. Before then, more room takes a plan upgrade or a budget for extra usage, which on Business and Enterprise seats you ask your admin for.";
 // A list price per 1M tokens as people read it: cents under $1, whole dollars when the price is whole.
 const rate = value => `$${value < 1 || !Number.isInteger(value) ? value.toFixed(2) : value}`;
 const tokens = n => n >= 1e6 ? `${n / 1e6}M` : `${Math.round(n / 1000)}K`;
@@ -587,8 +593,8 @@ function suggestions(opts) {
       main: { head: `${pick.name}.`, text: why, line: sessionLine(pick) }, subagents,
       roles: rows.map(row => ({ work: WORK[row.work], name: row.name, effort: row.effort ?? null, line: agentLine(row),
         price: priceText(lookup(prices, row.id)), title: row.title, source: row.source, checked: row.checked, own: row.own, note: row.note })),
-      window: WINDOWS[plan.tool] ?? null, prompt: promptText(plan, rows, { tight, yes, now, timeZone }), pins: pinsLine(plan.tool),
-      resets: plan.tool === "codex" ? resetLines(resets.codex, checking, now, timeZone) : [CLAUDE_RESETS] });
+      notes: NOTES[plan.tool] ?? [], prompt: promptText(plan, rows, { tight, yes, now, timeZone }), pins: pinsLine(plan.tool),
+      resets: plan.tool === "codex" ? resetLines(resets.codex, checking, now, timeZone) : [plan.tool === "copilot" ? COPILOT_RESETS : CLAUDE_RESETS] });
   }
   return { summary: headroom ? headroom.lines[0] : NEEDS, tools };
 }

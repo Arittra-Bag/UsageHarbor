@@ -271,7 +271,7 @@ test("suggestions plan each tool from its room, usual session and the role table
     + "My 5 hour limit is 70% used and resets at 2:00 pm.\nWork without subagents until the 5 hour limit resets.\n\nTask:");
   assert.deepEqual(JSON.parse(claude.pins), { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5", ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5",
     ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5" } });
-  assert.match(claude.window.text, /Haiku 5\.5, Sonnet 5\.5 and Opus 5\.5 each have a 1M token window/);
+  assert.match(claude.notes[0].text, /Haiku 5\.5, Sonnet 5\.5 and Opus 5\.5 each have a 1M token window/);
   assert.equal(claude.estimate, "A session like your usual one runs about 2 hours. On this model it would cost about $8.00 at API prices and use about 20% of the 5 hour limit.");
   assert.deepEqual(claude.room, [{ name: "5 hour", text: "About 1.5 hours of work left at your usual pace." }]);
   assert.deepEqual(claude.resets, ["Free resets, when offered, show in Settings > Usage on claude.ai and in the Claude desktop app. Usage Harbor cannot see them."]);
@@ -317,6 +317,43 @@ test("each role row shows the list price of its exact version, with the long pro
   assert.equal(claude.prompt, "Follow this model plan for the task below.\nWhen you start a subagent, set its model for its kind of work:\n"
     + "- Research and search: haiku (Haiku 5.5)\n- Architecture and planning: opus (Opus 5.5)\n- Implementation: sonnet (Sonnet 5.5)\n"
     + "- Review: sonnet (Sonnet 5.5)\n\nTask:");
+});
+
+test("a Copilot CLI card names Copilot's own ids, dates its monthly reset and says how the allowance comes back", () => {
+  const { models } = require("../desktop/pricing.cjs").loadCatalog();
+  // A week of two-hour sessions, a point of premium requests each, and a reset at the start of next month.
+  const reset = Date.parse("2027-01-01T00:00:00.000Z");
+  const { calls } = work("copilot", "copilot", "premium requests", WEEK, { cost: 1, rise: 1, model: "claude-sonnet-5.5", readingsFor: [] });
+  const readings = WEEK.flatMap(ago => [reading("copilot", "premium requests", NOW - ago * DAY, 30, reset),
+    reading("copilot", "premium requests", NOW - ago * DAY + 2 * HOUR, 31, reset)]);
+  const plan = used => suggestions({ calls, readings: [...readings, reading("copilot", "premium requests", NOW - 5 * MINUTE, used, reset)],
+    prices: models, now: NOW, timeZone: "UTC" });
+  const { summary, tools: [copilot] } = plan(40);
+  assert.equal(summary, "For your next long task, Copilot CLI has the most room. About 48 hours of work at your usual pace before its premium requests limit.");
+  assert.equal(copilot.name, "Copilot CLI");
+  assert.deepEqual(copilot.main, { head: "Claude Sonnet 5.5.", line: "/model claude-sonnet-5.5",
+    text: "Copilot CLI's default model, which its reference names for general-purpose coding. Your usual session fits in the room left." });
+  // Copilot's prices match the list for these ids, which test/roles.test.cjs checks against GitHub's page.
+  assert.deepEqual(copilot.roles.map(row => [row.work, row.name, row.line, row.own, row.price.text, row.price.tier]), [
+    ["Research and search", "GPT-6 Luna", "model: gpt-6-luna", true, "$0.10 in, $0.50 out per 1M tokens", "Prompts over 272K tokens: $0.20 in, $0.75 out"],
+    ["Architecture and planning", "Claude Opus 5.5", "model: claude-opus-5.5", false, "$4 in, $20 out per 1M tokens", null],
+    ["Implementation", "Claude Sonnet 5.5", "model: claude-sonnet-5.5", false, "$2 in, $10 out per 1M tokens", null],
+    ["Review", "Claude Sonnet 5.5", "model: claude-sonnet-5.5", true, "$2 in, $10 out per 1M tokens", null],
+  ]);
+  // A reset a month away carries its date, since a weekday alone could name four of them.
+  assert.equal(copilot.prompt, "Follow this model plan for the task below, so my Copilot CLI limits last until they reset.\n"
+    + "My premium requests limit is 40% used and resets Friday, January 1 at 12:00 am.\n"
+    + "When you start a subagent, set its model for its kind of work:\n- Research and search: gpt-6-luna\n"
+    + "- Architecture and planning: claude-opus-5.5\n- Implementation: claude-sonnet-5.5\n- Review: claude-sonnet-5.5\n\nTask:");
+  assert.equal(copilot.pins, null);
+  assert.deepEqual(copilot.notes.map(note => note.title), ["Supported AI models", "Models and pricing"]);
+  assert.deepEqual(copilot.resets, ["Copilot's allowance comes back at the monthly reset. Before then, more room takes a plan upgrade or a budget for extra usage, which on Business and Enterprise seats you ask your admin for."]);
+  // Nearly out: the whole session moves to GPT-6 Luna until the dated reset.
+  const [tight] = plan(99.9).tools;
+  assert.equal(tight.answer, "GPT-6 Luna until Friday, January 1 at 12:00 am, then Claude Sonnet 5.5");
+  assert.match(tight.main.text, /Claude Sonnet 5\.5 again once it resets Friday, January 1 at 12:00 am\.$/);
+  assert.match(planHeadroom({ calls, readings: [...readings, reading("copilot", "premium requests", NOW - 5 * MINUTE, 99.9, reset)], now: NOW,
+    timeZone: "UTC", project: null }).lines.join(" "), /Resets Friday, January 1 at 12 am\./);
 });
 
 test("suggestions hand searches to subagents only when main calls cost twice as much", () => {

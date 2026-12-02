@@ -1,33 +1,40 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { CHECKED, ROLES, WORK, WINDOWS, SOURCES, role, sessionLine, agentLine, defaultsLine, spawnText, pinsLine } = require("../desktop/roles.cjs");
+const { CHECKED, ROLES, WORK, NOTES, SOURCES, role, sessionLine, agentLine, defaultsLine, spawnText, pinsLine } = require("../desktop/roles.cjs");
 const { loadCatalog, lookup } = require("../desktop/pricing.cjs");
 
 test("every role row names its source page and the day it was checked", () => {
   assert.match(CHECKED, /^\d{4}-\d{2}-\d{2}$/);
   for (const row of ROLES) {
-    assert.match(row.source, /^https:\/\/(code\.claude\.com|learn\.chatgpt\.com)\/docs\//, `${row.tool} ${row.work} source`);
+    assert.match(row.source, /^https:\/\/(code\.claude\.com\/docs|learn\.chatgpt\.com\/docs|docs\.github\.com\/en\/copilot)\//, `${row.tool} ${row.work} source`);
     assert.ok(SOURCES.has(row.source));
     assert.match(row.checked, /^\d{4}-\d{2}-\d{2}$/, `${row.tool} ${row.work} check date`);
     assert.ok(!Number.isNaN(Date.parse(row.checked)));
     assert.equal(typeof row.own, "boolean");
     assert.ok(row.title && row.note && row.name, `${row.tool} ${row.work} labels`);
   }
-  for (const [tool, window] of Object.entries(WINDOWS)) {
-    assert.ok(SOURCES.has(window.source) && window.title && window.text, `${tool} window source`);
-    assert.match(window.checked, /^\d{4}-\d{2}-\d{2}$/);
+  for (const [tool, notes] of Object.entries(NOTES)) {
+    for (const note of notes) {
+      assert.ok(SOURCES.has(note.source) && note.title && note.text, `${tool} note source`);
+      assert.match(note.checked, /^\d{4}-\d{2}-\d{2}$/);
+    }
+  }
+  // A note quotes a vendor. It never names a winner of its own.
+  for (const text of [...ROLES.map(row => row.note), ...Object.values(NOTES).flat().map(note => note.text)]) {
+    assert.doesNotMatch(text, /\b(better|best|smarter|faster model|should|recommends?|routine)\b/i, text);
   }
 });
 
 test("each tool maps every kind of work to a priced model", () => {
   const { models } = loadCatalog();
-  for (const tool of ["claude-code", "codex"]) {
+  for (const tool of ["claude-code", "codex", "copilot"]) {
     assert.deepEqual(ROLES.filter(row => row.tool === tool).map(row => row.work), Object.keys(WORK));
     for (const work of Object.keys(WORK)) assert.ok(lookup(models, role(tool, work).id), `${tool} ${work} has no price`);
   }
-  // Only the Claude Code review row is Usage Harbor's own, since no doc names a model for review.
-  assert.deepEqual(ROLES.filter(row => row.own).map(row => `${row.tool} ${row.work}`), ["claude-code review"]);
+  // Usage Harbor's own rows: no Anthropic doc names a review model, and Copilot's built-in explore, research and
+  // code-review agents name older models that cost more per token.
+  assert.deepEqual(ROLES.filter(row => row.own).map(row => `${row.tool} ${row.work}`), ["claude-code review", "copilot research", "copilot review"]);
 });
 
 test("lines to copy use each tool's own syntax and pin full ids", () => {
@@ -45,4 +52,30 @@ test("lines to copy use each tool's own syntax and pin full ids", () => {
   assert.equal(sessionLine(role("codex", "implementation")), 'model = "gpt-6.2-sol"');
   assert.equal(agentLine(role("codex", "review")), 'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"');
   assert.equal(defaultsLine(role("codex", "research")), '[agents]\ndefault_subagent_model = "gpt-6-luna"\ndefault_subagent_reasoning_effort = "high"');
+  // Copilot CLI spells ids with dots, takes them in /model and agent frontmatter, and takes one when a subagent starts.
+  assert.equal(sessionLine(role("copilot", "implementation")), "/model claude-sonnet-5.5");
+  assert.equal(defaultsLine(role("copilot", "research")), "model: gpt-6-luna");
+  assert.equal(spawnText(role("copilot", "architecture")), "claude-opus-5.5");
+  assert.equal(pinsLine("copilot"), null);
+});
+
+// Copilot's per-token prices from GitHub's Models and pricing page on CHECKED, per 1M tokens. The note under the Copilot
+// table says they match the prices shown, so a price list that moves away from them fails here until both are read again.
+const COPILOT_PRICES = {
+  "gpt-6-luna": { input: 0.1, cacheRead: 0.01, cacheWrite: 0.125, output: 0.5,
+    tiers: [{ above: 272000, input: 0.2, cacheRead: 0.02, cacheWrite: 0.25, output: 0.75 }] },
+  "claude-opus-5.5": { input: 4, cacheRead: 0.2, cacheWrite: 5, output: 20, tiers: [] },
+  "claude-sonnet-5.5": { input: 2, cacheRead: 0.1, cacheWrite: 2.5, output: 10, tiers: [] },
+};
+
+test("Copilot bills its role models at the prices the list shows", () => {
+  const { models } = loadCatalog();
+  const keys = ["input", "cacheRead", "cacheWrite", "output"];
+  const pick = (entry, more = []) => Object.fromEntries([...more, ...keys].map(key => [key, entry[key]]));
+  for (const row of ROLES.filter(row => row.tool === "copilot")) {
+    const listed = lookup(models, row.id);
+    const { tiers, ...flat } = COPILOT_PRICES[row.id];
+    assert.deepEqual(pick(listed), flat, row.id);
+    assert.deepEqual((listed.tiers ?? []).map(tier => pick(tier, ["above"])), tiers, `${row.id} tiers`);
+  }
 });

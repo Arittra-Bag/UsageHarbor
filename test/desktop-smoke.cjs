@@ -29,7 +29,8 @@ function writeLines(file, lines) {
   writeFileSync(file, lines.map(line => JSON.stringify(line) + "\n").join(""));
 }
 
-// Synthetic logs: two Claude Code calls, one written twice as Claude Code does, and one Codex response.
+// Synthetic logs: two Claude Code calls, one written twice as Claude Code does, one Codex response and a Copilot CLI
+// quota snapshot.
 function writeFixtureLogs(home, now) {
   const at = new Date(now - 60000).toISOString();
   const claude = (id, usage) => ({ type: "assistant", timestamp: at, sessionId: "smoke-session", cwd: "/work/smoke-project",
@@ -48,6 +49,14 @@ function writeFixtureLogs(home, now) {
     { timestamp: at, type: "event_msg", payload: { type: "token_count", info: null, rate_limits: {
       primary: { used_percent: 42, window_minutes: 10080, resets_at: Math.floor(now / 1000) + 3 * 86400 },
       secondary: null, plan_type: "pro" } } },
+  ]);
+  // A helper call's snapshot carries no billed tokens, so the cost total stays the three calls above.
+  const resetDate = new Date(Date.UTC(new Date(now).getUTCFullYear(), new Date(now).getUTCMonth() + 1, 1)).toISOString();
+  writeLines(path.join(home, ".copilot", "session-state", "smoke-copilot", "events.jsonl"), [
+    { type: "model.model_call_success", id: "smoke-copilot-call", timestamp: at, parentId: null, data: { kind: "model_call_success",
+      requestId: "smoke-copilot-req", modelCall: { model: "claude-sonnet-5.5", initiator: "agent" },
+      quotaSnapshots: { premium_interactions: { isUnlimitedEntitlement: false, entitlementRequests: 300, usedRequests: 75,
+        remainingPercentage: 75, resetDate } } } },
   ]);
   // The same calls in the ledger's row shape, priced with the bundled list the app uses.
   const price = createPricer();
@@ -147,7 +156,8 @@ async function main() {
     const limitsCard = page.locator("#limits");
     await limitsCard.locator(".seat").getByText("work · Acme · Standard").waitFor();
     await limitsCard.getByText(/^Cached by Claude Code · \d+ min ago$/).waitFor();
-    await limitsCard.getByText(/^Logs · /).waitFor();
+    // Codex and Copilot CLI both read their limits from logs.
+    await limitsCard.getByText(/^Logs · /).nth(1).waitFor();
     assert.ok(!(await limitsCard.textContent()).includes("@example.com"), "The limits card must not show an email.");
     // The work seat is past the first mark, so the switch card offers the default folder with the exact command.
     const switchCard = page.locator("#switch");
@@ -341,6 +351,7 @@ async function main() {
     const tools = page.locator("#suggest-tools");
     await tools.getByRole("heading", { name: "Claude Code" }).waitFor();
     await tools.getByRole("heading", { name: /^Codex/ }).waitFor();
+    await tools.getByRole("heading", { name: /^Copilot CLI/ }).waitFor();
     assert.notEqual(await page.locator("#suggest-summary").textContent(), "Working out suggestions.");
     assert.equal(await page.locator("#sg-claude-main").textContent(), "/model claude-sonnet-5-5");
     assert.equal(await page.locator("#sg-codex-main").textContent(), 'model = "gpt-6.2-sol"');
@@ -349,20 +360,34 @@ async function main() {
     assert.equal(JSON.parse(await page.locator("#sg-claude-pins").textContent()).env.ANTHROPIC_DEFAULT_HAIKU_MODEL, "claude-haiku-5-5");
     assert.match(await page.locator("#sg-codex-prompt").textContent(), /\n- Research and search: gpt-6-luna, high effort\n/);
     assert.equal(await page.locator("#sg-codex-pins").count(), 0, "Codex takes full ids in a prompt, so it needs no pins.");
+    // Copilot CLI spells ids with dots, and its prompt says where the premium requests limit stands.
+    assert.equal(await page.locator("#sg-copilot-main").textContent(), "/model claude-sonnet-5.5");
+    assert.match(await page.locator("#sg-copilot-prompt").textContent(), /\nMy premium requests limit is 25% used and resets [^\n]+\.\n[\s\S]*\n- Research and search: gpt-6-luna\n/);
+    assert.equal(await page.locator("#sg-copilot-pins").count(), 0, "Copilot takes full ids in a prompt, so it needs no pins.");
+    await page.locator("[aria-labelledby=sg-copilot-title] .roles").getByText("Prompts over 272K tokens: $0.20 in, $0.75 out").waitFor();
+    await page.locator("[aria-labelledby=sg-copilot-title]").getByText(/^Copilot bills tokens in AI credits worth \$0\.01 each/).waitFor();
+    // Copilot CLI has no account folders, so its one reading is this computer's.
+    await page.locator("[aria-labelledby=sg-copilot-title] .seat").getByText("This computer").waitFor();
+    // Its reset at the start of next month shows a date while it is six or more days away, never a weekday alone.
+    const monthStart = Date.UTC(new Date().getUTCFullYear(), new Date().getUTCMonth() + 1, 1);
+    if (monthStart - Date.now() >= 6 * 86400000) {
+      assert.doesNotMatch(await page.locator("[aria-labelledby=sg-copilot-title] .seat .note").first().textContent(), /Resets (Mon|Tue|Wed|Thu|Fri|Sat|Sun) /);
+    }
     await page.locator("[aria-labelledby=sg-claude-title] .roles").getByText("$0.10 in, $0.50 out per 1M tokens").waitFor();
     await page.locator("[aria-labelledby=sg-claude-title] .roles").getByText("Prompts over 100K tokens: $0.50 in, $2.50 out").waitFor();
     await page.locator("[aria-labelledby=sg-codex-title] .roles").getByText("$8 in, $40 out per 1M tokens").waitFor();
     assert.match(await page.locator("#suggest-prices").textContent(), /^Prices per 1M tokens are API list prices for each exact version, from /);
     assert.ok(await page.locator("[aria-labelledby=sg-codex-title] [role=meter]").count() > 0, "Codex shows its room left.");
-    for (const source of ["claude", "codex"]) assert.equal(await page.locator(`[aria-labelledby=sg-${source}-title] .roles tbody tr`).count(), 4);
+    for (const source of ["claude", "codex", "copilot"]) assert.equal(await page.locator(`[aria-labelledby=sg-${source}-title] .roles tbody tr`).count(), 4);
     await page.locator("[aria-labelledby=sg-claude-title] .roles").getByText("Usage Harbor's own mapping").waitFor();
     for (const link of await tools.locator("a[data-source]").all()) {
-      assert.match(await link.getAttribute("href"), /^https:\/\/(code\.claude\.com\/docs\/|learn\.chatgpt\.com\/docs\/)/);
+      assert.match(await link.getAttribute("href"), /^https:\/\/(code\.claude\.com\/docs\/|learn\.chatgpt\.com\/docs\/|docs\.github\.com\/en\/copilot\/)/);
       // A row's link has the day it was read beside it, and a window note says it right after the link.
       assert.match(await link.evaluate(a => a.nextSibling?.textContent ?? ""), /^(Checked |, checked )/);
     }
     await page.locator("[aria-labelledby=sg-claude-title]").getByText(/^Free resets, when offered, show in Settings > Usage on claude\.ai/).waitFor();
     await page.locator("[aria-labelledby=sg-codex-title]").getByText("Banked resets show here once the Codex check is on in Sources and settings.").waitFor();
+    await page.locator("[aria-labelledby=sg-copilot-title]").getByText(/^Copilot's allowance comes back at the monthly reset\./).waitFor();
     // Copy works from the keyboard on a line drawn after load, and a refresh keeps focus on the same button.
     // Each Copy button names its tool and line, since a screen reader's list of buttons shows no card around them.
     await tools.getByRole("button", { name: "Copy the Codex line for research and search" }).focus();
