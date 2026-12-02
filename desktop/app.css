@@ -71,7 +71,8 @@ main { flex: 1; min-width: 0; }
   .shell { flex-direction: column; }
   .side { position: sticky; z-index: 2; height: auto; flex: none; padding: 10px 12px 8px; gap: 6px; border-right: 0; border-bottom: 1px solid var(--line); }
   .brand { padding: 0 4px; }
-  .links { flex-direction: row; gap: 2px; overflow-x: auto; scrollbar-width: none; }
+  /* The links wrap to a second row, so a narrow window never cuts a label mid word. */
+  .links { flex-direction: row; flex-wrap: wrap; gap: 2px; }
   .links a { min-height: 40px; padding: 0 10px; font-size: 13px; gap: 6px; }
   .links svg { width: 16px; height: 16px; }
   .status-block { display: none; }
@@ -253,7 +254,7 @@ h3 { margin: 0 0 10px; font: 600 13px/1.4 var(--sans); color: var(--muted); }
 .rank li { display: grid; grid-template-columns: minmax(0, 1fr) auto; gap: 6px 12px; align-items: center; }
 .rank .name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .rank .name > span:first-of-type:not(.swatch) { font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
-.rank .sub { min-width: 0; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+.rank .sub { flex-shrink: 0; max-width: 50%; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rank .cost { font-weight: 650; font-variant-numeric: tabular-nums; }
 .rank .meter { grid-column: 1 / -1; display: flex; gap: 1px; height: 6px; border-radius: 99px; overflow: hidden; background: var(--track); }
 .rank .meter i { display: block; height: 100%; }
@@ -287,6 +288,10 @@ caption { text-align: left; padding-bottom: 8px; font-weight: 600; }
 th { text-align: left; padding: 8px 10px; color: var(--muted); font-weight: 600; border-bottom: 1px solid var(--line); white-space: nowrap; }
 td { padding: 11px 10px; border-bottom: 1px solid var(--line); white-space: nowrap; }
 td.session { white-space: normal; overflow-wrap: anywhere; min-width: 160px; }
+/* A long folder name ends in an ellipsis, with the full name in its title, so the number columns keep their room. */
+#misses td.session { min-width: 0; max-width: 11em; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+/* When the table scrolls inside a narrow card, the cost column stays pinned at the right edge. */
+#misses-wrap th:last-child, #misses-wrap td:last-child { position: sticky; right: 0; padding-left: 12px; background: var(--surface); }
 .row-link { padding: 0; border: 0; background: none; text-align: left; }
 .row-link:hover b { text-decoration: underline; }
 th:first-child, td:first-child { padding-left: 0; }

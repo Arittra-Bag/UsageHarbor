@@ -202,7 +202,7 @@ function render() {
   // Every unsigned macOS download needs the same one-time permission, so the notice says so before it surprises.
   if (state.update) {
     // Finder will not replace an app that is still running, so the Mac note says to quit from the menu bar first.
-    text("update-text", `Usage Harbor ${state.update.version} is out.${/Mac/.test(navigator.platform) ? " Quit Usage Harbor from the menu bar before you replace it in Applications. macOS then asks you to allow it once more in Privacy & Security, as it did the first time." : ""}`);
+    text("update-text", `Usage Harbor ${state.update.version} is out.${/Mac/.test(navigator.platform) ? " With the download, quit Usage Harbor from the menu bar before you replace it in Applications. macOS then asks you to allow it once more in Privacy & Security, as it did the first time." : ""}`);
     // With this system's installer known, the button downloads it and the notes sit beside it. Without, it opens the notes.
     text("open-release", state.update.download ? `Download ${state.update.version}` : "See what is new");
     get("open-release-notes").hidden = !state.update.download;
@@ -211,7 +211,7 @@ function render() {
     // On Linux the script runs sudo apt-get, which can ask for a password, so only macOS and Windows say "No prompt".
     let note = "Run this in Terminal to install or update. sudo may ask for your password.";
     if (windows) note = "No prompt: run this in PowerShell to install or update.";
-    else if (/Mac/.test(navigator.platform)) note = "No prompt: run this in Terminal to install or update.";
+    else if (/Mac/.test(navigator.platform)) note = "Or skip the download, and the prompt: run this in Terminal to install or update.";
     text("install-note", note);
     text("install-command", windows ? "irm https://usage-harbor.vercel.app/install.ps1 | iex" : "curl -fsSL https://usage-harbor.vercel.app/install.sh | sh");
   }
@@ -295,7 +295,7 @@ function renderOverview() {
   if (paid.length) {
     const monthly = paid.reduce((sum, p) => sum + plans[p].monthly, 0);
     const value = paid.reduce((sum, p) => sum + (plans[p].value ?? 0), 0);
-    text("plan-ratio", `${(value / monthly).toFixed(1)}×`);
+    text("plan-ratio", `${planRatio(value / monthly)}×`);
     const tools = paid.map(p => p === "anthropic" ? "Claude Code" : "Codex").join(" and ");
     text("plan-note", `Your plans cost ${money(monthly)} a month. ${tools} used ${money(value)} at API prices in the last 30 days.`);
   } else text("plan-ratio", "");
@@ -315,6 +315,12 @@ function renderOverview() {
   renderModels();
   renderProjects();
   renderInsights();
+}
+
+// One decimal would read 0.0× under 0.1×, so small values keep two significant digits.
+function planRatio(ratio) {
+  if (ratio >= 0.1) return ratio.toFixed(1);
+  return ratio > 0 ? ratio.toLocaleString("en-US", { maximumSignificantDigits: 2 }) : "0";
 }
 
 const LIMIT_TOOLS = [["claude", "claude-code", "Claude Code"], ["codex", "codex", "Codex"], ["copilot", "copilot", "Copilot CLI"]];
@@ -732,6 +738,7 @@ function renderWindowUse() {
     const row = el("tr");
     const where = el("td", "session");
     where.append(el("b", null, m.folder ?? "No folder"));
+    where.title = m.folder ?? "";
     // A weekly window spans days, so rows from before today carry their day.
     row.append(el("td", "muted", when(m.at)), where, el("td", null, m.model ?? "Unknown model"),
       el("td", "num", compact(m.input)), el("td", "num muted", percent(m.cachedShare)), el("td", "num strong", money(m.cost)));
@@ -755,6 +762,10 @@ function renderChart() {
   get("chart-readout").hidden = empty;
   get("axis").hidden = empty;
   get("chart-empty").hidden = !empty;
+  // Calls decide whether anything was used, so calls with no price yet say so instead of "Nothing was used".
+  const calls = buckets.reduce((sum, b) => sum + (b.calls ?? 0), 0);
+  text("chart-empty", calls ? `${plural(calls, "call", "calls")} in this range ${calls === 1 ? "has" : "have"} no price yet, so there is no cost to chart. By model names each model without a price.`
+    : "Nothing was used in this range. Pick a longer range or come back after your next session.");
   if (empty) return;
 
   const height = 184;
@@ -828,14 +839,18 @@ function shownRows(id, rows, limit, noun) {
 }
 
 function renderModels() {
-  const models = (state.models ?? []).filter(m => m.cost > 0);
+  // A model with calls but no price stays listed, marked No price, so the person can see which one to price.
+  const models = (state.models ?? []).filter(m => m.cost > 0 || m.unpriced > 0);
+  const priced = models.filter(m => m.cost > 0).length;
   const vital = models.filter(m => m.vital).length;
-  text("vital-note", models.length ? `${count(vital)} of ${plural(models.length, "model makes", "models make")} up 80% of the cost` : "Models appear here after their first priced call.");
+  text("vital-note", priced ? `${count(vital)} of ${plural(priced, "model makes", "models make")} up 80% of the cost`
+    : models.length ? "No model here has a price yet." : "Models appear here after their first call.");
   const top = Math.max(...models.map(m => m.cost), 0) || 1;
   get("models").replaceChildren(...shownRows("models", models, 6, "models").map(m => {
     const width = Math.max(2, m.cost / top * 100);
     const item = rankItem(m.name, (m.tools ?? []).join(", "), m.cost, [[m.vital ? "vital" : "minor", width]], makerLogo(m.name));
     if (m.vital) item.querySelector(".name").append(el("span", "sr", "Part of the top 80%"));
+    if (!(m.cost > 0)) item.querySelector(".cost").textContent = "No price";
     return item;
   }));
 }
@@ -919,7 +934,10 @@ function renderInsights() {
     const all = rhythm.flat().reduce((a, b) => a + b, 0);
     const weekend = rhythm.slice(5).flat().reduce((a, b) => a + b, 0);
     const share = all ? weekend / all : 0;
-    text("rhythm-note", `That stretch carries ${percent(busiest.share)} of spend. ` + (share < 0.1 ? "Weekends are quiet." : `Weekends carry ${percent(share)}.`));
+    // A weekday pattern needs two full weeks, or one quiet weekend would read as a habit.
+    const weeks = (insights.historyDays ?? 0) > 14;
+    text("rhythm-note", `That stretch carries ${percent(busiest.share)} of spend. ` + (!weeks ? "Weekday patterns show after two full weeks."
+      : share < 0.1 ? "Weekends are quiet." : `Weekends carry ${percent(share)}.`));
   } else {
     text("rhythm-big", "Still learning");
     text("rhythm-note", "A few more days of use and your busiest hours show up here.");
@@ -953,9 +971,11 @@ function renderActivity() {
   const active = days.filter(d => d.cost > 0);
   get("calendar").setAttribute("aria-label", `Daily spend over the last 26 weeks. ${money(active.reduce((s, d) => s + d.cost, 0))} across ${plural(active.length, "active day", "active days")}. Use the arrow keys to read each day.`);
   const { longestStreak, biggestDay } = state.insights ?? {};
+  // Calls decide whether anything was used, so days with calls but no price yet are not called empty.
+  const used = days.filter(d => d.calls > 0).length;
   text("calendar-note", active.length
     ? `Longest streak: ${plural(longestStreak ?? 0, "day", "days in a row")}.` + (biggestDay ? ` Biggest day: ${money(biggestDay.cost)} on ${dayMonth.format(localDay(biggestDay.day))}.` : "")
-    : "No usage in the last six months yet.");
+    : used ? `Calls on ${plural(used, "day", "days")}, with no price yet, so the calendar has no cost to shade.` : "No usage in the last six months yet.");
 
   const rhythm = state.rhythm ?? [];
   const peak = Math.max(0, ...rhythm.flat());
@@ -1663,6 +1683,11 @@ function readingText(source) {
 
 function renderOnboarding() {
   const sources = state.sources ?? [];
+  // With nothing found the heading says so and what to do next, instead of claiming usage was counted.
+  const none = !sources.some(s => s.found || s.reading);
+  text("ob-title", none ? "No AI tool logs found yet." : "Your AI usage, already counted.");
+  text("ob-lede", none ? "Usage Harbor reads the logs AI coding tools keep on this computer. Use one, such as Claude Code or Codex, and its calls show up here on their own. If a tool keeps its logs in another folder, add it under Sources and settings."
+    : "Usage Harbor read the logs your AI tools keep on this computer. No keys were needed and nothing left this machine.");
   get("found").replaceChildren(...sources.map(s => foundItem(s.id, s.name,
     s.reading ? readingText(s) : s.found ? `${plural(s.files ?? 0, "log file", "log files")} · ${plural(s.rows ?? 0, "model call", "model calls")}` : "Not found on this computer",
     s.reading ? "Reading" : s.found ? "Done" : "Not found", !s.found)),
@@ -1716,6 +1741,9 @@ get("session-search").addEventListener("input", () => { shown = 50; renderSessio
 get("more-sessions").addEventListener("click", () => { shown += 50; renderSessions(); });
 
 // The button says Copied in place, then turns back, as copy buttons do elsewhere. The status line tells a screen reader.
+// The selection stays in place, so the shortcut copies it.
+const copyFailed = () => `Copy did not work. Select the text and press ${/Mac/.test(navigator.platform) ? "Command+C" : "Ctrl+C"}.`;
+
 function copied(button) {
   say("Copied.");
   button.textContent = "Copied";
@@ -1735,7 +1763,9 @@ document.addEventListener("click", event => {
   const source = get(button.dataset.copy);
   // An address field copies its value and the snippet its text, both through the selection.
   if (source.select) { source.focus(); source.select(); } else getSelection().selectAllChildren(source);
-  if ((source.value ?? source.textContent) && document.execCommand("copy")) copied(button);
+  const filled = !!(source.value ?? source.textContent);
+  if (filled && !document.execCommand("copy")) return say(copyFailed(), true);
+  if (filled) copied(button);
   getSelection().removeAllRanges();
   button.focus();
 });

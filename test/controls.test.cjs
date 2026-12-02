@@ -6,7 +6,8 @@ const { join } = require("node:path");
 const vm = require("node:vm");
 
 // Guards for real controls: the smoke test drives them in Electron, these catch a regression without it.
-const read = file => readFileSync(join(__dirname, "..", "desktop", file), "utf8");
+// Windows checks files out with CRLF, so line ends are made LF before any pattern reads them.
+const read = file => readFileSync(join(__dirname, "..", "desktop", file), "utf8").replace(/\r\n/g, "\n");
 const html = read("index.html");
 const js = read("app.js");
 
@@ -48,7 +49,7 @@ test("the install line says No prompt on macOS and Windows only, as sudo can ask
     return said;
   };
   assert.deepStrictEqual(["MacIntel", "Win32", "Linux x86_64", "Linux aarch64"].map(note), [
-    "No prompt: run this in Terminal to install or update.", "No prompt: run this in PowerShell to install or update.",
+    "Or skip the download, and the prompt: run this in Terminal to install or update.", "No prompt: run this in PowerShell to install or update.",
     "Run this in Terminal to install or update. sudo may ask for your password.", "Run this in Terminal to install or update. sudo may ask for your password."]);
 });
 
@@ -72,4 +73,68 @@ test("a copy button says Copied, then turns back and clears only its own status 
   status.textContent = "Saved.";
   timers[2].fn();
   assert.deepStrictEqual([button.textContent, status.textContent], ["Copy", "Saved."]);
+});
+
+test("the macOS update banner ties the Privacy & Security step to the download and the no prompt line to Terminal", () => {
+  const banner = js.match(/text\("update-text",[^\n]+/)[0];
+  assert.match(banner, /With the download, quit Usage Harbor[^"]*Privacy & Security/);
+});
+
+test("a failed copy says so and names the shortcut for this system", () => {
+  const code = js.match(/const copyFailed = [^\n]+/)[0];
+  const said = platform => vm.runInNewContext(code + "; copyFailed()", { navigator: { platform } });
+  assert.deepStrictEqual(["MacIntel", "Win32", "Linux x86_64"].map(said), ["Copy did not work. Select the text and press Command+C.",
+    "Copy did not work. Select the text and press Ctrl+C.", "Copy did not work. Select the text and press Ctrl+C."]);
+  // A failed copy leaves the selection in place for the shortcut, and only a real copy says Copied.
+  assert.match(js, /if \(filled && !document\.execCommand\("copy"\)\) return say\(copyFailed\(\), true\);\n  if \(filled\) copied\(button\);/);
+});
+
+test("the plan value never reads 0.0×, small values keep two significant digits", () => {
+  const planRatio = vm.runInNewContext(js.match(/function planRatio\(ratio\) \{[\s\S]*?\n\}/)[0] + "; planRatio");
+  assert.deepStrictEqual([0.0228, 0.02, 0.0004, 0, 0.1, 0.94, 3.26].map(planRatio), ["0.023", "0.02", "0.0004", "0", "0.1", "0.9", "3.3"]);
+});
+
+test("weekend lines wait for two full weeks of history", () => {
+  const lines = js.match(/const weeks = \(insights\.historyDays[\s\S]*?\);\n/)[0];
+  const note = (historyDays, share) => {
+    let said;
+    vm.runInNewContext(lines, { insights: { historyDays }, share, busiest: { share: 0.5 }, percent: v => Math.round(v * 100) + "%",
+      text: (id, value) => { said = value; } });
+    return said.split(". ").slice(1).join(". ");
+  };
+  assert.deepStrictEqual([note(1, 0), note(14, 0), note(15, 0), note(15, 0.3)],
+    ["Weekday patterns show after two full weeks.", "Weekday patterns show after two full weeks.", "Weekends are quiet.", "Weekends carry 30%."]);
+});
+
+test("onboarding with no tools found says so and what to do next", () => {
+  const code = js.match(/function renderOnboarding\(\) \{[\s\S]*?\n\}/)[0];
+  const said = {};
+  const node = () => ({ replaceChildren() {}, checked: false, disabled: false, hidden: false });
+  const run = sources => vm.runInNewContext(code + "; renderOnboarding()", { state: { sources }, get: node, text: (id, value) => { said[id] = value; },
+    foundItem: () => ({}), readingText: () => "", plural: (n, one, many) => `${n} ${n === 1 ? one : many}` });
+  run([{ id: "codex", name: "Codex", found: false }]);
+  assert.deepStrictEqual([said["ob-title"], /add it under Sources and settings/.test(said["ob-lede"])], ["No AI tool logs found yet.", true]);
+  run([{ id: "codex", name: "Codex", found: true, files: 1, rows: 2 }]);
+  assert.equal(said["ob-title"], "Your AI usage, already counted.");
+  assert.match(html, /<h1 id="ob-title">/);
+});
+
+test("By model keeps a model with no price, marked No price, and the empty states count calls, not cost", () => {
+  const code = js.match(/function renderModels\(\) \{[\s\S]*?\n\}/)[0];
+  const said = {};
+  const items = [];
+  const rankItem = name => {
+    const parts = { ".name": { append() {} }, ".cost": { textContent: "$0.00" } };
+    const item = { name, querySelector: selector => parts[selector] };
+    items.push(item);
+    return item;
+  };
+  vm.runInNewContext(code + "; renderModels()", { state: { models: [{ name: "claude-x", cost: 2, unpriced: 0, vital: true },
+    { name: "claude-mystery-9", cost: 0, unpriced: 3, vital: false }, { name: "idle", cost: 0, unpriced: 0 }] },
+  text: (id, value) => { said[id] = value; }, count: String, plural: (n, one, many) => `${n} ${n === 1 ? one : many}`,
+  get: () => ({ replaceChildren() {} }), shownRows: (id, rows) => rows, rankItem, makerLogo: () => null, el: () => ({}) });
+  assert.deepStrictEqual(items.map(item => [item.name, item.querySelector(".cost").textContent]), [["claude-x", "$0.00"], ["claude-mystery-9", "No price"]]);
+  assert.equal(said["vital-note"], "1 of 1 model makes up 80% of the cost");
+  assert.match(js, /const calls = buckets\.reduce\(\(sum, b\) => sum \+ \(b\.calls \?\? 0\), 0\);/);
+  assert.match(js, /const used = days\.filter\(d => d\.calls > 0\)\.length;/);
 });

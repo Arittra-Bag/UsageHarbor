@@ -517,9 +517,15 @@ async function main() {
 
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(420, 900));
     await page.waitForFunction(() => window.innerWidth < 440);
+    // A tab change morphs, so each narrow shot waits for its view transition to finish instead of catching two views blended.
+    await page.evaluate(() => {
+      const start = document.startViewTransition.bind(document);
+      document.startViewTransition = update => (window.lastMorph = start(update));
+    });
     for (const view of ["overview", "activity", "suggestions", "budgets", "settings"]) {
       await page.locator(`a[href="#${view}"]`).first().click();
       await page.locator(`#view-${view}`).waitFor();
+      await page.evaluate(() => window.lastMorph?.finished.catch(() => {}));
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${view} overflows at 420 px`);
       if (shots) await page.screenshot({ path: path.join(shots, `narrow-${view}.png`), fullPage: true });
     }
