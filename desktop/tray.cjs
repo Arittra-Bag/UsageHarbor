@@ -1,6 +1,7 @@
 "use strict";
 const { join } = require("node:path");
 const { Tray, Menu, nativeImage } = require("electron");
+const { limitName } = require("./alerts.cjs");
 
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const money = value => dollars.format(value || 0);
@@ -48,10 +49,10 @@ function createTray({ open, openUpdate, toggleRelay, importNow, quit }) {
             sublabel: limit.end ? `Ends ${clock.format(new Date(limit.end))}, estimated` : undefined });
         } else if (unlimited || limit.usedPercent == null) {
           // An unlimited plan or a real reading without a percent: say which, with its real reset time, as the window does.
-          items.push({ label: `${label} ${limit.name} limit: ${unlimited ? "unlimited" : "usage not known"}`, enabled: false,
+          items.push({ label: `${label} ${limitName(limit.name)} limit: ${unlimited ? "unlimited" : "usage not known"}`, enabled: false,
             sublabel: limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined });
         } else {
-          items.push({ label: `${label} ${limit.name} limit: ${Math.round(limit.usedPercent)}% used`, enabled: false,
+          items.push({ label: `${label} ${limitName(limit.name)} limit: ${Math.round(limit.usedPercent)}% used`, enabled: false,
             sublabel: limit.runOutAt ? `Runs out ${time.format(new Date(limit.runOutAt))} at this pace`
               : limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined });
         }

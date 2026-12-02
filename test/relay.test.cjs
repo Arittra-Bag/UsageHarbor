@@ -5,6 +5,7 @@ const assert = require('node:assert/strict');
 const http = require('node:http');
 const net = require('node:net');
 const { startRelay, readUsageFromTail } = require('../desktop/relay.cjs');
+const { createPricer } = require('../desktop/pricing.cjs');
 
 // Fixture keys are built from parts so secret scanners never mistake them for real ones.
 const KEY = ['sk', 'caller', 'fixture', 'a1b2'].join('-');
@@ -420,4 +421,14 @@ test('reads an oversized Anthropic message id even when model comes before id', 
   const record = { provider: 'anthropic', model: null, extId: null };
   readUsageFromTail('..."usage":{"input_tokens":5,"output_tokens":7}}', record, head);
   assert.deepEqual([record.extId, record.model, record.output], ['msg_01Head', 'claude-sonnet-4-5', 7]);
+});
+
+test('OpenAI cache write tokens are read and billed at the cache write price', () => {
+  // The usage shape in https://developers.openai.com/api/docs/guides/prompt-caching, where input_tokens holds reads and writes.
+  const record = { provider: 'openai', model: null, input: null, cached: null, cacheWrite: null, output: null, reasoning: null };
+  readUsageFromTail(JSON.stringify({ id: 'resp_abc123', model: 'gpt-6.2-sol', usage: { input_tokens: 15000, output_tokens: 10,
+    input_tokens_details: { cached_tokens: 12000, cache_write_tokens: 3000 } } }), record);
+  assert.deepEqual([record.input, record.cached, record.cacheWrite, record.output], [15000, 12000, 3000, 10]);
+  // GPT-6.2 Sol: (12000 * $0.10 + 3000 * $2.50 + 10 * $10) / 1M
+  assert.equal(createPricer()(record).cost, 0.0088);
 });

@@ -205,9 +205,29 @@ test('the bundled catalog prices a model from each 2.0 provider', () => {
 test('effort and mode suffixes fall back only when the exact id has no price', () => {
   const models = { 'fixture-gpt': { input: 1, output: 2 }, 'fixture-gpt-high': { input: 5, output: 6 }, 'fixture-claude': { input: 3, output: 4 } };
   assert.equal(lookup(models, 'fixture-gpt-high'), models['fixture-gpt-high']);
-  for (const id of ['fixture-gpt-low', 'fixture-gpt-medium', 'fixture-gpt-xhigh', 'Fixture-GPT-Minimal']) assert.equal(lookup(models, id), models['fixture-gpt'], id);
+  for (const id of ['fixture-gpt-low', 'fixture-gpt-medium', 'fixture-gpt-xhigh', 'fixture-gpt-max', 'fixture-gpt-ultra', 'Fixture-GPT-Minimal']) assert.equal(lookup(models, id), models['fixture-gpt'], id);
   assert.equal(lookup(models, 'anthropic/fixture-claude-thinking'), models['fixture-claude']);
   assert.equal(lookup(models, 'fixture-claude-20261101-thinking-high'), models['fixture-claude']);
   for (const id of ['fixture-gpt-turbo', 'fixture-gpt-highest', 'fixture-unknown-high']) assert.equal(lookup(models, id), null, id);
   assert.deepEqual(createPricer({ catalog: { models } })({ model: 'fixture-unknown-high', input: 10, output: 1 }), { cost: null, saved: null });
+});
+
+test('ids Anthropic has retired keep its last list price, and the price list wins while it has a row', () => {
+  const { models } = loadCatalog();
+  // https://platform.claude.com/docs/en/about-claude/pricing on 2026-12-02, in USD per 1M tokens.
+  for (const id of ['claude-opus-4-1-20250805', 'claude-opus-4-20250514', 'anthropic/claude-opus-4.1']) {
+    const opus = lookup(models, id);
+    assert.deepEqual([opus.input, opus.output, opus.cacheWrite, opus.cacheWrite1h, opus.cacheRead], [15, 75, 18.75, 30, 1.5], id);
+  }
+  const sonnet = lookup(models, 'claude-sonnet-4-20250514');
+  assert.deepEqual([sonnet.input, sonnet.output, sonnet.cacheWrite, sonnet.cacheWrite1h, sonnet.cacheRead], [3, 15, 3.75, 6, 0.3]);
+  // 100,000 input of which 60,000 read and 20,000 written, and 1,000 output: (20000 * 15 + 60000 * 1.5 + 20000 * 18.75 + 1000 * 75) / 1M
+  assert.equal(createPricer()({ model: 'claude-opus-4-1-20250805', input: 100000, cached: 60000, cacheWrite: 20000, output: 1000 }).cost, 0.84);
+  const listed = { 'claude-opus-4-1': { input: 1, output: 2 } };
+  assert.equal(lookup(listed, 'claude-opus-4-1-20250805'), listed['claude-opus-4-1']);
+  // Anthropic's pricing page no longer lists these, so nothing is kept for them.
+  for (const id of ['claude-3-7-sonnet-20250219', 'claude-3-opus-20240229']) assert.equal(lookup({}, id), null, id);
+  // A kept price is never read as the user's own price for the model.
+  const price = createPricer({ catalog: { models: {} }, overrides: [{ model: 'other', input: 1, output: 1 }] });
+  assert.equal(price({ model: 'claude-opus-4-20250514', input: 1e6, output: 0 }).cost, 15);
 });

@@ -32,7 +32,7 @@ const ROLES = [
   { tool: "codex", work: "implementation", id: "gpt-6.2-sol", name: "GPT-6.2 Sol", source: CODEX_MODELS, title: "Models",
     checked: CHECKED, own: false, note: "The Codex docs suggest it for everyday work such as editing code" },
   { tool: "codex", work: "review", id: "gpt-6.2-sol", name: "GPT-6.2 Sol", effort: "high", source: CODEX_SUBAGENTS, title: "Subagents",
-    checked: CHECKED, own: false, note: "High effort for reviewer agents, with Sol as in the reviewer example" },
+    checked: CHECKED, own: false, note: "The Subagents page suggests High effort for reviewer agents. Its reviewer example runs Sol at medium" },
   { tool: "copilot", work: "research", id: "gpt-6-luna", name: "GPT-6 Luna", source: COPILOT_CLI, title: "CLI command reference",
     checked: CHECKED, own: true, note: "The built-in explore agent runs GPT-5.6 Luna and the research agent Claude Haiku 4.5. GPT-6 Luna costs less per token than either" },
   { tool: "copilot", work: "architecture", id: "claude-opus-5.5", name: "Claude Opus 5.5", source: COPILOT_CLI, title: "CLI command reference",

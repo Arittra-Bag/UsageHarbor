@@ -29,8 +29,13 @@ const PREFIX = new RegExp(String.raw`^(?:(?:[a-z]+(?:-gov)?\.)?anthropic\.|(?:${
   'groq', 'fireworks_ai', 'together_ai', 'openrouter', 'bedrock'].join('|')})/)+`);
 const DATE = /-\d{8}$/;
 // Effort and mode suffixes some tools append to the model id.
-const SUFFIX = /(?:-(?:minimal|low|medium|high|xhigh|thinking))+$/;
+const SUFFIX = /(?:-(?:minimal|low|medium|high|xhigh|max|ultra|thinking))+$/;
 const FREE = /(?:^|[/:-])free$/i;
+// Models Anthropic has retired leave the price list, and old logs still name them. Their last list prices stay here, from
+// https://platform.claude.com/docs/en/about-claude/pricing on 2026-12-02. The price list wins while it has a row.
+const OPUS_4 = { provider: 'anthropic', mode: 'chat', input: 15, output: 75, cacheWrite: 18.75, cacheWrite1h: 30, cacheRead: 1.5 };
+const SONNET_4 = { provider: 'anthropic', mode: 'chat', input: 3, output: 15, cacheWrite: 3.75, cacheWrite1h: 6, cacheRead: 0.3 };
+const RETIRED = { 'claude-opus-4-1': OPUS_4, 'claude-opus-4': OPUS_4, 'claude-sonnet-4': SONNET_4, 'claude-sonnet-4-5': SONNET_4 };
 
 // LiteLLM prices are USD per token. Rounding removes float noise from the conversion to USD per 1M.
 function perMillion(value) {
@@ -85,8 +90,8 @@ function loadCatalog(file = BUNDLED) {
 }
 
 // Exact id, then lower case, then without a trailing date, then without a provider prefix, and only then
-// without an effort or mode suffix. Nothing fuzzier.
-function lookup(models, id) {
+// without an effort or mode suffix. Nothing fuzzier. kept holds prices for ids the list no longer has.
+function lookup(models, id, kept = RETIRED) {
   if (typeof id !== 'string' || !id) return null;
   const lower = id.toLowerCase();
   // Some tools write Claude versions with a dot (claude-opus-4.6) where the list uses a dash.
@@ -95,8 +100,9 @@ function lookup(models, id) {
   const unprefixed = lower.replace(PREFIX, '');
   const names = [id, lower, lower.replace(DATE, ''), unprefixed, bare, dashed, bare.replace(/(\d)\.(\d)/g, '$1-$2'),
     unprefixed.replace(/(\d)\.(\d)/g, '$1-$2')];
-  for (const name of [...names, ...names.map((name) => name.replace(SUFFIX, '').replace(DATE, ''))]) {
-    if (Object.hasOwn(models, name)) return models[name];
+  const all = [...names, ...names.map((name) => name.replace(SUFFIX, '').replace(DATE, ''))];
+  for (const table of [models, kept]) {
+    for (const name of all) if (Object.hasOwn(table, name)) return table[name];
   }
   return null;
 }
@@ -137,7 +143,7 @@ function createPricer({ catalog = loadCatalog(), overrides = [] } = {}) {
   }
   function resolve(model) {
     const base = lookup(catalog.models, model);
-    const override = lookup(custom, model);
+    const override = lookup(custom, model, {});
     if (!override) return base;
     const { tiers, ...rest } = base || {};
     return { ...rest, input: override.input, output: override.output, cacheRead: Number.isFinite(override.cached) ? override.cached : undefined };

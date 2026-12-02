@@ -11,7 +11,7 @@ const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
 const { createTray } = require("./tray.cjs");
 const statusline = require("./statusline.cjs");
-const { alertsToSend, isNewer, installerFor } = require("./alerts.cjs");
+const { alertsToSend, limitName, isNewer, installerFor } = require("./alerts.cjs");
 const pricing = require("./pricing.cjs");
 const { runImport } = require("./importers/host.cjs");
 const { findHomes, readClaudeAccount } = require("./accounts.cjs");
@@ -478,7 +478,7 @@ function checkAlerts() {
   for (const { label, seat, window: limit } of send) {
     // Another folder's seat is named, so two seats of one tool can be told apart.
     const name = seats.find(found => found.seat === seat)?.label;
-    tell(`${label}${name && name !== "default" ? ` (${name})` : ""} ${limit.name} limit at ${Math.round(limit.usedPercent)}%`, limit.runOutAt
+    tell(`${label}${name && name !== "default" ? ` (${name})` : ""} ${limitName(limit.name)} limit at ${Math.round(limit.usedPercent)}%`, limit.runOutAt
       ? `At this pace it runs out ${when.format(new Date(limit.runOutAt))}, before it resets ${when.format(new Date(limit.resetsAt))}.`
       : `It resets ${when.format(new Date(limit.resetsAt))}.`);
   }
@@ -498,7 +498,7 @@ function refreshSummary() {
   const parts = [`Today ${money(today.totals.cost)}`];
   for (const [source, label] of LIMIT_LABELS) {
     const limit = today.limits?.[source];
-    if (limit?.kind === "actual" && limit.usedPercent != null) parts.push(`${label} ${limit.name} ${Math.round(limit.usedPercent)}%`);
+    if (limit?.kind === "actual" && limit.usedPercent != null) parts.push(`${label} ${limitName(limit.name)} ${Math.round(limit.usedPercent)}%`);
   }
   try { statusline.writeLine(directory, parts.join(" · ")); } catch { /* The script falls back to its own numbers. */ }
 }
