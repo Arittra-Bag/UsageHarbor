@@ -211,7 +211,8 @@ async function checkForUpdate() {
     const url = String(release.html_url || "");
     const newer = isNewer(latest, version) && url.startsWith(RELEASES);
     // An x64 build running under Apple's or Windows' translation on an Arm machine gets the Arm installer.
-    const download = newer ? installerFor(release.assets, process.platform, app.runningUnderARM64Translation ? "arm64" : process.arch) : null;
+    // A Store install updates through the Store, so it is never offered the NSIS installer.
+    const download = newer && !process.windowsStore ? installerFor(release.assets, process.platform, app.runningUnderARM64Translation ? "arm64" : process.arch) : null;
     saveSettings({ latestRelease: newer ? { version: latest, url, download } : null });
     // One system notification per new version, so a person who lives in the menu bar still hears of it.
     if (newer && settings.notifiedRelease !== latest) {

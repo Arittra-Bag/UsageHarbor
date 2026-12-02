@@ -80,8 +80,9 @@ install_mac() {
   mkdir "$stage/old"
   [ ! -e "$app" ] || mv "$app" "$stage/old/$bundle"
   mv "$stage/$bundle" "$app"
-  [ ! -e "$stage/old/$bundle" ] || remove "$stage/old/$bundle"
-  rmdir "$stage/old" "$stage"
+  # The new app is in place, so an old copy that cannot be fully deleted is only a warning.
+  [ ! -e "$stage/old/$bundle" ] || remove "$stage/old/$bundle" || say "Usage Harbor is installed, but the old copy in $stage/old could not be removed."
+  rmdir "$stage/old" "$stage" 2>/dev/null || true
   stage=""
   detach
 

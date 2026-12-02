@@ -130,6 +130,25 @@ test('install.sh replaces the old Mac app with the new one and leaves nothing el
   assert.equal(fs.readFileSync(path.join(box, 'home', 'opened'), 'utf8').trim(), app);
 });
 
+test('install.sh warns and still opens the new Mac app when the old copy cannot be fully deleted', { skip: noShasum }, t => {
+  const box = sandbox(t, `${sum}  ${asset}\n`, mac);
+  const app = oldApp(box);
+  // A folder with no write permission keeps its file, so rm cannot delete it.
+  fs.mkdirSync(path.join(app, 'locked'));
+  fs.writeFileSync(path.join(app, 'locked', 'file'), 'x');
+  fs.chmodSync(path.join(app, 'locked'), 0o555);
+  try {
+    const result = install(box);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(version(app), 'new');
+    assert.match(result.stdout, /^Usage Harbor is installed, but the old copy in .*\/\.usage-harbor-install\.[^/]+\/old could not be removed\.$/m);
+    assert.equal(fs.readFileSync(path.join(box, 'home', 'opened'), 'utf8').trim(), app);
+  } finally {
+    // Gives write permission back so the sandbox can be removed.
+    spawnSync('chmod', ['-R', 'u+w', box]);
+  }
+});
+
 test('install.sh puts the old Mac app back when the new one cannot be moved into place', { skip: noShasum }, t => {
   // Only the move of the new copy into place fails. The moves of the old app aside and back are real.
   const mv = `case "$1" in */.usage-harbor-install.*/old/*) ;; */.usage-harbor-install.*) echo "mv: made to fail" >&2; exit 1 ;; esac\nexec ${real('mv')} "$@"`;
