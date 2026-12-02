@@ -1,24 +1,55 @@
 "use strict";
 // Switch helper: the command that resumes a session under another profile, and the opt-in copy of one session file.
 // It never reads or writes a login or settings file and never runs a tool. The user runs the command.
-const { closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readSync, realpathSync, statSync } = require("node:fs");
+const { closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync,
+  writeFileSync } = require("node:fs");
 const { basename, dirname, join, relative, resolve, sep } = require("node:path");
 
+// listed: a session file's name. idOf: its session id. folder: the folder a session file must sit in, when the root
+// holds other files of the same name. home: the value of env for a folder, when that is not the folder itself.
+// place: where a copy goes in the target, when that is not the same place as in the source.
 const TOOLS = {
   claude: {
     env: "CLAUDE_CONFIG_DIR", resume: "claude --resume", root: "projects", depth: 1,
     named: (name, id) => name === `${id}.jsonl`,
-    idOf: name => name.endsWith(".jsonl") && PLAIN_ID.test(name.slice(0, -6)) ? name.slice(0, -6) : null,
+    listed: name => name.endsWith(".jsonl") && PLAIN_ID.test(name.slice(0, -6)),
+    idOf: file => basename(file).slice(0, -6),
     owns: (line, id) => line.sessionId === id,
   },
   codex: {
     env: "CODEX_HOME", resume: "codex resume", root: "sessions", depth: 3,
     // sessions/YYYY/MM/DD/rollout-<time>-<id>.jsonl, newer files add _<second id> after the id.
     named: (name, id) => name.startsWith("rollout-") && name.endsWith(".jsonl") && name.includes(`-${id}`),
-    idOf: name => name.match(/^rollout-[\dT-]+?-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[^.]*)?\.jsonl$/i)?.[1] ?? null,
+    listed: name => ROLLOUT.test(name),
+    idOf: file => basename(file).match(ROLLOUT)[1],
     owns: (line, id) => line.type === "session_meta" && line.payload?.id === id,
   },
+  // Gemini CLI, checked at v0.72.0 (github.com/google-gemini/gemini-cli/tree/v0.72.0):
+  // - GEMINI_CLI_HOME replaces the home folder and the data folder is <GEMINI_CLI_HOME>/.gemini
+  //   (packages/core/src/utils/paths.ts homedir(), packages/core/src/config/storage.ts getGlobalGeminiDir()).
+  // - The Google login is cached in <data folder>/oauth_creds.json (storage.ts getOAuthCredsPath(),
+  //   packages/core/src/code_assist/oauth2.ts cacheCredentials() and fetchCachedCredentialsList()). Only with
+  //   GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=true does it go to one keychain entry for every folder
+  //   (packages/core/src/code_assist/oauth-credential-storage.ts), which the card warns about.
+  // - --resume <id> (packages/cli/src/config/config.ts) reads tmp/<project short name>/chats/session-*-<first 8 of id>.jsonl
+  //   of the folder it runs with and matches sessionId in the file (packages/cli/src/utils/sessionUtils.ts
+  //   resolveSessionById()). The first line of a session file is its header with sessionId and kind
+  //   (packages/core/src/services/chatRecordingService.ts). Subagent chats sit one folder deeper and are left out.
+  gemini: {
+    env: "GEMINI_CLI_HOME", resume: "gemini --resume", root: "tmp", depth: 2, folder: "chats",
+    home: dir => dirname(dir),
+    named: (name, id) => name.startsWith("session-") && name.endsWith(`-${id.slice(0, 8)}.jsonl`),
+    listed: name => name.startsWith("session-") && name.endsWith(".jsonl"),
+    idOf: file => {
+      let id = null;
+      holds(file, line => { id = typeof line?.sessionId === "string" && line.kind !== "subagent" ? line.sessionId : null; return true; });
+      return id;
+    },
+    owns: (line, id) => line.sessionId === id && line.kind !== "subagent",
+    place: placeGemini,
+  },
 };
+const ROLLOUT = /^rollout-[\dT-]+?-([0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12})(?:_[^.]*)?\.jsonl$/i;
 const PLAIN_ID = /^[A-Za-z0-9][A-Za-z0-9_-]{0,127}$/;
 const WORK = /team|enterprise|business|edu/i;
 
@@ -31,11 +62,12 @@ function toolFor(tool, sessionId) {
 function resumeCommand({ tool, targetDir, sessionId, shell }) {
   const t = toolFor(tool, sessionId);
   if (typeof targetDir !== "string" || !targetDir) throw new Error("A target folder is needed.");
-  if (shell === "posix") return `${t.env}='${targetDir.replace(/'/g, "'\\''")}' ${t.resume} ${sessionId}`;
+  const value = t.home ? t.home(targetDir) : targetDir;
+  if (shell === "posix") return `${t.env}='${value.replace(/'/g, "'\\''")}' ${t.resume} ${sessionId}`;
   // PowerShell also ends a single-quoted string at curly quotes, so those are doubled as well. Like the POSIX form the
   // variable lasts for the one command: the script block keeps $old local and finally restores it, even after Ctrl+C.
   if (shell === "powershell") {
-    return `& { $old = $env:${t.env}; try { $env:${t.env} = '${targetDir.replace(/['‘’‚‛]/g, "$&$&")}'; ${t.resume} ${sessionId} } finally { $env:${t.env} = $old } }`;
+    return `& { $old = $env:${t.env}; try { $env:${t.env} = '${value.replace(/['‘’‚‛]/g, "$&$&")}'; ${t.resume} ${sessionId} } finally { $env:${t.env} = $old } }`;
   }
   throw new Error(`Unknown shell ${shell}.`);
 }
@@ -87,18 +119,22 @@ function holds(file, test) {
   }
 }
 
+// A tool's session files under a folder, in the folder they must sit in.
+const sessionFiles = (t, dir, named) => find(join(dir, t.root), t.depth, named).filter(file => !t.folder || basename(dirname(file)) === t.folder);
+
 function copySession({ tool, fromDir, toDir, sessionId }) {
   try {
     const t = toolFor(tool, sessionId);
     const from = realpathSync(resolve(fromDir)), to = realpathSync(resolve(toDir));
-    const found = find(join(from, t.root), t.depth, name => t.named(name, sessionId))
+    const found = sessionFiles(t, from, name => t.named(name, sessionId))
       .filter(file => inside(from, realpathSync(file)) && holds(file, line => t.owns(line, sessionId)));
     if (found.length !== 1) return { error: found.length ? `Session ${sessionId} is in more than one place under ${from}.` : `No ${tool} session ${sessionId} under ${from}.` };
-    const target = join(to, relative(from, found[0]));
+    const { target, marker } = t.place ? t.place(from, to, found[0]) : { target: join(to, relative(from, found[0])) };
     let existing = dirname(target);
     while (!existsSync(existing)) existing = dirname(existing);
     if (!inside(to, realpathSync(existing))) return { error: `A link under ${to} points outside it, so nothing was copied.` };
     mkdirSync(dirname(target), { recursive: true });
+    if (marker) writeFileSync(marker.file, marker.text, { flag: "wx" });
     copyFileSync(found[0], target, constants.COPYFILE_EXCL);
     return { copied: target };
   } catch (err) {
@@ -106,17 +142,51 @@ function copySession({ tool, fromDir, toDir, sessionId }) {
   }
 }
 
+// Gemini CLI keeps a project's chats in tmp/<short name>/chats and finds the short name again by the .project_root file
+// in that folder, which holds the project's path (packages/core/src/config/projectRegistry.ts getShortId(),
+// findExistingSlugForPath() and ensureOwnershipMarkers(), at v0.72.0). The target can use another short name for the
+// same project, so the copy goes to the folder whose marker names that project, under tmp or history as Gemini CLI looks,
+// or to a new folder with a marker of its own, named so it takes no other project's name.
+// shortcut: a short name kept only in the target's projects.json, with both its folders deleted, is not seen. Read
+// projects.json too if that shows up.
+const PROJECT_ROOT = ".project_root";
+// As projectRegistry.ts normalizePath(): Windows paths compare without case.
+const projectKey = path => (process.platform === "win32" ? resolve(path).toLowerCase() : resolve(path));
+function readMarker(file) {
+  try { return readFileSync(file, "utf8").trim() || null; } catch { return null; }
+}
+function placeGemini(from, to, file) {
+  const project = dirname(dirname(file));
+  const owner = readMarker(join(project, PROJECT_ROOT));
+  if (!owner) throw new Error(`The session's project folder under ${from} has no ${PROJECT_ROOT} file, so its project is not known.`);
+  const bases = [join(to, "tmp"), join(to, "history")];
+  const at = name => ({ target: join(to, "tmp", name, "chats", basename(file)) });
+  for (const base of bases) {
+    let names = [];
+    try { names = readdirSync(base, { withFileTypes: true }).filter(e => e.isDirectory()).map(e => e.name).sort(); } catch {}
+    const name = names.find(name => {
+      const other = readMarker(join(base, name, PROJECT_ROOT));
+      return other && projectKey(other) === projectKey(owner);
+    });
+    if (name) return at(name);
+  }
+  const start = basename(project);
+  let name = start;
+  for (let n = 1; bases.some(base => existsSync(join(base, name))); n++) name = `${start}-${n}`;
+  return { ...at(name), marker: { file: join(to, "tmp", name, PROJECT_ROOT), text: owner } };
+}
+
 // The newest session file under a folder's own session root, so the card resumes a session of the folder being left.
-// Only names and modification times are read, never a file's lines.
+// Only names and modification times are read, and for Gemini CLI the first line of a file, which holds its id.
 function latestSession({ tool, dir }) {
   if (!Object.hasOwn(TOOLS, tool)) throw new Error(`Unknown tool ${tool}.`);
   const t = TOOLS[tool];
-  let newest = null;
-  for (const file of find(join(resolve(dir), t.root), t.depth, name => t.idOf(name) !== null)) {
-    const at = statSync(file).mtimeMs;
-    if (!newest || at > newest.at) newest = { id: t.idOf(basename(file)), at };
+  const files = sessionFiles(t, resolve(dir), t.listed).map(file => ({ file, at: statSync(file).mtimeMs })).sort((a, b) => b.at - a.at);
+  for (const { file, at } of files) {
+    const id = t.idOf(file);
+    if (id) return { id, at: new Date(at).toISOString() };
   }
-  return newest && { id: newest.id, at: new Date(newest.at).toISOString() };
+  return null;
 }
 
 module.exports = { resumeCommand, crossesBoundary, copySession, latestSession };

@@ -511,7 +511,9 @@ function renderLimits() {
   renderSwitch();
 }
 
-const SESSION_SOURCES = { claude: "claude-code", codex: "codex" };
+// The tools the switch card resumes in another folder: kind, source id and name. Gemini CLI has no limit reading.
+const SWITCH_TOOLS = [["claude", "claude-code", "Claude Code"], ["codex", "codex", "Codex"], ["gemini", "gemini", "Gemini CLI"]];
+const SESSION_SOURCES = Object.fromEntries(SWITCH_TOOLS.map(([kind, source]) => [kind, source]));
 let switchTo = null;
 let switchAsk = null;
 let switchNow = null;
@@ -534,7 +536,7 @@ function homeUse(kind, home) {
 function switchOffers() {
   const first = Math.min(...thresholdsOf());
   const offers = [];
-  for (const [kind, , toolName] of LIMIT_TOOLS.filter(([kind]) => SESSION_SOURCES[kind])) {
+  for (const [kind, , toolName] of SWITCH_TOOLS) {
     // A folder added by hand outside the usual names is read, but main refuses it as a switch target.
     const homes = (state.accounts ?? []).filter(a => a.kind === kind && a.found);
     if (homes.length < 2) continue;
@@ -546,7 +548,8 @@ function switchOffers() {
     const rank = home => home.used === null ? 1 : home.used < first ? 0 : 2;
     const targets = homes.filter(home => home !== from).map(home => ({ ...home, used: homeUse(kind, home) }))
       .sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
-    offers.push({ kind, toolName, reading, used, from, targets, urgent: used !== null && used >= first, full: targets.every(home => rank(home) === 2), first });
+    offers.push({ kind, toolName, reading, used, from, targets, urgent: used !== null && used >= first, full: targets.every(home => rank(home) === 2), first,
+      limited: LIMIT_TOOLS.some(([key]) => key === kind) });
   }
   return offers.sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
 }
@@ -567,12 +570,12 @@ function tilde(value) {
 }
 
 // The main process names the tool by its id in errors, so the card says its name instead.
-const switchProse = (message, toolName) => tilde(String(message).replace(/\b(claude|codex) session\b/g, `${toolName} session`).replace(/ under /g, " in "));
+const switchProse = (message, toolName) => tilde(String(message).replace(/\b(claude|codex|gemini) session\b/g, `${toolName} session`).replace(/ under /g, " in "));
 
 // A POSIX shell expands ~ right after = in an assignment. PowerShell keeps it literal, so its line keeps the full path.
 function shortCommand(command) {
   const home = homeFolder();
-  return home && !home.includes("'") ? command.replace(`='${home}/`, "=~/'") : command;
+  return home && !home.includes("'") ? command.replace(`='${home}/`, "=~/'").replace(`='${home}' `, "=~ ") : command;
 }
 
 function renderSwitch() {
@@ -599,20 +602,22 @@ function renderSwitch() {
   const folder = home => home.isDefault ? "the default folder" : home.label;
   text("switch-title", urgent ? `Continue on ${folder(to)}` : "Continue in another folder");
   text("switch-why", offer.urgent ? `${toolName} on ${seat} is at ${Math.round(used)}% of a plan limit. ${carry} Usage Harbor runs nothing: you copy the command and run it yourself.`
+    : !offer.limited ? `Usage Harbor reads no plan limit for ${toolName}. ${carry}`
     : used === null ? `No ${toolName} folder has a plan limit reading yet. ${carry}`
     : `${toolName} is busiest on ${seat}, at ${Math.round(used)}% of a plan limit. ${carry}`);
   const select = get("switch-to");
   if (document.activeElement !== select) {
-    const option = home => {
-      const item = el("option", null, `${homeTitle(home)} · ${home.used === null ? "no reading yet" : `${Math.round(home.used)}% used`}`);
+    const option = (home, o) => {
+      const room = home.used !== null ? `${Math.round(home.used)}% used` : o.limited ? "no reading yet" : "no limit reading";
+      const item = el("option", null, `${homeTitle(home)} · ${room}`);
       item.value = home.id;
       return item;
     };
     // With more than one tool the folders are grouped under the tool's name.
-    select.replaceChildren(...offers.length < 2 ? targets.map(option) : offers.map(o => {
+    select.replaceChildren(...offers.length < 2 ? targets.map(home => option(home, offer)) : offers.map(o => {
       const group = el("optgroup");
       group.label = o.toolName;
-      group.append(...o.targets.map(option));
+      group.append(...o.targets.map(home => option(home, o)));
       return group;
     }));
     select.value = to.id;
@@ -1453,7 +1458,7 @@ const CODEX_ERRORS = { "codex-missing": `Codex was not found on this ${/Mac/.tes
   "codex-too-old": "Your Codex is too old to report its limits. Update Codex and check again.",
   timeout: "Codex did not answer in time.", "codex-error": "Codex could not report its limits." };
 
-// Every Claude Code and Codex folder found, with the account it is signed in to. The email shows here and nowhere else.
+// Every Claude Code, Codex and Gemini CLI folder found, with the account it is signed in to. The email shows here and nowhere else.
 // Redrawn only when the accounts change, so a refresh never takes keyboard focus off Add.
 let accountsKey = null;
 function renderAccounts() {
@@ -1475,7 +1480,8 @@ function renderAccounts() {
     title.append(el("span", home.added ? "chip" : "chip off", home.added ? "Read" : "Not added"));
     const seat = home.seats[0];
     body.append(title, el("p", null, seat ? [seat.email, seat.orgName, capital(seat.seatTier), capital(seat.role)].filter(Boolean).join(" · ")
-      : home.kind === "codex" ? "The account shows after a Codex check." : "No account found in this folder."));
+      : home.kind === "codex" ? "The account shows after a Codex check."
+      : home.kind === "claude" ? "No account found in this folder." : `Usage Harbor reads no account file for ${TOOL_NAMES[sourceId] ?? home.kind}, so no account shows here.`));
     const where = el("p");
     where.append(el("code", null, tilde(home.dir)));
     body.append(where);
@@ -1490,7 +1496,7 @@ function renderAccounts() {
     }
     return item;
   }));
-  if (!accounts.length) get("account-list").append(el("li", "note", "No Claude Code or Codex folder was found on this computer."));
+  if (!accounts.length) get("account-list").append(el("li", "note", "No Claude Code, Codex or Gemini CLI folder was found on this computer."));
 }
 
 // The tools the main process takes extra folders for. Redrawn only when they change, so an open sheet keeps its choice.
