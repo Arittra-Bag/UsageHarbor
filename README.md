@@ -72,7 +72,7 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 | **Project plans** | Click a project to see five cards: plan headroom, runway, model mix, subagent handoff and cache waste. They are worked out from your own history and spend no tokens. |
 | **Plan value** | See what your Claude and ChatGPT plans delivered at API prices. |
 | **Optional daily caps** | A local relay that forwards each tool's own key and stops an app at its daily limit. |
-| **Update notice** | A daily check tells you when a newer release is out: a notice in the window, an item at the top of the menu bar or tray menu, and one notification per version. **Download** opens the installer for your computer in your browser. The app never downloads or runs anything by itself. |
+| **Update notice** | A check when the app starts and every 6 hours tells you when a newer release is out: a notice in the window, an item at the top of the menu bar or tray menu, and one notification per version. **Download** opens the installer for your computer in your browser. The app never downloads or runs anything by itself. |
 | **Smaller download** | macOS disk images use lzma compression, about 23% smaller than before, and the app ships with English locale files only. |
 | **Looks at home** | System, Light and Dark appearance, native window chrome, real switches and radio buttons, and icons for tools and model makers. |
 
@@ -225,7 +225,7 @@ When an account passes your first alert mark and you have another folder for the
 - No account, no telemetry and no keychain prompts. Usage Harbor never uses the OS keychain and never opens a tool's `auth.json` or other login file. A key that sits inside `.claude.json` is dropped in memory and never stored or sent.
 - The relay listens on 127.0.0.1 only, refuses other host names and any browser origin, and blocks OpenAI organization endpoints. Do not expose its port on a network or through a tunnel.
 - The window loads only local files under a strict content policy, with the spellchecker off so it never downloads dictionaries.
-- Two requests go out on their own: the daily price list from GitHub, and a daily check of the latest release through the GitHub API, which only shows a notice and, when you click, opens the installer for your computer or the release notes in your browser. **Update daily** and **Check for updates** turn them off.
+- Two requests go out on their own: the daily price list from GitHub, and a check of the latest release through the GitHub API when the app starts and every 6 hours. The check only shows a notice and, when you click, opens the installer for your computer or the release notes in your browser. **Update daily** and **Check for updates** turn them off.
 - App data lives in the operating system's app data folder. **Show folder** in **Sources and settings** opens it, and **Export CSV** saves every call.
 
 ## Optional: hard daily limits with the relay
@@ -287,7 +287,7 @@ macOS builds are ad hoc signed without notarization, and Windows builds are unsi
 <details>
 <summary><b>Does it send my data anywhere?</b></summary>
 <br>
-No. Your usage stays on your computer, and prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and a daily release check, and you can turn both off. The relay, the OpenAI Admin key and the Codex check only talk to the providers you already use, and only when you set them up. <a href="docs/privacy.md">docs/privacy.md</a> has the full list.
+No. Your usage stays on your computer, and prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and a release check every 6 hours, and you can turn both off. The relay, the OpenAI Admin key and the Codex check only talk to the providers you already use, and only when you set them up. <a href="docs/privacy.md">docs/privacy.md</a> has the full list.
 </details>
 
 <details>

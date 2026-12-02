@@ -29,7 +29,9 @@ const version = require("../package.json").version;
 const QUICK_EVERY = 20000;
 const FULL_EVERY = 600000;
 const PRICES_EVERY = 86400000;
-const UPDATES_EVERY = 86400000;
+const UPDATES_EVERY = 6 * 3600000;
+// A launch checks sooner, so a release that came out while the computer was off shows up soon after it starts.
+const UPDATES_AT_LAUNCH = 3600000;
 const CLAUDE_LIMITS_EVERY = 300000;
 const CODEX_CHECK_EVERY = 900000;
 const PLAN_DAYS = 30;
@@ -196,8 +198,8 @@ async function openUpdate(installer = true) {
 }
 
 // Only tells the person and points the browser at the installer. Nothing is downloaded or run by the app.
-async function checkForUpdate() {
-  if (!settings.checkUpdates || Date.now() - settings.updatesCheckedAt < UPDATES_EVERY) return;
+async function checkForUpdate(every = UPDATES_EVERY) {
+  if (!settings.checkUpdates || Date.now() - settings.updatesCheckedAt < every) return;
   saveSettings({ updatesCheckedAt: Date.now() });
   try {
     const response = await fetch("https://api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest", {
@@ -226,7 +228,7 @@ async function checkForUpdate() {
     }
     refreshSummary();
     notify();
-  } catch { /* Offline or rate limited. The next daily check tries again. */ }
+  } catch { /* Offline or rate limited. The next check tries again. */ }
 }
 
 // Every SQLite read touches the database's -shm file, so counting it would start a read every 20 seconds forever.
@@ -847,7 +849,7 @@ async function initialize() {
   // refreshPrices and checkForUpdate record their own failures, so these runs need no handler.
   void refreshPrices(false);
   setInterval(() => void refreshPrices(false), 3600000).unref();
-  void checkForUpdate();
+  void checkForUpdate(UPDATES_AT_LAUNCH);
   setInterval(() => void checkForUpdate(), 3600000).unref();
   setInterval(refreshSummary, 60000).unref();
 }
