@@ -427,6 +427,9 @@ function sparkline(peaks, sourceId, label) {
 
 const ORIGINS = { statusline: "Statusline", "claude-cache": "Cached by Claude Code", "claude-app": "Claude app", "codex-check": "Codex check", log: "Logs" };
 const capital = value => value ? value.charAt(0).toUpperCase() + value.slice(1) : null;
+// A seat's tier in words. Claude Code gives a Team or Enterprise seat a tier such as team_standard, and a personal plan
+// only as the organization type, such as claude_max.
+const tierName = info => (info?.seatTier ?? info?.orgType?.replace(/^claude_/, ""))?.split("_").map(capital).join(" ") || null;
 
 // Short age for a chip: "just now", "2 min ago", "3 h ago", "2 days ago".
 function age(iso) {
@@ -447,12 +450,12 @@ const seatHome = (kind, seat) => (state.accounts ?? []).find(a => a.kind === kin
 const homeName = home => home.isDefault ? "Default folder" : home.label;
 // Codex reports its plan with each reading. Claude's is the tier of the seat the reading belongs to.
 function planLabel(key, limit) {
-  const plan = limit?.plan ?? (key === "claude" ? seatHome("claude", limit?.seat)?.seats[0]?.seatTier : null);
+  const plan = limit?.plan ?? (key === "claude" ? tierName(seatHome("claude", limit?.seat)?.seats[0]) : null);
   return plan ? `${capital(plan)} plan` : "";
 }
 
 // Folder label, organization and seat tier. Never the email, which only Sources and settings shows.
-const seatInfo = (home, info = home.seats[0]) => [info?.orgName, capital(info?.seatTier)].filter(Boolean).join(" · ");
+const seatInfo = (home, info = home.seats[0]) => [info?.orgName, tierName(info)].filter(Boolean).join(" · ");
 const homeTitle = (home, info) => [homeName(home), seatInfo(home, info)].filter(Boolean).join(" · ");
 // A tool with no account folders, as Copilot CLI, has one reading for this computer, so it is never another account.
 function seatName(kind, seat) {
@@ -1254,7 +1257,8 @@ function toolCard(tool) {
   name.append(logo(tool.tool, tool.name), tool.name);
   if (tool.pick) name.append(el("span", "chip", "Most room"));
   const head = el("div", "card-head center");
-  head.append(name, el("span", "note", planLabel(tool.source, limit)));
+  // The plan named is the planned account's, as the lines below are. Only the default reading carries Codex's plan.
+  head.append(name, el("span", "note", planLabel(tool.source, plan.seat && plan.seat !== limit?.seat ? { seat: plan.seat } : limit)));
 
   const answer = el("div", "answer");
   if (tool.plans.length > 1) answer.append(seatPicker(tool, plan));
@@ -1541,7 +1545,7 @@ function renderAccounts() {
     const title = el("p", null, `${TOOL_NAMES[sourceId] ?? home.kind} · ${homeName(home)}`);
     title.append(el("span", home.added ? "chip" : "chip off", home.added ? "Read" : "Not added"));
     const seat = home.seats[0];
-    body.append(title, el("p", null, seat ? [seat.email, seat.orgName, capital(seat.seatTier), capital(seat.role)].filter(Boolean).join(" · ")
+    body.append(title, el("p", null, seat ? [seat.email, seat.orgName, tierName(seat), capital(seat.role)].filter(Boolean).join(" · ")
       : home.kind === "codex" ? "The account shows after a Codex check."
       : home.kind === "claude" ? "No account found in this folder." : `Usage Harbor reads no account file for ${TOOL_NAMES[sourceId] ?? home.kind}, so no account shows here.`));
     const where = el("p");

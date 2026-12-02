@@ -857,7 +857,7 @@ async function initialize() {
     return { session, posix: command("posix"), powershell: command("powershell"), crosses, notes: [
       ...(!crosses ? [] : from?.name && target?.name
         ? [`This moves the session from ${from.name} to ${target.name}. Check that the work may go there.`]
-        : ["Usage Harbor cannot tell that both folders use the same account, so treat this as a move to another account."]),
+        : ["Usage Harbor cannot tell whether both folders use the same account, so treat this as a move to another account."]),
       "The target folder needs its own copy of the session before the command can resume it.",
       // Claude Code and Gemini CLI look a session up under the folder they are started in.
       ...(tool === "claude" || tool === "gemini" ? ["Run the command from the project's folder."] : []),

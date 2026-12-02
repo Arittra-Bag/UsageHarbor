@@ -71,12 +71,13 @@ function writeFixtureLogs(home, now) {
 
 // Three Claude folders signed in to three organizations. The work seat's cached usage is past the first alert mark, and
 // its alert counts as already sent, so the run raises no desktop notification. The side seat has room, and the default
-// folder has no reading yet. Only the approved account keys are written.
+// folder has no reading yet. Only the approved account keys are written. The default one is personal, so, as Claude Code
+// writes it, its organization is named after the email and its plan is only the organization type.
 function writeFixtureAccounts(home, now) {
   const login = (org, name, type, tier) => ({ accountUuid: "acct-smoke", emailAddress: "smoke@example.com", organizationUuid: org,
     organizationName: name, organizationType: type, seatTier: tier, organizationRole: "member" });
   const resetsAt = new Date(now + 2 * 3600000).toISOString();
-  writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: login("org-smoke-home", "Personal", "claude_max", "max") }));
+  writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: login("org-smoke-home", "smoke@example.com's Organization", "claude_max", null) }));
   mkdirSync(path.join(home, ".claude-work"));
   writeFileSync(path.join(home, ".claude-work", ".claude.json"), JSON.stringify({ oauthAccount: login("org-smoke-work", "Acme", "claude_team", "standard"),
     cachedUsageUtilization: { fetchedAtMs: now - 120000, utilization: { five_hour: { utilization: 96, resets_at: resetsAt },
@@ -171,6 +172,7 @@ async function main() {
     // Codex and Copilot CLI both read their limits from logs.
     await limitsCard.getByText(/^Logs · /).nth(1).waitFor();
     assert.ok(!(await limitsCard.textContent()).includes("@example.com"), "The limits card must not show an email.");
+    assert.ok(!(await page.locator("#view-overview").textContent()).includes("@example.com"), "The overview must not show an email.");
     // Claude names the default seat's tier as its plan, as Codex names its plan.
     const claudePlan = limitsCard.locator(".limit-head", { hasText: "Claude Code" }).getByText(/ plan$/);
     await claudePlan.waitFor();
@@ -512,6 +514,9 @@ async function main() {
     if (shots) await page.screenshot({ path: path.join(shots, "suggestions.png"), fullPage: true });
     const claudeCard = page.locator("[aria-labelledby=sg-claude-title]");
     const lead = claudeCard.locator(".answer .mid");
+    // The card names the plan of the account it plans for.
+    const planName = claudeCard.locator(".card-head > .note");
+    assert.equal(await planName.textContent(), "Max plan");
     // A folder other than the default one starts Claude Code there through its folder variable, in either shell. The
     // walk picks the shell in other views, so each form is drawn here and the walk's choice goes back after.
     const side = seatNames.find(name => name.startsWith("side "));
@@ -533,6 +538,8 @@ async function main() {
     // other folder has a reading.
     await seatPick.selectOption({ label: "work · Acme · Standard" });
     await lead.getByText(/^The 5 hour limit is 96% used and resets at /).waitFor();
+    assert.equal(await planName.textContent(), "Standard plan");
+    assert.ok(!(await page.locator("#view-suggestions").textContent()).includes("@example.com"), "Suggestions must not show an email.");
     const roomy = /Switch to the (\w+) folder/.exec(await lead.textContent())?.[1];
     const start = await page.locator("#sg-claude-main").textContent();
     if (roomy === "default") assert.equal(start, "claude --model claude-sonnet-5-5");
@@ -645,6 +652,8 @@ async function main() {
     assert.equal(JSON.parse(readFileSync(path.join(profile, "settings.json"), "utf8")).surveyDismissed, true);
     // The README overview, taken once no banner or survey shows. The macOS command keeps the temp folder out of the picture.
     if (shots) {
+      // The last action's status line has nothing to do with the pictures.
+      await page.evaluate(() => say(""));
       await page.locator('a[href="#overview"]').first().click();
       await page.locator("[name=switch-shell][value=posix]").check();
       // The shot ends just under the window card, so no card is cut in half.
@@ -652,6 +661,14 @@ async function main() {
       const bottom = await page.locator("#window-use").evaluate(node => node.getBoundingClientRect().bottom + scrollY);
       await page.setViewportSize({ width: 1240, height: Math.ceil(bottom) + 12 });
       await shootThemes(page, shots, "readme-overview", "body");
+      // The README Suggestions shot ends under the first tool's table of models, so no card is cut mid row.
+      await page.locator('a[href="#suggestions"]').first().click();
+      const models = page.locator("#suggest-tools .card.suggest").first().locator("table");
+      await models.waitFor();
+      await page.setViewportSize({ width: 1240, height: 1900 });
+      const end = await models.evaluate(node => node.getBoundingClientRect().bottom + scrollY);
+      await page.setViewportSize({ width: 1240, height: Math.ceil(end) + 12 });
+      await shootThemes(page, shots, "readme-suggestions", "body");
     }
     assert.deepEqual(problems, []);
 

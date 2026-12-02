@@ -27,10 +27,10 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/limits-dark.png">
-    <img src="docs/images/limits-light.png" width="100%" alt="Plan limits with made-up sample data: two Claude Code accounts side by side, a Codex limit read from logs, and the card that offers to continue on another folder">
+    <img src="docs/images/limits-light.png" width="100%" alt="Plan limits with made-up sample data: three Claude Code accounts, each with its plan, Codex and Copilot CLI limits read from logs, and the top of the card that offers to continue in another folder">
   </picture>
 </p>
-<p align="center"><sub>Two accounts and the switch card, running on made-up sample data. It follows your light or dark setting.</sub></p>
+<p align="center"><sub>Each account's limits, running on made-up sample data. It follows your light or dark setting.</sub></p>
 
 ## Your first minute
 
@@ -47,7 +47,7 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-    <img src="docs/images/overview-light.png" width="100%" alt="The Usage Harbor overview with made-up sample data: cost for the last 30 days, plan value, Claude Code and Codex plan limits marked Actual, the card that offers to continue on another folder, and what used the current window">
+    <img src="docs/images/overview-light.png" width="100%" alt="The Usage Harbor overview with made-up sample data: cost for the last 30 days, plan value, Claude Code, Codex and Copilot CLI plan limits marked Actual, the card that offers to continue in another folder, and what used the current window">
   </picture>
 </p>
 <p align="center"><sub>The overview, running on made-up sample data. It follows your light or dark setting.</sub></p>
@@ -76,6 +76,14 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 | **Update notice** | A check when the app starts and every 6 hours tells you when a newer release is out: a notice in the window, an item at the top of the menu bar or tray menu, and one notification per version. **Download** opens the installer for your computer in your browser. The app never downloads or runs anything by itself. |
 | **Smaller download** | macOS disk images use lzma compression, about 23% smaller than before, and the app ships with English locale files only. |
 | **Looks at home** | System, Light and Dark appearance, native window chrome, real switches and radio buttons, and icons for tools and model makers. |
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/suggestions-dark.png">
+    <img src="docs/images/suggestions-light.png" width="100%" alt="Suggestions with made-up sample data: a work account's 5 hour limit is 96% used, so the Claude Code card points to the side folder with the most room, shows the room left in each account, and lists a model for each kind of work with its price and source">
+  </picture>
+</p>
+<p align="center"><sub>Suggestions, running on made-up sample data. It follows your light or dark setting.</sub></p>
 
 ## Install
 

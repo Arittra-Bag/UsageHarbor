@@ -106,17 +106,24 @@ test("Claude shows each seat's tier as its plan, and each bridge control names i
     { kind: "claude", label: "default", isDefault: true, seats: [{ seat: "h1", seatTier: "max" }] },
     { kind: "claude", label: "work", isDefault: false, seats: [{ seat: "h2", seatTier: "standard" }] },
     { kind: "claude", label: "lab", isDefault: false, seats: [] },
+    // As Claude Code writes them: a personal plan only as the organization type, a Team seat as team_standard.
+    { kind: "claude", label: "own", isDefault: false, seats: [{ seat: "h3", seatTier: null, orgType: "claude_max" }] },
+    { kind: "claude", label: "team", isDefault: false, seats: [{ seat: "h4", seatTier: "team_standard", orgType: "claude_team" }] },
     { kind: "codex", label: "default", isDefault: true, seats: [] }] };
   const run = expression => JSON.parse(vm.runInNewContext(`${code}\nJSON.stringify(${expression})`, { state }));
   assert.deepStrictEqual(run(`[planLabel("claude", { plan: null, seat: "h1" }), planLabel("claude", { plan: null, seat: "h2" }),
     planLabel("claude", { kind: "estimate", plan: null }), planLabel("claude", { plan: null, seat: "gone" }), planLabel("codex", { plan: "pro" }),
     planLabel("codex", { plan: null }), planLabel("claude", undefined)]`),
   ["Max plan", "Standard plan", "Max plan", "", "Pro plan", "", "Max plan"]);
+  assert.deepStrictEqual(run(`[planLabel("claude", { plan: null, seat: "h3" }), planLabel("claude", { plan: null, seat: "h4" }),
+    tierName({ seatTier: "enterprise_premium" }), tierName({ orgType: "claude_pro" }), tierName({}), tierName(undefined)]`),
+  ["Max plan", "Team Standard plan", "Enterprise Premium", "Pro", null, null]);
   assert.deepStrictEqual(run(`[bridgeName({ isDefault: true, label: "default", installed: false }), bridgeName({ isDefault: false, label: "work", installed: true }),
     bridgeName({ isDefault: false, label: "lab", installed: false })]`), ["Show real limits from the default Claude Code folder",
     "Undo the limits line in the work Claude Code folder", "Show real limits from the lab Claude Code folder"]);
-  // Both plan labels go through the helper, so the Claude card and its Suggestions card agree.
+  // Both plan labels go through the helper. The Suggestions card names the planned account's plan, not the default one's.
   assert.equal(js.match(/planLabel\(/g).length, 3);
+  assert.match(js, /planLabel\(tool\.source, plan\.seat && plan\.seat !== limit\?\.seat \? \{ seat: plan\.seat \} : limit\)/);
 });
 
 test("Sources and settings starts every path at ~", () => {
