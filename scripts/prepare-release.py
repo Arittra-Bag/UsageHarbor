@@ -31,8 +31,7 @@ for job, suffix in targets.items():
     # electron-builder puts the package.json version in every installer name.
     if version not in source.name:
         raise SystemExit(f"{source.name} was not built as version {version}")
-    with source.open("rb") as installer:
-        digest = hashlib.file_digest(installer, "sha256").hexdigest()
+    digest = hashlib.sha256(source.read_bytes()).hexdigest()
     target = f"UsageHarbor-{version}-{suffix}"
     source.rename(output / target)
     checksums.append(f"{digest}  {target}")
@@ -40,4 +39,5 @@ for job, suffix in targets.items():
     stable = f"UsageHarbor-{suffix}"
     shutil.copyfile(output / target, output / stable)
     checksums.append(f"{digest}  {stable}")
-(output / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n")
+# newline keeps LF on Windows too, as sha256sum -c reads a CR as part of the name.
+(output / "SHA256SUMS.txt").write_text("\n".join(checksums) + "\n", newline="\n")
