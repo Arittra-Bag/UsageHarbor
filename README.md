@@ -27,10 +27,10 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/limits-dark.png">
-    <img src="docs/images/limits-light.png" width="100%" alt="Plan limits with made-up sample data: two Claude Code accounts side by side, a Codex limit read from logs, and the card that offers to continue on another folder">
+    <img src="docs/images/limits-light.png" width="100%" alt="Plan limits with made-up sample data: three Claude Code accounts, each with its plan, Codex and Copilot CLI limits read from logs, and the top of the card that offers to continue in another folder">
   </picture>
 </p>
-<p align="center"><sub>Two accounts and the switch card, running on made-up sample data. It follows your light or dark setting.</sub></p>
+<p align="center"><sub>Each account's limits, running on made-up sample data. It follows your light or dark setting.</sub></p>
 
 ## Your first minute
 
@@ -47,7 +47,7 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-    <img src="docs/images/overview-light.png" width="100%" alt="The Usage Harbor overview with made-up sample data: cost for the last 30 days, plan value, Claude Code and Codex plan limits marked Actual, the card that offers to continue on another folder, and what used the current window">
+    <img src="docs/images/overview-light.png" width="100%" alt="The Usage Harbor overview with made-up sample data: cost for the last 30 days, plan value, Claude Code, Codex and Copilot CLI plan limits marked Actual, the card that offers to continue in another folder, and what used the current window">
   </picture>
 </p>
 <p align="center"><sub>The overview, running on made-up sample data. It follows your light or dark setting.</sub></p>
