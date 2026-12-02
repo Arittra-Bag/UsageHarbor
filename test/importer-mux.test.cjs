@@ -88,3 +88,21 @@ test('Mux reads a hostile project path in linear time', async (t) => {
   assert.ok(Date.now() - began < 1000);
   assert.equal(rows[0].project, 'x');
 });
+
+// Mux 0.32 ships as Xum: ~/.xum is the home, XUM_ROOT the override, and ~/.mux may stay as a link to the new folder.
+test('Mux reads the renamed ~/.xum home once and honours XUM_ROOT', async (t) => {
+  const home = tempHome(t);
+  fixture(join(home, '.xum'));
+  fs.symlinkSync(join(home, '.xum'), join(home, '.mux'));
+  const { rows, summary } = await run({ home });
+  assert.equal(summary.found, true);
+  assert.equal(summary.files, 2);
+  assert.equal(rows.length, 2);
+  assert.equal(rows[0].project, 'harbor');
+
+  const root = join(home, 'elsewhere', 'xum');
+  fixture(root);
+  const moved = await run({ home, env: { XUM_ROOT: root, MUX_ROOT: join(home, 'nowhere') } });
+  assert.deepEqual(moved.summary.roots, [join(root, 'sessions')]);
+  assert.equal(moved.rows.length, 2);
+});

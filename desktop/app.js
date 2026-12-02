@@ -202,7 +202,7 @@ function render() {
   // Every unsigned macOS download needs the same one-time permission, so the notice says so before it surprises.
   if (state.update) {
     // Finder will not replace an app that is still running, so the Mac note says to quit from the menu bar first.
-    text("update-text", `Usage Harbor ${state.update.version} is out.${/Mac/.test(navigator.platform) ? " Quit Usage Harbor from the menu bar before you replace it in Applications. macOS then asks you to allow it once more in Privacy & Security, as it did the first time." : ""}`);
+    text("update-text", `Usage Harbor ${state.update.version} is out.${/Mac/.test(navigator.platform) ? " With the download, quit Usage Harbor from the menu bar before you replace it in Applications. macOS then asks you to allow it once more in Privacy & Security, as it did the first time." : ""}`);
     // With this system's installer known, the button downloads it and the notes sit beside it. Without, it opens the notes.
     text("open-release", state.update.download ? `Download ${state.update.version}` : "See what is new");
     get("open-release-notes").hidden = !state.update.download;
@@ -211,7 +211,7 @@ function render() {
     // On Linux the script runs sudo apt-get, which can ask for a password, so only macOS and Windows say "No prompt".
     let note = "Run this in Terminal to install or update. sudo may ask for your password.";
     if (windows) note = "No prompt: run this in PowerShell to install or update.";
-    else if (/Mac/.test(navigator.platform)) note = "No prompt: run this in Terminal to install or update.";
+    else if (/Mac/.test(navigator.platform)) note = "Or skip the download, and the prompt: run this in Terminal to install or update.";
     text("install-note", note);
     text("install-command", windows ? "irm https://usage-harbor.vercel.app/install.ps1 | iex" : "curl -fsSL https://usage-harbor.vercel.app/install.sh | sh");
   }
@@ -295,7 +295,7 @@ function renderOverview() {
   if (paid.length) {
     const monthly = paid.reduce((sum, p) => sum + plans[p].monthly, 0);
     const value = paid.reduce((sum, p) => sum + (plans[p].value ?? 0), 0);
-    text("plan-ratio", `${(value / monthly).toFixed(1)}×`);
+    text("plan-ratio", `${planRatio(value / monthly)}×`);
     const tools = paid.map(p => p === "anthropic" ? "Claude Code" : "Codex").join(" and ");
     text("plan-note", `Your plans cost ${money(monthly)} a month. ${tools} used ${money(value)} at API prices in the last 30 days.`);
   } else text("plan-ratio", "");
@@ -315,6 +315,12 @@ function renderOverview() {
   renderModels();
   renderProjects();
   renderInsights();
+}
+
+// One decimal would read 0.0× under 0.1×, so small values keep two significant digits.
+function planRatio(ratio) {
+  if (ratio >= 0.1) return ratio.toFixed(1);
+  return ratio > 0 ? ratio.toLocaleString("en-US", { maximumSignificantDigits: 2 }) : "0";
 }
 
 const LIMIT_TOOLS = [["claude", "claude-code", "Claude Code"], ["codex", "codex", "Codex"], ["copilot", "copilot", "Copilot CLI"]];
@@ -348,7 +354,8 @@ function when(value) {
 }
 
 const windowName = w => {
-  const name = String(w.name ?? "Limit");
+  // The same display name as limitName in alerts.cjs.
+  const name = w.name === "premium requests" ? "AI credits" : String(w.name ?? "Limit");
   return name.charAt(0).toUpperCase() + name.slice(1) + (w.windowMinutes ? " limit" : "");
 };
 
@@ -516,36 +523,47 @@ function renderLimits() {
   renderSwitch();
 }
 
-const SESSION_SOURCES = { claude: "claude-code", codex: "codex" };
+// The tools the switch card resumes in another folder: kind, source id and name. Gemini CLI has no limit reading.
+const SWITCH_TOOLS = [["claude", "claude-code", "Claude Code"], ["codex", "codex", "Codex"], ["gemini", "gemini", "Gemini CLI"]];
+const SESSION_SOURCES = Object.fromEntries(SWITCH_TOOLS.map(([kind, source]) => [kind, source]));
 let switchTo = null;
 let switchAsk = null;
 let switchNow = null;
 let switchCopied = "";
+// Opened by the person while no seat is near a limit. An urgent offer is always open.
+let switchOpen = false;
 // The handoff strip: open (dashed), picked (drawn), done (the copy went through) or fail.
 let switchFlow = "open";
 
-// The first Claude Code or Codex seat at or above the first alert mark that has another folder of its tool to go to.
-function switchOffer() {
-  const first = Math.min(...thresholdsOf());
-  for (const [kind, , toolName] of LIMIT_TOOLS.filter(([kind]) => SESSION_SOURCES[kind])) {
-    // A folder added by hand outside the usual names is read, but main refuses it as a switch target.
-    const homes = (state.accounts ?? []).filter(a => a.kind === kind && a.found);
-    for (const reading of state.limits?.[kind]?.bySeat ?? []) {
-      const used = Math.max(0, ...reading.windows.map(w => w.usedPercent ?? 0));
-      const from = seatHome(kind, reading.seat);
-      const targets = homes.filter(home => home !== from);
-      if (used >= first && targets.length) return { kind, toolName, reading, used, from, targets };
-    }
-  }
-  return null;
+const seatUse = reading => Math.max(0, ...reading.windows.map(w => w.usedPercent ?? 0));
+// A folder's highest use across the readings of its seat, or null without one. A seatless reading is the default folder's.
+function homeUse(kind, home) {
+  const mine = (state.limits?.[kind]?.bySeat ?? []).filter(r => r.seat ? home.seats.some(s => s.seat === r.seat) : home.isDefault);
+  return mine.length ? Math.max(...mine.map(seatUse)) : null;
 }
 
-// The newest session of the tool. Sessions do not name their folder, so the card shows which one it picked.
-function latestSession(kind) {
-  const newest = (state.sessions ?? []).filter(s => s.source === SESSION_SOURCES[kind] && s.id)
-    .sort((a, b) => Date.parse(b.endedAt ?? b.startedAt) - Date.parse(a.endedAt ?? a.startedAt))[0];
-  const used = state.windowUse?.[kind]?.bySession?.find(s => s.session);
-  return newest ?? (used ? { id: used.session, folder: used.folder } : null);
+// One offer per tool with two or more found folders, busiest first, so switching is always within reach. Each starts
+// from its seat with the highest usage and is urgent once that seat is at or above the first alert mark. Targets come
+// with their own use, the most room first: below the mark from the lowest, then no reading, then at or above the mark.
+function switchOffers() {
+  const first = Math.min(...thresholdsOf());
+  const offers = [];
+  for (const [kind, , toolName] of SWITCH_TOOLS) {
+    // A folder added by hand outside the usual names is read, but main refuses it as a switch target.
+    const homes = (state.accounts ?? []).filter(a => a.kind === kind && a.found);
+    if (homes.length < 2) continue;
+    const top = (state.limits?.[kind]?.bySeat ?? []).reduce((best, r) => !best || seatUse(r) > seatUse(best) ? r : best, null);
+    // With no reading yet the default folder stands in, so the card still opens.
+    const reading = top ?? { seat: null, windows: [] };
+    const used = top ? seatUse(top) : null;
+    const from = seatHome(kind, reading.seat);
+    const rank = home => home.used === null ? 1 : home.used < first ? 0 : 2;
+    const targets = homes.filter(home => home !== from).map(home => ({ ...home, used: homeUse(kind, home) }))
+      .sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
+    offers.push({ kind, toolName, reading, used, from, targets, urgent: used !== null && used >= first, full: targets.every(home => rank(home) === 2), first,
+      limited: LIMIT_TOOLS.some(([key]) => key === kind) });
+  }
+  return offers.sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
 }
 
 // The home folder is the one that holds the default Claude or Codex folder. A folder named by an environment variable
@@ -564,31 +582,57 @@ function tilde(value) {
 }
 
 // The main process names the tool by its id in errors, so the card says its name instead.
-const switchProse = (message, toolName) => tilde(String(message).replace(/\b(claude|codex) session\b/g, `${toolName} session`).replace(/ under /g, " in "));
+const switchProse = (message, toolName) => tilde(String(message).replace(/\b(claude|codex|gemini) session\b/g, `${toolName} session`).replace(/ under /g, " in "));
 
 // A POSIX shell expands ~ right after = in an assignment. PowerShell keeps it literal, so its line keeps the full path.
 function shortCommand(command) {
   const home = homeFolder();
-  return home && !home.includes("'") ? command.replace(`='${home}/`, "=~/'") : command;
+  return home && !home.includes("'") ? command.replace(`='${home}/`, "=~/'").replace(`='${home}' `, "=~ ") : command;
 }
 
 function renderSwitch() {
-  const offer = switchOffer();
-  get("switch").hidden = !offer;
-  if (!offer) return;
+  const offers = switchOffers();
+  get("switch").hidden = !offers.length;
+  if (!offers.length) return;
+  // The folder picked decides the tool, so every tool with two folders stays reachable from one card.
+  const offer = offers.find(o => o.targets.some(home => home.id === switchTo)) ?? offers[0];
   const { kind, toolName, reading, used, from, targets } = offer;
-  if (!targets.some(home => home.id === switchTo)) switchTo = targets[0].id;
-  const to = targets.find(home => home.id === switchTo);
-  text("switch-title", `Continue on ${to.isDefault ? "the default folder" : to.label}`);
-  text("switch-why", `${toolName} on ${seatName(kind, reading.seat)} is at ${Math.round(used)}% of a plan limit. You can carry on in another folder signed in to another of your accounts. Usage Harbor runs nothing: you copy the command and run it yourself.`);
+  // Until the person picks one, the folder with the most room is picked.
+  const to = targets.find(home => home.id === switchTo) ?? targets[0];
+  const urgent = offers[0].urgent;
+  // The steps never fold away under the person's focus, as when a limit resets while they read the command.
+  if (!urgent && [get("switch-pick"), get("switch-more")].some(node => node.contains(document.activeElement))) switchOpen = true;
+  const open = urgent || switchOpen;
+  const toggle = get("switch-open");
+  toggle.hidden = urgent;
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.textContent = open ? "Hide the steps" : "Show the steps";
+  get("switch-pick").hidden = get("switch-more").hidden = !open;
+  const seat = seatName(kind, reading.seat);
+  const carry = offer.full ? `Every other ${toolName} folder is at or above ${offer.first}% too, so none has much room left.`
+    : "You can carry on in another folder signed in to another of your accounts.";
+  const folder = home => home.isDefault ? "the default folder" : home.label;
+  text("switch-title", urgent ? `Continue on ${folder(to)}` : "Continue in another folder");
+  text("switch-why", offer.urgent ? `${toolName} on ${seat} is at ${Math.round(used)}% of a plan limit. ${carry} Usage Harbor runs nothing: you copy the command and run it yourself.`
+    : !offer.limited ? `Usage Harbor reads no plan limit for ${toolName}. ${carry}`
+    : used === null ? `No ${toolName} folder has a plan limit reading yet. ${carry}`
+    : `${toolName} is busiest on ${seat}, at ${Math.round(used)}% of a plan limit. ${carry}`);
   const select = get("switch-to");
   if (document.activeElement !== select) {
-    select.replaceChildren(...targets.map(home => {
-      const option = el("option", null, homeTitle(home));
-      option.value = home.id;
-      return option;
+    const option = (home, o) => {
+      const room = home.used !== null ? `${Math.round(home.used)}% used` : o.limited ? "no reading yet" : "no limit reading";
+      const item = el("option", null, `${homeTitle(home)} · ${room}`);
+      item.value = home.id;
+      return item;
+    };
+    // With more than one tool the folders are grouped under the tool's name.
+    select.replaceChildren(...offers.length < 2 ? targets.map(home => option(home, offer)) : offers.map(o => {
+      const group = el("optgroup");
+      group.label = o.toolName;
+      group.append(...o.targets.map(home => option(home, o)));
+      return group;
     }));
-    select.value = switchTo;
+    select.value = to.id;
   }
   for (const radio of document.querySelectorAll("[name=switch-shell]")) radio.checked = radio.value === shell;
   // The strip's nodes carry the tool's mark and the same seat and folder names as the card, never an email.
@@ -600,29 +644,49 @@ function renderSwitch() {
   node("flow-from", from, from?.seats.find(s => s.seat === reading.seat));
   node("flow-to", to);
 
-  const session = latestSession(kind);
-  text("switch-session", session
-    ? `Your latest ${toolName} session: ${tilde(session.folder) ?? "no folder"}${session.endedAt ? `, ${ago(session.endedAt)}` : ""}.`
-    : `No ${toolName} session is known in this range, so there is no command to show yet. Pick a longer range or start a session first.`);
-  get("switch-body").hidden = get("switch-flow").hidden = !session;
-  if (!session) return;
-  const input = { tool: kind, fromSeat: reading.seat ?? from?.seats[0]?.seat ?? null, toId: to.id, sessionId: session.id };
+  // The session comes from the folder being left, and main looks only in a folder it found on disk.
+  if (!from?.found) {
+    text("switch-session", "Usage Harbor cannot tell which folder holds this account's sessions, so there is no command to show.");
+    get("switch-body").hidden = get("switch-flow").hidden = true;
+    return;
+  }
+  const input = { tool: kind, fromId: from.id, toId: to.id };
   const key = JSON.stringify(input);
-  if (switchAsk?.key !== key) {
-    switchAsk = { key, result: null };
-    switchCopied = "";
-    if (switchFlow !== "open") switchFlow = "picked";
-    const answer = result => { if (switchAsk.key === key) { switchAsk.result = result; renderSwitch(); } };
+  // An import can bring a newer session, so the folder is looked at again then.
+  if (switchAsk?.key !== key || switchAsk.at !== state.updatedAt) {
+    const last = switchAsk?.key === key ? switchAsk.result : null;
+    switchAsk = { key, at: state.updatedAt, result: last };
+    const answer = result => {
+      if (switchAsk.key !== key) return;
+      // Another pair of folders or another session starts the strip and the copy note over.
+      if (!last || last.session?.id !== result.session?.id) {
+        switchCopied = "";
+        if (switchFlow !== "open") switchFlow = "picked";
+      }
+      switchAsk.result = result;
+      renderSwitch();
+    };
     harbor.switchCommand(input).then(answer, error => answer({ error: errorText(error) }));
   }
+  const result = switchAsk.result;
+  const session = result?.session;
+  text("switch-session", !result ? "" : result.error ? switchProse(result.error, toolName) : session
+    ? `Your latest ${toolName} session in ${folder(from)}${sessionFolder(kind, session.id)}, ${ago(session.at)}.`
+    : `No ${toolName} session was found in ${folder(from)}, so there is no command to show.`);
+  get("switch-body").hidden = get("switch-flow").hidden = !session;
+  if (!session) return;
   get("switch-flow").className = "flow phase-" + switchFlow;
-  switchNow = { tool: kind, toolName, fromId: from?.id, toId: to.id, sessionId: session.id };
-  const result = switchAsk.result ?? {};
-  text("switch-command", result.error ? switchProse(result.error, toolName) : (shell === "windows" ? result.powershell : result.posix && shortCommand(result.posix)) ?? "");
+  switchNow = { tool: kind, toolName, fromId: from.id, toId: to.id, sessionId: session.id };
+  text("switch-command", shell === "windows" ? result.powershell : shortCommand(result.posix));
   get("switch-cross").hidden = !result.crosses;
   get("switch-notes").replaceChildren(...(result.notes ?? []).map(note => el("li", null, switchProse(note, toolName))));
-  get("switch-copy").disabled = !from;
-  text("switch-copied", from ? switchCopied : "Usage Harbor cannot tell which folder this seat's sessions are in, so it cannot copy one.");
+  text("switch-copied", switchCopied);
+}
+
+// The project folder of a session the ledger has read, for the card's line. A folder not yet added has none.
+function sessionFolder(kind, id) {
+  const folder = (state.sessions ?? []).find(s => s.source === SESSION_SOURCES[kind] && s.id === id)?.folder;
+  return folder ? `: ${tilde(folder)}` : "";
 }
 
 function renderWindowUse() {
@@ -679,6 +743,7 @@ function renderWindowUse() {
     const row = el("tr");
     const where = el("td", "session");
     where.append(el("b", null, m.folder ?? "No folder"));
+    where.title = m.folder ?? "";
     // A weekly window spans days, so rows from before today carry their day.
     row.append(el("td", "muted", when(m.at)), where, el("td", null, m.model ?? "Unknown model"),
       el("td", "num", compact(m.input)), el("td", "num muted", percent(m.cachedShare)), el("td", "num strong", money(m.cost)));
@@ -702,6 +767,10 @@ function renderChart() {
   get("chart-readout").hidden = empty;
   get("axis").hidden = empty;
   get("chart-empty").hidden = !empty;
+  // Calls decide whether anything was used, so calls with no price yet say so instead of "Nothing was used".
+  const calls = buckets.reduce((sum, b) => sum + (b.calls ?? 0), 0);
+  text("chart-empty", calls ? `${plural(calls, "call", "calls")} in this range ${calls === 1 ? "has" : "have"} no price yet, so there is no cost to chart. By model names each model without a price.`
+    : "Nothing was used in this range. Pick a longer range or come back after your next session.");
   if (empty) return;
 
   const height = 184;
@@ -775,14 +844,18 @@ function shownRows(id, rows, limit, noun) {
 }
 
 function renderModels() {
-  const models = (state.models ?? []).filter(m => m.cost > 0);
+  // A model with calls but no price stays listed, marked No price, so the person can see which one to price.
+  const models = (state.models ?? []).filter(m => m.cost > 0 || m.unpriced > 0);
+  const priced = models.filter(m => m.cost > 0).length;
   const vital = models.filter(m => m.vital).length;
-  text("vital-note", models.length ? `${count(vital)} of ${plural(models.length, "model makes", "models make")} up 80% of the cost` : "Models appear here after their first priced call.");
+  text("vital-note", priced ? `${count(vital)} of ${plural(priced, "model makes", "models make")} up 80% of the cost`
+    : models.length ? "No model here has a price yet." : "Models appear here after their first call.");
   const top = Math.max(...models.map(m => m.cost), 0) || 1;
   get("models").replaceChildren(...shownRows("models", models, 6, "models").map(m => {
     const width = Math.max(2, m.cost / top * 100);
     const item = rankItem(m.name, (m.tools ?? []).join(", "), m.cost, [[m.vital ? "vital" : "minor", width]], makerLogo(m.name));
     if (m.vital) item.querySelector(".name").append(el("span", "sr", "Part of the top 80%"));
+    if (!(m.cost > 0)) item.querySelector(".cost").textContent = "No price";
     return item;
   }));
 }
@@ -866,7 +939,10 @@ function renderInsights() {
     const all = rhythm.flat().reduce((a, b) => a + b, 0);
     const weekend = rhythm.slice(5).flat().reduce((a, b) => a + b, 0);
     const share = all ? weekend / all : 0;
-    text("rhythm-note", `That stretch carries ${percent(busiest.share)} of spend. ` + (share < 0.1 ? "Weekends are quiet." : `Weekends carry ${percent(share)}.`));
+    // A weekday pattern needs two full weeks, or one quiet weekend would read as a habit.
+    const weeks = (insights.historyDays ?? 0) > 14;
+    text("rhythm-note", `That stretch carries ${percent(busiest.share)} of spend. ` + (!weeks ? "Weekday patterns show after two full weeks."
+      : share < 0.1 ? "Weekends are quiet." : `Weekends carry ${percent(share)}.`));
   } else {
     text("rhythm-big", "Still learning");
     text("rhythm-note", "A few more days of use and your busiest hours show up here.");
@@ -900,9 +976,11 @@ function renderActivity() {
   const active = days.filter(d => d.cost > 0);
   get("calendar").setAttribute("aria-label", `Daily spend over the last 26 weeks. ${money(active.reduce((s, d) => s + d.cost, 0))} across ${plural(active.length, "active day", "active days")}. Use the arrow keys to read each day.`);
   const { longestStreak, biggestDay } = state.insights ?? {};
+  // Calls decide whether anything was used, so days with calls but no price yet are not called empty.
+  const used = days.filter(d => d.calls > 0).length;
   text("calendar-note", active.length
     ? `Longest streak: ${plural(longestStreak ?? 0, "day", "days in a row")}.` + (biggestDay ? ` Biggest day: ${money(biggestDay.cost)} on ${dayMonth.format(localDay(biggestDay.day))}.` : "")
-    : "No usage in the last six months yet.");
+    : used ? `Calls on ${plural(used, "day", "days")}, with no price yet, so the calendar has no cost to shade.` : "No usage in the last six months yet.");
 
   const rhythm = state.rhythm ?? [];
   const peak = Math.max(0, ...rhythm.flat());
@@ -1045,13 +1123,16 @@ async function loadSuggestions() {
   if (state) renderSuggestions();
 }
 
-// Where each copied line goes, in each tool's own terms.
+// Where each copied line goes, in each tool's own terms. {dir} is the folder of the seat the card plans for.
 const WHERE = {
   "claude-code": { main: "Type it in Claude Code. It switches this session and becomes the default for new ones.",
+    start: "Run it in a terminal from your project's folder. It starts a new Claude Code session with that folder's account and this model.",
     sub: "Goes in a subagent's file in .claude/agents.", roles: "Line for a subagent",
     prompt: "Paste it into Claude Code and write your task after Task:. Claude picks each subagent's model by these aliases.",
-    pins: "Add these to the env block of ~/.claude/settings.json and start a new session, so haiku, sonnet and opus stay on the versions above. Remove them to follow newer versions." },
-  codex: { main: "Goes near the top of ~/.codex/config.toml. New sessions use it.", sub: "Goes at the end of ~/.codex/config.toml.", roles: "Lines for an agent file",
+    pins: "Add these to the env block of {dir}/settings.json and start a new session, so haiku, sonnet and opus stay on the versions above. Remove them to follow newer versions." },
+  codex: { main: "Goes near the top of {dir}/config.toml. New sessions use it.",
+    start: "Run it in a terminal from your project's folder. It starts a new Codex session with that folder's account and this model.",
+    sub: "Goes at the end of {dir}/config.toml.", roles: "Lines for an agent file",
     prompt: "Paste it into Codex and write your task after Task:. A model and effort asked for in a prompt win over the [agents] defaults." },
   copilot: { main: "Type it in Copilot CLI. It switches this session only. Put --global after /model to make it the default for new sessions too.",
     sub: "Goes in the frontmatter of an agent file in ~/.copilot/agents or .github/agents, beside its description.", roles: "Line for an agent file",
@@ -1088,15 +1169,40 @@ function part(title, ...content) {
   return box;
 }
 
-// A verdict in bold, why, and the line to copy with where it goes.
+// A verdict in bold, why, and the line to copy with where it goes. A command that starts the tool comes in the shell
+// picked for the other commands.
 function advice(toolName, title, item, id, where) {
   const box = part(title);
   const why = el("p");
   if (item.head) why.append(el("b", null, item.head), " ");
   why.append(item.text);
   box.append(why);
-  if (item.line) box.append(codeBlock(id, item.line, `Copy the ${toolName} ${title.toLowerCase()} line`), el("p", "note", where));
+  const line = item.start ? (shell === "windows" ? item.start.powershell : shortCommand(item.start.posix)) : item.line;
+  if (line) box.append(codeBlock(id, line, `Copy the ${toolName} ${title.toLowerCase()} line`), el("p", "note", where));
   return box;
+}
+
+// The seat each card plans for once the person picks one, by limit source. Until then, or once that seat is gone, a
+// card plans for the seat with the most room.
+const plannedSeat = new Map();
+function seatPicker(tool, plan) {
+  const select = el("select");
+  select.id = `sg-${tool.source}-seat`;
+  select.append(...tool.plans.map((item, i) => {
+    const option = el("option", null, seatName(tool.source, item.seat));
+    option.value = String(i);
+    return option;
+  }));
+  select.value = String(tool.plans.findIndex(item => item.seat === plan.seat));
+  select.addEventListener("change", () => {
+    plannedSeat.set(tool.source, tool.plans[Number(select.value)].seat);
+    renderSuggestions();
+  });
+  const box = el("span", "select");
+  box.append(select);
+  const label = el("label", "field", "Plan for");
+  label.append(box);
+  return label;
 }
 
 function rolesTable(tool, id, where) {
@@ -1135,7 +1241,11 @@ function rolesTable(tool, id, where) {
 
 function toolCard(tool) {
   const id = `sg-${tool.source}`;
-  const where = WHERE[tool.tool];
+  const plan = tool.plans.find(item => plannedSeat.has(tool.source) && item.seat === plannedSeat.get(tool.source)) ?? tool;
+  // Files the lines go in sit in the planned seat's folder.
+  const home = seatHome(tool.source, plan.seat);
+  const dir = home ? tilde(home.dir) : `~/.${tool.source}`;
+  const where = Object.fromEntries(Object.entries(WHERE[tool.tool]).map(([key, value]) => [key, value.replace("{dir}", dir)]));
   const limit = state.limits?.[tool.source];
   const card = el("section", "card suggest");
   card.setAttribute("aria-labelledby", id + "-title");
@@ -1147,16 +1257,19 @@ function toolCard(tool) {
   head.append(name, el("span", "note", planLabel(tool.source, limit)));
 
   const answer = el("div", "answer");
-  answer.append(el("p", "mid", tool.answer));
-  if (tool.estimate) answer.append(el("p", "note", tool.estimate));
+  if (tool.plans.length > 1) answer.append(seatPicker(tool, plan));
+  answer.append(el("p", "mid", plan.answer));
+  if (plan.estimate) answer.append(el("p", "note", plan.estimate));
 
-  // Every seat's bars. The planner reads the default account only, so only its bars carry hours left.
+  // Every seat's bars, each with the hours of work its own plan finds left.
   const room = part("Room left");
-  const notes = Object.fromEntries(tool.room.map(window => [window.name, window.text]));
   const seats = limit?.bySeat ?? [];
   if (seats.length) {
     const list = el("div", "seats");
-    list.append(...seats.map(reading => seatRow(tool.source, reading, tool.name, "sg-", limit.kind === "actual" && reading.seat === limit.seat ? notes : null)));
+    list.append(...seats.map(reading => {
+      const own = tool.plans.find(item => item.seat === reading.seat);
+      return seatRow(tool.source, reading, tool.name, "sg-", own && Object.fromEntries(own.room.map(window => [window.name, window.text])));
+    }));
     room.append(list);
   } else {
     const none = el("p", "note", `No limit reading from ${tool.name} yet. `);
@@ -1167,7 +1280,8 @@ function toolCard(tool) {
   }
 
   const models = el("div", "models");
-  models.append(advice(tool.name, "Main model", tool.main, id + "-main", where.main), advice(tool.name, "Subagents", tool.subagents, id + "-sub", where.sub));
+  models.append(advice(tool.name, "Main model", plan.main, id + "-main", plan.main.start ? where.start : where.main),
+    advice(tool.name, "Subagents", plan.subagents, id + "-sub", where.sub));
   // With two lines the first is the count and the second how to redeem, which reads as a note.
   const [first, ...rest] = tool.resets;
   const resets = part("Resets", el("p", rest.length ? null : "note", first), ...rest.map(line => el("p", "note", line)));
@@ -1177,7 +1291,7 @@ function toolCard(tool) {
     note.append(sourceLink(item)[0], `, checked ${fullDay.format(localDay(item.checked))}.`);
     return note;
   }));
-  const prompt = part("Prompt for your agent", codeBlock(id + "-prompt", tool.prompt, `Copy the ${tool.name} prompt`), el("p", "note", where.prompt));
+  const prompt = part("Prompt for your agent", codeBlock(id + "-prompt", plan.prompt, `Copy the ${tool.name} prompt`), el("p", "note", where.prompt));
   if (tool.pins) prompt.append(codeBlock(id + "-pins", tool.pins, `Copy the ${tool.name} version pins`), el("p", "note", where.pins));
   card.append(head, answer, room, models, roles, prompt, resets);
   return card;
@@ -1191,7 +1305,7 @@ function renderSuggestions() {
   text("suggest-summary", suggested.summary);
   const list = get("suggest-tools");
   // A redraw replaces every button and link, so keyboard focus moves to the same place in the new ones.
-  const focusable = () => [...list.querySelectorAll("button, a")];
+  const focusable = () => [...list.querySelectorAll("button, a, select")];
   const at = focusable().indexOf(document.activeElement);
   list.replaceChildren(...(suggested.tools.length ? suggested.tools.map(toolCard)
     : [el("p", "empty", "Use Claude Code, Codex or Copilot CLI on this computer and suggestions appear here.")]));
@@ -1406,7 +1520,7 @@ const CODEX_ERRORS = { "codex-missing": `Codex was not found on this ${/Mac/.tes
   "codex-too-old": "Your Codex is too old to report its limits. Update Codex and check again.",
   timeout: "Codex did not answer in time.", "codex-error": "Codex could not report its limits." };
 
-// Every Claude Code and Codex folder found, with the account it is signed in to. The email shows here and nowhere else.
+// Every Claude Code, Codex and Gemini CLI folder found, with the account it is signed in to. The email shows here and nowhere else.
 // Redrawn only when the accounts change, so a refresh never takes keyboard focus off Add.
 let accountsKey = null;
 function renderAccounts() {
@@ -1428,7 +1542,8 @@ function renderAccounts() {
     title.append(el("span", home.added ? "chip" : "chip off", home.added ? "Read" : "Not added"));
     const seat = home.seats[0];
     body.append(title, el("p", null, seat ? [seat.email, seat.orgName, capital(seat.seatTier), capital(seat.role)].filter(Boolean).join(" · ")
-      : home.kind === "codex" ? "The account shows after a Codex check." : "No account found in this folder."));
+      : home.kind === "codex" ? "The account shows after a Codex check."
+      : home.kind === "claude" ? "No account found in this folder." : `Usage Harbor reads no account file for ${TOOL_NAMES[sourceId] ?? home.kind}, so no account shows here.`));
     const where = el("p");
     where.append(el("code", null, tilde(home.dir)));
     body.append(where);
@@ -1443,7 +1558,7 @@ function renderAccounts() {
     }
     return item;
   }));
-  if (!accounts.length) get("account-list").append(el("li", "note", "No Claude Code or Codex folder was found on this computer."));
+  if (!accounts.length) get("account-list").append(el("li", "note", "No Claude Code, Codex or Gemini CLI folder was found on this computer."));
 }
 
 // The tools the main process takes extra folders for. Redrawn only when they change, so an open sheet keeps its choice.
@@ -1638,6 +1753,11 @@ function readingText(source) {
 
 function renderOnboarding() {
   const sources = state.sources ?? [];
+  // With nothing found the heading says so and what to do next, instead of claiming usage was counted.
+  const none = !sources.some(s => s.found || s.reading);
+  text("ob-title", none ? "No AI tool logs found yet." : "Your AI usage, already counted.");
+  text("ob-lede", none ? "Usage Harbor reads the logs AI coding tools keep on this computer. Use one, such as Claude Code or Codex, and its calls show up here on their own. If a tool keeps its logs in another folder, add it under Sources and settings."
+    : "Usage Harbor read the logs your AI tools keep on this computer. No keys were needed and nothing left this machine.");
   get("found").replaceChildren(...sources.map(s => foundItem(s.id, s.name,
     s.reading ? readingText(s) : s.found ? `${plural(s.files ?? 0, "log file", "log files")} · ${plural(s.rows ?? 0, "model call", "model calls")}` : "Not found on this computer",
     s.reading ? "Reading" : s.found ? "Done" : "Not found", !s.found)),
@@ -1691,6 +1811,9 @@ get("session-search").addEventListener("input", () => { shown = 50; renderSessio
 get("more-sessions").addEventListener("click", () => { shown += 50; renderSessions(); });
 
 // The button says Copied in place, then turns back, as copy buttons do elsewhere. The status line tells a screen reader.
+// The selection stays in place, so the shortcut copies it.
+const copyFailed = () => `Copy did not work. Select the text and press ${/Mac/.test(navigator.platform) ? "Command+C" : "Ctrl+C"}.`;
+
 function copied(button) {
   say("Copied.");
   button.textContent = "Copied";
@@ -1710,7 +1833,9 @@ document.addEventListener("click", event => {
   const source = get(button.dataset.copy);
   // An address field copies its value and the snippet its text, both through the selection.
   if (source.select) { source.focus(); source.select(); } else getSelection().selectAllChildren(source);
-  if ((source.value ?? source.textContent) && document.execCommand("copy")) copied(button);
+  const filled = !!(source.value ?? source.textContent);
+  if (filled && !document.execCommand("copy")) return say(copyFailed(), true);
+  if (filled) copied(button);
   getSelection().removeAllRanges();
   button.focus();
 });
@@ -1796,6 +1921,10 @@ get("folder-form").addEventListener("submit", async event => {
   } finally {
     button.disabled = false;
   }
+});
+get("switch-open").addEventListener("click", () => {
+  switchOpen = !switchOpen;
+  renderSwitch();
 });
 get("switch-to").addEventListener("change", event => {
   switchTo = event.target.value;

@@ -7,7 +7,8 @@ const { exists, extraRoots, iso, count, project, newSummary, importSessionTotals
 // Goose keeps only session totals, in the sessions table of <data dir>/sessions/sessions.db. Its paths come from etcetera's
 // choose_app_strategy (Block, Block, goose): XDG on macOS and Linux, %APPDATA%\Block\goose\data on Windows, and
 // GOOSE_PATH_ROOT/data when set. Older macOS builds used ~/Library/Application Support, which is read as well.
-// There is no cache split, so accumulated_input_tokens is the whole prompt.
+// accumulated_input_tokens is the whole prompt. Builds with schema 14 or later also keep the cache reads and writes inside
+// it (Goose's Usage type calls them subsets of input_tokens). Older builds have no cache split.
 
 function sessionDirs(home, env, platform) {
   const root = env.GOOSE_PATH_ROOT?.trim();
@@ -46,9 +47,13 @@ function modelOf(json) {
 // A step's extId names the totals it grew from, so a lost state gives the first id again and the ledger drops it.
 function toRow(record, seen) {
   const now = [count(record.accumulated_input_tokens) ?? count(record.input_tokens) ?? 0,
-    count(record.accumulated_output_tokens) ?? count(record.output_tokens) ?? 0];
-  const before = seen[record.id] || [0, 0];
-  const [input, output] = now.map((value, i) => Math.max(0, value - (before[i] ?? 0)));
+    count(record.accumulated_output_tokens) ?? count(record.output_tokens) ?? 0,
+    count(record.accumulated_cache_read_tokens) ?? 0, count(record.accumulated_cache_write_tokens) ?? 0];
+  const saved = seen[record.id];
+  // A state saved before the cache columns were read has no cache totals, so that session's cache counts from now on.
+  const before = saved ? now.map((value, i) => saved[i] ?? (i < 2 ? 0 : value)) : [0, 0, 0, 0];
+  const [input, output, read, write] = now.map((value, i) => Math.max(0, value - before[i]));
+  const cached = Math.min(read, input);
   seen[record.id] = now;
   if (!input && !output) return null;
   const from = before[0] + before[1];
@@ -68,8 +73,8 @@ function toRow(record, seen) {
     status: 200,
     milliseconds: null,
     input,
-    cached: 0,
-    cacheWrite: 0,
+    cached,
+    cacheWrite: Math.min(write, input - cached),
     cacheWrite1h: 0,
     output,
     reasoning: null,

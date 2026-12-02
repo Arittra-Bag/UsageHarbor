@@ -95,6 +95,8 @@ function readUsage(data, record, raw = {}) {
   record.input = numberOrNull(usage.input_tokens ?? usage.prompt_tokens);
   record.output = numberOrNull(usage.output_tokens ?? usage.completion_tokens);
   record.cached = numberOrNull(usage.input_tokens_details?.cached_tokens ?? usage.prompt_tokens_details?.cached_tokens);
+  // GPT-5.6 and later count cache writes inside input_tokens and bill them at the cache write price.
+  record.cacheWrite = numberOrNull(usage.input_tokens_details?.cache_write_tokens);
   record.reasoning = numberOrNull(usage.output_tokens_details?.reasoning_tokens ?? usage.completion_tokens_details?.reasoning_tokens);
 }
 

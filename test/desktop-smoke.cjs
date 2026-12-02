@@ -24,6 +24,8 @@ function freePort() {
   });
 }
 
+const mkdirp = dir => (mkdirSync(dir, { recursive: true }), dir);
+
 function writeLines(file, lines) {
   mkdirSync(path.dirname(file), { recursive: true });
   writeFileSync(file, lines.map(line => JSON.stringify(line) + "\n").join(""));
@@ -67,8 +69,9 @@ function writeFixtureLogs(home, now) {
   ].reduce((sum, row) => sum + price(row).cost, 0);
 }
 
-// Two Claude folders signed in to two organizations. The work seat's cached usage is past the first alert mark, and its
-// alert counts as already sent, so the run raises no desktop notification. Only the approved account keys are written.
+// Three Claude folders signed in to three organizations. The work seat's cached usage is past the first alert mark, and
+// its alert counts as already sent, so the run raises no desktop notification. The side seat has room, and the default
+// folder has no reading yet. Only the approved account keys are written.
 function writeFixtureAccounts(home, now) {
   const login = (org, name, type, tier) => ({ accountUuid: "acct-smoke", emailAddress: "smoke@example.com", organizationUuid: org,
     organizationName: name, organizationType: type, seatTier: tier, organizationRole: "member" });
@@ -78,6 +81,15 @@ function writeFixtureAccounts(home, now) {
   writeFileSync(path.join(home, ".claude-work", ".claude.json"), JSON.stringify({ oauthAccount: login("org-smoke-work", "Acme", "claude_team", "standard"),
     cachedUsageUtilization: { fetchedAtMs: now - 120000, utilization: { five_hour: { utilization: 96, resets_at: resetsAt },
       seven_day: { utilization: 20, resets_at: new Date(now + 72 * 3600000).toISOString() } } } }));
+  // The work folder's own session, which the switch card resumes elsewhere. It holds no usage, so no cost changes.
+  writeLines(path.join(home, ".claude-work", "projects", "-work-smoke-project", "smoke-work.jsonl"), [{ type: "user", sessionId: "smoke-work" }]);
+  mkdirSync(path.join(home, ".claude-side"));
+  writeFileSync(path.join(home, ".claude-side", ".claude.json"), JSON.stringify({ oauthAccount: login("org-smoke-side", "Side", "claude_pro", "pro"),
+    cachedUsageUtilization: { fetchedAtMs: now - 120000, utilization: { five_hour: { utilization: 30, resets_at: resetsAt } } } }));
+  // Two Gemini CLI folders: a chat with no usage in the default one, and a second home that holds .gemini.
+  writeFileSync(path.join(mkdirp(path.join(home, ".gemini", "tmp", "smoke-project")), ".project_root"), "/work/smoke-project");
+  writeLines(path.join(home, ".gemini", "tmp", "smoke-project", "chats", "session-2026-12-01T10-00-smoke-ge.jsonl"), [{ sessionId: "smoke-gemini", kind: "main" }]);
+  mkdirp(path.join(home, ".gemini-team", ".gemini", "tmp"));
   const seat = createHash("sha256").update("org-smoke-work").digest("hex").slice(0, 16);
   return { [`claude|${seat}|5 hour|${Date.parse(resetsAt)}`]: 95 };
 }
@@ -120,7 +132,7 @@ async function main() {
   const relay = `http://127.0.0.1:${port}/v1/models`;
   const env = { ...process.env, USAGE_HARBOR_HOME: profile, USAGE_HARBOR_SCAN_HOME: home, USAGE_HARBOR_PORT: String(port) };
   // The app reads these folders too, so a real one set in the shell must not reach the test.
-  for (const name of ["OPENAI_ADMIN_KEY", "CLAUDE_CONFIG_DIR", "CODEX_HOME"]) delete env[name];
+  for (const name of ["OPENAI_ADMIN_KEY", "CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME"]) delete env[name];
   const app = await _electron.launch({ executablePath: require("electron"), args: [path.resolve(__dirname, "../desktop/main.cjs")], env });
   const shots = process.env.HARBOR_SCREENSHOTS;
   try {
@@ -152,27 +164,37 @@ async function main() {
     assert.ok(await page.locator("#survey").isHidden(), "The survey prompt waits while the update banner shows.");
     await page.waitForFunction(text => document.getElementById("cost").textContent === text, money(expected));
     await page.locator("#limit-list").getByText("42% used").waitFor();
-    // Only the work seat has a reading, so it gets its own row, named without the email, with its source and age.
+    // Only the work and side seats have readings, so each gets its own row, named without the email, with its source and age.
     const limitsCard = page.locator("#limits");
     await limitsCard.locator(".seat").getByText("work · Acme · Standard").waitFor();
-    await limitsCard.getByText(/^Cached by Claude Code · \d+ min ago$/).waitFor();
+    await limitsCard.getByText(/^Cached by Claude Code · \d+ min ago$/).first().waitFor();
     // Codex and Copilot CLI both read their limits from logs.
     await limitsCard.getByText(/^Logs · /).nth(1).waitFor();
     assert.ok(!(await limitsCard.textContent()).includes("@example.com"), "The limits card must not show an email.");
     // Claude names the default seat's tier as its plan, as Codex names its plan.
-    await limitsCard.locator(".limit-head", { hasText: "Claude Code" }).getByText("Max plan", { exact: true }).waitFor();
-    // The work seat is past the first mark, so the switch card offers the default folder with the exact command.
+    const claudePlan = limitsCard.locator(".limit-head", { hasText: "Claude Code" }).getByText(/ plan$/);
+    await claudePlan.waitFor();
+    // Three seats each show their tier in their own row, but the card head names one plan: the default seat's.
+    assert.deepEqual(await claudePlan.allTextContents(), ["Max plan"]);
+    // The work seat is past the first mark, so the switch card opens. It pre-picks side, which has the most room, and
+    // shows each folder's room. The default folder has no reading yet, so it comes after.
     const switchCard = page.locator("#switch");
-    await switchCard.getByRole("heading", { name: "Continue on the default folder" }).waitFor();
+    await switchCard.getByRole("heading", { name: "Continue on side" }).waitFor();
+    // Gemini CLI has two folders too, so its folder follows in a group of its own. It has no limit reading.
+    assert.deepEqual(await page.locator("#switch-to optgroup").evaluateAll(groups => groups.map(group => group.label)), ["Claude Code", "Gemini CLI"]);
+    assert.deepEqual(await page.locator("#switch-to option").allTextContents(),
+      ["side · Side · Pro · 30% used", "Default folder · Personal · Max · no reading yet", "team · no limit reading"]);
     // A timeout here names what the card shows instead, so a failure on another platform explains itself.
     const showCard = async error => { throw new Error(`The switch card shows: ${await switchCard.textContent()}`, { cause: error }); };
-    await page.waitForFunction(() => /claude --resume smoke-session\b/.test(document.getElementById("switch-command").textContent)).catch(showCard);
+    // The command resumes the newest session among the work folder's own files, not the newest of any folder.
+    await page.waitForFunction(() => /claude --resume smoke-work\b/.test(document.getElementById("switch-command").textContent)).catch(showCard);
+    assert.match(await page.locator("#switch-session").textContent(), /^Your latest Claude Code session in work, /);
     const command = await page.locator("#switch-command").textContent();
     // PowerShell sets the variable for this one command and puts the old value back, even after Ctrl+C.
-    const powershell = `& { $old = $env:CLAUDE_CONFIG_DIR; try { $env:CLAUDE_CONFIG_DIR = '${path.join(home, ".claude")}'; claude --resume smoke-session } finally { $env:CLAUDE_CONFIG_DIR = $old } }`;
+    const powershell = `& { $old = $env:CLAUDE_CONFIG_DIR; try { $env:CLAUDE_CONFIG_DIR = '${path.join(home, ".claude-side")}'; claude --resume smoke-work } finally { $env:CLAUDE_CONFIG_DIR = $old } }`;
     // A POSIX shell expands ~ after =, so that line starts at the home folder. PowerShell keeps the full path.
     assert.equal(command, process.platform === "win32" ? powershell
-      : "CLAUDE_CONFIG_DIR=~/'.claude' claude --resume smoke-session");
+      : "CLAUDE_CONFIG_DIR=~/'.claude-side' claude --resume smoke-work");
     assert.ok(await page.locator("#switch-cross").isVisible(), "A move from a Team seat to a personal one must warn.");
     assert.ok(await page.locator("#switch-notes li").count() > 0);
     await page.locator("[name=switch-shell][value=windows]").check();
@@ -184,25 +206,77 @@ async function main() {
     await page.locator("#switch-to").selectOption({ index: 0 });
     await page.waitForFunction(() => parseFloat(getComputedStyle(document.querySelector("#switch-flow .r-draw")).strokeDashoffset) === 0);
     assert.match(await flow.getAttribute("class"), /phase-picked/);
-    // The copy runs only on this click. The session lives in the default folder, so the work folder has none to copy.
-    await page.locator("#switch-copy").click();
-    // Prose names the tool and starts paths at ~, never the raw tool id or the full home path.
-    // Windows writes the same short path with its own separator.
-    const workFolder = process.platform === "win32" ? "~\\.claude-work" : "~/.claude-work";
-    await page.waitForFunction(text => document.getElementById("switch-copied").textContent === text,
-      `No Claude Code session smoke-session in ${workFolder}.`).catch(showCard);
-    // A failed copy turns the route clay and nothing travels.
-    assert.match(await flow.getAttribute("class"), /phase-fail/);
-    assert.equal(await flow.locator(".ok").evaluate(node => getComputedStyle(node).opacity), "0");
-    // With the session in the work folder the copy goes through: the token travels and the default folder takes a check.
-    writeLines(path.join(home, ".claude-work", "projects", "smoke", "smoke-session.jsonl"), [{ type: "user", sessionId: "smoke-session" }]);
+    // The copy runs only on this click, from the work folder's own file: the token travels and side takes a check.
     await page.locator("#switch-copy").click();
     await page.waitForFunction(() => getComputedStyle(document.querySelector("#switch-flow .ok")).opacity === "1").catch(showCard);
-    assert.match(await page.locator("#switch-copied").textContent(), /^Copied the session file to ~/);
+    // Prose starts paths at ~, never the full home path. Windows writes the same short path with its own separator.
+    assert.equal(await page.locator("#switch-copied").textContent(),
+      `Copied the session file to ${path.join("~", ".claude-side", "projects", "-work-smoke-project", "smoke-work.jsonl")}.`);
+    // A second copy finds the file there and never overwrites it: the route turns clay and nothing travels.
+    await page.locator("#switch-copy").click();
+    await page.waitForFunction(text => document.getElementById("switch-copied").textContent === text,
+      "The target already has a file there, so nothing was copied.").catch(showCard);
+    assert.match(await flow.getAttribute("class"), /phase-fail/);
+    await page.waitForFunction(() => getComputedStyle(document.querySelector("#switch-flow .ok")).opacity === "0");
     assert.match(await switchCard.textContent(), /Usage Harbor runs nothing/);
+    // With no session in the folder being left there is no command, and the card says so.
+    const workSession = path.join(home, ".claude-work", "projects", "-work-smoke-project", "smoke-work.jsonl");
+    rmSync(workSession);
+    await page.locator("#switch-to").selectOption({ index: 1 });
+    await page.waitForFunction(() => document.getElementById("switch-session").textContent
+      === "No Claude Code session was found in work, so there is no command to show.").catch(showCard);
+    assert.ok(await page.locator("#switch-body").isHidden() && await flow.isHidden());
+    writeLines(workSession, [{ type: "user", sessionId: "smoke-work" }]);
+    await page.locator("#switch-to").selectOption({ index: 0 });
+    await page.waitForFunction(() => /claude --resume smoke-work\b/.test(document.getElementById("switch-command").textContent)).catch(showCard);
     if (shots) await shootThemes(page, shots, "switch-flow", "#switch", true);
     // The shell choice is shared with the relay snippet, so this platform's default goes back before that check.
     await page.locator(`[name=switch-shell][value=${process.platform === "win32" ? "windows" : "posix"}]`).check();
+    // Picking the Gemini CLI folder turns the card to Gemini CLI: GEMINI_CLI_HOME names the folder that holds .gemini.
+    await page.locator("#switch-to").selectOption({ index: 2 });
+    await page.waitForFunction(() => /gemini --resume smoke-gemini\b/.test(document.getElementById("switch-command").textContent)).catch(showCard);
+    assert.equal(await page.locator("#switch-why").textContent(),
+      "Usage Harbor reads no plan limit for Gemini CLI. You can carry on in another folder signed in to another of your accounts.");
+    assert.match(await page.locator("#switch-session").textContent(), /^Your latest Gemini CLI session in the default folder, /);
+    if (process.platform !== "win32") assert.equal(await page.locator("#switch-command").textContent(), "GEMINI_CLI_HOME=~/'.gemini-team' gemini --resume smoke-gemini");
+    assert.match(await page.locator("#switch-notes").textContent(), /GEMINI_FORCE_ENCRYPTED_FILE_STORAGE/);
+    await page.locator("#switch-copy").click();
+    await page.waitForFunction(text => document.getElementById("switch-copied").textContent === text,
+      `Copied the session file to ${path.join("~", ".gemini-team", ".gemini", "tmp", "smoke-project", "chats", "session-2026-12-01T10-00-smoke-ge.jsonl")}.`).catch(showCard);
+    assert.equal(readFileSync(path.join(home, ".gemini-team", ".gemini", "tmp", "smoke-project", ".project_root"), "utf8"), "/work/smoke-project");
+    if (shots) await shootThemes(page, shots, "switch-gemini", "#switch", true);
+    await page.locator("#switch-to").selectOption({ index: 0 });
+    await page.waitForFunction(() => /claude --resume smoke-work\b/.test(document.getElementById("switch-command").textContent)).catch(showCard);
+    // The steps stay open while focus is inside them, so focus leaves the Copy button before the card collapses.
+    await page.evaluate(() => document.activeElement.blur());
+    // Below the first mark the card stays, collapsed: one line names the busiest seat and a button opens the rest.
+    const switchOpen = page.locator("#switch-open");
+    const collapse = async () => {
+      await page.evaluate(() => harbor.setThresholds([97]));
+      await switchCard.getByRole("heading", { name: "Continue in another folder" }).waitFor();
+      assert.equal(await switchOpen.getAttribute("aria-expanded"), "false");
+      assert.ok(await page.locator("#switch-pick").isHidden() && await page.locator("#switch-more").isHidden(), "Collapsed hides the picker and steps.");
+    };
+    await collapse();
+    assert.equal(await page.locator("#switch-why").textContent(),
+      "Claude Code is busiest on work · Acme · Standard, at 96% of a plan limit. You can carry on in another folder signed in to another of your accounts.");
+    if (shots) await shootThemes(page, shots, "switch-collapsed", "#switch", true);
+    // From the keyboard: Enter opens the picker, strip and command, focus stays on the button, and Enter closes them.
+    await switchOpen.focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.getElementById("switch-open").getAttribute("aria-expanded") === "true");
+    assert.ok(await page.locator("#switch-pick").isVisible() && await page.locator("#switch-command").isVisible());
+    assert.equal(await page.evaluate(() => document.activeElement.id), "switch-open");
+    if (shots) await shootThemes(page, shots, "switch-opened", "#switch", true);
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.getElementById("switch-open").getAttribute("aria-expanded") === "false");
+    // Back to the usual marks, the full card returns without the button.
+    const uncollapse = async () => {
+      await page.evaluate(() => harbor.setThresholds([80, 95]));
+      await switchCard.getByRole("heading", { name: "Continue on side" }).waitFor();
+      assert.ok(await switchOpen.isHidden() && await page.locator("#switch-command").isVisible());
+    };
+    await uncollapse();
     // The Codex window is weekly, so its start and end fall on the same weekday and must show different dates.
     await page.locator("[name=window][value=codex]").check();
     await page.waitForFunction(() => document.getElementById("window-use-note").textContent.startsWith("Codex"));
@@ -277,14 +351,15 @@ async function main() {
       const bridge = page.locator("#statusline-list");
       const work = bridge.getByRole("button", { name: "Show real limits from the work Claude Code folder" });
       await work.waitFor();
-      assert.equal(await bridge.getByRole("button").count(), 2);
+      await bridge.getByRole("button", { name: "Show real limits from the side Claude Code folder" }).waitFor();
+      assert.equal(await bridge.getByRole("button").count(), 3);
       assert.equal(await bridge.locator("li", { hasText: "work" }).locator("code").textContent(), "~/.claude-work");
       await bridge.getByRole("button", { name: "Show real limits from the default Claude Code folder" }).click();
       const undo = bridge.getByRole("button", { name: "Undo the limits line in the default Claude Code folder" });
       await undo.waitFor();
       assert.equal(await undo.textContent(), "Undo");
       assert.ok(await work.isVisible());
-      assert.ok(!existsSync(path.join(home, ".claude-work", "settings.json")), "Only the default folder's settings change.");
+      for (const other of [".claude-work", ".claude-side"]) assert.ok(!existsSync(path.join(home, other, "settings.json")), "Only the default folder's settings change.");
       if (shots) await shootThemes(page, shots, "bridge", "#statusline-list", true);
       await page.locator('a[href="#overview"]').first().click();
       const command = JSON.parse(readFileSync(settingsFile, "utf8")).statusLine.command;
@@ -294,9 +369,19 @@ async function main() {
         rate_limits: { five_hour: { used_percentage: 37, resets_at: now + 3 * 3600 },
           seven_day: { used_percentage: 12, resets_at: now + 4 * 86400 } } }) });
       await page.locator("#limit-list").getByText("37% used").waitFor({ timeout: 45000 });
-      // Two seats with readings: one row each, the default one named by its folder and organization.
+      // Three seats with readings: one row each, the default one named by its folder and organization.
       await limitsCard.locator(".seat").getByText("Default folder · Personal · Max").waitFor();
       await limitsCard.getByText(/^Statusline · /).waitFor();
+      // With the mark at 30% every other folder is at or above it too, so the card says so plainly and keeps the steps.
+      await page.evaluate(() => harbor.setThresholds([30]));
+      await page.waitForFunction(() => document.getElementById("switch-why").textContent.includes(
+        "Every other Claude Code folder is at or above 30% too, so none has much room left.")).catch(showCard);
+      assert.deepEqual(await page.locator("#switch-to option").allTextContents(),
+        ["side · Side · Pro · 30% used", "Default folder · Personal · Max · 37% used", "team · no limit reading"]);
+      assert.ok(await page.locator("#switch-command").isVisible());
+      if (shots) await shootThemes(page, shots, "switch-full", "#switch", true);
+      await page.evaluate(() => harbor.setThresholds([80, 95]));
+      await switchCard.getByRole("heading", { name: "Continue on side" }).waitFor();
       if (shots) await shootThemes(page, shots, "limits", "#limits");
       const card = text => document.getElementById("statusline-state").textContent.includes(text);
       await page.waitForFunction(card, "last shared its limits");
@@ -371,6 +456,13 @@ async function main() {
     await tools.getByRole("heading", { name: /^Codex/ }).waitFor();
     await tools.getByRole("heading", { name: /^Copilot CLI/ }).waitFor();
     assert.notEqual(await page.locator("#suggest-summary").textContent(), "Working out suggestions.");
+    // Plan for opens on the folder with the most room, which need not be the default one, so the default folder's plan
+    // is picked before its lines are read.
+    const seatPick = page.locator("#sg-claude-seat");
+    const seatNames = await seatPick.locator("option").allTextContents();
+    const defaultSeat = seatNames.find(name => name.startsWith("Default folder"));
+    assert.ok(defaultSeat, `Plan for lists the default folder: ${seatNames.join(", ")}`);
+    await seatPick.selectOption({ label: defaultSeat });
     assert.equal(await page.locator("#sg-claude-main").textContent(), "/model claude-sonnet-5-5");
     assert.equal(await page.locator("#sg-codex-main").textContent(), 'model = "gpt-6.2-sol"');
     // The prompt and the pins name the same versions as the table, and each row shows its version's list price.
@@ -378,9 +470,9 @@ async function main() {
     assert.equal(JSON.parse(await page.locator("#sg-claude-pins").textContent()).env.ANTHROPIC_DEFAULT_HAIKU_MODEL, "claude-haiku-5-5");
     assert.match(await page.locator("#sg-codex-prompt").textContent(), /\n- Research and search: gpt-6-luna, high effort\n/);
     assert.equal(await page.locator("#sg-codex-pins").count(), 0, "Codex takes full ids in a prompt, so it needs no pins.");
-    // Copilot CLI spells ids with dots, and its prompt says where the premium requests limit stands.
+    // Copilot CLI spells ids with dots, and its prompt says where the AI credits limit stands.
     assert.equal(await page.locator("#sg-copilot-main").textContent(), "/model claude-sonnet-5.5");
-    assert.match(await page.locator("#sg-copilot-prompt").textContent(), /\nMy premium requests limit is 25% used and resets [^\n]+\.\n[\s\S]*\n- Research and search: gpt-6-luna\n/);
+    assert.match(await page.locator("#sg-copilot-prompt").textContent(), /\nMy AI credits limit is 25% used and resets [^\n]+\.\n[\s\S]*\n- Research and search: gpt-6-luna\n/);
     assert.equal(await page.locator("#sg-copilot-pins").count(), 0, "Copilot takes full ids in a prompt, so it needs no pins.");
     await page.locator("[aria-labelledby=sg-copilot-title] .roles").getByText("Prompts over 272K tokens: $0.20 in, $0.75 out").waitFor();
     await page.locator("[aria-labelledby=sg-copilot-title]").getByText(/^Copilot bills tokens in AI credits worth \$0\.01 each/).waitFor();
@@ -418,6 +510,35 @@ async function main() {
     await page.evaluate(() => refresh());
     assert.equal(await page.evaluate(() => document.activeElement.dataset.copy), "sg-claude-role-2", "A refresh must not take focus off Copy.");
     if (shots) await page.screenshot({ path: path.join(shots, "suggestions.png"), fullPage: true });
+    const claudeCard = page.locator("[aria-labelledby=sg-claude-title]");
+    const lead = claudeCard.locator(".answer .mid");
+    // A folder other than the default one starts Claude Code there through its folder variable, in either shell. The
+    // walk picks the shell in other views, so each form is drawn here and the walk's choice goes back after.
+    const side = seatNames.find(name => name.startsWith("side "));
+    if (side) {
+      await seatPick.selectOption({ label: side });
+      const run = "claude --model claude-sonnet-5-5";
+      const sideDir = path.join(home, ".claude-side");
+      const forms = { windows: `& { $old = $env:CLAUDE_CONFIG_DIR; try { $env:CLAUDE_CONFIG_DIR = '${sideDir}'; ${run} } finally { $env:CLAUDE_CONFIG_DIR = $old } }`,
+        posix: process.platform === "win32" ? `CLAUDE_CONFIG_DIR='${sideDir}' ${run}` : `CLAUDE_CONFIG_DIR=~/'.claude-side' ${run}` };
+      const walkShell = await page.evaluate(() => shell);
+      for (const [form, line] of Object.entries(forms)) {
+        await page.evaluate(value => { shell = value; renderSuggestions(); }, form);
+        assert.equal(await page.locator("#sg-claude-main").textContent(), line);
+      }
+      await page.evaluate(value => { shell = value; renderSuggestions(); }, walkShell);
+    }
+    // The work seat is past the first alert mark, so its plan leads with that limit. It then starts Claude Code in the
+    // folder the answer names, the one under the mark with the most room, or moves to Haiku 5.5 in the work folder when no
+    // other folder has a reading.
+    await seatPick.selectOption({ label: "work · Acme · Standard" });
+    await lead.getByText(/^The 5 hour limit is 96% used and resets at /).waitFor();
+    const roomy = /Switch to the (\w+) folder/.exec(await lead.textContent())?.[1];
+    const start = await page.locator("#sg-claude-main").textContent();
+    if (roomy === "default") assert.equal(start, "claude --model claude-sonnet-5-5");
+    else assert.match(start, new RegExp(`\\.claude-${roomy ?? "work"}'.* claude --model claude-${roomy ? "sonnet" : "haiku"}-5-5\\b`));
+    await claudeCard.getByText(/^Run it in a terminal from your project's folder\./).waitFor();
+    if (shots) await page.screenshot({ path: path.join(shots, "suggestions-seat.png"), fullPage: true });
     await page.locator('a[href="#overview"]').first().click();
     await page.waitForFunction(() => document.getElementById("plan-ratio").textContent.trim() !== "");
     await page.locator('a[href="#settings"]').first().click();
@@ -455,12 +576,28 @@ async function main() {
 
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(420, 900));
     await page.waitForFunction(() => window.innerWidth < 440);
+    // A tab change morphs, so each narrow shot waits for its view transition to finish instead of catching two views blended.
+    await page.evaluate(() => {
+      const start = document.startViewTransition.bind(document);
+      document.startViewTransition = update => (window.lastMorph = start(update));
+    });
     for (const view of ["overview", "activity", "suggestions", "budgets", "settings"]) {
       await page.locator(`a[href="#${view}"]`).first().click();
       await page.locator(`#view-${view}`).waitFor();
+      await page.evaluate(() => window.lastMorph?.finished.catch(() => {}));
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${view} overflows at 420 px`);
       if (shots) await page.screenshot({ path: path.join(shots, `narrow-${view}.png`), fullPage: true });
     }
+    // The collapsed switch card, closed and opened, fits at 420 px too.
+    await page.locator('a[href="#overview"]').first().click();
+    await collapse();
+    for (const step of ["collapsed", "opened"]) {
+      if (step === "opened") await switchOpen.click();
+      assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `The ${step} switch card overflows at 420 px`);
+      if (shots) await switchCard.screenshot({ path: path.join(shots, `narrow-switch-${step}.png`) });
+    }
+    await switchOpen.click();
+    await uncollapse();
     // Overview, Activity and a project's plan in both themes, in a viewport tall enough to hold each view.
     if (shots) {
       // A tab change morphs, so each shot waits for its view.
@@ -523,7 +660,7 @@ async function main() {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
       assert.equal((await fetch(relay)).status, 401);
     }
-    console.log("PASS Electron first launch, log import, cost, plan limits per seat, switch card, accounts, statusline bridge, relay credentials, via chips, app filter, project plan sheet, suggestions, tool icons, scope morph, handoff strip, every view at two widths");
+    console.log("PASS Electron first launch, log import, cost, plan limits per seat, switch card full and collapsed, accounts, statusline bridge, relay credentials, via chips, app filter, project plan sheet, suggestions, tool icons, scope morph, handoff strip, every view at two widths");
   } finally {
     await app.close();
     rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

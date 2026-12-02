@@ -5,7 +5,8 @@ const fs = require('node:fs');
 const path = require('node:path');
 const { exists, collect, extraRoots, importFiles, iso, count, newSummary } = require('./jsonl.cjs');
 
-// Mux writes <root>/sessions/<workspace>/chat.jsonl and each sub-agent's own
+// Mux 0.32 renamed itself Xum: the root is XUM_ROOT, else ~/.xum, with MUX_ROOT and ~/.mux still read
+// (src/common/constants/paths.ts). It writes <root>/sessions/<workspace>/chat.jsonl and each sub-agent's own
 // <root>/sessions/<workspace>/subagent-transcripts/<task>/chat.jsonl, one message per line. session-usage.json beside
 // them sums the same calls, so it is never read.
 function wants(head) {
@@ -79,10 +80,20 @@ function toRow(line, ctx, file, names) {
 
 async function importMux({ home, env, state, commit, onProgress, only, extra }) {
   const sessions = (base) => path.join(base, 'sessions');
+  const explicit = env?.XUM_ROOT || env?.MUX_ROOT;
+  const homes = explicit ? [path.resolve(explicit)] : [path.join(home, '.xum'), path.join(home, '.mux')];
+  const real = (dir) => {
+    try {
+      return fs.realpathSync(dir);
+    } catch {
+      return dir;
+    }
+  };
+  // The move to ~/.xum can leave ~/.mux as a link to it, so a folder reached twice is read once.
   const roots = [
-    { dir: sessions(env?.MUX_ROOT ? path.resolve(env.MUX_ROOT) : path.join(home, '.mux')), account: null },
-    ...extraRoots(extra, 'mux', (base) => [sessions(base), sessions(path.join(base, '.mux'))]),
-  ].filter((root) => exists(root.dir));
+    ...homes.map((dir) => ({ dir: sessions(dir), account: null })),
+    ...extraRoots(extra, 'mux', (base) => [sessions(base), sessions(path.join(base, '.xum')), sessions(path.join(base, '.mux'))]),
+  ].filter((root) => exists(root.dir)).filter((root, index, all) => all.findIndex((other) => real(other.dir) === real(root.dir)) === index);
   const summary = newSummary('mux', 'Mux', roots.map((root) => root.dir));
   summary.found = roots.length > 0;
   const accounts = collect(roots, ['chat.jsonl'], only);

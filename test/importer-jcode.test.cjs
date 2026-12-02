@@ -92,3 +92,21 @@ test('Jcode honours JCODE_HOME and an added folder, and reports a missing instal
   const result = await run(home, {}, { env: { JCODE_HOME: join(home, 'custom') }, extra: [{ source: 'jcode', path: join(home, 'extra'), label: 'work' }] });
   assert.deepEqual(result.rows.map((row) => [row.extId, row.account]), [['jcode:session_named:a1', null], ['jcode:session_named:a1', 'work']]);
 });
+
+// Jcode 1.4 adds prompt_tokens (the whole prompt of the request) and request_elapsed_ms to a message's token_usage.
+test('Jcode takes the whole prompt from prompt_tokens when the record has it', async (t) => {
+  const home = tempHome(t);
+  const file = join(home, '.jcode', 'sessions', 'session_prompt.json');
+  fs.mkdirSync(join(file, '..'), { recursive: true });
+  fs.writeFileSync(file, JSON.stringify({ ...snapshot, id: 'session_prompt', messages: [
+    // Reads kept apart from input_tokens with no cache write, which the usage shape alone reads as counted inside.
+    { id: 'p1', role: 'assistant', timestamp: '2026-12-01T12:00:01Z',
+      token_usage: { prompt_tokens: 2600, input_tokens: 1800, output_tokens: 90, cache_read_input_tokens: 800, request_elapsed_ms: 4200 } },
+    { id: 'p2', role: 'assistant', timestamp: '2026-12-01T12:00:02Z',
+      token_usage: { prompt_tokens: 1800, input_tokens: 1800, output_tokens: 90, cache_read_input_tokens: 800 } },
+  ] }));
+  const { rows } = await run(home, {});
+  assert.deepEqual(rows.map((row) => [row.extId, row.input, row.cached, row.output, row.milliseconds]), [
+    ['jcode:session_prompt:p1', 2600, 800, 90, 4200], ['jcode:session_prompt:p2', 1800, 800, 90, null],
+  ]);
+});

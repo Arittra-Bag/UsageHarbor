@@ -23,6 +23,75 @@ test("the switch card only shows a command and copies a session on a click", () 
   assert.match(js, /get\("switch-copy"\)\.addEventListener\("click"[\s\S]{0,400}harbor\.copySession\(/);
 });
 
+// switchOffers read out of app.js with what it needs, so the test runs the code the window runs.
+const pick = pattern => js.match(pattern)[0];
+const offerCode = [/const LIMIT_TOOLS = .*;/, /const SWITCH_TOOLS = .*;/, /const thresholdsOf = .*;/, /const seatHome = .*;/,
+  /const seatUse = .*;/, /function homeUse\(kind, home\) \{[\s\S]*?\n\}/, /function switchOffers\(\) \{[\s\S]*?\n\}/].map(pick).join("\n") + "\nswitchOffers();";
+const offersFor = state => vm.runInNewContext(offerCode, { state });
+const folder = (kind, label, seat) => ({ id: `${kind}-${label}`, kind, label, isDefault: label === "default", found: true, seats: seat ? [{ seat }] : [] });
+const reading = (seat, usedPercent) => ({ seat, windows: [{ name: "5 hour", usedPercent }] });
+const brief = offers => offers.map(({ kind, used, from, targets, urgent }) => [kind, used, from?.label, targets.map(home => home.label), urgent]);
+
+test("the switch card stays reachable for every tool with two or more found folders", () => {
+  const claude = [folder("claude", "default", "s-home"), folder("claude", "two", "s-two"), folder("claude", "three", "s-three")];
+  const below = { accounts: claude, limits: { claude: { bySeat: [reading("s-home", 30), reading("s-two", 40), reading("s-three", 62)] } } };
+  // All below the first mark: a collapsed offer from the busiest seat to the other two folders.
+  assert.deepEqual(brief(offersFor(below)), [["claude", 62, "three", ["default", "two"], false]]);
+  // One seat at the mark: the full card, from that seat.
+  below.limits.claude.bySeat[1] = reading("s-two", 91);
+  assert.deepEqual(brief(offersFor(below)), [["claude", 91, "two", ["default", "three"], true]]);
+  // A mark of the person's own choosing counts, and no mark at all keeps the card collapsed.
+  assert.equal(offersFor({ ...below, settings: { alertThresholds: [95] } })[0].urgent, false);
+  assert.equal(offersFor({ ...below, settings: { alertThresholds: [] } })[0].urgent, false);
+  // One found folder, or a second one added by hand that main refuses as a target, gives no offer.
+  assert.deepEqual(offersFor({ accounts: [claude[0]], limits: below.limits }), []);
+  assert.deepEqual(offersFor({ accounts: [claude[0], { ...claude[1], found: false }], limits: below.limits }), []);
+  // Codex with two folders gets an offer from its seatless log reading, which is the default folder's.
+  const codex = [folder("codex", "default"), folder("codex", "work")];
+  assert.deepEqual(brief(offersFor({ accounts: codex, limits: { codex: { bySeat: [reading(null, 42)] } } })), [["codex", 42, "default", ["work"], false]]);
+  // No reading yet: the default folder stands in and the offer is still there.
+  assert.deepEqual(brief(offersFor({ accounts: codex, limits: {} })), [["codex", null, "default", ["work"], false]]);
+  // Both tools: each is offered, the busiest first, so the card opens for the one near its limit.
+  const both = offersFor({ accounts: [...claude, ...codex], limits: { ...below.limits, codex: { bySeat: [reading(null, 97)] } } });
+  assert.deepEqual(both.map(({ kind, urgent }) => [kind, urgent]), [["codex", true], ["claude", true]]);
+  // Gemini CLI has no limit reading, so its offer starts from the default folder, stays collapsed and comes last.
+  const gemini = [folder("gemini", "default"), folder("gemini", "work"), { ...folder("gemini", "hand"), found: false }];
+  const all = offersFor({ accounts: [...claude, ...codex, ...gemini], limits: below.limits });
+  assert.deepEqual(brief(all).at(-1), ["gemini", null, "default", ["work"], false]);
+  assert.deepEqual(all.map(({ kind, limited }) => [kind, limited]), [["claude", true], ["codex", true], ["gemini", false]]);
+});
+
+test("switch targets carry their room and the one with the most room comes first", () => {
+  const homes = [folder("claude", "default", "s-home"), folder("claude", "two", "s-two"), folder("claude", "three", "s-three"), folder("claude", "four", "s-four")];
+  const room = (...used) => offersFor({ accounts: homes, limits: { claude: { bySeat: used.map((u, i) => u === null ? null : reading(homes[i].seats[0].seat, u)).filter(Boolean) } } })[0];
+  const order = offer => offer.targets.map(home => [home.label, home.used]);
+  // From two at 96%: below the mark lowest first, then no reading, then at or above the mark.
+  let offer = room(85, 96, 30, null);
+  assert.deepEqual(order(offer), [["three", 30], ["four", null], ["default", 85]]);
+  assert.equal(offer.full, false);
+  // A folder with no reading is not known to be full, so it still comes before one past the mark.
+  offer = room(85, 96, 90, null);
+  assert.deepEqual(order(offer), [["four", null], ["default", 85], ["three", 90]]);
+  assert.equal(offer.full, false);
+  // Every other folder at or above the mark: the offer says so and keeps its targets.
+  offer = room(85, 96, 90, 81);
+  assert.deepEqual([order(offer), offer.full, offer.first], [[["four", 81], ["default", 85], ["three", 90]], true, 80]);
+  // Two folders on one login share a seat, so both carry its reading.
+  const shared = offersFor({ accounts: [homes[0], { ...homes[1], seats: [{ seat: "s-home" }] }, homes[2]],
+    limits: { claude: { bySeat: [reading("s-home", 70), reading("s-three", 20)] } } })[0];
+  assert.deepEqual([shared.from.label, order(shared)], ["default", [["three", 20], ["two", 70]]]);
+});
+
+test("a collapsed switch card opens from a real button that says whether it is open", () => {
+  assert.match(html, /<button type="button" class="btn small" id="switch-open" aria-expanded="false" aria-controls="switch-pick switch-more" hidden>/);
+  assert.match(html, /<label class="field" id="switch-pick">/);
+  // The strip, the command, the warnings and the copy button sit inside what the button opens.
+  const more = html.slice(html.indexOf('<div id="switch-more">'), html.indexOf("</section>", html.indexOf('<div id="switch-more">')));
+  for (const id of ["switch-flow", "switch-command", "switch-cross", "switch-notes", "switch-copy"]) assert.match(more, new RegExp(`id="${id}"`), id);
+  assert.match(js, /toggle\.setAttribute\("aria-expanded", String\(open\)\)/);
+  assert.match(js, /get\("switch-open"\)\.addEventListener\("click"/);
+});
+
 test("the limits card names seats without the email", () => {
   const names = js.slice(js.indexOf("const homeTitle"), js.indexOf("function seatRow"));
   assert.ok(names.length > 0);

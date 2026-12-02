@@ -57,4 +57,7 @@ function installerFor(assets, platform, arch) {
   return url.startsWith(DOWNLOADS) && !url.includes("..") ? url : null;
 }
 
-module.exports = { alertsToSend, isNewer, installerFor };
+// Copilot's monthly window keeps the name its stored readings have, and shows under the name GitHub gives the allowance now.
+const limitName = name => name === "premium requests" ? "AI credits" : name;
+
+module.exports = { alertsToSend, limitName, isNewer, installerFor };

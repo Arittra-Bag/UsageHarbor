@@ -36,7 +36,7 @@
 
 Usage Harbor is a free desktop app for macOS, Windows and Linux. It reads the usage logs your AI coding tools already keep and shows how much of each account's plan limits is left and what the tools cost. There is no account, no key to paste and no telemetry. It never opens a login file.
 
-1. **It finds your tools and accounts.** The first screen lists the tools it found on this computer. It offers the other Claude Code and Codex folders it finds, like `~/.claude-work`.
+1. **It finds your tools and accounts.** The first screen lists the tools it found on this computer. It offers the other Claude Code, Codex and Gemini CLI folders it finds, like `~/.claude-work`.
 2. **It shows your plan limits, one row per account.** Claude Code, Codex and Copilot limits appear with the percent used, when each window resets and when you would reach 100% at your current pace. Each reading says where it came from and how old it is.
 3. **It warns you before the wall.** A notification comes when a limit passes 80% and again at 95%. You can pick other marks.
 4. **It prices every call.** As it reads, the overview shows cost by tool, model, project and session at public API prices. It can read about 45 tools today.
@@ -57,11 +57,11 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 | Feature | What it does |
 | --- | --- |
 | **Plan limits per account** | Claude Code, Codex and Copilot limits, each marked **Actual** or **Estimate**. Every reading shows its source and age, and a reading older than its window is marked stale. With more than one account signed in, each gets its own row. A line of daily peaks shows the last 14 days. |
-| **More than one account** | Usage Harbor offers the other Claude and Codex folders it finds, like `~/.claude-work`. **Add folder** follows any other folder. |
+| **More than one account** | Usage Harbor offers the other Claude Code, Codex and Gemini CLI folders it finds, like `~/.claude-work`. **Add folder** follows any other folder. |
 | **Accounts** | **Sources and settings** lists each Claude Code and Codex folder and the account it is signed in to: organization, seat tier and role. The email shows only there. |
 | **Real Claude limits with no setup** | Claude Code and the Claude desktop app save their last usage reading on disk. Usage Harbor reads it, so Claude limits are Actual without any setup when that reading exists. |
 | **Alerts before the wall** | Notifications at the levels you pick, 80% and 95% by default, once per window and level. |
-| **Continue on another folder** | When a Claude Code or Codex account passes your first alert mark and you have another folder for the same tool, a card offers a ready command to resume your latest session there. You run it yourself. |
+| **Continue in another folder** | When you have two or more folders for Claude Code, Codex or Gemini CLI, a card offers a ready command to resume the latest session of your busiest folder in the one with the most room. It stays collapsed until you open it, and opens by itself once an account passes your first alert mark. You run the command yourself. |
 | **What used this window** | The current Claude or Codex window split by session, project, model and subagent, with its costly cache misses. |
 | **Nothing to set up** | It finds the logs your tools already keep. The first screen lists what it found. |
 | **Menu bar and tray** | Today's spend, plan limits, a relay switch and quick actions. It keeps running when you close the window on macOS and Windows. |
@@ -158,7 +158,7 @@ Each source reads model and token counts, and the folder, branch and session whe
 | OpenClaude | OpenClaude | `~/.openclaude/projects` |
 | Amp | Amp | `~/.local/share/amp/threads` |
 | Kimi | Kimi Code, Kimi CLI | `~/.kimi-code/sessions` and `~/.kimi/sessions` |
-| Mux | Mux | `~/.mux/sessions` |
+| Mux | Mux (now Xum) | `~/.xum/sessions` and `~/.mux/sessions` |
 | Forge | Forge | `.forge.db` in `~/forge` or `~/.forge` |
 | Codebuff | Codebuff | `~/.config/manicode/projects` |
 | Command Code | Command Code | `~/.commandcode/projects` |
@@ -204,9 +204,11 @@ The script saves the numbers for Usage Harbor and prints one line with today's s
 
 ### Accounts and switching
 
-Usage Harbor looks in your home folder for other Claude Code and Codex folders, such as `~/.claude-work` or `~/.codex-personal`, and offers each one. For each Claude Code folder it keeps the account fields from that folder's `.claude.json`: organization, seat tier, role and email. That file can also hold an API key, so it is parsed in memory and every other key is dropped. It never opens a login file. The email shows only in **Sources and settings**.
+Usage Harbor looks in your home folder for other Claude Code, Codex and Gemini CLI folders, such as `~/.claude-work`, `~/.codex-personal` or `~/.gemini-work`, and offers each one. A Gemini CLI folder is the one you set `GEMINI_CLI_HOME` to, so `~/.gemini-work` holds its own `.gemini` folder. For each Claude Code folder it keeps the account fields from that folder's `.claude.json`: organization, seat tier, role and email. That file can also hold an API key, so it is parsed in memory and every other key is dropped. It never opens a login file. The email shows only in **Sources and settings**.
 
-When an account passes your first alert mark and you have another folder for the same tool, the overview shows **Continue on another folder**. It gives a ready command for macOS and Linux or for Windows that resumes your latest session in the other folder. It warns you when the move crosses from a work account to a personal one or between organizations. **Copy the session file first** copies that one session file into the other folder and never overwrites a file. Usage Harbor runs nothing. You run the command yourself.
+When you have two or more folders for Claude Code, Codex or Gemini CLI, the overview shows **Continue in another folder**. It names your busiest folder and stays collapsed until you open it. Once an account passes your first alert mark it opens by itself. Each folder in its picker shows how much of its limit is used, and the one with the most room comes first. It gives a ready command for macOS and Linux or for Windows that resumes the latest session of the folder you are leaving in the one you pick. When every other folder is past your first alert mark too, it says so. It warns you when the move crosses from a work account to a personal one or between organizations. **Copy the session file first** copies that one session file into the other folder and never overwrites a file. Usage Harbor runs nothing. You run the command yourself.
+
+Gemini CLI has no limit reading in Usage Harbor, so its card starts from the default folder and does not open by itself. Run its command from the project's folder, as for Claude Code. Gemini CLI files a project's chats under a short name that each folder picks for itself, so the copy goes under the name the other folder already uses for that project, or under a new one with the `.project_root` file Gemini CLI looks for. If you set `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=true`, Gemini CLI keeps one login in the system keychain for every folder, so switching folders does not switch accounts. Copilot CLI is not offered: its source is not published, so it could not be checked that each `COPILOT_HOME` keeps its own login.
 
 ## Understand the numbers
 
@@ -217,7 +219,7 @@ When an account passes your first alert mark and you have another folder for the
 - **Next 7 days** estimates spend from the previous 56 full days. The range is a distribution-free bound (Cantelli's inequality), so actual spend can still fall outside it. When the range is too wide to help, the card says it is a rough guess instead.
 - **By model** marks the models that together make up 80% of cost. **Prompt cache** shows the share of input served from cache and what that saved.
 - **Project plans** read the project's last 30 days of calls and limit readings. They are plain arithmetic on your own history and call no model.
-- **Suggestions** read the last 30 days of calls and the default folder's limit readings. A usual session is the middle one by cost from the last 14 days, and its share of each limit comes from the pace you have shown. Model advice comes from a small table in `desktop/roles.cjs` that links each vendor page and the day it was checked. Every copied line names a full model id, never an alias, and each row's price is that exact version's list price. Copilot CLI bills those same per-token prices in AI credits, which a test checks against GitHub's own table.
+- **Suggestions** read the last 30 days of calls and the limit readings of each account. When a tool has more than one account, the card plans for the one with the most room, and **Plan for** picks another. Once a limit reaches your first alert mark, the card leads with that limit and when it resets, then points to another folder with room, the cheapest model in the table or the reset. A usual session is the middle one by cost from the last 14 days, and its share of each limit comes from the pace you have shown. Model advice comes from a small table in `desktop/roles.cjs` that links each vendor page and the day it was checked. Model lines name a full model id, and a line for another folder starts the tool there with `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. The Claude Code prompt names subagent models by alias, because its Agent tool takes only an alias, and the version pins beside it hold each alias on the version shown. Each row's price is that exact version's list price. Copilot CLI bills those same per-token prices in AI credits, which a test checks against GitHub's own table.
 
 ## Privacy and security
 

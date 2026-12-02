@@ -11,10 +11,10 @@ const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
 const { createTray } = require("./tray.cjs");
 const statusline = require("./statusline.cjs");
-const { alertsToSend, isNewer, installerFor } = require("./alerts.cjs");
+const { alertsToSend, limitName, isNewer, installerFor } = require("./alerts.cjs");
 const pricing = require("./pricing.cjs");
 const { runImport } = require("./importers/host.cjs");
-const { findHomes, readClaudeAccount } = require("./accounts.cjs");
+const { findHomes, dataDir, readClaudeAccount } = require("./accounts.cjs");
 const { readClaudeCache, readClaudeAppHistory } = require("./claude-cache.cjs");
 const { checkCodex } = require("./codex-check.cjs");
 const switcher = require("./switch.cjs");
@@ -47,7 +47,7 @@ const FOLDER_SOURCES = new Set(SOURCE_LIST.filter(source => source.folders).map(
 // Each source's read position keys start with its prefix, so a clean read can forget them even when it saw no files.
 const STATE_PREFIXES = Object.fromEntries(SOURCE_LIST.map(({ id, prefix }) => [id, prefix]));
 // The source whose extra folders are a second home of each kind of account.
-const HOME_SOURCES = { claude: "claude-code", codex: "codex" };
+const HOME_SOURCES = { claude: "claude-code", codex: "codex", gemini: "gemini" };
 const LIMIT_LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
 const index = join(__dirname, "index.html");
 const localPage = pathToFileURL(index).href;
@@ -103,6 +103,8 @@ const quitting = new AbortController();
 let codexCheck = { lastAt: null, error: null };
 // Home folder to its seat: the raw id for the next limit reading and the ledger's hash of it. Kept in memory only.
 const homeSeats = new Map();
+// The last Suggestions answer and what it was worked out from.
+let suggestionsKept = null;
 const capped = new Set();
 const watchers = new Map();
 const changed = new Set();
@@ -355,11 +357,12 @@ function readStatusline() {
   notify();
 }
 
-// Every Claude and Codex home: the ones found on disk, offered until the person adds them, and the folders added by hand.
+// Every Claude Code, Codex and Gemini CLI home: the ones found on disk, offered until the person adds them, and the
+// folders added by hand.
 function listHomes() {
   const folders = settings.extraFolders.flatMap(folder => {
     const kind = Object.keys(HOME_SOURCES).find(kind => HOME_SOURCES[kind] === folder.source);
-    return kind ? [{ kind, dir: resolve(folder.path), label: folder.label, isDefault: false, added: true, found: false }] : [];
+    return kind ? [{ kind, dir: dataDir(kind, resolve(folder.path)), label: folder.label, isDefault: false, added: true, found: false }] : [];
   });
   const same = (a, b) => a.kind === b.kind && a.dir === b.dir;
   const found = findHomes({ home: scanHome, env: process.env }).map(home => {
@@ -496,7 +499,7 @@ function checkAlerts() {
   for (const { label, seat, window: limit } of send) {
     // Another folder's seat is named, so two seats of one tool can be told apart.
     const name = seats.find(found => found.seat === seat)?.label;
-    tell(`${label}${name && name !== "default" ? ` (${name})` : ""} ${limit.name} limit at ${Math.round(limit.usedPercent)}%`, limit.runOutAt
+    tell(`${label}${name && name !== "default" ? ` (${name})` : ""} ${limitName(limit.name)} limit at ${Math.round(limit.usedPercent)}%`, limit.runOutAt
       ? `At this pace it runs out ${when.format(new Date(limit.runOutAt))}, before it resets ${when.format(new Date(limit.resetsAt))}.`
       : `It resets ${when.format(new Date(limit.resetsAt))}.`);
   }
@@ -516,7 +519,7 @@ function refreshSummary() {
   const parts = [`Today ${money(today.totals.cost)}`];
   for (const [source, label] of LIMIT_LABELS) {
     const limit = today.limits?.[source];
-    if (limit?.kind === "actual" && limit.usedPercent != null) parts.push(`${label} ${limit.name} ${Math.round(limit.usedPercent)}%`);
+    if (limit?.kind === "actual" && limit.usedPercent != null) parts.push(`${label} ${limitName(limit.name)} ${Math.round(limit.usedPercent)}%`);
   }
   try { statusline.writeLine(directory, parts.join(" · ")); } catch { /* The script falls back to its own numbers. */ }
 }
@@ -588,6 +591,19 @@ function sourcesView() {
     rows: count(folder.source, folder.label)?.rows ?? 0, lastAt: count(folder.source, folder.label)?.lastAt ?? null,
   }));
   return [...defaults, ...extras];
+}
+
+// Each limit source's accounts for the planner, the default first, then every other seat with a live reading and the
+// folder it belongs to. account is the label its calls carry, only for a folder that is read.
+function plannerSeats(limits) {
+  return Object.fromEntries(Object.entries(limits).map(([source, limit]) => {
+    const others = (limit?.bySeat ?? []).filter(reading => !(limit.kind === "actual" && reading.seat === limit.seat)).map(reading => {
+      const home = homes.find(home => home.kind === source && homeSeats.get(home.dir)?.seat === reading.seat);
+      return { seat: reading.seat, isDefault: false, label: home?.label ?? null, dir: home?.dir ?? null, account: home?.added ? home.label : null };
+    });
+    const seat = limit?.kind === "actual" ? limit.seat ?? null : null;
+    return [source, [{ seat, isDefault: true, label: "default", dir: null, account: null }, ...others]];
+  }));
 }
 
 function accountsView() {
@@ -821,25 +837,32 @@ async function initialize() {
     return { enabled: settings.codexCheck, ...codexCheck };
   });
   // Only text for the person to run. Nothing here starts a tool or touches a login.
+  // The session is the newest of the folder being left, found among its own files, never one the window names.
   handler("switch-command", input => {
-    const { tool, fromSeat, toId, sessionId } = fields(input);
+    const { tool, fromId, toId } = fields(input);
+    const leaving = knownHome(tool, fromId);
     const to = knownHome(tool, toId);
+    if (leaving.dir === to.dir) throw new Error("Choose two different folders.");
+    const session = switcher.latestSession({ tool, dir: leaving.dir });
+    if (!session) return { session: null };
     const seats = ledger.seats();
-    const seatOf = hash => {
-      const seat = seats.find(seat => seat.seat === hash);
+    const seatOf = dir => {
+      const seat = seats.find(seat => seat.seat === homeSeats.get(dir)?.seat);
       return seat ? { orgId: seat.seat, orgType: seat.orgType, name: seat.orgName ?? seat.label } : null;
     };
-    const from = seatOf(fromSeat);
-    const target = seatOf(homeSeats.get(to.dir)?.seat);
-    const command = shell => switcher.resumeCommand({ tool, targetDir: to.dir, sessionId, shell });
+    const from = seatOf(leaving.dir);
+    const target = seatOf(to.dir);
+    const command = shell => switcher.resumeCommand({ tool, targetDir: to.dir, sessionId: session.id, shell });
     const crosses = switcher.crossesBoundary(from, target);
-    return { posix: command("posix"), powershell: command("powershell"), crosses, notes: [
+    return { session, posix: command("posix"), powershell: command("powershell"), crosses, notes: [
       ...(!crosses ? [] : from?.name && target?.name
         ? [`This moves the session from ${from.name} to ${target.name}. Check that the work may go there.`]
         : ["Usage Harbor cannot tell that both folders use the same account, so treat this as a move to another account."]),
       "The target folder needs its own copy of the session before the command can resume it.",
-      // Claude Code looks a session up under the folder it is started in.
-      ...(tool === "claude" ? ["Run the command from the project's folder."] : []),
+      // Claude Code and Gemini CLI look a session up under the folder they are started in.
+      ...(tool === "claude" || tool === "gemini" ? ["Run the command from the project's folder."] : []),
+      // With this set Gemini CLI keeps one login in the system keychain for every folder (see switch.cjs).
+      ...(tool === "gemini" ? ["If GEMINI_FORCE_ENCRYPTED_FILE_STORAGE is set to true, Gemini CLI keeps one login for every folder, so the command does not change the account."] : []),
     ] };
   });
   // Copies one session file between two known homes. The window calls this only from the person's own click.
@@ -854,15 +877,24 @@ async function initialize() {
   handler("project-plan", project => {
     if (typeof project !== "string" || !project || project.length > 512) throw new Error("Unknown project.");
     const now = Date.now();
-    const opts = { ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString()), project, prices: catalog.models, now, timeZone };
+    const opts = { ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString()), project, prices: catalog.models, now, timeZone,
+      locale: app.getLocale() || undefined };
     return { cards: [planner.planHeadroom, planner.runway, planner.modelMix, planner.handoff, planner.cacheWaste]
       .map(card => card(opts)).filter(Boolean), pick: planner.autoPick(opts) };
   });
   // The Suggestions tab asks when it opens and again while it stays open, never on the refresh path. Local rows only.
+  // Working them out reads 30 days of calls, so the answer is kept until the ledger, the prices, the alert marks, the
+  // Codex check or the folders change, or a window in it resets or goes stale.
   handler("suggestions", () => {
     const now = Date.now();
-    return planner.suggestions({ ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString()), prices: catalog.models, now, timeZone,
+    const key = [ledger.changes(), catalog, settings.alertThresholds, settings.codexCheck, homes];
+    if (suggestionsKept && now < suggestionsKept.value.until && key.every((part, i) => part === suggestionsKept.key[i])) return suggestionsKept.value;
+    const value = planner.suggestions({ ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString(), true),
+      seats: plannerSeats(ledger.limits(new Date(now))), mark: settings.alertThresholds[0] ?? DEFAULTS.alertThresholds[0],
+      prices: catalog.models, now, timeZone, locale: app.getLocale() || undefined,
       resets: { codex: ledger.resetCredits("codex") }, checking: Boolean(settings.codexCheck) });
+    suggestionsKept = { key, value };
+    return value;
   });
   // A role table row's source page. Only those fixed addresses open, whatever the window passes.
   handler("open-source", url => {

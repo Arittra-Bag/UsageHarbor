@@ -24,18 +24,18 @@ In the table, `~` is your home folder. Three folders change by system:
 | Copilot Chat | `<config>/Code/User` and `<config>/Code - Insiders/User`, plus `~/.vscode-server/data/User` and `~/.vscode-server-insiders/data/User`: `workspaceStorage/*/chatSessions/*.json` and `*.jsonl`, `globalStorage/emptyWindowChatSessions`, and each workspace's `workspace.json` for the folder name |
 | Cline, Roo Code, Kilo Code, Zoo Code | `globalStorage/<extension>/tasks/*/ui_messages.json` and `api_conversation_history.json` in the `User` folder of `<config>/Code`, `Code - Insiders`, `VSCodium`, `Cursor` and `Windsurf`, and of `~/.vscode-server/data` and `~/.vscode-server-insiders/data` |
 | Cline CLI | `~/.cline/data/sessions/**/*.messages.json` and the task `.json` beside each, or the folder in `CLINE_SESSION_DATA_DIR`, `CLINE_DATA_DIR` or `CLINE_DIR` |
-| Qwen Code | `~/.qwen/projects/**/*.jsonl` |
-| Pi and forks | `**/*.jsonl` in `~/.pi/agent/sessions`, `~/.omp/agent/sessions`, `~/.prime/agent/sessions` and `session-artifacts`, `~/.senpi/agent/sessions`, `~/.omo/agent/sessions`, `~/.omo/agent/projects`, `~/.omo/senpi-task/children`, `~/.config/kimchi/harness/sessions` and `~/.gjc/agent/sessions` |
+| Qwen Code | `~/.qwen/projects/**/*.jsonl`, and the same under `QWEN_RUNTIME_DIR` or `QWEN_HOME` |
+| Pi and forks | `**/*.jsonl` in `~/.pi/agent/sessions`, `~/.omp/agent/sessions`, `~/.prime/agent/sessions` and `session-artifacts`, `~/.senpi/agent/sessions`, `~/.omo/agent/sessions`, `~/.omo/agent/projects`, `~/.omo/senpi-task/children`, `~/.config/kimchi/harness/sessions` and `~/.gjc/agent/sessions`, plus `sessions` under `PI_CODING_AGENT_DIR` |
 | OpenClaw | `agents/*/sessions/*.jsonl` and `agents/*/agent/openclaw-agent.sqlite` in `~/.openclaw`, `~/.clawdbot`, `~/.moltbot` and `~/.moldbot` |
 | DeepSeek Harness | `~/.dsh/sessions/**/*.jsonl` and `*.jsonl.zstd`, or the same under `DSH_HOME` |
 | Kilo CLI | `<share>/kilo/kilo*.db` |
 | Zed | `threads/threads.db` in `~/Library/Application Support/Zed` on macOS, `%LOCALAPPDATA%\Zed` on Windows and `<share>/zed` on Linux |
 | Antigravity | `~/.gemini/antigravity/conversations/*.db`, and the same under `antigravity-ide` and `antigravity-cli` |
 | Grok Build | `~/.grok/sessions/**/updates.jsonl`, or the same under `GROK_HOME` |
-| OpenClaude | `~/.openclaude/projects/**/*.jsonl` |
+| OpenClaude | `~/.openclaude/projects/**/*.jsonl`, and the same under `OPENCLAUDE_CONFIG_DIR` |
 | Amp | `~/.local/share/amp/threads/*.json`, or `threads` in each folder of `AMP_DATA_DIR` |
 | Kimi Code, Kimi CLI | `**/wire.jsonl` and `state.json` in `~/.kimi-code/sessions` (or `KIMI_CODE_HOME`), the Kimi desktop app's `kimi-code/home/sessions` on macOS, and `~/.kimi/sessions` (or `KIMI_SHARE_DIR`), plus the work folder list in `~/.kimi/kimi.json` |
-| Mux | `~/.mux/sessions/**/chat.jsonl` and the project list in `~/.mux/config.json`, or the same under `MUX_ROOT` |
+| Mux (now Xum) | `sessions/**/chat.jsonl` and the project list in `config.json` under `~/.xum` and `~/.mux`, or under `XUM_ROOT` or `MUX_ROOT` |
 | Forge | `.forge.db` in `~/forge`, `~/.forge` or `FORGE_CONFIG` |
 | Codebuff | `projects/**/chat-messages.json` in `~/.config/manicode`, `manicode-dev` and `manicode-staging`, or `FREEBUFF_CONFIG_DIR` |
 | Command Code | `~/.commandcode/projects/**/*.jsonl` |
@@ -63,19 +63,23 @@ These files are read on their own schedule, not as usage logs.
 
 | What | File | What is used |
 | --- | --- | --- |
-| Other Claude Code and Codex folders | The names of the entries in your home folder | Folders named `.claude-*` or `.codex-*` count when they hold `.claude.json` or `projects` (Claude Code), or `config.toml` or `sessions` (Codex). Only the names are checked. `.claude-swap-backup` is always skipped. Folders in `CLAUDE_CONFIG_DIR` and `CODEX_HOME` count too. |
+| Other Claude Code, Codex and Gemini CLI folders | The names of the entries in your home folder | Folders named `.claude-*` or `.codex-*` count when they hold `.claude.json` or `projects` (Claude Code), or `config.toml` or `sessions` (Codex). Folders named `.gemini-*` count when the `.gemini` folder inside holds `settings.json` or `tmp` (Gemini CLI). Only the names are checked. `.claude-swap-backup` is always skipped. Folders in `CLAUDE_CONFIG_DIR`, `CODEX_HOME` and `GEMINI_CLI_HOME` count too. Nothing in a Gemini CLI folder names its account, so none is read. |
 | Claude Code account | `~/.claude.json` for the default folder, `.claude.json` inside each other Claude Code folder | From `oauthAccount`, only `emailAddress`, `organizationUuid`, `organizationName`, `organizationType`, `seatTier` and `organizationRole`. The file is parsed in memory and every other key is dropped. |
 | Claude Code limits | The same `.claude.json` files, every 5 minutes | Only `cachedUsageUtilization`: the percent used, reset time and when Claude Code fetched it. |
 | Claude desktop app limits | `Claude/plan-usage-history.json` in `~/Library/Application Support` on macOS, `~/AppData/Roaming` on Windows and `~/.config` on Linux | The newest sample's 5 hour and weekly percent, its time and its organization id. The id only picks the Claude Code folder signed in to the same organization, so the reading counts for that account. A sample whose organization no folder has is skipped. The raw id is never stored. |
 | Statusline readings | `statusline/latest.json` in Usage Harbor's own folder | What the statusline script saved, only after you turn on **Show real Claude limits**. |
 
-### Session files, only when you click
+### Session files
 
-**Copy the session file first** on the **Continue on another folder** card looks for one Claude Code session in the `projects` folder, or one Codex session in the `sessions` folder, of the account you are leaving. It reads that file's lines to check the session id, then copies it into the same place in the other folder. It never overwrites a file and never follows a link out of either folder. Nothing is copied until you click.
+The **Continue in another folder** card names the session to resume by listing the session files of the folder you are leaving: the `projects` folder of a Claude Code folder, the `sessions` folder of a Codex folder, or the `tmp/*/chats` folders of a Gemini CLI folder. Only file names and modification times are read, and only for a folder found on disk. A Gemini CLI file name holds only part of the session id, so the card also reads the first line of the newest chat file, its header, and keeps only the session id from it. The rest of the file is not read.
+
+**Copy the session file first** on the **Continue in another folder** card looks for one Claude Code session in the `projects` folder, one Codex session in the `sessions` folder, or one Gemini CLI chat in the `tmp/*/chats` folders, of the account you are leaving. It reads that file's lines to check the session id, then copies it into the same place in the other folder. It never overwrites a file and never follows a link out of either folder. Nothing is copied until you click.
+
+For Gemini CLI the copy also reads the `.project_root` file beside the chat's folder, which holds the project's path, and the `.project_root` files under `tmp` and `history` in the other folder, to find the name that folder uses for the same project. When it has none, the copy makes a new folder under `tmp` and writes a `.project_root` file with the project's path into it, as Gemini CLI does itself. It never opens `oauth_creds.json`, `google_accounts.json` or `projects.json`.
 
 ## What it never reads
 
-- Login files. It never opens `auth.json`, `.credentials.json`, Amp's `secrets.json` or Augment's `session.json`, even in a folder you add.
+- Login files. It never opens `auth.json`, `.credentials.json`, Gemini CLI's `oauth_creds.json`, Amp's `secrets.json` or Augment's `session.json`, even in a folder you add.
 - Tokens and API keys. `.claude.json` can hold an API key next to the account fields. Usage Harbor parses that file in memory and keeps only the keys listed above, so a key in it is never stored or sent.
 - The OS keychain. Usage Harbor never asks for keychain access.
 - Prompts, answers and tool output for storage. Some logs hold them next to the token counts. Only the counts and the fields listed under [What it keeps](#what-it-keeps) are taken.
@@ -133,7 +137,7 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 | Statusline bridge | **Show real Claude limits** in **Sources and settings**, also offered unticked on first launch | Edits Claude Code's `settings.json` as described above |
 | Codex check | **Codex check** in **Sources and settings** | Starts your own Codex for plan limits |
 | OpenAI report | **Match your OpenAI bill** in **Sources and settings** | Sends your Admin key to `api.openai.com` |
-| Session copy | **Copy the session file first** on the **Continue on another folder** card | Copies one session file |
+| Session copy | **Copy the session file first** on the **Continue in another folder** card | Copies one session file |
 | Extra folders | **Add folder** in **Sources and settings** | Reads one more folder |
 
 ## What it never does
@@ -141,5 +145,5 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 - It never reads a login, as listed above.
 - It never sends telemetry, crash reports or analytics. There is no account. The fit survey link only opens a GitHub form in your browser, and the app sends nothing.
 - It never spends tokens. It does not call a model. The project plans and **Suggestions** are arithmetic on your own history. The Codex check asks Codex for limits only and starts no session. The relay only forwards calls your tools already make.
-- It never runs a coding agent for you. **Continue on another folder** gives you a command, and you run it yourself.
+- It never runs a coding agent for you. **Continue in another folder** gives you a command, and you run it yourself.
 - It never downloads or installs an update by itself.
