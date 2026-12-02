@@ -35,6 +35,9 @@ test("each tool maps every kind of work to a priced model", () => {
   // Usage Harbor's own rows: no Anthropic doc names a review model, and Copilot's built-in explore, research and
   // code-review agents name older models that cost more per token.
   assert.deepEqual(ROLES.filter(row => row.own).map(row => `${row.tool} ${row.work}`), ["claude-code review", "copilot research", "copilot review"]);
+  // The Subagents page lists reviewer agents under high, and its reviewer.toml example sets medium. The note says both.
+  assert.equal(role("codex", "review").effort, "high");
+  assert.match(role("codex", "review").note, /High effort for reviewer agents\. Its reviewer example runs Sol at medium$/);
 });
 
 test("lines to copy use each tool's own syntax and pin full ids", () => {

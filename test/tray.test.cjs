@@ -53,12 +53,12 @@ test("the menu bar menu names each kind of limit the way the window does", () =>
   const menu = menus.at(-1);
   // A tool with no spend today stays out, and a real 0% is still a percentage.
   assert.deepEqual(shown(menu), ["Today $12.50", "Claude Code   $10.00", "separator", "Claude window: $3.25 so far",
-    "Codex weekly limit: 0% used", "Copilot premium requests limit: usage not known", "separator", "Relay on",
+    "Codex weekly limit: 0% used", "Copilot AI credits limit: usage not known", "separator", "Relay on",
     "Open Usage Harbor", "Read logs now", "separator", "Quit Usage Harbor"]);
   const items = byLabel(menu);
   assert.match(items["Claude window: $3.25 so far"].sublabel, /^Ends .+, estimated$/);
   assert.match(items["Codex weekly limit: 0% used"].sublabel, /^Resets /);
-  assert.match(items["Copilot premium requests limit: usage not known"].sublabel, /^Resets /);
+  assert.match(items["Copilot AI credits limit: usage not known"].sublabel, /^Resets /);
   assert.equal(items["Relay on"].checked, true);
 });
 
@@ -76,7 +76,7 @@ test("an unlimited plan reads as unlimited, a run-out time comes before the rese
   });
   const items = byLabel(menus.at(-1));
   assert.match(items["Codex 5 hour limit: 82% used"].sublabel, /^Runs out .+ at this pace$/);
-  assert.match(items["Copilot premium requests limit: unlimited"].sublabel, /^Resets /);
+  assert.match(items["Copilot AI credits limit: unlimited"].sublabel, /^Resets /);
   assert.equal(items["Relay off: its port is busy"].enabled, false);
   // With no limits at all the menu has no empty limits block.
   tray.update({ today: 0, showTitle: false, relay: { running: true, paused: true }, tools: [], limits: {} });

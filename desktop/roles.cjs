@@ -32,7 +32,7 @@ const ROLES = [
   { tool: "codex", work: "implementation", id: "gpt-6.2-sol", name: "GPT-6.2 Sol", source: CODEX_MODELS, title: "Models",
     checked: CHECKED, own: false, note: "The Codex docs suggest it for everyday work such as editing code" },
   { tool: "codex", work: "review", id: "gpt-6.2-sol", name: "GPT-6.2 Sol", effort: "high", source: CODEX_SUBAGENTS, title: "Subagents",
-    checked: CHECKED, own: false, note: "High effort for reviewer agents, with Sol as in the reviewer example" },
+    checked: CHECKED, own: false, note: "The Subagents page suggests High effort for reviewer agents. Its reviewer example runs Sol at medium" },
   { tool: "copilot", work: "research", id: "gpt-6-luna", name: "GPT-6 Luna", source: COPILOT_CLI, title: "CLI command reference",
     checked: CHECKED, own: true, note: "The built-in explore agent runs GPT-5.6 Luna and the research agent Claude Haiku 4.5. GPT-6 Luna costs less per token than either" },
   { tool: "copilot", work: "architecture", id: "claude-opus-5.5", name: "Claude Opus 5.5", source: COPILOT_CLI, title: "CLI command reference",
@@ -50,10 +50,10 @@ const NOTES = {
   "claude-code": [{ source: CLAUDE_MODELS, title: "Model configuration", checked: CHECKED,
     text: "On the Anthropic API, Haiku 5.5, Sonnet 5.5 and Opus 5.5 each have a 1M token window in Claude Code. Sonnet 5.5 needs Claude Code 2.1.284 or later, Opus 5.5 2.1.280 and Haiku 5.5 2.1.293, so run claude update if one is refused." }],
   codex: [{ source: CODEX_MODELS, title: "Models", checked: CHECKED,
-    text: "Codex starts GPT-6.2 Sol with a 500K token window and GPT-6.2 Astra with 272K. Both take up to 1M with model_context_window in config.toml." }],
+    text: "Codex starts GPT-6.2 Sol with a 500K token window and GPT-6.2 Astra with 272K. Both take up to 1M with model_context_window in config.toml. Codex lists both for its app and CLI, and names gpt-6.1-sol for a config shared with the IDE extension." }],
   copilot: [
     { source: COPILOT_MODELS, title: "Supported AI models", checked: CHECKED,
-      text: "Copilot lists a 1M token window for GPT-6 Luna, Claude Opus 5.5 and Claude Sonnet 5.5." },
+      text: "Copilot lists a 1M token window for GPT-6 Luna, Claude Opus 5.5 and Claude Sonnet 5.5. Its plan table leaves Claude Opus 5.5 out of Copilot Pro, and Copilot Free and Student get models through auto model selection only." },
     // test/roles.test.cjs holds Copilot's own prices from that day, so a price list that moves away from them fails.
     { source: COPILOT_PRICING, title: "Models and pricing", checked: CHECKED,
       text: "Copilot bills tokens in AI credits worth $0.01 each, at its own per-token prices, which matched the prices shown." },

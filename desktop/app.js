@@ -348,7 +348,8 @@ function when(value) {
 }
 
 const windowName = w => {
-  const name = String(w.name ?? "Limit");
+  // The same display name as limitName in alerts.cjs.
+  const name = w.name === "premium requests" ? "AI credits" : String(w.name ?? "Limit");
   return name.charAt(0).toUpperCase() + name.slice(1) + (w.windowMinutes ? " limit" : "");
 };
 
