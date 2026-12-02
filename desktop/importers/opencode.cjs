@@ -8,19 +8,23 @@ const { iso, count, project, newSummary, BATCH, exists, collect } = require('./j
 // (packages/core/src/session/usage.ts: input = nonCachedInputTokens, output = visibleOutputTokens, and its
 // own cost bills output + reasoning). Rows here use OpenAI semantics: input is the total prompt and output is billed.
 // Older builds keep messages in `message`, newer ones in `session_message`. The same id in both dedupes by extId.
+// A fork copies earlier messages into the new session under new ids and keeps their times, so OpenCode's own stats
+// (packages/core/src/session/stats.ts) leave out messages older than their forked session, as forkCopies does here.
+// A compaction row carries the
+// summary calls' usage, which no assistant row repeats.
 const TABLES = [
   {
     name: 'message',
-    sql: `SELECT m.id, m.session_id, m.time_updated, m.data, NULL AS directory FROM message m
+    sql: `SELECT m.id, m.session_id, m.time_updated, m.data, NULL AS directory, NULL AS type FROM message m
       WHERE (m.time_updated > ? OR (m.time_updated = ? AND m.id > ?)) AND json_extract(m.data, '$.role') = 'assistant'
       ORDER BY m.time_updated, m.id LIMIT ?`,
     model: (data) => [data.providerID, data.modelID],
   },
   {
     name: 'session_message',
-    sql: `SELECT m.id, m.session_id, m.time_updated, m.data, s.directory FROM session_message m
+    sql: `SELECT m.id, m.session_id, m.time_updated, m.data, s.directory, m.type FROM session_message m
       LEFT JOIN session_v2 s ON s.id = m.session_id
-      WHERE (m.time_updated > ? OR (m.time_updated = ? AND m.id > ?)) AND m.type = 'assistant'
+      WHERE (m.time_updated > ? OR (m.time_updated = ? AND m.id > ?)) AND m.type IN ('assistant', 'compaction')
       ORDER BY m.time_updated, m.id LIMIT ?`,
     model: (data) => [data.model?.providerID, data.model?.id],
   },
@@ -47,7 +51,11 @@ function toRow(record, table) {
   const data = typeof record.data === 'string' ? JSON.parse(record.data) : record.data;
   const tokens = data.tokens;
   // An unfinished message has no completion time. Finishing it bumps time_updated, so it is read again then.
-  if (!tokens || !data.time?.completed) return null;
+  // A compaction has no completion time, only a status, and most of them cost nothing.
+  const compaction = record.type === 'compaction';
+  const done = compaction ? data.status === 'completed' || data.status === 'failed' : data.time?.completed;
+  if (!tokens || !done) return null;
+  if (compaction && !tokens.input && !tokens.output && !tokens.reasoning && !tokens.cache?.read && !tokens.cache?.write) return null;
   const [provider, model] = table.model(data);
   const at = iso(data.time.created ?? data.time.completed);
   if (!at) throw new Error('time');
@@ -177,6 +185,14 @@ async function importOpenCode({ home, env, state, commit, onProgress, only, extr
   return summary;
 }
 
+// The ids of the messages a fork copied into its new session. The old `message` table can hold the same copies.
+function forkCopies(db) {
+  const has = (table, name) => db.prepare(`PRAGMA table_info(${table})`).all().some((column) => column.name === name);
+  if (!has('session_v2', 'fork_session_id') || !has('session_v2', 'time_created') || !has('session_message', 'time_created')) return new Set();
+  return new Set(db.prepare(`SELECT m.id FROM session_message m JOIN session_v2 s ON s.id = m.session_id
+    WHERE s.fork_session_id IS NOT NULL AND m.time_created < s.time_created`).all().map((row) => row.id));
+}
+
 async function importDatabase({ file, account }, { state, commit, onProgress, summary }) {
   summary.files++;
   let db;
@@ -186,19 +202,32 @@ async function importDatabase({ file, account }, { state, commit, onProgress, su
     db = new DatabaseSync(file, { readOnly: true });
     db.exec('PRAGMA busy_timeout = 3000');
     const tables = new Set(db.prepare("SELECT name FROM sqlite_master WHERE type = 'table'").all().map((row) => row.name));
+    const copies = tables.has('session_message') && tables.has('session_v2') ? forkCopies(db) : new Set();
     for (const table of TABLES) {
       if (!tables.has(table.name) || (table.name === 'session_message' && !tables.has('session_v2'))) continue;
       // The cursor belongs to one database file, so pointing XDG_DATA_HOME elsewhere starts that file from the top.
-      const key = `opencode:${file}:${table.name}`;
+      // The session_message key ends in :2 so that 2.0.1's position is not found and the table is read once more from
+      // the top: its compactions were skipped then. Message ids are unchanged, so the ledger adds only what is new.
+      const key = `opencode:${file}:${table.name}${table.name === 'session_message' ? ':2' : ''}`;
       summary.keys.push(key);
       let mark = state[key] || { time: 0, id: '' };
+      // Earlier versions stored the copies. A read from the top asks the ledger to drop them, before any row goes in.
+      if (table.name === 'session_message' && !state[key] && copies.size) {
+        const drop = [...copies].map((id) => ({ source: 'opencode', extId: `opencode:${id}` }));
+        try {
+          await commit({ rows: [], states: {}, limits: null, drop });
+        } catch (error) {
+          commitError = error;
+          throw error;
+        }
+      }
       const page = db.prepare(table.sql);
       // Pages of BATCH rows keep a large first import from holding every message in memory at once.
       for (let slice; (slice = page.all(mark.time, mark.time, mark.id, BATCH)).length;) {
         const rows = [];
         for (const record of slice) {
           try {
-            const row = toRow(record, table);
+            const row = copies.has(record.id) ? null : toRow(record, table);
             if (!row) continue;
             row.account = account;
             rows.push(row);

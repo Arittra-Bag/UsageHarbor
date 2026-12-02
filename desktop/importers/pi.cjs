@@ -132,9 +132,12 @@ function onLine(line, ctx, emit, { tool, sub }) {
   });
 }
 
-async function importPi({ home, state, commit, onProgress, only, extra }) {
+async function importPi({ home, env, state, commit, onProgress, only, extra }) {
   const dirs = (base) => TOOLS.flatMap((tool) => tool.dirs.map((rel) => path.join(base, rel)));
+  // PI_CODING_AGENT_DIR, which --agent-dir also sets, moves Pi's agent folder (packages/coding-agent/src/config.ts).
+  const moved = env?.PI_CODING_AGENT_DIR?.trim();
   const roots = [
+    ...(moved ? [{ dir: path.join(path.resolve(moved), 'sessions'), account: null }] : []),
     ...dirs(home).map((dir) => ({ dir, account: null })),
     ...extraRoots(extra, 'pi', dirs),
   ].filter((root) => exists(root.dir));

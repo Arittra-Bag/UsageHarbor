@@ -158,7 +158,7 @@ Each source reads model and token counts, and the folder, branch and session whe
 | OpenClaude | OpenClaude | `~/.openclaude/projects` |
 | Amp | Amp | `~/.local/share/amp/threads` |
 | Kimi | Kimi Code, Kimi CLI | `~/.kimi-code/sessions` and `~/.kimi/sessions` |
-| Mux | Mux | `~/.mux/sessions` |
+| Mux | Mux (now Xum) | `~/.xum/sessions` and `~/.mux/sessions` |
 | Forge | Forge | `.forge.db` in `~/forge` or `~/.forge` |
 | Codebuff | Codebuff | `~/.config/manicode/projects` |
 | Command Code | Command Code | `~/.commandcode/projects` |
