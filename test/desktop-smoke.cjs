@@ -335,6 +335,34 @@ async function main() {
     await page.waitForFunction(label, "Copy", { timeout: 5000 });
     assert.equal(await width(), before);
     if (shots) await page.screenshot({ path: path.join(shots, "budgets.png"), fullPage: true });
+    // Suggestions: a card per tool with room left per seat, a main model and subagent verdict with lines to copy, a model
+    // for each kind of work from the vendors' docs, and resets. Doc links would open the real browser, so none is clicked.
+    await page.locator('a[href="#suggestions"]').first().click();
+    const tools = page.locator("#suggest-tools");
+    await tools.getByRole("heading", { name: "Claude Code" }).waitFor();
+    await tools.getByRole("heading", { name: /^Codex/ }).waitFor();
+    assert.notEqual(await page.locator("#suggest-summary").textContent(), "Working out suggestions.");
+    assert.equal(await page.locator("#sg-claude-main").textContent(), "/model sonnet");
+    assert.equal(await page.locator("#sg-codex-main").textContent(), 'model = "gpt-6.2-sol"');
+    assert.ok(await page.locator("[aria-labelledby=sg-codex-title] [role=meter]").count() > 0, "Codex shows its room left.");
+    for (const source of ["claude", "codex"]) assert.equal(await page.locator(`[aria-labelledby=sg-${source}-title] .roles tbody tr`).count(), 4);
+    await page.locator("[aria-labelledby=sg-claude-title] .roles").getByText("Usage Harbor's own mapping").waitFor();
+    for (const link of await tools.locator("a[data-source]").all()) {
+      assert.match(await link.getAttribute("href"), /^https:\/\/(code\.claude\.com\/docs\/|learn\.chatgpt\.com\/docs\/)/);
+      assert.match(await link.locator("xpath=following-sibling::span").textContent(), /^Checked /);
+    }
+    await page.locator("[aria-labelledby=sg-claude-title]").getByText(/^Free resets, when offered, show in Settings > Usage on claude\.ai/).waitFor();
+    await page.locator("[aria-labelledby=sg-codex-title]").getByText("Banked resets show here once the Codex check is on in Sources and settings.").waitFor();
+    // Copy works from the keyboard on a line drawn after load, and a refresh keeps focus on the same button.
+    // Each Copy button names its tool and line, since a screen reader's list of buttons shows no card around them.
+    await tools.getByRole("button", { name: "Copy the Codex line for research and search" }).focus();
+    await page.keyboard.press("Enter");
+    await page.waitForFunction(() => document.querySelector("[data-copy='sg-codex-role-0']").textContent === "Copied");
+    assert.equal(await page.locator("#status").textContent(), "Copied.");
+    await page.locator("[data-copy='sg-claude-role-2']").focus();
+    await page.evaluate(() => refresh());
+    assert.equal(await page.evaluate(() => document.activeElement.dataset.copy), "sg-claude-role-2", "A refresh must not take focus off Copy.");
+    if (shots) await page.screenshot({ path: path.join(shots, "suggestions.png"), fullPage: true });
     await page.locator('a[href="#overview"]').first().click();
     await page.waitForFunction(() => document.getElementById("plan-ratio").textContent.trim() !== "");
     await page.locator('a[href="#settings"]').first().click();
@@ -371,7 +399,7 @@ async function main() {
 
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(420, 900));
     await page.waitForFunction(() => window.innerWidth < 440);
-    for (const view of ["overview", "activity", "budgets", "settings"]) {
+    for (const view of ["overview", "activity", "suggestions", "budgets", "settings"]) {
       await page.locator(`a[href="#${view}"]`).first().click();
       await page.locator(`#view-${view}`).waitFor();
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${view} overflows at 420 px`);
@@ -396,6 +424,9 @@ async function main() {
         await shot(`overview-${theme}`, "overview");
         await page.locator('a[href="#activity"]').first().click();
         await shot(`activity-${theme}`, "activity");
+        await page.locator('a[href="#suggestions"]').first().click();
+        await page.locator("#view-suggestions").waitFor();
+        await page.screenshot({ path: path.join(shots, `suggestions-${theme}.png`), fullPage: true, animations: "disabled" });
         await page.setViewportSize({ width: 1240, height: 860 });
         await page.locator('a[href="#overview"]').first().click();
         await page.locator("#projects .row-link").first().click();
@@ -426,7 +457,7 @@ async function main() {
       await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].close());
       assert.equal((await fetch(relay)).status, 401);
     }
-    console.log("PASS Electron first launch, log import, cost, plan limits per seat, switch card, accounts, statusline bridge, relay credentials, via chips, app filter, project plan sheet, tool icons, scope morph, handoff strip, every view at two widths");
+    console.log("PASS Electron first launch, log import, cost, plan limits per seat, switch card, accounts, statusline bridge, relay credentials, via chips, app filter, project plan sheet, suggestions, tool icons, scope morph, handoff strip, every view at two widths");
   } finally {
     await app.close();
     rmSync(temp, { recursive: true, force: true, maxRetries: 10, retryDelay: 200 });

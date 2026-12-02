@@ -27,6 +27,16 @@ function tooOld(userAgent) {
 const unknownMethod = error => error?.code === -32601 || /unknown variant/i.test(error?.message ?? "");
 const failure = error => ({ error: "codex-error", message: (text(error?.message) ?? "Codex did not answer").slice(0, 200) });
 
+// Banked resets: how many are available, and each available one's type and expiry (null never expires). Ids, titles,
+// descriptions and grant times stay behind. credits is null when Codex gives only the count.
+function resetCredits(summary) {
+  const count = finite(summary?.availableCount);
+  if (count === null || count < 0) return null;
+  const credits = Array.isArray(summary.credits) ? summary.credits.filter(credit => credit?.status === "available").map(credit => ({
+    type: text(credit.resetType), expiresAt: finite(credit.expiresAt) === null ? null : new Date(credit.expiresAt * 1000).toISOString() })) : null;
+  return { count, credits };
+}
+
 function reading(limits, read) {
   const snapshot = limits?.rateLimits ?? {};
   const account = read?.account?.type === "chatgpt" ? read.account : {};
@@ -41,6 +51,7 @@ function reading(limits, read) {
     planType: text(snapshot.planType) ?? text(account.planType),
     credits: credits && typeof credits === "object"
       ? { hasCredits: credits.hasCredits === true, unlimited: credits.unlimited === true, balance: text(credits.balance) } : null,
+    resetCredits: resetCredits(limits?.rateLimitResetCredits),
     account: { id: text(limits?.accountId), email: text(account.email), workspace: text(account.workspaceName) },
   };
 }

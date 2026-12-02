@@ -26,5 +26,7 @@ contextBridge.exposeInMainWorld("harbor", {
   switchCommand: input => ipcRenderer.invoke("harbor:switch-command", input),
   copySession: input => ipcRenderer.invoke("harbor:copy-session", input),
   projectPlan: project => ipcRenderer.invoke("harbor:project-plan", project),
+  suggestions: () => ipcRenderer.invoke("harbor:suggestions"),
+  openSource: url => ipcRenderer.invoke("harbor:open-source", url),
   onChange: listener => { ipcRenderer.on("harbor:changed", () => listener()); },
 });

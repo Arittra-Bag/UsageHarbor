@@ -331,6 +331,22 @@ pre { margin: 0; padding: 12px 84px 12px 14px; border-radius: 10px; background: 
 .chip.quiet.stale { color: var(--amber); }
 .seat { display: flex; flex-direction: column; gap: 10px; padding-left: 18px; }
 .seat > .tag { flex-wrap: wrap; font-size: 13px; }
+
+/* Suggestions */
+.lede { max-width: 44ch; }
+.suggest-list { display: flex; flex-direction: column; gap: 16px; }
+.card.suggest { gap: 20px; }
+.tool-name { display: flex; flex-wrap: wrap; align-items: center; gap: 10px; }
+.tool-name .chip { font-family: var(--sans); letter-spacing: 0; }
+.answer, .part { display: flex; flex-direction: column; gap: 10px; min-width: 0; }
+.part h3 { margin: 0; }
+.seats { display: flex; flex-direction: column; gap: 18px; }
+.seats .seat { padding-left: 0; }
+.models { display: grid; grid-template-columns: repeat(auto-fit, minmax(min(420px, 100%), 1fr)); gap: 20px 28px; }
+.copyline { display: inline-flex; align-items: center; gap: 8px; }
+.copyline code { padding: 6px 8px; border-radius: 8px; background: var(--well); white-space: pre; }
+.roles th[scope="row"] { padding: 11px 10px 11px 0; color: var(--ink); font-weight: 400; }
+
 #switch-copied { min-width: 0; overflow-wrap: anywhere; }
 .notes { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .notes:empty { display: none; }

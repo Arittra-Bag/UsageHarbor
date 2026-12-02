@@ -96,7 +96,7 @@ Usage Harbor keeps its data in the operating system's app data folder, or in `US
 - For each call: time, tool, model, provider, token counts (input, cache reads, cache writes, output, reasoning), the tool's own cost when it records one, the price worked out from the list, the folder name (not the full path), branch, session id, the app that started the session, and whether a subagent made the call.
 - The organization or account id a call was billed to, when the log names one, is kept only as the first 16 characters of its SHA-256 hash. The raw id never reaches the database.
 - Per account: the hashed id, folder label, organization name and type, seat tier, role and email. The email comes from `.claude.json` or from the Codex check. It shows only in **Sources and settings**, never in the overview, the menu bar or a notification.
-- Limit readings: the percent used, when the window resets, where the reading came from, when it was seen and which account it belongs to.
+- Limit readings: the percent used, when the window resets, where the reading came from, when it was seen and which account it belongs to. From the Codex check it also keeps how many banked resets you have, their type and when each expires.
 - Where it stopped reading each log file, under that file's path, so it never reads the same lines twice. Folders you add are kept in its settings the same way.
 - For relay calls, the last four characters of the API key, to tell keys apart. The key itself is never stored.
 - An OpenAI Admin key, only if you enter one, in `secrets.json`, readable only by your user account on macOS and Linux.
@@ -124,6 +124,8 @@ The Codex check looks for `codex` on your `PATH` and in `/opt/homebrew/bin`, `/u
 
 The window itself cannot make network requests. Its content policy blocks every connection, and the spellchecker is off so it never downloads dictionaries.
 
+A source link on **Suggestions** opens that vendor's docs page in your browser, and only when you click it. The app opens only the pages in its own role table.
+
 ## Opt-in and off by default
 
 | Feature | Setting | What it does |
@@ -138,6 +140,6 @@ The window itself cannot make network requests. Its content policy blocks every 
 
 - It never reads a login, as listed above.
 - It never sends telemetry, crash reports or analytics. There is no account. The fit survey link only opens a GitHub form in your browser, and the app sends nothing.
-- It never spends tokens. It does not call a model. The project plans are arithmetic on your own history. The Codex check asks Codex for limits only and starts no session. The relay only forwards calls your tools already make.
+- It never spends tokens. It does not call a model. The project plans and **Suggestions** are arithmetic on your own history. The Codex check asks Codex for limits only and starts no session. The relay only forwards calls your tools already make.
 - It never runs a coding agent for you. **Continue on another folder** gives you a command, and you run it yourself.
 - It never downloads or installs an update by itself.

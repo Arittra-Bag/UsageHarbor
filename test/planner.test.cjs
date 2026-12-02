@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { costLink, planHeadroom, autoPick, runway, modelMix, handoff, cacheWaste } = require("../desktop/planner.cjs");
+const { costLink, planHeadroom, autoPick, runway, modelMix, handoff, cacheWaste, suggestions } = require("../desktop/planner.cjs");
 
 const MINUTE = 60000;
 const HOUR = 60 * MINUTE;
@@ -248,6 +248,85 @@ test("cache waste prices cold restarts and unused one-hour writes", () => {
   assert.equal(cacheWaste({ calls: breaks(3), project: "harbor-app", prices: {}, now: NOW }), null);
 });
 
+// The role table's models at round prices: each costs a fixed multiple of gpt-5 on every token.
+const ROLE_PRICES = { ...PRICES, "gpt-5": { provider: "openai", input: 1, output: 10 },
+  "gpt-6.2-sol": { provider: "openai", input: 2, output: 20 }, "gpt-6-luna": { provider: "openai", input: 0.1, output: 1 },
+  "claude-sonnet-5-5": { provider: "anthropic", input: 2, output: 20 }, "claude-haiku-5-5": { provider: "anthropic", input: 0.5, output: 5 } };
+const BANKED = { count: 2, credits: [{ type: "codexRateLimits", expiresAt: at(NOW + 7 * DAY) }, { type: "codexRateLimits", expiresAt: null }], observedAt: at(NOW) };
+const REDEEM = "Redeem one with /usage in the Codex CLI, or in the Codex app under Settings > Usage & billing, once a limit it covers has less than 80% left.";
+
+test("suggestions plan each tool from its room, usual session and the role table", () => {
+  const { summary, tools } = suggestions({ ...both(), prices: ROLE_PRICES, resets: { codex: BANKED }, checking: true });
+  assert.equal(summary, "For your next long task, Codex has the most room. About 30 hours of work at your usual pace before its weekly limit.");
+  assert.deepEqual(tools.map(tool => tool.name), ["Claude Code", "Codex"]);
+  const [claude, codex] = tools;
+  // Claude Code's 5 hour window has 1.5 hours left and a usual session runs 2, so the session moves to Haiku until the reset.
+  assert.equal(claude.pick, false);
+  assert.equal(claude.answer, "Haiku until 2:00 pm, then Sonnet");
+  assert.deepEqual(claude.main, { head: "Haiku.", line: "/model haiku",
+    text: "Your usual session runs about 2 hours, and the 5 hour limit has about 1.5 hours of work left. Sonnet again once it resets at 2:00 pm." });
+  assert.deepEqual(claude.subagents, { head: "No.", text: "The whole session already runs on Haiku, so a subagent would save nothing." });
+  assert.equal(claude.estimate, "A session like your usual one runs about 2 hours. On this model it would cost about $8.00 at API prices and use about 20% of the 5 hour limit.");
+  assert.deepEqual(claude.room, [{ name: "5 hour", text: "About 1.5 hours of work left at your usual pace." }]);
+  assert.deepEqual(claude.resets, ["Free resets, when offered, show in Settings > Usage on claude.ai and in the Claude desktop app. Usage Harbor cannot see them."]);
+  assert.equal(codex.pick, true);
+  assert.equal(codex.answer, "GPT-6.2 Sol");
+  assert.deepEqual(codex.main, { head: "GPT-6.2 Sol.", line: 'model = "gpt-6.2-sol"', text: "The Codex docs suggest it for everyday work such as editing code. Your usual session fits in the room left." });
+  // Codex marks no subagents in these rows, so there is nothing to judge.
+  assert.deepEqual(codex.subagents, { head: null, text: "Not enough long sessions in harbor-app to judge yet." });
+  assert.equal(codex.estimate, "A session like your usual one runs about 2 hours. On this model it would cost about $16 at API prices and use about 8% of the weekly limit.");
+  assert.deepEqual(codex.room, [{ name: "weekly", text: "About 30 hours of work left at your usual pace." }]);
+  assert.deepEqual(codex.resets, ["2 banked resets. The first expires on December 9.", REDEEM]);
+  assert.deepEqual(codex.roles.map(row => [row.work, row.name, row.line]), [
+    ["Research and search", "GPT-6 Luna", 'model = "gpt-6-luna"\nmodel_reasoning_effort = "high"'],
+    ["Architecture and planning", "GPT-6.2 Astra", 'model = "gpt-6.2-astra"'],
+    ["Implementation", "GPT-6.2 Sol", 'model = "gpt-6.2-sol"'],
+    ["Review", "GPT-6.2 Sol", 'model = "gpt-6.2-sol"\nmodel_reasoning_effort = "high"'],
+  ]);
+  assert.deepEqual(claude.roles.map(row => [row.line, row.own]), [["model: haiku", false], ["model: opus", false], ["model: sonnet", false], ["model: sonnet", true]]);
+});
+
+test("suggestions hand searches to subagents only when main calls cost twice as much", () => {
+  // Five long sessions from five days ago, with subagent calls at $0.06 or at $0.20.
+  const recent = subagentCost => sessions(5).map(row => ({ ...row, cost: row.agent === "subagent" ? subagentCost : row.cost, at: at(Date.parse(row.at) + 15 * DAY) }));
+  const [yes] = suggestions({ calls: recent(0.06), readings: [], prices: ROLE_PRICES, now: NOW, timeZone: "UTC" }).tools;
+  assert.equal(yes.answer, "Sonnet, with Haiku subagents for searches");
+  assert.deepEqual(yes.subagents, { head: "Yes, for searches.", line: "model: haiku",
+    text: "Long sessions in harbor-app pass 100k tokens of context around call 21. After that a main call costs about $0.30 and a subagent call about $0.06." });
+  // No limit reading: no room, no shares, and the documented default with nothing claimed about the room.
+  assert.deepEqual(yes.main, { head: "Sonnet.", line: "/model sonnet", text: "The Claude Code docs suggest it for most coding, and it costs less than Opus." });
+  assert.equal(yes.estimate, "A session like your usual one runs under 1 hour. On these models it would cost about $24 at API prices.");
+  assert.deepEqual(yes.room, []);
+  const [no] = suggestions({ calls: recent(0.2), readings: [], prices: ROLE_PRICES, now: NOW, timeZone: "UTC" }).tools;
+  assert.equal(no.answer, "Sonnet");
+  assert.deepEqual(no.subagents, { head: "No.",
+    text: "After call 21 in harbor-app, a main call costs about $0.30 and a subagent call about $0.20, so handing work off would save little." });
+});
+
+test("suggestions stay quiet when data is thin", () => {
+  assert.deepEqual(suggestions({ calls: [], readings: [], now: NOW, timeZone: "UTC" }), {
+    summary: "Usage Harbor needs a few hours of use with limit readings to compare plans.", tools: [] });
+  // Two short Codex sessions: a card with the documented default and no estimate, verdict or resets yet.
+  const calls = [0, 1, 2, 3, 4, 5].map(i => call({ session: `s${i % 2}`, at: NOW - HOUR + i * MINUTE }));
+  const [codex] = suggestions({ calls, readings: [], prices: ROLE_PRICES, now: NOW, timeZone: "UTC" }).tools;
+  assert.equal(codex.answer, "GPT-6.2 Sol");
+  assert.equal(codex.estimate, null);
+  assert.deepEqual(codex.subagents, { head: null, text: "Not enough long sessions in harbor-app to judge yet." });
+  assert.deepEqual(codex.resets, ["Banked resets show here once the Codex check is on in Sources and settings."]);
+  const banked = resets => suggestions({ calls, readings: [], now: NOW, timeZone: "UTC", resets: { codex: resets }, checking: true }).tools[0].resets;
+  assert.deepEqual(banked(null), ["Banked resets show here after the next Codex check."]);
+  assert.deepEqual(banked({ count: 0, credits: [], observedAt: at(NOW) }), ["No banked resets right now."]);
+  // The count alone when Codex lists no credits, and an expired credit is not named.
+  assert.deepEqual(banked({ count: 1, credits: null, observedAt: at(NOW) }), ["1 banked reset.", REDEEM]);
+  assert.deepEqual(banked({ count: 1, credits: [{ type: "unknown", expiresAt: null }], observedAt: at(NOW) }), ["1 banked reset. It does not expire.", REDEEM]);
+  assert.deepEqual(banked({ count: 1, credits: [{ type: "unknown", expiresAt: at(NOW - DAY) }], observedAt: at(NOW) }), ["1 banked reset.", REDEEM]);
+  // Use since a reading over 30 minutes old means no hours for that window.
+  const stale = both();
+  stale.readings = stale.readings.map(r => r.source === "codex" && r.at === at(NOW - 5 * MINUTE) ? { ...r, at: at(NOW - 2 * HOUR) } : r);
+  stale.calls.push(call({ at: NOW - HOUR }));
+  assert.deepEqual(suggestions({ ...stale, prices: ROLE_PRICES }).tools[1].room, [{ name: "weekly", text: "The reading is over 30 minutes old, so no hours are worked out." }]);
+});
+
 test("no card names a quality winner", () => {
   const data = both();
   const cards = [planHeadroom(data), autoPick(data), runway(data), modelMix(mixData()), handoff({ calls: sessions(5), project: "harbor-app", now: NOW }),
@@ -256,4 +335,8 @@ test("no card names a quality winner", () => {
     assert.deepEqual(Object.keys(card).filter(key => key !== "pick"), ["id", "title", "lines", "tone"]);
     for (const line of card.lines) assert.doesNotMatch(line, /\b(better|best|smarter|faster model|should|recommend|routine)\b/i);
   }
+  const plan = suggestions({ ...data, prices: ROLE_PRICES, resets: { codex: BANKED } });
+  const words = [plan.summary, ...plan.tools.flatMap(tool => [tool.answer, tool.estimate, tool.main.text, tool.subagents.text,
+    ...tool.room.map(window => window.text), ...tool.resets, ...tool.roles.map(row => row.note)])].filter(Boolean);
+  for (const line of words) assert.doesNotMatch(line, /\b(better|best|smarter|faster model|should|recommend|routine)\b/i);
 });

@@ -19,6 +19,7 @@ const { readClaudeCache, readClaudeAppHistory } = require("./claude-cache.cjs");
 const { checkCodex } = require("./codex-check.cjs");
 const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
+const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 
 // Tests point these at a temporary profile, a free port and a fixture home folder.
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
@@ -429,9 +430,9 @@ function runCodexCheck() {
     // Turned off while Codex answered: the answer is dropped.
     if (!settings.codexCheck) return;
     if (!result.error) {
-      const { account, planType, windows, origin, observedAt } = result;
+      const { account, planType, windows, origin, observedAt, resetCredits } = result;
       // Only the raw id goes in, which the ledger hashes. The email and workspace go to the seat alone.
-      ledger.setLimit("codex", { origin, observedAt, seat: account.id, plan: planType, windows });
+      ledger.setLimit("codex", { origin, observedAt, seat: account.id, plan: planType, windows, resetCredits });
       if (account.id) {
         const seat = ledger.upsertSeat({ seat: account.id, source: "codex", label: "default", orgName: account.workspace,
           seatTier: planType, email: account.email });
@@ -825,6 +826,17 @@ async function initialize() {
     const opts = { ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString()), project, prices: catalog.models, now, timeZone };
     return { cards: [planner.planHeadroom, planner.runway, planner.modelMix, planner.handoff, planner.cacheWaste]
       .map(card => card(opts)).filter(Boolean), pick: planner.autoPick(opts) };
+  });
+  // The Suggestions tab asks when it opens and again while it stays open, never on the refresh path. Local rows only.
+  handler("suggestions", () => {
+    const now = Date.now();
+    return planner.suggestions({ ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString()), prices: catalog.models, now, timeZone,
+      resets: { codex: ledger.resetCredits("codex") }, checking: Boolean(settings.codexCheck) });
+  });
+  // A role table row's source page. Only those fixed addresses open, whatever the window passes.
+  handler("open-source", url => {
+    if (!ROLE_PAGES.has(url)) throw new Error("Unknown page.");
+    return shell.openExternal(url);
   });
   // A fixed address that takes nothing from the window. Opening the form once retires the prompt for good.
   handler("open-survey", async () => {

@@ -29,6 +29,14 @@ const parts = [
   ["harbor", "track"], ["amber", "track"], ["clay", "track"], ["harbor", "well"], ["sub", "surface"],
   ...["cc", "cx", "oc", "api", "gm", "cp", "cl", "qw"].map(tool => [tool, "surface"]),
 ];
+// The Suggestions tab sets code on well and row headings in ink on the card, both pairs above. A new colour there needs a pair.
+test("the Suggestions styles add no unchecked colour pair", () => {
+  const start = css.indexOf("/* Suggestions */");
+  const block = css.slice(start, css.indexOf("\n\n", start));
+  assert.deepEqual([...block.matchAll(/(?:color|background):\s*var\(--([a-z-]+)\)/g)].map(m => m[1]), ["well", "ink"]);
+  for (const [fg, bg] of [["ink", "well"], ["ink", "surface"]]) assert.ok(text.some(pair => pair[0] === fg && pair[1] === bg), `${fg} on ${bg}`);
+});
+
 // Chart colours design.md names as too close in lightness, which must differ by 1.3:1.
 const apart = { light: [["api", "cp"]], dark: [["cx", "api"], ["cp", "cl"], ["cc", "api"], ["cc", "cp"], ["oc", "gm"]] };
 
