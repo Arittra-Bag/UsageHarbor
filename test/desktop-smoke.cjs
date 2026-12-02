@@ -399,6 +399,16 @@ async function main() {
     await page.evaluate(() => refresh());
     assert.equal(await page.evaluate(() => document.activeElement.dataset.copy), "sg-claude-role-2", "A refresh must not take focus off Copy.");
     if (shots) await page.screenshot({ path: path.join(shots, "suggestions.png"), fullPage: true });
+    // Plan for shows another seat's plan. The work seat is past the first alert mark, so its plan leads with that limit,
+    // then starts Claude Code in the default folder, which has room, or moves to Haiku 5.5 where that folder has no reading.
+    await page.locator("#sg-claude-seat").selectOption({ label: "work · Acme · Standard" });
+    const claudeCard = page.locator("[aria-labelledby=sg-claude-title]");
+    await claudeCard.locator(".answer .mid").getByText(/^The 5 hour limit is 96% used and resets at /).waitFor();
+    assert.match(await page.locator("#sg-claude-main").textContent(), process.platform === "win32"
+      ? /^& \{ \$old = \$env:CLAUDE_CONFIG_DIR; try \{ \$env:CLAUDE_CONFIG_DIR = '.+\\\.claude-work'; claude --model claude-haiku-5-5 \}/
+      : /^claude --model claude-sonnet-5-5$/);
+    await claudeCard.getByText(/^Run it in a terminal from your project's folder\./).waitFor();
+    if (shots) await page.screenshot({ path: path.join(shots, "suggestions-seat.png"), fullPage: true });
     await page.locator('a[href="#overview"]').first().click();
     await page.waitForFunction(() => document.getElementById("plan-ratio").textContent.trim() !== "");
     await page.locator('a[href="#settings"]').first().click();

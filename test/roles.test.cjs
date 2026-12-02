@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { CHECKED, ROLES, WORK, NOTES, SOURCES, role, sessionLine, agentLine, defaultsLine, spawnText, pinsLine } = require("../desktop/roles.cjs");
+const { CHECKED, ROLES, WORK, NOTES, SOURCES, role, sessionLine, startLine, agentLine, defaultsLine, spawnText, pinsLine } = require("../desktop/roles.cjs");
 const { loadCatalog, lookup } = require("../desktop/pricing.cjs");
 
 test("every role row names its source page and the day it was checked", () => {
@@ -77,5 +77,29 @@ test("Copilot bills its role models at the prices the list shows", () => {
     const { tiers, ...flat } = COPILOT_PRICES[row.id];
     assert.deepEqual(pick(listed), flat, row.id);
     assert.deepEqual((listed.tiers ?? []).map(tier => pick(tier, ["above"])), tiers, `${row.id} tiers`);
+  }
+});
+
+test("a start line runs the tool on a full id, in another folder through the tool's own variable", () => {
+  assert.deepEqual(startLine(role("claude-code", "implementation")), { posix: "claude --model claude-sonnet-5-5", powershell: "claude --model claude-sonnet-5-5" });
+  // A quote in a folder name closes nothing: POSIX shells end the quote and escape it, PowerShell doubles every kind it reads.
+  const claude = startLine(role("claude-code", "research"), "/Users/o'neil/.claude-work");
+  assert.equal(claude.posix, "CLAUDE_CONFIG_DIR='/Users/o'\\''neil/.claude-work' claude --model claude-haiku-5-5");
+  const codex = startLine(role("codex", "research"), "C:\\Users\\o’neil\\.codex-work");
+  assert.equal(codex.posix, "CODEX_HOME='C:\\Users\\o’neil\\.codex-work' codex --model gpt-6-luna -c model_reasoning_effort=high");
+  assert.equal(codex.powershell, "& { $old = $env:CODEX_HOME; try { $env:CODEX_HOME = 'C:\\Users\\o’’neil\\.codex-work'; "
+    + "codex --model gpt-6-luna -c model_reasoning_effort=high } finally { $env:CODEX_HOME = $old } }");
+});
+
+test("each tool's research model has the lowest price per token of its table, long prompt tier included", () => {
+  // A card past the alert mark names it as the cheapest of the models below it.
+  const { models } = loadCatalog();
+  for (const tool of ["claude-code", "codex", "copilot"]) {
+    const research = lookup(models, role(tool, "research").id);
+    const highest = key => Math.max(research[key], ...(research.tiers ?? []).map(tier => tier[key] ?? 0));
+    for (const row of ROLES.filter(row => row.tool === tool && row.work !== "research" && row.id !== role(tool, "research").id)) {
+      const other = lookup(models, row.id);
+      for (const key of ["input", "output"]) assert.ok(highest(key) < other[key], `${tool} research ${key} against ${row.id}`);
+    }
   }
 });

@@ -37,7 +37,7 @@ const WEEK = [1, 2, 3, 4, 5, 6];
 function both({ codex = {}, claude = {}, codexNow = [40, NOW + 3 * DAY], claudeNow = [70, NOW + 2 * HOUR] } = {}) {
   const a = work("codex", "codex", "weekly", WEEK, { cost: 1, rise: 4, ...codex });
   const b = work("claude-code", "claude", "5 hour", WEEK, { cost: 2, rise: 40, ...claude });
-  return { calls: [...a.calls, ...b.calls], now: NOW, timeZone: "UTC", project: "harbor-app", readings: [...a.readings, ...b.readings,
+  return { calls: [...a.calls, ...b.calls], now: NOW, timeZone: "UTC", locale: "en-US", project: "harbor-app", readings: [...a.readings, ...b.readings,
     reading("codex", "weekly", NOW - 5 * MINUTE, ...codexNow), reading("claude", "5 hour", NOW - 5 * MINUTE, ...claudeNow)] };
 }
 
@@ -62,7 +62,7 @@ test("plan headroom picks the plan with the most room at this project's pace", (
   assert.equal(card.tone, "ok");
   assert.deepEqual(card.lines, [
     "For a long task in harbor-app, Codex has the most room. About 30 hours of work at this project's pace before its weekly limit.",
-    "Claude Code: about 1.5 hours at this project's pace before its 5 hour window fills. Resets at 2:00 pm.",
+    "Claude Code: about 1.5 hours at this project's pace before its 5 hour window fills. Resets at 2:00 PM.",
     "Pace from the last 14 days. Each provider counts its limit in its own way, so hours are a rough guide.",
     "Based on 24 active hours on plans with limit readings.",
   ]);
@@ -78,7 +78,7 @@ test("plan headroom never picks an unused, stale or nearly full plan while anoth
   // Codex was never used in this project, so it keeps the usual pace label and is not the pick.
   const unused = planHeadroom(both({ codex: { project: "other" } }));
   assert.equal(unused.pick, "claude");
-  assert.match(unused.lines[1], /^Codex: about 30 hours at your usual pace before its weekly window fills\. Resets Saturday 12 pm\.$/);
+  assert.match(unused.lines[1], /^Codex: about 30 hours at your usual pace before its weekly window fills\. Resets Saturday 12 PM\.$/);
   // With Claude Code under an hour from full, the unused plan is the pick after all, and the card turns amber.
   const forced = planHeadroom(both({ codex: { project: "other" }, claudeNow: [90, NOW + 2 * HOUR] }));
   assert.equal(forced.pick, "codex");
@@ -115,7 +115,7 @@ test("plan headroom calls plans within 20 percent a tie, names tools with no rea
 test("a reading without a reset time stops counting once its window has passed", () => {
   const codex = work("codex", "codex", "weekly", WEEK, { cost: 1, rise: 4 });
   const claude = work("claude-code", "claude", "5 hour", [3, 4, 5, 6], { cost: 2, rise: 40 });
-  const data = ago => ({ calls: [...codex.calls, ...claude.calls], now: NOW, timeZone: "UTC", project: "harbor-app", readings: [...codex.readings,
+  const data = ago => ({ calls: [...codex.calls, ...claude.calls], now: NOW, timeZone: "UTC", locale: "en-US", project: "harbor-app", readings: [...codex.readings,
     ...claude.readings, reading("codex", "weekly", NOW - 5 * MINUTE, 40, NOW + 3 * DAY), { ...reading("claude", "5 hour", NOW - ago, 95, 0), resetsAt: null }] });
   // Monday's 95% five hour reading is over by Wednesday.
   const card = planHeadroom(data(2 * DAY));
@@ -138,14 +138,14 @@ test("runway compares hours left with the hours usually worked before a weekly r
   const month = Array.from({ length: 28 }, (_, i) => i + 1);
   const data = (used, days = month) => {
     const { calls, readings } = work("codex", "codex", "weekly", days, { cost: 1, rise: 4, readingsFor: days.filter(ago => ago < 14) });
-    return { calls, now: NOW, timeZone: "UTC", readings: [...readings, reading("codex", "weekly", NOW - 5 * MINUTE, used, NOW + 3 * DAY)] };
+    return { calls, now: NOW, timeZone: "UTC", locale: "en-US", readings: [...readings, reading("codex", "weekly", NOW - 5 * MINUTE, used, NOW + 3 * DAY)] };
   };
   const roomy = runway(data(40));
   assert.equal(roomy.lines[0], "Codex weekly: about 30 hours of work left. You usually work about 6 hours before it resets on Saturday. Room to spare.");
   assert.equal(roomy.tone, "ok");
   assert.match(runway(data(87)).lines[0], /about 6\.5 hours of work left\. .* Tight\.$/);
   const out = runway(data(94));
-  assert.equal(out.lines[0], "Codex weekly: about 3 hours of work left. You usually work about 6 hours before Saturday 12 pm. At that pace it runs out around Thursday 1 pm.");
+  assert.equal(out.lines[0], "Codex weekly: about 3 hours of work left. You usually work about 6 hours before Saturday 12 PM. At that pace it runs out around Thursday 1 PM.");
   assert.equal(out.tone, "amber");
   // Under 14 days of history shows the hours alone.
   assert.equal(runway(data(40, WEEK)).lines[0], "Codex weekly: about 30 hours of work left. Still learning your week.");
@@ -262,13 +262,13 @@ test("suggestions plan each tool from its room, usual session and the role table
   const [claude, codex] = tools;
   // Claude Code's 5 hour window has 1.5 hours left and a usual session runs 2, so the session moves to Haiku until the reset.
   assert.equal(claude.pick, false);
-  assert.equal(claude.answer, "Haiku 5.5 until 2:00 pm, then Sonnet 5.5");
+  assert.equal(claude.answer, "Haiku 5.5 until 2:00 PM, then Sonnet 5.5");
   assert.deepEqual(claude.main, { head: "Haiku 5.5.", line: "/model claude-haiku-5-5",
-    text: "Your usual session runs about 2 hours, and the 5 hour limit has about 1.5 hours of work left. Sonnet 5.5 again once it resets at 2:00 pm." });
+    text: "Your usual session runs about 2 hours, and the 5 hour limit has about 1.5 hours of work left. Sonnet 5.5 again once it resets at 2:00 PM." });
   assert.deepEqual(claude.subagents, { head: "No.", text: "The whole session already runs on Haiku 5.5, so a subagent would save nothing." });
   // The prompt says where the limit stands and asks for nothing the plan does not: the whole session stays on one model.
   assert.equal(claude.prompt, "Follow this model plan for the task below, so my Claude Code limits last until they reset.\n"
-    + "My 5 hour limit is 70% used and resets at 2:00 pm.\nWork without subagents until the 5 hour limit resets.\n\nTask:");
+    + "My 5 hour limit is 70% used and resets at 2:00 PM.\nWork without subagents until the 5 hour limit resets.\n\nTask:");
   assert.deepEqual(JSON.parse(claude.pins), { env: { ANTHROPIC_DEFAULT_HAIKU_MODEL: "claude-haiku-5-5", ANTHROPIC_DEFAULT_OPUS_MODEL: "claude-opus-5-5",
     ANTHROPIC_DEFAULT_SONNET_MODEL: "claude-sonnet-5-5" } });
   assert.match(claude.notes[0].text, /Haiku 5\.5, Sonnet 5\.5 and Opus 5\.5 each have a 1M token window/);
@@ -294,7 +294,7 @@ test("suggestions plan each tool from its room, usual session and the role table
     { text: "$2 in, $20 out per 1M tokens", tier: null }, { text: "$2 in, $20 out per 1M tokens", tier: null }]);
   // Codex takes full ids and efforts in a spawn request, so it needs no pins.
   assert.equal(codex.prompt, "Follow this model plan for the task below, so my Codex limits last until they reset.\n"
-    + "My weekly limit is 40% used and resets Saturday 12:00 pm.\n"
+    + "My weekly limit is 40% used and resets Saturday 12:00 PM.\n"
     + "When you spawn a subagent, ask for the model and reasoning effort for its kind of work:\n- Research and search: gpt-6-luna, high effort\n"
     + "- Architecture and planning: gpt-6.2-astra\n- Implementation: gpt-6.2-sol\n- Review: gpt-6.2-sol, high effort\n\nTask:");
   assert.equal(codex.pins, null);
@@ -305,7 +305,7 @@ test("suggestions plan each tool from its room, usual session and the role table
 test("each role row shows the list price of its exact version, with the long prompt tier", () => {
   const { models } = require("../desktop/pricing.cjs").loadCatalog();
   const calls = [0, 1, 2, 3, 4, 5].map(i => call({ source: "claude-code", model: "claude-sonnet-5-5", session: `s${i % 2}`, at: NOW - HOUR + i * MINUTE }));
-  const [claude] = suggestions({ calls, readings: [], prices: models, now: NOW, timeZone: "UTC" }).tools;
+  const [claude] = suggestions({ calls, readings: [], prices: models, now: NOW, timeZone: "UTC", locale: "en-US" }).tools;
   // Checked against Anthropic's pricing page on 2 December 2026.
   assert.deepEqual(claude.roles.map(row => [row.name, row.price]), [
     ["Haiku 5.5", { text: "$0.10 in, $0.50 out per 1M tokens", tier: "Prompts over 100K tokens: $0.50 in, $2.50 out" }],
@@ -327,7 +327,7 @@ test("a Copilot CLI card names Copilot's own ids, dates its monthly reset and sa
   const readings = WEEK.flatMap(ago => [reading("copilot", "premium requests", NOW - ago * DAY, 30, reset),
     reading("copilot", "premium requests", NOW - ago * DAY + 2 * HOUR, 31, reset)]);
   const plan = used => suggestions({ calls, readings: [...readings, reading("copilot", "premium requests", NOW - 5 * MINUTE, used, reset)],
-    prices: models, now: NOW, timeZone: "UTC" });
+    prices: models, now: NOW, timeZone: "UTC", locale: "en-US" });
   const { summary, tools: [copilot] } = plan(40);
   assert.equal(summary, "For your next long task, Copilot CLI has the most room. About 48 hours of work at your usual pace before its premium requests limit.");
   assert.equal(copilot.name, "Copilot CLI");
@@ -342,24 +342,27 @@ test("a Copilot CLI card names Copilot's own ids, dates its monthly reset and sa
   ]);
   // A reset a month away carries its date, since a weekday alone could name four of them.
   assert.equal(copilot.prompt, "Follow this model plan for the task below, so my Copilot CLI limits last until they reset.\n"
-    + "My premium requests limit is 40% used and resets Friday, January 1 at 12:00 am.\n"
+    + "My premium requests limit is 40% used and resets Friday, January 1 at 12:00 AM.\n"
     + "When you start a subagent, set its model for its kind of work:\n- Research and search: gpt-6-luna\n"
     + "- Architecture and planning: claude-opus-5.5\n- Implementation: claude-sonnet-5.5\n- Review: claude-sonnet-5.5\n\nTask:");
   assert.equal(copilot.pins, null);
   assert.deepEqual(copilot.notes.map(note => note.title), ["Supported AI models", "Models and pricing"]);
   assert.deepEqual(copilot.resets, ["Copilot's allowance comes back at the monthly reset. Before then, more room takes a plan upgrade or a budget for extra usage, which on Business and Enterprise seats you ask your admin for."]);
-  // Nearly out: the whole session moves to GPT-6 Luna until the dated reset.
-  const [tight] = plan(99.9).tools;
-  assert.equal(tight.answer, "GPT-6 Luna until Friday, January 1 at 12:00 am, then Claude Sonnet 5.5");
-  assert.match(tight.main.text, /Claude Sonnet 5\.5 again once it resets Friday, January 1 at 12:00 am\.$/);
+  // Past the first alert mark the card leads with the limit and its dated reset, then moves to GPT-6 Luna.
+  const [tight] = plan(90).tools;
+  assert.equal(tight.answer, "The premium requests limit is 90% used and resets Friday, January 1 at 12:00 AM. Use GPT-6 Luna until it resets.");
+  assert.deepEqual(tight.main, { head: "GPT-6 Luna.", line: "/model gpt-6-luna",
+    text: "It has the lowest price per token of the models below. Claude Sonnet 5.5 again once it resets Friday, January 1 at 12:00 AM." });
+  // A limit that reads 100% used, as the bar rounds it, waits for the reset.
+  assert.equal(plan(99.9).tools[0].answer, "The premium requests limit is 100% used and resets Friday, January 1 at 12:00 AM. Wait for the reset.");
   assert.match(planHeadroom({ calls, readings: [...readings, reading("copilot", "premium requests", NOW - 5 * MINUTE, 99.9, reset)], now: NOW,
-    timeZone: "UTC", project: null }).lines.join(" "), /Resets Friday, January 1 at 12 am\./);
+    timeZone: "UTC", locale: "en-US", project: null }).lines.join(" "), /Resets Friday, January 1 at 12 AM\./);
 });
 
 test("suggestions hand searches to subagents only when main calls cost twice as much", () => {
   // Five long sessions from five days ago, with subagent calls at $0.06 or at $0.20.
   const recent = subagentCost => sessions(5).map(row => ({ ...row, cost: row.agent === "subagent" ? subagentCost : row.cost, at: at(Date.parse(row.at) + 15 * DAY) }));
-  const [yes] = suggestions({ calls: recent(0.06), readings: [], prices: ROLE_PRICES, now: NOW, timeZone: "UTC" }).tools;
+  const [yes] = suggestions({ calls: recent(0.06), readings: [], prices: ROLE_PRICES, now: NOW, timeZone: "UTC", locale: "en-US" }).tools;
   assert.equal(yes.answer, "Sonnet 5.5, with Haiku 5.5 subagents for searches");
   assert.match(yes.prompt, /^Follow this model plan for the task below\.\nHand searches and research to subagents\.\nWhen you start a subagent/);
   assert.deepEqual(yes.subagents, { head: "Yes, for searches.", line: "model: claude-haiku-5-5",
@@ -368,7 +371,7 @@ test("suggestions hand searches to subagents only when main calls cost twice as 
   assert.deepEqual(yes.main, { head: "Sonnet 5.5.", line: "/model claude-sonnet-5-5", text: "The Claude Code docs suggest it for most coding, and it costs less than Opus." });
   assert.equal(yes.estimate, "A session like your usual one runs under 1 hour. On these models it would cost about $24 at API prices.");
   assert.deepEqual(yes.room, []);
-  const [no] = suggestions({ calls: recent(0.2), readings: [], prices: ROLE_PRICES, now: NOW, timeZone: "UTC" }).tools;
+  const [no] = suggestions({ calls: recent(0.2), readings: [], prices: ROLE_PRICES, now: NOW, timeZone: "UTC", locale: "en-US" }).tools;
   assert.equal(no.answer, "Sonnet 5.5");
   assert.doesNotMatch(no.prompt, /Hand searches/);
   assert.deepEqual(no.subagents, { head: "No.",
@@ -376,16 +379,16 @@ test("suggestions hand searches to subagents only when main calls cost twice as 
 });
 
 test("suggestions stay quiet when data is thin", () => {
-  assert.deepEqual(suggestions({ calls: [], readings: [], now: NOW, timeZone: "UTC" }), {
-    summary: "Usage Harbor needs a few hours of use with limit readings to compare plans.", tools: [] });
+  assert.deepEqual(suggestions({ calls: [], readings: [], now: NOW, timeZone: "UTC", locale: "en-US" }), {
+    summary: "Usage Harbor needs a few hours of use with limit readings to compare plans.", tools: [], until: Infinity });
   // Two short Codex sessions: a card with the documented default and no estimate, verdict or resets yet.
   const calls = [0, 1, 2, 3, 4, 5].map(i => call({ session: `s${i % 2}`, at: NOW - HOUR + i * MINUTE }));
-  const [codex] = suggestions({ calls, readings: [], prices: ROLE_PRICES, now: NOW, timeZone: "UTC" }).tools;
+  const [codex] = suggestions({ calls, readings: [], prices: ROLE_PRICES, now: NOW, timeZone: "UTC", locale: "en-US" }).tools;
   assert.equal(codex.answer, "GPT-6.2 Sol");
   assert.equal(codex.estimate, null);
   assert.deepEqual(codex.subagents, { head: null, text: "Not enough long sessions in harbor-app to judge yet." });
   assert.deepEqual(codex.resets, ["Banked resets show here once the Codex check is on in Sources and settings."]);
-  const banked = resets => suggestions({ calls, readings: [], now: NOW, timeZone: "UTC", resets: { codex: resets }, checking: true }).tools[0].resets;
+  const banked = resets => suggestions({ calls, readings: [], now: NOW, timeZone: "UTC", locale: "en-US", resets: { codex: resets }, checking: true }).tools[0].resets;
   assert.deepEqual(banked(null), ["Banked resets show here after the next Codex check."]);
   assert.deepEqual(banked({ count: 0, credits: [], observedAt: at(NOW) }), ["No banked resets right now."]);
   // The count alone when Codex lists no credits, and an expired credit is not named.
@@ -397,6 +400,86 @@ test("suggestions stay quiet when data is thin", () => {
   stale.readings = stale.readings.map(r => r.source === "codex" && r.at === at(NOW - 5 * MINUTE) ? { ...r, at: at(NOW - 2 * HOUR) } : r);
   stale.calls.push(call({ at: NOW - HOUR }));
   assert.deepEqual(suggestions({ ...stale, prices: ROLE_PRICES }).tools[1].room, [{ name: "weekly", text: "The reading is over 30 minutes old, so no hours are worked out." }]);
+});
+
+// Claude Code's seats as main passes them, the default account first, then the account of a folder beside it.
+const WORK_DIR = "/Users/me/.claude-work";
+const SEATS = { claude: [{ seat: "s-home", isDefault: true, label: "default", dir: null, account: null },
+  { seat: "s-work", isDefault: false, label: "work", dir: WORK_DIR, account: null }] };
+const seatReading = (seat, used, resetsAt) => ({ ...reading("claude", "5 hour", NOW - 5 * MINUTE, used, resetsAt), seat, mine: seat === "s-home" });
+const START = { posix: `CLAUDE_CONFIG_DIR='${WORK_DIR}' claude --model claude-sonnet-5-5`,
+  powershell: `& { $old = $env:CLAUDE_CONFIG_DIR; try { $env:CLAUDE_CONFIG_DIR = '${WORK_DIR}'; claude --model claude-sonnet-5-5 } finally { $env:CLAUDE_CONFIG_DIR = $old } }` };
+
+test("past the first alert mark a card leads with the limit, with no history needed", () => {
+  // One reading and no calls at all.
+  const one = (used, mark) => suggestions({ calls: [], readings: [reading("claude", "5 hour", NOW - 5 * MINUTE, used, NOW + 2 * HOUR)],
+    prices: ROLE_PRICES, now: NOW, timeZone: "UTC", locale: "en-US", mark }).tools[0];
+  const cheap = one(99);
+  assert.equal(cheap.answer, "The 5 hour limit is 99% used and resets at 2:00 PM. Use Haiku 5.5 until it resets.");
+  assert.deepEqual(cheap.main, { head: "Haiku 5.5.", line: "/model claude-haiku-5-5",
+    text: "It has the lowest price per token of the models below. Sonnet 5.5 again once it resets at 2:00 PM." });
+  assert.deepEqual(cheap.subagents, { head: "No.", text: "The whole session already runs on Haiku 5.5, so a subagent would save nothing." });
+  // The prompt says where the limit stands and never that the plan makes it last.
+  assert.equal(cheap.prompt, "Follow this model plan for the task below.\nMy 5 hour limit is 99% used and resets at 2:00 PM.\n"
+    + "Work without subagents until the 5 hour limit resets.\n\nTask:");
+  const full = one(100);
+  assert.equal(full.answer, "The 5 hour limit is 100% used and resets at 2:00 PM. Wait for the reset.");
+  assert.deepEqual(full.main, { head: "Wait for the reset.", text: "Sonnet 5.5 again once it resets at 2:00 PM." });
+  assert.deepEqual(full.subagents, { head: "No.", text: "Subagents draw on the same limit, so they would not make it last." });
+  assert.doesNotMatch(full.prompt, /last/);
+  // The mark is the first one set in Settings.
+  assert.equal(one(85, 90).answer, "Sonnet 5.5");
+  assert.match(one(79).prompt, /, so my Claude Code limits last until they reset\./);
+});
+
+test("suggestions plan each seat, show the one with the most room and point a full seat to another folder", () => {
+  const data = (home, work) => ({ calls: [], readings: [seatReading("s-home", home, NOW + 2 * HOUR), seatReading("s-work", work, NOW + 4 * HOUR)],
+    prices: ROLE_PRICES, now: NOW, timeZone: "UTC", locale: "en-US", seats: SEATS });
+  const { tools: [claude], until } = suggestions(data(99, 30));
+  assert.equal(claude.seat, "s-work");
+  assert.deepEqual(claude.plans.map(plan => plan.seat), ["s-home", "s-work"]);
+  const [home, work] = claude.plans;
+  assert.equal(home.answer, "The 5 hour limit is 99% used and resets at 2:00 PM. Switch to the work folder, which has used 30% of its 5 hour limit.");
+  assert.deepEqual(home.main, { head: "Sonnet 5.5, in the work folder.", text: "The line below starts Claude Code there.", start: START });
+  assert.equal(home.estimate, null);
+  assert.doesNotMatch(home.prompt, /last/);
+  // The work folder's own lines start the tool there, through its folder variable.
+  assert.equal(work.answer, "Sonnet 5.5");
+  assert.deepEqual(work.main.start, START);
+  assert.equal(work.main.line, undefined);
+  assert.match(work.prompt, /^Follow this model plan for the task below, so my Claude Code limits last until they reset\.\nMy 5 hour limit is 30% used and resets at 4:00 PM\.\n/);
+  // A full added folder points back to the default one, which needs no variable.
+  assert.deepEqual(suggestions(data(30, 99)).tools[0].plans[1].main, { head: "Sonnet 5.5, in the default folder.", text: "The line below starts Claude Code there.",
+    start: { posix: "claude --model claude-sonnet-5-5", powershell: "claude --model claude-sonnet-5-5" } });
+  // The most room is under the mark and least used. A tie keeps the default account.
+  const shown = (home, work) => suggestions(data(home, work)).tools[0].seat;
+  assert.equal(shown(50, 30), "s-work");
+  assert.equal(shown(30, 30), "s-home");
+  assert.equal(shown(85, 95), "s-home");
+  // With no new row the plans change when the first window resets.
+  assert.equal(until, NOW + 2 * HOUR);
+});
+
+test("repricing charges the long prompt price once a prompt passes the tier", () => {
+  const { models } = require("../desktop/pricing.cjs").loadCatalog();
+  const row = over => call({ source: "claude-code", input: 150000, output: 1000, at: NOW - DAY, ...over });
+  const calls = [...Array.from({ length: 60 }, () => row({ model: "claude-sonnet-5-5", cost: 0.31 })), row({ model: "claude-haiku-5-5", input: 1000, cost: 0.01 }),
+    ...Array.from({ length: 60 }, () => row({ model: "claude-haiku-5-5", project: "other", cost: 0.08 }))];
+  // Haiku 5.5 costs $0.50 in and $2.50 out past 100K tokens, so each 150K call is $0.0775 there, not $0.0155.
+  assert.equal(modelMix({ calls, project: "harbor-app", prices: models, now: NOW }).lines[0],
+    "Claude Code here: 100% of spend on claude-sonnet-5-5. The same tokens on claude-haiku-5-5 would cost about $4.65 instead of $19 at API prices.");
+});
+
+test("cache waste keeps OpenAI's cache 30 minutes from GPT-5.5 on and 10 minutes before", () => {
+  // From https://developers.openai.com/api/docs/guides/prompt-caching, read 2 December 2026.
+  const prices = { "gpt-6.2-sol": { provider: "openai", input: 2, output: 20, cacheRead: 0.2 }, "gpt-5": { provider: "openai", input: 1.25, output: 10, cacheRead: 0.125 },
+    "gpt-5.5": { provider: "openai", input: 1.25, output: 10, cacheRead: 0.125 } };
+  const gaps = (model, minutes) => Array.from({ length: 4 }, (_, i) => call({ model, input: 400000, at: NOW - DAY + i * minutes * MINUTE }));
+  const waste = (model, minutes) => cacheWaste({ calls: gaps(model, minutes), project: "harbor-app", prices, now: NOW });
+  assert.equal(waste("gpt-6.2-sol", 15), null);
+  assert.equal(waste("gpt-5.5", 15), null);
+  assert.match(waste("gpt-6.2-sol", 35).lines[0], /3 times this week\. That cost about \$2\.16 more/);
+  assert.match(waste("gpt-5", 15).lines[0], /3 times this week\. That cost about \$1\.35 more/);
 });
 
 test("no card names a quality winner", () => {

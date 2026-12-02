@@ -898,15 +898,22 @@ function openLedger(filename) {
         .reduce((newest, value) => !newest || String(value.observedAt) > String(newest.observedAt) ? value : newest, null);
       return checked && { count: checked.resetCredits.count, credits: checked.resetCredits.credits ?? null, observedAt: toIso(checked.observedAt) };
     },
-    // What the planner cards read: the default account's calls and limit readings since a time, oldest first. The
-    // desktop app's samples carry no reset times, which the planner needs to tell one window from the next.
-    plannerRows(since) {
+    // What the planner cards read: the default account's calls and limit readings since a time, oldest first, or with
+    // every set those of every account, where mine marks the default account's readings. The desktop app's samples carry
+    // no reset times, which the planner needs to tell one window from the next.
+    plannerRows(since, every = false) {
       return {
         calls: db.prepare(`SELECT source, model, project, session, agent, input, cached, cache_write AS cacheWrite,
-          cache_write_1h AS cacheWrite1h, output, cost, at FROM calls WHERE at >= ? AND account IS NULL ORDER BY at`).all(since),
-        readings: db.prepare(`SELECT source, name, used_percent AS usedPercent, resets_at AS resetsAt, at FROM limit_history
-          WHERE at >= ? AND ${DEFAULT_ACCOUNT} AND origin IS NOT 'claude-app' ORDER BY at`).all(since),
+          cache_write_1h AS cacheWrite1h, output, cost, granularity, account, at FROM calls WHERE at >= ?
+          ${every ? "" : "AND account IS NULL"} ORDER BY at`).all(since),
+        readings: db.prepare(`SELECT source, name, used_percent AS usedPercent, resets_at AS resetsAt, seat, ${DEFAULT_ACCOUNT} AS mine, at
+          FROM limit_history WHERE at >= ? ${every ? "" : `AND ${DEFAULT_ACCOUNT}`} AND origin IS NOT 'claude-app' ORDER BY at`).all(since),
       };
+    },
+    // Rows this connection has written, deleted or changed since it opened. Every write goes through it, so a reader can
+    // tell the ledger has not changed without reading it again.
+    changes() {
+      return db.prepare("SELECT total_changes() AS n").get().n;
     },
     // Stored calls per source and account (null for the default folders), for the sources list. The
     // (source, account, at) index answers it without reading rows.

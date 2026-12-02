@@ -5,8 +5,8 @@
 // rows (source, name, usedPercent, resetsAt, at). Pass default account rows only, because limits describe that account.
 // prices is the catalog's models map in USD per 1M tokens. Money is at API prices. Nothing here judges the work itself.
 // Each card is { id, title, lines, tone } with tone ok, amber or quiet, or null when the data is too thin to say anything.
-const { lookup } = require("./pricing.cjs");
-const { ROLES, WORK, NOTES, role, sessionLine, agentLine, defaultsLine, spawnText, pinsLine } = require("./roles.cjs");
+const { lookup, costOf } = require("./pricing.cjs");
+const { ROLES, WORK, NOTES, role, sessionLine, startLine, agentLine, defaultsLine, spawnText, pinsLine } = require("./roles.cjs");
 
 const MINUTE = 60000;
 const QUARTER = 15 * MINUTE;
@@ -35,18 +35,19 @@ function hrs(hours) {
   return `about ${plural(n, "hour")}`;
 }
 
-function clock(ms, timeZone, options) {
-  return new Intl.DateTimeFormat("en-US", { timeZone, ...options }).format(ms).replace(/\s([AP]M)$/, (all, half) => ` ${half.toLowerCase()}`);
+// zone holds timeZone and locale. Main passes the window's locale, so times read as they do in the rest of the app.
+function clock(ms, zone, options) {
+  return new Intl.DateTimeFormat(zone.locale, { timeZone: zone.timeZone, ...options }).format(ms);
 }
-const dayHour = (ms, timeZone) => clock(ms, timeZone, { weekday: "long", hour: "numeric" });
+const dayHour = (ms, zone) => clock(ms, zone, { weekday: "long", hour: "numeric" });
 // Six days or more ahead a weekday alone could name two dates, as with Copilot's monthly reset, so the date joins it.
 const far = (ms, now) => ms - now >= 6 * DAY ? { month: "long", day: "numeric" } : {};
-const resetsText = (ms, now, timeZone) => ms - now < DAY ? `at ${clock(ms, timeZone, { hour: "numeric", minute: "2-digit" })}`
-  : clock(ms, timeZone, { weekday: "long", hour: "numeric", ...far(ms, now) });
+const resetsText = (ms, now, zone) => ms - now < DAY ? `at ${clock(ms, zone, { hour: "numeric", minute: "2-digit" })}`
+  : clock(ms, zone, { weekday: "long", hour: "numeric", ...far(ms, now) });
 // Suggestions name a reset to the minute, as the limit bars beside them do, so a prompt never rounds 8:05 down to 8.
-const exactAt = (ms, now, timeZone) => clock(ms, timeZone, ms - now < DAY ? { hour: "numeric", minute: "2-digit" }
+const exactAt = (ms, now, zone) => clock(ms, zone, ms - now < DAY ? { hour: "numeric", minute: "2-digit" }
   : { weekday: "long", hour: "numeric", minute: "2-digit", ...far(ms, now) });
-const resetsExact = (ms, now, timeZone) => `${ms - now < DAY ? "at " : ""}${exactAt(ms, now, timeZone)}`;
+const resetsExact = (ms, now, zone) => `${ms - now < DAY ? "at " : ""}${exactAt(ms, now, zone)}`;
 
 // Local minus UTC in ms at one moment. One offset serves a whole range, so days sit an hour off across a clock change.
 function zoneOffset(timeZone, ms) {
@@ -160,8 +161,11 @@ function plans({ calls, readings, project = null, now = Date.now() }) {
         }
         const hours = burn > 0 ? Math.max(0, 100 - row.usedPercent) / burn : null;
         const resets = row.resetsAt ? Date.parse(row.resetsAt) : null;
-        return { name: row.name, usedPercent: row.usedPercent, resets, hours, byCost,
-          stale: now - t > 30 * MINUTE && lastCall > t, lasts: hours !== null && resets !== null && (resets - now) / HOUR < hours };
+        const stale = now - t > 30 * MINUTE && lastCall > t;
+        // When the window changes with no new row: it resets, outlives its reading, or turns stale after a later call.
+        const changes = Math.min(resets ?? Infinity, t + windowMs(row.name), !stale && lastCall > t ? t + 30 * MINUTE : Infinity);
+        return { name: row.name, usedPercent: row.usedPercent, resets, hours, byCost, stale, changes,
+          lasts: hours !== null && resets !== null && (resets - now) / HOUR < hours };
       });
     // The window that fills first binds. One that outlasts its own reset cannot stop the work.
     const withPace = windows.filter(window => window.hours !== null);
@@ -170,13 +174,13 @@ function plans({ calls, readings, project = null, now = Date.now() }) {
     return { source, tool, name: TOOL_NAMES[tool], windows, binding, hours: binding ? (binding.lasts ? Infinity : binding.hours) : null,
       stale: windows.some(window => window.stale), full: windows.some(window => window.usedPercent >= 95),
       own: Boolean(binding?.byCost) && paced === mine && project !== null, used: project === null || mine.length > 0,
-      activeHours: activeHours(rows) };
+      activeHours: activeHours(rows), pace: link[source] };
   });
 }
 
 // Card 1. Which plan has the most room for the next long task. pick is the limit source, or null when none qualifies.
 function planHeadroom(opts) {
-  const { calls, project = null, now = Date.now(), timeZone } = opts;
+  const { calls, project = null, now = Date.now() } = opts;
   const all = plans(opts);
   const ranked = all.filter(plan => plan.binding && !plan.stale).sort((a, b) => a.hours === b.hours ? 0 : b.hours > a.hours ? 1 : -1);
   if (!ranked.length) return null;
@@ -198,7 +202,7 @@ function planHeadroom(opts) {
   for (const plan of ranked) {
     if (plan === pick) continue;
     const { binding } = plan;
-    const resets = binding.resets === null ? "" : ` Resets ${resetsText(binding.resets, now, timeZone)}.`;
+    const resets = binding.resets === null ? "" : ` Resets ${resetsText(binding.resets, now, opts)}.`;
     lines.push(binding.lasts ? `${plan.name}: its ${binding.name} window lasts until it resets.${resets}`
       : `${plan.name}: ${hrs(plan.hours)} ${pace(plan)} before its ${binding.name} window fills.${resets}`);
   }
@@ -266,10 +270,10 @@ function runway(opts) {
       const { demand, outAt } = week;
       const usual = `You usually work ${hrs(demand)} before`;
       if (window.hours >= demand * 0.8) {
-        lines.push(`${head} ${usual} it resets on ${clock(window.resets, timeZone, { weekday: "long" })}. ${window.hours >= demand * 1.25 ? "Room to spare." : "Tight."}`);
+        lines.push(`${head} ${usual} it resets on ${clock(window.resets, opts, { weekday: "long" })}. ${window.hours >= demand * 1.25 ? "Room to spare." : "Tight."}`);
       } else {
         tone = "amber";
-        lines.push(`${head} ${usual} ${dayHour(window.resets, timeZone)}. At that pace it runs out around ${dayHour(outAt, timeZone)}.`);
+        lines.push(`${head} ${usual} ${dayHour(window.resets, opts)}. At that pace it runs out around ${dayHour(outAt, opts)}.`);
       }
     }
   }
@@ -279,17 +283,9 @@ function runway(opts) {
   return { id: "runway", title: "Runway", lines, tone };
 }
 
-// What a call's tokens cost on a price entry, in USD.
-// shortcut: no long context tiers or fast and geo multipliers, fine for a ratio between two models. Use costOf from
-// pricing.cjs if it is ever exported.
-function tokenCost(price, call) {
-  const cached = call.cached ?? 0;
-  const write = call.cacheWrite ?? 0;
-  const long = Math.min(call.cacheWrite1h ?? 0, write);
-  const write5m = price.cacheWrite ?? price.input;
-  return (Math.max(0, (call.input ?? 0) - cached - write) * price.input + cached * (price.cacheRead ?? price.input)
-    + (write - long) * write5m + long * (price.cacheWrite1h ?? write5m) + (call.output ?? 0) * price.output) / 1e6;
-}
+// What a call's tokens cost on a price entry, in USD, at the long prompt price once a prompt passes the entry's tier,
+// as Haiku 5.5's does over 100K tokens. The rows carry no speed or region, so no fast or US multiplier applies.
+const tokenCost = (price, call) => costOf(price, { ...call, input: call.input ?? 0 }).cost;
 
 // Per tool where card 3 fires: the priciest model this project ran (top), its share of spend, and the same tokens
 // repriced on the cheapest model of that tool the user has real experience with (cheap).
@@ -400,6 +396,15 @@ function handoff(opts) {
   return { id: "handoff", title: "Subagent handoff", lines, tone };
 }
 
+// How long OpenAI keeps a prompt cache, from https://developers.openai.com/api/docs/guides/prompt-caching (read
+// 2026-12-02): at least 30 minutes on GPT-5.6 and later, about 30 on GPT-5.5, whose only retention is the extended one,
+// and about 5 to 10 minutes in memory on earlier models, taken as 10.
+function openaiCacheLife(model) {
+  const match = /gpt-(\d+)(?:\.(\d+))?/i.exec(model ?? "");
+  const [major, minor] = match ? [Number(match[1]), Number(match[2] ?? 0)] : [0, 0];
+  return major > 5 || (major === 5 && minor >= 5) ? 30 * MINUTE : 10 * MINUTE;
+}
+
 // Cold restarts and unused one-hour writes in one span of a project's rows, oldest first.
 function waste(rows, prices) {
   const sessions = new Map();
@@ -415,9 +420,9 @@ function waste(rows, prices) {
     // lookup tries several spellings of a name, so each model is resolved once.
     if (!entries.has(row.model)) entries.set(row.model, lookup(prices, row.model));
     const price = entries.get(row.model);
-    // Anthropic keeps a cache 5 minutes, or an hour once the session writes with the 1 hour option. OpenAI is taken
-    // as 10 minutes. Models with no price here are left out, since their misses cannot be priced.
-    const life = price?.provider === "anthropic" ? (session.hour ? HOUR : 5 * MINUTE) : price?.provider === "openai" ? 10 * MINUTE : null;
+    // Anthropic keeps a cache 5 minutes, or an hour once the session writes with the 1 hour option. Models with no
+    // price here are left out, since their misses cannot be priced.
+    const life = price?.provider === "anthropic" ? (session.hour ? HOUR : 5 * MINUTE) : price?.provider === "openai" ? openaiCacheLife(row.model) : null;
     if (!life || !Number.isFinite(price.input)) continue;
     const cached = row.cached ?? 0;
     const write = row.cacheWrite ?? 0;
@@ -483,12 +488,12 @@ function reprice(calls, prices, main, sub) {
 }
 
 // Banked resets from the Codex check: { count, credits: [{ type, expiresAt }] or null, observedAt }, or null.
-function resetLines(found, checking, now, timeZone) {
+function resetLines(found, checking, now, zone) {
   if (!found) return [checking ? "Banked resets show here after the next Codex check." : "Banked resets show here once the Codex check is on in Sources and settings."];
   if (!found.count) return ["No banked resets right now."];
   const credits = found.credits ?? [];
   const ends = credits.map(credit => Date.parse(credit.expiresAt)).filter(end => Number.isFinite(end) && end > now);
-  const first = ends.length ? `The first expires on ${clock(Math.min(...ends), timeZone, { month: "long", day: "numeric" })}.`
+  const first = ends.length ? `The first expires on ${clock(Math.min(...ends), zone, { month: "long", day: "numeric" })}.`
     : credits.some(credit => credit.expiresAt === null) ? (found.count === 1 ? "It does not expire." : "They do not expire.") : "";
   return [`${plural(found.count, "banked reset")}. ${first}`.trim(),
     "Redeem one with /usage in the Codex CLI, or in the Codex app under Settings > Usage & billing, once a limit it covers has less than 80% left."];
@@ -509,12 +514,14 @@ function priceText(entry) {
 }
 
 // A prompt to paste before a task. It asks only for what an agent can do itself, which is to pick each subagent's model,
-// and says where the limits stand, so the agent knows what the work has to last until.
-function promptText(plan, rows, { tight, yes, now, timeZone }) {
+// and says where the limits stand, so the agent knows what the work has to last until. hold names the window to work
+// without subagents until it resets. Past the first alert mark nothing makes the limits last, so the prompt says nothing
+// of the kind.
+function promptText(plan, rows, { hold, last, yes, now, zone }) {
   const limits = plan.windows.filter(window => !window.stale).map(window =>
-    `My ${window.name} limit is ${Math.round(window.usedPercent)}% used${window.resets ? ` and resets ${resetsExact(window.resets, now, timeZone)}` : ""}.`);
-  const lines = [`Follow this model plan for the task below${limits.length ? `, so my ${plan.name} limits last until they reset` : ""}.`, ...limits];
-  if (tight) lines.push(`Work without subagents until the ${plan.binding.name} limit resets.`);
+    `My ${window.name} limit is ${Math.round(window.usedPercent)}% used${window.resets ? ` and resets ${resetsExact(window.resets, now, zone)}` : ""}.`);
+  const lines = [`Follow this model plan for the task below${last && limits.length ? `, so my ${plan.name} limits last until they reset` : ""}.`, ...limits];
+  if (hold) lines.push(`Work without subagents until the ${hold} limit resets.`);
   else {
     if (yes) lines.push("Hand searches and research to subagents.");
     lines.push(plan.tool === "codex" ? "When you spawn a subagent, ask for the model and reasoning effort for its kind of work:"
@@ -523,80 +530,136 @@ function promptText(plan, rows, { tight, yes, now, timeZone }) {
   return [...lines, "", "Task:"].join("\n");
 }
 
-// The Suggestions tab. For each tool with a role table and some use or a limit reading: room left per window, a main
-// model and a subagent verdict from the role table and card 4's numbers, what a usual session would cost on those
-// models and use of each limit at the past pace, resets, and the lines to copy. Default account only, like the cards.
-// resets is { codex } from the Codex check and checking whether that check is on.
+// The rows of one seat of a limit source. The default account's readings are the ones the ledger marks mine (a row
+// without the mark counts when it names no seat) and its calls are the default folders'. Another seat has its own
+// readings and the calls of the folder added for it, when one is.
+function seatRows({ calls, readings }, source, tool, seat) {
+  return {
+    calls: calls.filter(call => call.source === tool && (seat.isDefault ? call.account == null : seat.account != null && call.account === seat.account)),
+    readings: readings.filter(reading => reading.source === source && (seat.isDefault ? Boolean(reading.mine ?? !reading.seat) : reading.seat === seat.seat)),
+  };
+}
+const DEFAULT_SEAT = { seat: null, isDefault: true, label: "default", dir: null, account: null };
+const folderName = seat => seat.isDefault ? "the default folder" : seat.label ? `the ${seat.label} folder` : "another folder";
+// The most used window, which the alert marks and the warning go by. A reading settles it, with no history.
+const fullest = windows => windows.reduce((top, window) => !top || window.usedPercent > top.usedPercent ? window : top, null);
+
+// The Suggestions tab. For each tool with a role table and some use or a limit reading, a plan per seat: room left per
+// window, a main model and a subagent verdict from the role table and card 4's numbers, what a usual session would cost
+// on those models and use of each limit at the past pace, and the lines to copy. Each tool shows the plan of the seat
+// with the most room and lists every seat's in plans. seats holds main's accounts per limit source, the default first:
+// { seat, isDefault, label, dir, account }, where account is the label the folder's calls carry, if it is read. mark is
+// the first alert mark. resets is { codex } from the Codex check and checking whether that check is on. until is when
+// the plans next change with no new row.
 function suggestions(opts) {
-  const { calls, readings, prices = {}, now = Date.now(), timeZone, resets = {}, checking = false } = opts;
-  const headroom = planHeadroom({ ...opts, project: null });
-  const link = costLink(calls, readings, { now });
-  const at = ms => exactAt(ms, now, timeZone);
+  const { calls, readings, prices = {}, now = Date.now(), resets = {}, checking = false, mark = 80, seats = {} } = opts;
+  const at = ms => exactAt(ms, now, opts);
+  const after = window => window.resets ? ` once it resets ${resetsExact(window.resets, now, opts)}` : " once it resets";
+  const chosen = { calls: [], readings: [] };
   const tools = [];
-  for (const plan of plans({ ...opts, project: null })) {
-    const main = role(plan.tool, "implementation");
-    const research = role(plan.tool, "research");
+  let until = Infinity;
+  for (const [source, tool] of Object.entries(LIMIT_SOURCES)) {
+    const main = role(tool, "implementation");
+    const research = role(tool, "research");
     if (!main || !research) continue;
-    const rows = ROLES.filter(row => row.tool === plan.tool);
-    const own = calls.filter(call => call.source === plan.tool);
-    const recent = timed(own, now - 14 * DAY, now, () => true);
-    if (!plan.windows.length && !recent.length) continue;
-    const usual = usualSession(recent);
-    // The room left will not carry a usual session, so the whole session moves to the cheaper model until the reset.
-    const tight = usual !== null && !plan.stale && plan.hours !== null && plan.hours < usual.hours;
-    const project = recent.at(-1)?.row.project ?? null;
-    const found = project === null ? null : handoffData({ calls: own, project, now });
-    const yes = !tight && found !== null && handsOff(found);
-    let subagents;
-    if (tight) subagents = { head: "No.", text: `The whole session already runs on ${research.name}, so a subagent would save nothing.` };
-    else if (!found) subagents = { head: null, text: project === null ? "No sessions to judge yet." : `Not enough long sessions in ${project} to judge yet.` };
-    else if (found.subagent === null) subagents = { head: null, text: `No subagent calls in ${project} yet to compare with.` };
-    else {
-      const costs = `a main call costs about ${usd(found.main)} and a subagent call about ${usd(found.subagent)}`;
-      subagents = yes ? { head: "Yes, for searches.", text: `Long sessions in ${project} pass 100k tokens of context around call ${found.n}. After that ${costs}.`, line: defaultsLine(research) }
-        : { head: "No.", text: `After call ${found.n} in ${project}, ${costs}, so handing work off would save little.` };
-    }
-    const pick = tight ? research : main;
-    const binding = plan.binding;
-    const until = binding?.resets ? ` once it resets ${resetsExact(binding.resets, now, timeZone)}` : " once it resets";
-    const why = tight ? `Your usual session runs ${hrs(usual.hours)}, and the ${binding.name} limit has ${hrs(plan.hours)} of work left. ${main.name} again${until}.`
-      : `${main.note}.${usual && plan.hours !== null && !plan.stale ? " Your usual session fits in the room left." : ""}`;
-    const answer = tight ? `${research.name} ${binding.resets ? `until ${at(binding.resets)}` : "for now"}, then ${main.name}`
-      : yes ? `${main.name}, with ${research.name} subagents for searches` : main.name;
-    let estimate = null;
-    const mainPrice = lookup(prices, pick.id);
-    const subPrice = lookup(prices, yes ? research.id : pick.id);
-    if (usual && mainPrice && subPrice) {
-      const cost = reprice(usual.rows, prices, mainPrice, subPrice);
-      // Shares pace by cost where limit use tracks it, else by the hours the session runs.
-      const shares = plan.windows.map(window => {
-        const pace = link[plan.source][window.name];
-        if (!pace || pace.hours < 4 || pace.rise < 10) return null;
-        const share = pace.tracks ? cost * pace.k : usual.hours * pace.perHour;
-        return `${share < 1 ? "under 1%" : `about ${Math.round(share)}%`} of the ${window.name} limit`;
-      }).filter(Boolean);
-      estimate = `A session like your usual one runs ${hrs(usual.hours)}. On ${yes ? "these models" : "this model"} it would cost about ${usd(cost)} at API prices`
-        + (shares.length ? ` and use ${shares.join(" and ")}.` : ".");
-    }
-    // Hours left per window. The bar beside it says when it resets, from the reading it draws.
-    const room = plan.windows.map(window => {
-      const parts = [];
-      if (window.stale) parts.push("The reading is over 30 minutes old, so no hours are worked out.");
-      else if (window.hours !== null) {
-        parts.push(window.lasts ? "It lasts until then at your usual pace." : `${capital(hrs(window.hours))} of work left at your usual pace.`);
-        const week = window.name === "weekly" && window.resets !== null ? weekly(calls, plan.tool, window, now, timeZone) : null;
-        if (week) parts.push(`You usually work ${hrs(week.demand)} before then.`);
+    const rows = ROLES.filter(row => row.tool === tool);
+    const found = (seats[source] ?? [DEFAULT_SEAT]).map(seat => {
+      const own = seatRows({ calls, readings }, source, tool, seat);
+      const plan = plans({ ...own, project: null, now }).find(item => item.source === source);
+      return { seat, own, plan, recent: timed(own.calls, now - 14 * DAY, now, () => true), top: fullest(plan.windows) };
+    }).filter(item => item.plan.windows.length || item.recent.length);
+    if (!found.length) continue;
+    // The most room: under the first alert mark and least used, then a seat with no reading yet, then the least used.
+    // A tie keeps main's order, which puts the default account first.
+    const tier = item => item.top === null ? 1 : item.top.usedPercent < mark ? 2 : 0;
+    const best = found.reduce((a, b) => tier(b) > tier(a) || (tier(b) === tier(a) && b.top !== null && b.top.usedPercent < a.top.usedPercent) ? b : a);
+    chosen.calls.push(...best.own.calls);
+    chosen.readings.push(...best.own.readings);
+    const planned = found.map(item => {
+      const { seat, own, plan, recent, top } = item;
+      until = Math.min(until, ...plan.windows.map(window => window.changes));
+      // In this seat's folder: a slash command or config line in the default one, a command that starts the tool in
+      // any other, with the tool's own folder variable.
+      const line = row => seat.isDefault || !seat.dir ? { line: sessionLine(row) } : { start: startLine(row, seat.dir) };
+      const usual = usualSession(recent);
+      // At or past the first alert mark: another seat of this tool under it, else the cheapest model while there is
+      // room, else the reset.
+      const warn = top !== null && top.usedPercent >= mark ? top : null;
+      const roomy = warn && found.filter(other => other !== item && other.top !== null && other.top.usedPercent < mark)
+        .reduce((a, b) => !a || b.top.usedPercent < a.top.usedPercent ? b : a, null);
+      // Rounded as the bar beside it is, so a bar reading 100% used never sits beside a model to switch to.
+      const wait = Boolean(warn && !roomy && Math.round(warn.usedPercent) >= 100);
+      // The room left will not carry a usual session, so the whole session moves to the cheaper model until the reset.
+      const tight = !warn && usual !== null && !plan.stale && plan.hours !== null && plan.hours < usual.hours;
+      const cheap = tight || Boolean(warn && !roomy && !wait);
+      const project = recent.at(-1)?.row.project ?? null;
+      const handed = project === null ? null : handoffData({ calls: own.calls, project, now });
+      const yes = !warn && !tight && handed !== null && handsOff(handed);
+      let subagents;
+      if (cheap) subagents = { head: "No.", text: `The whole session already runs on ${research.name}, so a subagent would save nothing.` };
+      else if (warn) subagents = { head: "No.", text: "Subagents draw on the same limit, so they would not make it last." };
+      else if (!handed) subagents = { head: null, text: project === null ? "No sessions to judge yet." : `Not enough long sessions in ${project} to judge yet.` };
+      else if (handed.subagent === null) subagents = { head: null, text: `No subagent calls in ${project} yet to compare with.` };
+      else {
+        const costs = `a main call costs about ${usd(handed.main)} and a subagent call about ${usd(handed.subagent)}`;
+        subagents = yes ? { head: "Yes, for searches.", text: `Long sessions in ${project} pass 100k tokens of context around call ${handed.n}. After that ${costs}.`, line: defaultsLine(research) }
+          : { head: "No.", text: `After call ${handed.n} in ${project}, ${costs}, so handing work off would save little.` };
       }
-      return { name: window.name, text: parts.join(" ") };
+      const pick = cheap ? research : main;
+      const binding = plan.binding;
+      const lead = warn && `The ${warn.name} limit is ${Math.round(warn.usedPercent)}% used${warn.resets ? ` and resets ${resetsExact(warn.resets, now, opts)}` : ""}.`;
+      const answer = roomy ? `${lead} Switch to ${folderName(roomy.seat)}, which has used ${Math.round(roomy.top.usedPercent)}% of its ${roomy.top.name} limit.`
+        : wait ? `${lead} Wait for the reset.`
+        : warn ? `${lead} Use ${research.name} ${warn.resets ? "until it resets" : "for now"}.`
+        : tight ? `${research.name} ${binding.resets ? `until ${at(binding.resets)}` : "for now"}, then ${main.name}`
+        : yes ? `${main.name}, with ${research.name} subagents for searches` : main.name;
+      // Another folder runs on its own account, so the line starts the tool there.
+      const there = roomy && (roomy.seat.isDefault ? startLine(main) : roomy.seat.dir ? startLine(main, roomy.seat.dir) : null);
+      const model = roomy ? { head: `${main.name}, in ${folderName(roomy.seat)}.`, text: there ? `The line below starts ${plan.name} there.` : `Start ${plan.name} there.`, start: there }
+        : wait ? { head: "Wait for the reset.", text: `${main.name} again${after(warn)}.` }
+        : warn ? { head: `${research.name}.`, text: `It has the lowest price per token of the models below. ${main.name} again${after(warn)}.`, ...line(research) }
+        : tight ? { head: `${research.name}.`, text: `Your usual session runs ${hrs(usual.hours)}, and the ${binding.name} limit has ${hrs(plan.hours)} of work left. ${main.name} again${after(binding)}.`, ...line(research) }
+        : { head: `${main.name}.`, text: `${main.note}.${usual && plan.hours !== null && !plan.stale ? " Your usual session fits in the room left." : ""}`, ...line(main) };
+      // What a usual session would cost here. Not shown when the work moves to another folder or waits for the reset.
+      let estimate = null;
+      const mainPrice = lookup(prices, pick.id);
+      const subPrice = lookup(prices, yes ? research.id : pick.id);
+      if (usual && mainPrice && subPrice && !roomy && !wait) {
+        const cost = reprice(usual.rows, prices, mainPrice, subPrice);
+        // Shares pace by cost where limit use tracks it, else by the hours the session runs.
+        const shares = plan.windows.map(window => {
+          const pace = plan.pace[window.name];
+          if (!pace || pace.hours < 4 || pace.rise < 10) return null;
+          const share = pace.tracks ? cost * pace.k : usual.hours * pace.perHour;
+          return `${share < 1 ? "under 1%" : `about ${Math.round(share)}%`} of the ${window.name} limit`;
+        }).filter(Boolean);
+        estimate = `A session like your usual one runs ${hrs(usual.hours)}. On ${yes ? "these models" : "this model"} it would cost about ${usd(cost)} at API prices`
+          + (shares.length ? ` and use ${shares.join(" and ")}.` : ".");
+      }
+      // Hours left per window. The bar beside it says when it resets, from the reading it draws.
+      const room = plan.windows.map(window => {
+        const parts = [];
+        if (window.stale) parts.push("The reading is over 30 minutes old, so no hours are worked out.");
+        else if (window.hours !== null) {
+          parts.push(window.lasts ? "It lasts until then at your usual pace." : `${capital(hrs(window.hours))} of work left at your usual pace.`);
+          const week = window.name === "weekly" && window.resets !== null ? weekly(own.calls, tool, window, now, opts.timeZone) : null;
+          if (week) parts.push(`You usually work ${hrs(week.demand)} before then.`);
+        }
+        return { name: window.name, text: parts.join(" ") };
+      });
+      return { seat: seat.seat, answer, estimate, room, main: model, subagents,
+        prompt: promptText(plan, rows, { hold: tight ? binding.name : warn ? warn.name : null, last: !warn, yes, now, zone: opts }) };
     });
-    tools.push({ source: plan.source, tool: plan.tool, name: plan.name, pick: headroom?.pick === plan.source, answer, estimate, room,
-      main: { head: `${pick.name}.`, text: why, line: sessionLine(pick) }, subagents,
+    tools.push({ source, tool, name: TOOL_NAMES[tool], ...planned[found.indexOf(best)], plans: planned,
       roles: rows.map(row => ({ work: WORK[row.work], name: row.name, effort: row.effort ?? null, line: agentLine(row),
         price: priceText(lookup(prices, row.id)), title: row.title, source: row.source, checked: row.checked, own: row.own, note: row.note })),
-      notes: NOTES[plan.tool] ?? [], prompt: promptText(plan, rows, { tight, yes, now, timeZone }), pins: pinsLine(plan.tool),
-      resets: plan.tool === "codex" ? resetLines(resets.codex, checking, now, timeZone) : [plan.tool === "copilot" ? COPILOT_RESETS : CLAUDE_RESETS] });
+      notes: NOTES[tool] ?? [], pins: pinsLine(tool),
+      resets: tool === "codex" ? resetLines(resets.codex, checking, now, opts) : [tool === "copilot" ? COPILOT_RESETS : CLAUDE_RESETS] });
   }
-  return { summary: headroom ? headroom.lines[0] : NEEDS, tools };
+  // The summary ranks the seat each tool shows.
+  const headroom = planHeadroom({ ...opts, ...chosen, project: null });
+  for (const item of tools) item.pick = headroom?.pick === item.source;
+  return { summary: headroom ? headroom.lines[0] : NEEDS, tools, until };
 }
 
 module.exports = { costLink, planHeadroom, autoPick, runway, modelMix, handoff, cacheWaste, suggestions };

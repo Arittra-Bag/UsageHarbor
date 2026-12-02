@@ -103,6 +103,8 @@ const quitting = new AbortController();
 let codexCheck = { lastAt: null, error: null };
 // Home folder to its seat: the raw id for the next limit reading and the ledger's hash of it. Kept in memory only.
 const homeSeats = new Map();
+// The last Suggestions answer and what it was worked out from.
+let suggestionsKept = null;
 const capped = new Set();
 const watchers = new Map();
 const changed = new Set();
@@ -572,6 +574,19 @@ function sourcesView() {
   return [...defaults, ...extras];
 }
 
+// Each limit source's accounts for the planner, the default first, then every other seat with a live reading and the
+// folder it belongs to. account is the label its calls carry, only for a folder that is read.
+function plannerSeats(limits) {
+  return Object.fromEntries(Object.entries(limits).map(([source, limit]) => {
+    const others = (limit?.bySeat ?? []).filter(reading => !(limit.kind === "actual" && reading.seat === limit.seat)).map(reading => {
+      const home = homes.find(home => home.kind === source && homeSeats.get(home.dir)?.seat === reading.seat);
+      return { seat: reading.seat, isDefault: false, label: home?.label ?? null, dir: home?.dir ?? null, account: home?.added ? home.label : null };
+    });
+    const seat = limit?.kind === "actual" ? limit.seat ?? null : null;
+    return [source, [{ seat, isDefault: true, label: "default", dir: null, account: null }, ...others]];
+  }));
+}
+
 function accountsView() {
   const seats = ledger.seats();
   // found tells the window which homes knownHome answers for, so the switch card offers only those.
@@ -831,15 +846,24 @@ async function initialize() {
   handler("project-plan", project => {
     if (typeof project !== "string" || !project || project.length > 512) throw new Error("Unknown project.");
     const now = Date.now();
-    const opts = { ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString()), project, prices: catalog.models, now, timeZone };
+    const opts = { ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString()), project, prices: catalog.models, now, timeZone,
+      locale: app.getLocale() || undefined };
     return { cards: [planner.planHeadroom, planner.runway, planner.modelMix, planner.handoff, planner.cacheWaste]
       .map(card => card(opts)).filter(Boolean), pick: planner.autoPick(opts) };
   });
   // The Suggestions tab asks when it opens and again while it stays open, never on the refresh path. Local rows only.
+  // Working them out reads 30 days of calls, so the answer is kept until the ledger, the prices, the alert marks, the
+  // Codex check or the folders change, or a window in it resets or goes stale.
   handler("suggestions", () => {
     const now = Date.now();
-    return planner.suggestions({ ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString()), prices: catalog.models, now, timeZone,
+    const key = [ledger.changes(), catalog, settings.alertThresholds, settings.codexCheck, homes];
+    if (suggestionsKept && now < suggestionsKept.value.until && key.every((part, i) => part === suggestionsKept.key[i])) return suggestionsKept.value;
+    const value = planner.suggestions({ ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString(), true),
+      seats: plannerSeats(ledger.limits(new Date(now))), mark: settings.alertThresholds[0] ?? DEFAULTS.alertThresholds[0],
+      prices: catalog.models, now, timeZone, locale: app.getLocale() || undefined,
       resets: { codex: ledger.resetCredits("codex") }, checking: Boolean(settings.codexCheck) });
+    suggestionsKept = { key, value };
+    return value;
   });
   // A role table row's source page. Only those fixed addresses open, whatever the window passes.
   handler("open-source", url => {
