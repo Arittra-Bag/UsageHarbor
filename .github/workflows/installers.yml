@@ -17,6 +17,8 @@ jobs:
   build:
     name: ${{ matrix.os }} ${{ matrix.arch }}
     runs-on: ${{ matrix.runner }}
+    # A build takes under 5 minutes. A hung test fails here instead of holding the runner for 6 hours.
+    timeout-minutes: 30
     strategy:
       fail-fast: false
       matrix:
@@ -35,6 +37,8 @@ jobs:
           architecture: ${{ matrix.arch }}
           cache: npm
       - run: npm ci
+      # The upgrade test reads the last 1.x ledger from its tag, which the shallow checkout leaves out.
+      - run: git fetch --no-tags --depth=1 origin refs/tags/v1.0.5:refs/tags/v1.0.5
       - run: npm test
       # Ad-hoc Mac signatures catch broken application bundles. Trusted
       # signing and notarization require protected release credentials.
