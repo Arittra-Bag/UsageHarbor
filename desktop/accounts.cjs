@@ -68,7 +68,11 @@ function readClaudeAccount(dir, { home }) {
   let account;
   try { account = JSON.parse(fs.readFileSync(file, 'utf8')).oauthAccount; } catch { return null; }
   if (!account || typeof account !== 'object') return null;
-  return Object.fromEntries(Object.entries(FIELDS).map(([field, key]) => [field, typeof account[key] === 'string' ? account[key] : null]));
+  const fields = Object.fromEntries(Object.entries(FIELDS).map(([field, key]) => [field, typeof account[key] === 'string' ? account[key] : null]));
+  // Anthropic names a personal organization after its email, as in "name@example.com's Organization". The email shows only
+  // in Sources and settings, so such a name is kept as Personal.
+  if (fields.orgName?.includes('@')) fields.orgName = 'Personal';
+  return fields;
 }
 
 module.exports = { findHomes, dataDir, readClaudeAccount };

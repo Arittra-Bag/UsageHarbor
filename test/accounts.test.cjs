@@ -127,6 +127,17 @@ test('readClaudeAccount returns null fields for missing or odd values', (t) => {
   });
 });
 
+test('readClaudeAccount keeps the email out of a personal organization name', (t) => {
+  const home = tempHome(t);
+  fs.writeFileSync(path.join(home, '.claude-work', '.claude.json'), JSON.stringify({ oauthAccount: { emailAddress: 'person@example.test',
+    organizationUuid: 'org-P', organizationName: "person@example.test's Organization", organizationType: 'claude_max', organizationRole: 'admin' } }));
+  const account = readClaudeAccount(path.join(home, '.claude-work'), { home });
+  assert.equal(account.orgName, 'Personal');
+  // The email is still read for Sources and settings, and nowhere else carries it.
+  assert.equal(account.email, 'person@example.test');
+  assert.ok(!JSON.stringify({ ...account, email: null }).includes('@'));
+});
+
 test('readClaudeAccount returns null without a usable settings file', (t) => {
   const home = tempHome(t);
   assert.equal(readClaudeAccount(path.join(home, '.claude-red'), { home }), null);

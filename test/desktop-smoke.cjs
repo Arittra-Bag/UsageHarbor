@@ -71,12 +71,13 @@ function writeFixtureLogs(home, now) {
 
 // Three Claude folders signed in to three organizations. The work seat's cached usage is past the first alert mark, and
 // its alert counts as already sent, so the run raises no desktop notification. The side seat has room, and the default
-// folder has no reading yet. Only the approved account keys are written.
+// folder has no reading yet. Only the approved account keys are written. The default one is personal, so, as Claude Code
+// writes it, its organization is named after the email and its plan is only the organization type.
 function writeFixtureAccounts(home, now) {
   const login = (org, name, type, tier) => ({ accountUuid: "acct-smoke", emailAddress: "smoke@example.com", organizationUuid: org,
     organizationName: name, organizationType: type, seatTier: tier, organizationRole: "member" });
   const resetsAt = new Date(now + 2 * 3600000).toISOString();
-  writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: login("org-smoke-home", "Personal", "claude_max", "max") }));
+  writeFileSync(path.join(home, ".claude.json"), JSON.stringify({ oauthAccount: login("org-smoke-home", "smoke@example.com's Organization", "claude_max", null) }));
   mkdirSync(path.join(home, ".claude-work"));
   writeFileSync(path.join(home, ".claude-work", ".claude.json"), JSON.stringify({ oauthAccount: login("org-smoke-work", "Acme", "claude_team", "standard"),
     cachedUsageUtilization: { fetchedAtMs: now - 120000, utilization: { five_hour: { utilization: 96, resets_at: resetsAt },
@@ -171,6 +172,7 @@ async function main() {
     // Codex and Copilot CLI both read their limits from logs.
     await limitsCard.getByText(/^Logs · /).nth(1).waitFor();
     assert.ok(!(await limitsCard.textContent()).includes("@example.com"), "The limits card must not show an email.");
+    assert.ok(!(await page.locator("#view-overview").textContent()).includes("@example.com"), "The overview must not show an email.");
     // Claude names the default seat's tier as its plan, as Codex names its plan.
     const claudePlan = limitsCard.locator(".limit-head", { hasText: "Claude Code" }).getByText(/ plan$/);
     await claudePlan.waitFor();
@@ -537,6 +539,7 @@ async function main() {
     await seatPick.selectOption({ label: "work · Acme · Standard" });
     await lead.getByText(/^The 5 hour limit is 96% used and resets at /).waitFor();
     assert.equal(await planName.textContent(), "Standard plan");
+    assert.ok(!(await page.locator("#view-suggestions").textContent()).includes("@example.com"), "Suggestions must not show an email.");
     const roomy = /Switch to the (\w+) folder/.exec(await lead.textContent())?.[1];
     const start = await page.locator("#sg-claude-main").textContent();
     if (roomy === "default") assert.equal(start, "claude --model claude-sonnet-5-5");
