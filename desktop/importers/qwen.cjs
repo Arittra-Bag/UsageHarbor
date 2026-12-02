@@ -51,9 +51,12 @@ function toRow(line, ctx, file) {
   };
 }
 
-async function importQwen({ home, state, commit, onProgress, only, extra }) {
+async function importQwen({ home, env, state, commit, onProgress, only, extra }) {
   const projects = (base) => path.join(base, 'projects');
+  // Sessions sit under QWEN_RUNTIME_DIR, else QWEN_HOME, else ~/.qwen (packages/core/src/config/storage.ts).
+  const base = env?.QWEN_RUNTIME_DIR?.trim() || env?.QWEN_HOME?.trim();
   const roots = [
+    ...(base ? [{ dir: projects(path.resolve(base)), account: null }] : []),
     { dir: projects(path.join(home, '.qwen')), account: null },
     ...extraRoots(extra, 'qwen', (base) => [projects(base), projects(path.join(base, '.qwen'))]),
   ].filter((root) => exists(root.dir));

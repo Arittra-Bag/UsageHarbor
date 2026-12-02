@@ -78,3 +78,13 @@ test('OpenClaude reads an extra root and reports nothing found on an empty home'
   const { rows } = await run(home, {}, [{ source: 'openclaude', path: base }]);
   assert.deepEqual(rows.map((row) => row.extId), ['openclaude:fixture-extra:msg_b']);
 });
+
+test('OpenClaude honours OPENCLAUDE_CONFIG_DIR', async (t) => {
+  const home = tempHome(t);
+  const moved = join(home, 'elsewhere', 'oc');
+  write(join(moved, 'projects', 'fixture-app', 'fixture-oc.jsonl'), [line('u-1', 'msg_1')]);
+  const rows = [];
+  const summary = await importOpenClaude({ home, env: { OPENCLAUDE_CONFIG_DIR: moved }, state: {}, commit: async (batch) => rows.push(...batch.rows) });
+  assert.deepEqual(summary.roots, [join(moved, 'projects')]);
+  assert.deepEqual(rows.map((row) => row.extId), ['openclaude:fixture-oc:msg_1']);
+});

@@ -24,18 +24,18 @@ In the table, `~` is your home folder. Three folders change by system:
 | Copilot Chat | `<config>/Code/User` and `<config>/Code - Insiders/User`, plus `~/.vscode-server/data/User` and `~/.vscode-server-insiders/data/User`: `workspaceStorage/*/chatSessions/*.json` and `*.jsonl`, `globalStorage/emptyWindowChatSessions`, and each workspace's `workspace.json` for the folder name |
 | Cline, Roo Code, Kilo Code, Zoo Code | `globalStorage/<extension>/tasks/*/ui_messages.json` and `api_conversation_history.json` in the `User` folder of `<config>/Code`, `Code - Insiders`, `VSCodium`, `Cursor` and `Windsurf`, and of `~/.vscode-server/data` and `~/.vscode-server-insiders/data` |
 | Cline CLI | `~/.cline/data/sessions/**/*.messages.json` and the task `.json` beside each, or the folder in `CLINE_SESSION_DATA_DIR`, `CLINE_DATA_DIR` or `CLINE_DIR` |
-| Qwen Code | `~/.qwen/projects/**/*.jsonl` |
-| Pi and forks | `**/*.jsonl` in `~/.pi/agent/sessions`, `~/.omp/agent/sessions`, `~/.prime/agent/sessions` and `session-artifacts`, `~/.senpi/agent/sessions`, `~/.omo/agent/sessions`, `~/.omo/agent/projects`, `~/.omo/senpi-task/children`, `~/.config/kimchi/harness/sessions` and `~/.gjc/agent/sessions` |
+| Qwen Code | `~/.qwen/projects/**/*.jsonl`, and the same under `QWEN_RUNTIME_DIR` or `QWEN_HOME` |
+| Pi and forks | `**/*.jsonl` in `~/.pi/agent/sessions`, `~/.omp/agent/sessions`, `~/.prime/agent/sessions` and `session-artifacts`, `~/.senpi/agent/sessions`, `~/.omo/agent/sessions`, `~/.omo/agent/projects`, `~/.omo/senpi-task/children`, `~/.config/kimchi/harness/sessions` and `~/.gjc/agent/sessions`, plus `sessions` under `PI_CODING_AGENT_DIR` |
 | OpenClaw | `agents/*/sessions/*.jsonl` and `agents/*/agent/openclaw-agent.sqlite` in `~/.openclaw`, `~/.clawdbot`, `~/.moltbot` and `~/.moldbot` |
 | DeepSeek Harness | `~/.dsh/sessions/**/*.jsonl` and `*.jsonl.zstd`, or the same under `DSH_HOME` |
 | Kilo CLI | `<share>/kilo/kilo*.db` |
 | Zed | `threads/threads.db` in `~/Library/Application Support/Zed` on macOS, `%LOCALAPPDATA%\Zed` on Windows and `<share>/zed` on Linux |
 | Antigravity | `~/.gemini/antigravity/conversations/*.db`, and the same under `antigravity-ide` and `antigravity-cli` |
 | Grok Build | `~/.grok/sessions/**/updates.jsonl`, or the same under `GROK_HOME` |
-| OpenClaude | `~/.openclaude/projects/**/*.jsonl` |
+| OpenClaude | `~/.openclaude/projects/**/*.jsonl`, and the same under `OPENCLAUDE_CONFIG_DIR` |
 | Amp | `~/.local/share/amp/threads/*.json`, or `threads` in each folder of `AMP_DATA_DIR` |
 | Kimi Code, Kimi CLI | `**/wire.jsonl` and `state.json` in `~/.kimi-code/sessions` (or `KIMI_CODE_HOME`), the Kimi desktop app's `kimi-code/home/sessions` on macOS, and `~/.kimi/sessions` (or `KIMI_SHARE_DIR`), plus the work folder list in `~/.kimi/kimi.json` |
-| Mux | `~/.mux/sessions/**/chat.jsonl` and the project list in `~/.mux/config.json`, or the same under `MUX_ROOT` |
+| Mux (now Xum) | `sessions/**/chat.jsonl` and the project list in `config.json` under `~/.xum` and `~/.mux`, or under `XUM_ROOT` or `MUX_ROOT` |
 | Forge | `.forge.db` in `~/forge`, `~/.forge` or `FORGE_CONFIG` |
 | Codebuff | `projects/**/chat-messages.json` in `~/.config/manicode`, `manicode-dev` and `manicode-staging`, or `FREEBUFF_CONFIG_DIR` |
 | Command Code | `~/.commandcode/projects/**/*.jsonl` |

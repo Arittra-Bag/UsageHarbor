@@ -8,19 +8,23 @@ const { iso, count, project, newSummary, BATCH, exists, collect } = require('./j
 // (packages/core/src/session/usage.ts: input = nonCachedInputTokens, output = visibleOutputTokens, and its
 // own cost bills output + reasoning). Rows here use OpenAI semantics: input is the total prompt and output is billed.
 // Older builds keep messages in `message`, newer ones in `session_message`. The same id in both dedupes by extId.
+// A fork copies earlier messages into the new session under new ids and keeps their times, so OpenCode's own stats
+// (packages/core/src/session/stats.ts) leave out messages older than their forked session. A compaction row carries the
+// summary calls' usage, which no assistant row repeats.
 const TABLES = [
   {
     name: 'message',
-    sql: `SELECT m.id, m.session_id, m.time_updated, m.data, NULL AS directory FROM message m
+    sql: () => `SELECT m.id, m.session_id, m.time_updated, m.data, NULL AS directory, NULL AS type FROM message m
       WHERE (m.time_updated > ? OR (m.time_updated = ? AND m.id > ?)) AND json_extract(m.data, '$.role') = 'assistant'
       ORDER BY m.time_updated, m.id LIMIT ?`,
     model: (data) => [data.providerID, data.modelID],
   },
   {
     name: 'session_message',
-    sql: `SELECT m.id, m.session_id, m.time_updated, m.data, s.directory FROM session_message m
+    sql: (forks) => `SELECT m.id, m.session_id, m.time_updated, m.data, s.directory, m.type FROM session_message m
       LEFT JOIN session_v2 s ON s.id = m.session_id
-      WHERE (m.time_updated > ? OR (m.time_updated = ? AND m.id > ?)) AND m.type = 'assistant'
+      WHERE (m.time_updated > ? OR (m.time_updated = ? AND m.id > ?)) AND m.type IN ('assistant', 'compaction')
+      ${forks ? 'AND (s.fork_session_id IS NULL OR m.time_created >= s.time_created)' : ''}
       ORDER BY m.time_updated, m.id LIMIT ?`,
     model: (data) => [data.model?.providerID, data.model?.id],
   },
@@ -47,7 +51,11 @@ function toRow(record, table) {
   const data = typeof record.data === 'string' ? JSON.parse(record.data) : record.data;
   const tokens = data.tokens;
   // An unfinished message has no completion time. Finishing it bumps time_updated, so it is read again then.
-  if (!tokens || !data.time?.completed) return null;
+  // A compaction has no completion time, only a status, and most of them cost nothing.
+  const compaction = record.type === 'compaction';
+  const done = compaction ? data.status === 'completed' || data.status === 'failed' : data.time?.completed;
+  if (!tokens || !done) return null;
+  if (compaction && !tokens.input && !tokens.output && !tokens.reasoning && !tokens.cache?.read && !tokens.cache?.write) return null;
   const [provider, model] = table.model(data);
   const at = iso(data.time.created ?? data.time.completed);
   if (!at) throw new Error('time');
@@ -192,7 +200,12 @@ async function importDatabase({ file, account }, { state, commit, onProgress, su
       const key = `opencode:${file}:${table.name}`;
       summary.keys.push(key);
       let mark = state[key] || { time: 0, id: '' };
-      const page = db.prepare(table.sql);
+      const forks = table.name === 'session_message'
+        && ['session_v2.fork_session_id', 'session_v2.time_created', 'session_message.time_created'].every((column) => {
+          const [owner, name] = column.split('.');
+          return db.prepare(`PRAGMA table_info(${owner})`).all().some((info) => info.name === name);
+        });
+      const page = db.prepare(table.sql(forks));
       // Pages of BATCH rows keep a large first import from holding every message in memory at once.
       for (let slice; (slice = page.all(mark.time, mark.time, mark.id, BATCH)).length;) {
         const rows = [];

@@ -98,3 +98,33 @@ test('OpenCode honours XDG_DATA_HOME, a relative OPENCODE_DB, and quick runs of 
   assert.deepEqual(quick.rows.map((row) => row.extId).sort(), ['opencode:msg_y', 'opencode:msg_z']);
   assert.deepEqual(quick.summary.keys, [`opencode:json:${join(dir, 'storage', 'message', 'ses_a')}`]);
 });
+
+// Shapes follow OpenCode 2.4.3: session_v2.fork_session_id, and a compaction row with status, model, cost and tokens.
+test('OpenCode counts a compaction that cost tokens and leaves out messages a fork copied', async (t) => {
+  const home = tempHome(t);
+  const file = join(home, '.local', 'share', 'opencode', 'opencode.db');
+  fs.mkdirSync(dirname(file), { recursive: true });
+  const db = new DatabaseSync(file);
+  db.exec(`CREATE TABLE session_v2 (id TEXT PRIMARY KEY, directory TEXT, fork_session_id TEXT, time_created INTEGER NOT NULL);
+    CREATE TABLE session_message (id TEXT PRIMARY KEY, session_id TEXT NOT NULL, type TEXT NOT NULL, seq INTEGER NOT NULL,
+      time_created INTEGER NOT NULL, time_updated INTEGER NOT NULL, data TEXT NOT NULL)`);
+  db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?)').run('ses_root', '/fixture/oc-project', null, 1000);
+  db.prepare('INSERT INTO session_v2 VALUES (?, ?, ?, ?)').run('ses_fork', '/fixture/oc-project', 'ses_root', 5000);
+  const insert = db.prepare('INSERT INTO session_message VALUES (?, ?, ?, ?, ?, ?, ?)');
+  const model = { id: 'fixture-model', providerID: 'fixture-provider' };
+  const reply = { model, cost: 0.5, tokens: { input: 100, output: 20, reasoning: 0, cache: { read: 0, write: 0 } }, time: { created: 1796000000000, completed: 1796000002000 } };
+  const compaction = (status, tokens) => ({ status, reason: 'auto', model, cost: 0.25, tokens, time: { created: 1796000003000 } });
+  insert.run('msg_root', 'ses_root', 'assistant', 1, 2000, 2000, JSON.stringify(reply));
+  insert.run('msg_copy', 'ses_fork', 'assistant', 1, 2000, 5000, JSON.stringify(reply));
+  insert.run('msg_new', 'ses_fork', 'assistant', 2, 6000, 6000, JSON.stringify(reply));
+  insert.run('cmp_paid', 'ses_root', 'compaction', 2, 3000, 3000, JSON.stringify(compaction('completed', { input: 300, output: 40, reasoning: 5, cache: { read: 1000, write: 0 } })));
+  insert.run('cmp_free', 'ses_root', 'compaction', 3, 3100, 3100, JSON.stringify(compaction('completed', { input: 0, output: 0, reasoning: 0, cache: { read: 0, write: 0 } })));
+  insert.run('cmp_open', 'ses_root', 'compaction', 4, 3200, 3200, JSON.stringify(compaction('running', { input: 9, output: 9, reasoning: 0, cache: { read: 0, write: 0 } })));
+  db.close();
+
+  const { rows } = await run(home, {});
+  assert.deepEqual(rows.map((row) => row.extId).sort(), ['opencode:cmp_paid', 'opencode:msg_new', 'opencode:msg_root']);
+  const paid = rows.find((row) => row.extId === 'opencode:cmp_paid');
+  assert.deepEqual([paid.input, paid.cached, paid.output, paid.reasoning, paid.knownCost, paid.model, paid.at],
+    [1300, 1000, 45, 5, 0.25, 'fixture-model', '2026-11-30T00:53:23.000Z']);
+});

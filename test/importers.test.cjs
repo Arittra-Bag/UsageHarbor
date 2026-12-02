@@ -692,3 +692,19 @@ test('runImport passes only and extraRoots to the worker', async (t) => {
     extraRoots: [{ source: 'claude-code', path: join(home, 'work-claude'), label: 'Work' }], onBatch: (batch) => stored.push(...batch.rows) });
   assert.deepEqual(stored.map((row) => [row.extId, row.account]), [['msg_fixture_worker', 'Work']]);
 });
+
+test('Qwen Code honours QWEN_RUNTIME_DIR and QWEN_HOME', async (t) => {
+  const { importQwen } = require('../desktop/importers/qwen.cjs');
+  const home = tempHome(t);
+  const usage = { promptTokenCount: 10, candidatesTokenCount: 1 };
+  for (const name of ['runtime', 'qwen-home']) write(join(home, name, 'projects', 'fixture-project', 'chats', `${name}.jsonl`), [qwenLine(name, usage)]);
+  const read = async (env) => {
+    const rows = [];
+    const summary = await importQwen({ home, env, state: {}, commit: async (batch) => rows.push(...batch.rows) });
+    return [summary.roots, rows.map((row) => row.extId)];
+  };
+  assert.deepEqual(await read({ QWEN_HOME: join(home, 'qwen-home') }), [[join(home, 'qwen-home', 'projects')], ['qwen:fixture-qwen:qwen-home']]);
+  // The runtime folder wins over the home folder, as in Qwen Code's Storage.getRuntimeBaseDir.
+  assert.deepEqual(await read({ QWEN_HOME: join(home, 'qwen-home'), QWEN_RUNTIME_DIR: join(home, 'runtime') }),
+    [[join(home, 'runtime', 'projects')], ['qwen:fixture-qwen:runtime']]);
+});

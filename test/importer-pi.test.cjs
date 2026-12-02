@@ -166,3 +166,13 @@ test('an added folder is read by the fork folders inside it, or as Pi when it ha
   ]);
   assert.deepEqual(rows.map((row) => [row.client, row.session, row.account]), [['OMP', 'work-omp', 'work'], ['Pi', 'bare-pi', null]]);
 });
+
+test('Pi honours PI_CODING_AGENT_DIR', async (t) => {
+  const home = tempHome(t);
+  const moved = join(home, 'elsewhere', 'agent');
+  write(join(moved, 'sessions', '--fixture--', 'moved.jsonl'), [header('moved-session'), reply('m-1')]);
+  const rows = [];
+  const summary = await importPi({ home, env: { PI_CODING_AGENT_DIR: moved }, state: {}, commit: async (batch) => rows.push(...batch.rows) });
+  assert.deepEqual(summary.roots, [join(moved, 'sessions')]);
+  assert.deepEqual(rows.map((row) => [row.client, row.session, row.input]), [['Pi', 'moved-session', 130]]);
+});

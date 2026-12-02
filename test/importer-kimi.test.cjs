@@ -44,7 +44,8 @@ function codeSession(base, session) {
     { type: 'turn.prompt', input: [{ type: 'text', text: 'hi' }], time: 1796000000000 },
     request(1796000000100),
     usage(1796000000200, 'turn', tokens),
-    usage(1796000000300, 'session', tokens),
+    // A call outside a turn, such as a compaction summary. Kimi Code 1.5.1 records it once, with its own usage.
+    usage(1796000000300, 'session', { inputOther: 700, output: 60, inputCacheRead: 0, inputCacheCreation: 0 }),
     'not json',
   ]);
   write(join(dir, 'agents', 'sub-1', 'wire.jsonl'), [request(1796000001000), usage(1796000001100, 'turn', { inputOther: 5, output: 3, inputCacheRead: 0, inputCacheCreation: 0 })]);
@@ -74,8 +75,8 @@ test('Kimi Code and Kimi CLI wires map per call usage at the macOS paths', async
   const first = await run({ home });
   const { rows } = first;
   assert.equal(first.summary.found, true);
-  assert.equal(rows.length, 6);
-  assert.equal(new Set(rows.map((row) => row.extId)).size, 6);
+  assert.equal(rows.length, 8);
+  assert.equal(new Set(rows.map((row) => row.extId)).size, 8);
   assert.equal(first.summary.skipped, 2);
 
   const main = rows.find((row) => row.session === 'abc' && row.agent === 'main');
@@ -86,6 +87,9 @@ test('Kimi Code and Kimi CLI wires map per call usage at the macOS paths', async
   assert.equal(main.via, null);
   // input is the whole prompt: inputOther plus cache reads and writes.
   assert.deepEqual([main.input, main.cached, main.cacheWrite, main.output], [135, 25, 10, 40]);
+  // The call outside the turn counts too, under its own id so the turn call keeps the id it always had.
+  const mains = rows.filter((row) => row.session === 'abc' && row.agent === 'main');
+  assert.deepEqual(mains.map((row) => [row.extId, row.input, row.output]), [['kimi:code:abc:main:1', 135, 40], ['kimi:code:abc:main:s1', 700, 60]]);
   assert.equal(rows.filter((row) => row.client === 'Kimi Code' && row.agent === 'subagent').length, 2);
   assert.equal(rows.find((row) => row.session === 'conv-1' && row.agent === 'main').via, 'desktop');
 
@@ -110,7 +114,7 @@ test('Kimi honours KIMI_CODE_HOME, KIMI_SHARE_DIR and KIMI_MODEL_NAME and skips 
   cliSession(join(home, 'custom-share'));
   const env = { KIMI_CODE_HOME: join(home, 'custom-code'), KIMI_SHARE_DIR: join(home, 'custom-share'), KIMI_MODEL_NAME: 'kimi-k2-turbo' };
   const { rows } = await run({ home, env, platform: 'linux' });
-  assert.equal(rows.length, 4);
-  assert.equal(rows.filter((row) => row.session === 'env').length, 2);
+  assert.equal(rows.length, 5);
+  assert.equal(rows.filter((row) => row.session === 'env').length, 3);
   assert.ok(rows.filter((row) => row.client === 'Kimi CLI').every((row) => row.model === 'kimi-k2-turbo'));
 });
