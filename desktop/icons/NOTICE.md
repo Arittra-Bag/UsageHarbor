@@ -11,6 +11,8 @@ Changes made: the `width`, `height`, `style` and `role` attributes were removed,
 
 | File | Source | License | Trademark |
 | --- | --- | --- | --- |
+| claude-code.svg | Lobe Icons `claude.svg` | MIT | Claude and Claude Code are trademarks of Anthropic, PBC. Used only to identify the tool. |
+| maker-anthropic.svg | Lobe Icons `claude.svg` | MIT | Claude and Anthropic are trademarks of Anthropic, PBC. Used only to identify the tool. |
 | codex.svg | Lobe Icons `codex.svg` | MIT | Codex is a trademark of OpenAI. Used only to identify the tool. |
 | opencode.svg | Simple Icons `opencode.svg` | CC0 1.0 | OpenCode is a trademark of its owner. Used only to identify the tool. |
 | gemini.svg | Lobe Icons `geminicli.svg` | MIT | Gemini is a trademark of Google LLC. Used only to identify the tool. |
@@ -43,7 +45,7 @@ Changes made: the `width`, `height`, `style` and `role` attributes were removed,
 | maker-deepseek.svg | Simple Icons `deepseek.svg` | CC0 1.0 | DeepSeek is a trademark of DeepSeek. Used only to identify the tool. |
 | maker-meta.svg | Simple Icons `meta.svg` | CC0 1.0 | Meta is a trademark of Meta Platforms, Inc. Used only to identify the tool. |
 
-Claude Code and Anthropic's models have no file on purpose. Every other mark is drawn in the text colour, and Anthropic's trademark guidelines allow no change to the colour of its logos and only uses it approves: https://www.anthropic.com/legal/trademark-guidelines. So the app draws a letter mark for them and names them in plain text.
+Every mark, Anthropic's included, is drawn in the text colour with its shape unchanged, so no logo stands out from the rest. An owner who wants its mark removed can open an issue at https://github.com/Arittra-Bag/UsageHarbor/issues, and the tool will show a letter mark from the next release.
 
 Roo Code, Kilo Code (extension), Zoo Code and Cline CLI share the Cline source and its file. No file, so the app draws a letter mark: OpenClaude, OMP, DeepSeek Harness, Crush, Droid, Mux, Forge, Codebuff, MiMo Code, Prime Agent, Jcode, OpenCodeReview, Augment, Muse Code, fx, Senpi, Kimchi, gajae-code, Open Design, Reasonix and the rest of Tier 2 have no mark in either set. Hermes Agent, Devin CLI and Qoder have one, but it is over 2 KB.
 

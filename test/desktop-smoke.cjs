@@ -237,14 +237,13 @@ async function main() {
     assert.match(await page.locator("#chart-readout").textContent(), /Claude Code \$.* · Codex \$/);
     assert.equal(await page.locator("details, summary, [title]:is(.bar, .calendar span, .rhythm i)").count(), 0);
     if (shots) await page.screenshot({ path: path.join(shots, "overview.png"), fullPage: true });
-    // Tool and maker marks are masks in the text colour. Anthropic's guidelines allow no recoloured logo, so Claude Code
-    // and Claude models get a letter mark, as tools without a drawing do, and no mark keeps a colour of its own.
-    const claudeMark = page.locator("#legend li", { hasText: "Claude Code" }).locator(".logo.letter");
+    // Tool and maker marks are masks in the text colour, Claude Code's included, so no mark keeps a colour of its own.
+    const claudeMark = page.locator("#legend li", { hasText: "Claude Code" }).locator(".logo.mask[style*='claude-code.svg']");
     await claudeMark.waitFor();
-    assert.deepEqual([await claudeMark.textContent(), await claudeMark.getAttribute("aria-hidden")], ["C", "true"]);
-    assert.equal(await page.locator("img.logo, .logo[style*='claude'], .logo[style*='anthropic']").count(), 0);
-    assert.match(await page.locator("#legend .logo.mask").first().evaluate(node => getComputedStyle(node).maskImage), /codex\.svg/);
-    assert.ok((await page.locator("#models .logo.letter").allTextContents()).includes("C"));
+    assert.equal(await claudeMark.getAttribute("aria-hidden"), "true");
+    assert.equal(await page.locator("img.logo").count(), 0);
+    assert.ok(await page.locator("#legend .logo.mask[style*='codex.svg']").count() > 0);
+    assert.ok(await page.locator("#models .logo.mask[style*='maker-anthropic.svg']").count() > 0);
     assert.ok(await page.locator("#models .logo.mask[style*='maker-openai.svg']").count() > 0);
     // A project row opens its plan in the slide-over: the suggestion, then every card, a quiet line where one has nothing yet.
     await page.locator("#projects .row-link").first().click();
@@ -312,7 +311,7 @@ async function main() {
     await page.locator("#app-chips").getByRole("button", { name: "All apps" }).click();
     await page.locator("#app-chips").getByRole("button", { name: "All apps", pressed: true }).waitFor();
     assert.equal(await page.locator("#sessions tr").count(), all);
-    assert.ok((await page.locator("#sessions .logo.letter").allTextContents()).includes("C"));
+    assert.ok(await page.locator("#sessions .logo.mask[style*='claude-code.svg']").count() > 0);
     if (shots) await page.screenshot({ path: path.join(shots, "activity.png"), fullPage: true });
     await page.locator('a[href="#budgets"]').first().click();
     await page.locator("#plan-anthropic").fill("100");
@@ -367,6 +366,7 @@ async function main() {
     await page.keyboard.press("Escape");
     await page.locator("#folder-sheet").waitFor({ state: "hidden" });
     assert.equal(await page.evaluate(() => document.activeElement.id), "add-folder");
+    assert.match(await page.locator("#trademarks").textContent(), /belong to their owners/);
     if (shots) await page.screenshot({ path: path.join(shots, "settings.png"), fullPage: true });
 
     await app.evaluate(({ BrowserWindow }) => BrowserWindow.getAllWindows()[0].setSize(420, 900));
@@ -419,6 +419,16 @@ async function main() {
     await page.evaluate(() => refresh());
     assert.ok(await page.locator("#survey").isHidden(), "Not now hides the survey prompt for good.");
     assert.equal(JSON.parse(readFileSync(path.join(profile, "settings.json"), "utf8")).surveyDismissed, true);
+    // The README overview, taken once no banner or survey shows. The macOS command keeps the temp folder out of the picture.
+    if (shots) {
+      await page.locator('a[href="#overview"]').first().click();
+      await page.locator("[name=switch-shell][value=posix]").check();
+      // The shot ends just under the window card, so no card is cut in half.
+      await page.setViewportSize({ width: 1240, height: 1900 });
+      const bottom = await page.locator("#window-use").evaluate(node => node.getBoundingClientRect().bottom + scrollY);
+      await page.setViewportSize({ width: 1240, height: Math.ceil(bottom) + 12 });
+      await shootThemes(page, shots, "readme-overview", "body");
+    }
     assert.deepEqual(problems, []);
 
     // On macOS and Windows, closing the window keeps the app and its relay running in the menu bar or tray.

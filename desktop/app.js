@@ -75,12 +75,12 @@ const tone = id => "t-" + (COLOURED.has(id) ? id : "muted");
 const swatch = id => { const s = el("span", "swatch " + tone(id)); s.setAttribute("aria-hidden", "true"); return s; };
 
 // The files in icons/, named by source id or maker. test/ui-insight.test.cjs keeps this list in step with the folder.
-const ICONS = new Set(["amp", "antigravity", "cline", "codebuddy", "codex", "command-code", "copilot-chat", "copilot",
-  "gemini", "goose", "grok-build", "ibm-bob", "junie", "kilo-cli", "kimi", "maker-deepseek", "maker-google", "maker-meta",
+const ICONS = new Set(["amp", "antigravity", "claude-code", "cline", "codebuddy", "codex", "command-code", "copilot-chat", "copilot",
+  "gemini", "goose", "grok-build", "ibm-bob", "junie", "kilo-cli", "kimi", "maker-anthropic", "maker-deepseek", "maker-google", "maker-meta",
   "maker-mistral", "maker-moonshot", "maker-openai", "maker-qwen", "maker-xai", "maker-zhipu", "mistral-vibe", "openclaw", "opencode", "pi",
   "qwen", "zcode", "zed"]);
 // Every drawn mark is a mask in the text colour, so all of them look alike in both themes and the colour dot names the series.
-// Claude Code and Anthropic have no drawing on purpose: Anthropic's trademark guidelines allow no recoloured logo (icons/NOTICE.md).
+// Marks only name each tool, and an owner who asks gets a letter mark instead (icons/NOTICE.md).
 function logo(file, name) {
   let mark;
   if (ICONS.has(file)) { mark = el("i", "logo mask"); mark.style.maskImage = `url("icons/${file}.svg")`; }
