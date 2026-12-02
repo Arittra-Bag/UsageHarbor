@@ -1,6 +1,9 @@
 appId: com.usageharbor.desktop
 productName: Usage Harbor
 asar: true
+# The UI is English only, so the other Electron locales are left out.
+electronLanguages:
+  - en
 files:
   - desktop/**/*.cjs
   - desktop/**/*.js
@@ -14,13 +17,22 @@ files:
   - '!desktop/**/*.spec.*'
   - '!desktop/**/{credentials,settings,secrets}.json'
   - package.json
+  - THIRD_PARTY_NOTICES.md
+  - desktop/icons/NOTICE.md
 # Worker threads load their script from disk, so the importers live outside the asar archive.
 asarUnpack:
   - desktop/importers/**
+  - desktop/sources.cjs
 mac:
   target: dmg
   icon: build/UsageHarbor.icns
+# Converts the finished dmg to lzma (ULMO), which electron-builder 26.18 refuses as a dmg format.
+afterAllArtifactBuild: ./scripts/lzma-dmg.cjs
 dmg:
+  # lzfse, the strongest format electron-builder accepts. scripts/lzma-dmg.cjs then converts it to lzma.
+  format: ULFO
+  # The app has no auto-updater, and the conversion would leave the blockmap and its hashes stale.
+  writeUpdateInfo: false
   title: Install Usage Harbor ${version}
   icon: build/UsageHarbor.icns
   background: build/dmg-background.png

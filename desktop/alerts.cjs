@@ -5,23 +5,30 @@
 const SAME_WINDOW = 3600000;
 
 // Which limit alerts to send: one per window and level, the highest level crossed, and again only when a higher
-// level is crossed. alerted maps source|window|reset time in ms to the level already sent. Windows that are gone drop out.
+// level is crossed. alerted maps source|window|reset time in ms to the level already sent, with the seat after the
+// source for another account's reading, so two seats of one tool alert on their own. Windows that are gone drop out.
 function alertsToSend(limits, thresholds, alerted, labels) {
   const levels = [...thresholds].sort((a, b) => a - b);
   const next = {};
   const send = [];
   for (const [source, label] of labels) {
-    for (const window of limits?.[source]?.windows ?? []) {
-      if (window.usedPercent == null || !window.resetsAt) continue;
-      const resets = Date.parse(window.resetsAt);
-      if (!Number.isFinite(resets)) continue;
-      const prefix = `${source}|${window.name}|`;
-      const same = Object.keys(alerted ?? {}).find(key => key.startsWith(prefix) && Math.abs(Number(key.slice(prefix.length)) - resets) < SAME_WINDOW);
-      const level = levels.filter(threshold => window.usedPercent >= threshold).at(-1) ?? 0;
-      const before = same ? alerted[same] : 0;
-      // Saved under the newest reset time, so slow drift never adds up to a new window.
-      next[prefix + resets] = Math.max(before, level);
-      if (level > before) send.push({ source, label, window, level });
+    const limit = limits?.[source];
+    // bySeat holds one reading per account, the default account's among them. A limit without it is one reading.
+    for (const { seat = null, windows } of limit?.bySeat?.length ? limit.bySeat : [{ windows: limit?.windows ?? [] }]) {
+      for (const window of windows) {
+        if (window.usedPercent == null || !window.resetsAt) continue;
+        const resets = Date.parse(window.resetsAt);
+        if (!Number.isFinite(resets)) continue;
+        // The default account keeps the 1.x key whether or not its reading names a seat, so an upgrade does not
+        // repeat its alerts. The limit's own seat is the default account's.
+        const prefix = `${source}|${seat && seat !== limit.seat ? seat + "|" : ""}${window.name}|`;
+        const same = Object.keys(alerted ?? {}).find(key => key.startsWith(prefix) && Math.abs(Number(key.slice(prefix.length)) - resets) < SAME_WINDOW);
+        const level = levels.filter(threshold => window.usedPercent >= threshold).at(-1) ?? 0;
+        const before = same ? alerted[same] : 0;
+        // Saved under the newest reset time, so slow drift never adds up to a new window.
+        next[prefix + resets] = Math.max(before, level);
+        if (level > before) send.push({ source, label, seat, window, level });
+      }
     }
   }
   return { send, alerted: next };
@@ -36,4 +43,18 @@ function isNewer(candidate, current) {
   return false;
 }
 
-module.exports = { alertsToSend, isNewer };
+// The installer for this system in a GitHub release, named the way the release workflow names them
+// (UsageHarbor-<version>-macOS-arm64.dmg, -Windows-x64.exe, -Ubuntu-amd64.deb). Only a download from this
+// repository's releases is returned, so a release can never send the person somewhere else.
+const DOWNLOADS = "https://github.com/Arittra-Bag/UsageHarbor/releases/download/";
+const SYSTEMS = { darwin: ["macOS", ".dmg"], win32: ["Windows", ".exe"], linux: ["Ubuntu", ".deb"] };
+function installerFor(assets, platform, arch) {
+  const system = SYSTEMS[platform];
+  if (!system || !Array.isArray(assets)) return null;
+  const cpu = platform === "linux" && arch === "x64" ? "amd64" : arch;
+  const asset = assets.find(item => typeof item?.name === "string" && item.name.endsWith(`-${system[0]}-${cpu}${system[1]}`));
+  const url = typeof asset?.browser_download_url === "string" ? asset.browser_download_url : "";
+  return url.startsWith(DOWNLOADS) && !url.includes("..") ? url : null;
+}
+
+module.exports = { alertsToSend, isNewer, installerFor };

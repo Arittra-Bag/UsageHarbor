@@ -5,7 +5,11 @@ const path = require('node:path');
 
 const SOURCE = 'https://raw.githubusercontent.com/BerriAI/litellm/main/model_prices_and_context_window.json';
 const BUNDLED = path.join(__dirname, 'prices.json');
-const PROVIDERS = new Set(['anthropic', 'openai']);
+// Earlier providers win when two keys trim to the same id, so first-party prices beat clouds and hosts.
+const PROVIDERS = ['anthropic', 'openai', 'gemini', 'xai', 'deepseek', 'moonshot', 'dashscope', 'mistral', 'codestral', 'zai',
+  'bigmodel', 'vertex_ai-language-models', 'vertex_ai', 'vertex_ai-anthropic_models', 'vertex_ai-openai_models',
+  'vertex_ai-deepseek_models', 'vertex_ai-moonshot_models', 'vertex_ai-qwen_models', 'vertex_ai-mistral_models',
+  'vertex_ai-zai_models', 'bedrock_converse', 'bedrock', 'groq', 'fireworks_ai', 'together_ai', 'openrouter'];
 const MODES = new Set(['chat', 'responses', 'embedding']);
 const MAX_BYTES = 25 * 1024 * 1024;
 const TIMEOUT_MS = 20000;
@@ -19,8 +23,13 @@ const NAMES = {
   cache_creation_input_token_cost: 'cacheWrite',
   cache_creation_input_token_cost_above_1hr: 'cacheWrite1h',
 };
-const PREFIX = /^(?:us\.anthropic\.|anthropic\.|anthropic\/|openai\/)/;
+// LiteLLM key prefixes, Bedrock geo prefixes (us., eu., global., ...) and the vendor names OpenRouter ids use.
+const PREFIX = new RegExp(String.raw`^(?:(?:[a-z]+(?:-gov)?\.)?anthropic\.|(?:${['anthropic', 'openai', 'gemini', 'vertex_ai', 'xai', 'x-ai',
+  'deepseek', 'moonshot', 'moonshotai', 'dashscope', 'qwen', 'mistral', 'mistralai', 'codestral', 'zai', 'z-ai', 'bigmodel', 'google',
+  'groq', 'fireworks_ai', 'together_ai', 'openrouter', 'bedrock'].join('|')})/)+`);
 const DATE = /-\d{8}$/;
+// Effort and mode suffixes some tools append to the model id.
+const SUFFIX = /(?:-(?:minimal|low|medium|high|xhigh|thinking))+$/;
 const FREE = /(?:^|[/:-])free$/i;
 
 // LiteLLM prices are USD per token. Rounding removes float noise from the conversion to USD per 1M.
@@ -31,11 +40,16 @@ function perMillion(value) {
 function trimEntry(entry) {
   const result = { provider: entry.litellm_provider, mode: entry.mode };
   const tiers = new Map();
-  for (const [field, value] of Object.entries(entry)) {
-    const match = FIELD.exec(field);
-    if (!match || typeof value !== 'number' || !Number.isFinite(value) || value < 0) continue;
-    const target = match[2] ? tiers.get(match[2]) || tiers.set(match[2], { above: Number(match[2]) * 1000 }).get(match[2]) : result;
-    target[NAMES[match[1]]] = perMillion(value);
+  // DashScope lists its long prompt tiers as ranges in tiered_pricing instead of _above_ fields.
+  const ranges = (Array.isArray(entry.tiered_pricing) ? entry.tiered_pricing : []).filter((t) => Number.isFinite(t?.range?.[0]));
+  for (const [fields, start] of [[entry, 0], ...ranges.map((t) => [t, t.range[0]])]) {
+    for (const [field, value] of Object.entries(fields)) {
+      const match = FIELD.exec(field);
+      if (!match || typeof value !== 'number' || !Number.isFinite(value) || value < 0) continue;
+      const above = match[2] ? Number(match[2]) * 1000 : start;
+      const target = above ? tiers.get(above) || tiers.set(above, { above }).get(above) : result;
+      target[NAMES[match[1]]] = perMillion(value);
+    }
   }
   if (tiers.size) result.tiers = [...tiers.values()].sort((a, b) => a.above - b.above);
   const special = entry.provider_specific_entry;
@@ -47,13 +61,17 @@ function trimEntry(entry) {
 
 function trimCatalog(full) {
   const models = {};
+  const ranks = {};
   for (const [key, entry] of Object.entries(full || {})) {
-    if (!entry || !PROVIDERS.has(entry.litellm_provider) || !MODES.has(entry.mode)) continue;
-    if (typeof entry.input_cost_per_token !== 'number') continue;
+    const rank = PROVIDERS.indexOf(entry?.litellm_provider);
+    if (rank < 0 || !MODES.has(entry.mode)) continue;
+    const trimmed = trimEntry(entry);
+    if (trimmed.input === undefined) continue;
     const id = key.replace(PREFIX, '');
-    // A bare key wins over a prefixed copy of the same model.
-    if (models[id] && id !== key) continue;
-    models[id] = trimEntry(entry);
+    // A higher ranked provider wins, and for the same provider a bare key wins over a prefixed copy.
+    if (models[id] && (rank > ranks[id] || (rank === ranks[id] && id !== key))) continue;
+    models[id] = trimmed;
+    ranks[id] = rank;
   }
   const sorted = {};
   // Code unit order, not locale order, so the bundled file is the same on every machine.
@@ -66,7 +84,8 @@ function loadCatalog(file = BUNDLED) {
   return { source: catalog.source || SOURCE, fetchedAt: catalog.fetchedAt || null, models: catalog.models || {} };
 }
 
-// Exact id, then lower case, then without a trailing date, then without a provider prefix. Nothing fuzzier.
+// Exact id, then lower case, then without a trailing date, then without a provider prefix, and only then
+// without an effort or mode suffix. Nothing fuzzier.
 function lookup(models, id) {
   if (typeof id !== 'string' || !id) return null;
   const lower = id.toLowerCase();
@@ -74,8 +93,9 @@ function lookup(models, id) {
   const dashed = lower.replace(/(\d)\.(\d)/g, '$1-$2');
   const bare = lower.replace(PREFIX, '').replace(DATE, '');
   const unprefixed = lower.replace(PREFIX, '');
-  for (const name of [id, lower, lower.replace(DATE, ''), unprefixed, bare, dashed, bare.replace(/(\d)\.(\d)/g, '$1-$2'),
-    unprefixed.replace(/(\d)\.(\d)/g, '$1-$2')]) {
+  const names = [id, lower, lower.replace(DATE, ''), unprefixed, bare, dashed, bare.replace(/(\d)\.(\d)/g, '$1-$2'),
+    unprefixed.replace(/(\d)\.(\d)/g, '$1-$2')];
+  for (const name of [...names, ...names.map((name) => name.replace(SUFFIX, '').replace(DATE, ''))]) {
     if (Object.hasOwn(models, name)) return models[name];
   }
   return null;
@@ -86,7 +106,8 @@ function count(value) {
 }
 
 function costOf(entry, row) {
-  const tier = (entry.tiers || []).filter((t) => t.above < row.input).at(-1);
+  // A session total sums many calls, so its size says nothing about any one prompt and it pays the base price.
+  const tier = row.granularity === 'session' ? null : (entry.tiers || []).filter((t) => t.above < row.input).at(-1);
   const p = tier ? { ...entry, ...tier } : entry;
   const cached = count(row.cached);
   const write = count(row.cacheWrite);
@@ -152,7 +173,7 @@ async function refreshCatalog(fetchImpl = fetch) {
   const response = await fetchImpl(SOURCE, { signal: AbortSignal.timeout(TIMEOUT_MS) });
   if (!response.ok) throw new Error(`The price list returned HTTP ${response.status}.`);
   const models = trimCatalog(JSON.parse(await readCapped(response)));
-  if (Object.keys(models).length < MIN_MODELS) throw new Error('The price list has too few Anthropic and OpenAI models.');
+  if (Object.keys(models).length < MIN_MODELS) throw new Error('The price list has too few models.');
   return { source: SOURCE, fetchedAt: new Date().toISOString().slice(0, 10), models };
 }
 

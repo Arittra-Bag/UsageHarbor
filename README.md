@@ -1,10 +1,8 @@
-<p align="center">
-  <img src="docs/assets/hero.jpg" width="100%" alt="Usage Harbor. See what your AI tools cost, right on your computer.">
-</p>
+<h1 align="center">Usage Harbor</h1>
 
 <p align="center">
-  <b>Install it, open it, and your AI usage is already there.</b><br>
-  A free, open source desktop app that shows what your AI coding tools cost and how much of your plan limits is left.
+  <b>See which of your Claude Code and Codex accounts has room left, and get warned before the wall, without any app reading your login.</b><br>
+  A free, open source desktop app that shows each account's plan limits side by side and what your AI coding tools cost.
 </p>
 
 <p align="center">
@@ -27,80 +25,78 @@
 <br>
 
 <p align="center">
-  <img src="docs/assets/product.jpg" width="100%" alt="The Usage Harbor overview in dark mode: cost for the last 30 days, plan value, and Claude Code and Codex plan limits marked Actual">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/limits-dark.png">
+    <img src="docs/images/limits-light.png" width="100%" alt="Plan limits with made-up sample data: two Claude Code accounts side by side, a Codex limit read from logs, and the card that offers to continue on another folder">
+  </picture>
 </p>
-<p align="center"><sub>The overview, running on made-up sample data.</sub></p>
+<p align="center"><sub>Two accounts and the switch card, running on made-up sample data. It follows your light or dark setting.</sub></p>
 
-## Why it exists
+## Your first minute
 
-AI coding tools are easy to start and hard to keep track of. The cost of each session is spread across logs you never open, and plan limits stay invisible until you hit a wall in the middle of your work. Usage Harbor reads the numbers your tools already write down and turns them into one calm view: what you spent, where it went, and how long you have before a limit runs out.
+Usage Harbor is a free desktop app for macOS, Windows and Linux. It reads the usage logs your AI coding tools already keep and shows how much of each account's plan limits is left and what the tools cost. There is no account, no key to paste and no telemetry. It never opens a login file.
 
-Everything stays on your computer. It reads token counts, never prompts or answers. There is no account and no telemetry.
+1. **It finds your tools and accounts.** The first screen lists the tools it found on this computer. It offers the other Claude Code and Codex folders it finds, like `~/.claude-work`.
+2. **It shows your plan limits, one row per account.** Claude Code, Codex and Copilot limits appear with the percent used, when each window resets and when you would reach 100% at your current pace. Each reading says where it came from and how old it is.
+3. **It warns you before the wall.** A notification comes when a limit passes 80% and again at 95%. You can pick other marks.
+4. **It prices every call.** As it reads, the overview shows cost by tool, model, project and session at public API prices. It can read about 45 tools today.
+5. **It stays out of the way.** Close the window and it keeps running in the menu bar or tray with today's spend.
+
+Everything stays on your computer. It stores token counts, never prompts or answers. [docs/privacy.md](docs/privacy.md) lists every file it reads and every request it can make.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
+    <img src="docs/images/overview-light.png" width="100%" alt="The Usage Harbor overview with made-up sample data: cost for the last 30 days, plan value, Claude Code and Codex plan limits marked Actual, and what used the current window">
+  </picture>
+</p>
+<p align="center"><sub>The overview, running on made-up sample data. It follows your light or dark setting.</sub></p>
 
 ## What you get
 
 | Feature | What it does |
 | --- | --- |
-| **Nothing to set up** | It finds the logs your tools already keep. No keys to paste, no account. The first screen lists what it found. |
-| **Every call priced** | Prices come from the open LiteLLM price list, with cache reads, 5 minute and 1 hour cache writes, long prompt tiers and fast mode. Your own prices win. |
-| **Cost by tool, model, project and session** | See which folder, branch or session the money went to, plus a 6 month calendar and a weekday by hour rhythm. |
-| **Plan limits you can trust** | Claude Code, Codex and Copilot limits, each marked **Actual** or **Estimate**, with when it resets and, at your pace, when it would run out. |
-| **What used this window** | The current Claude or Codex window split by session, project, model and subagent, with the cache misses that cost the most. |
+| **Plan limits per account** | Claude Code, Codex and Copilot limits, each marked **Actual** or **Estimate**. Every reading shows its source and age, and a reading older than its window is marked stale. With more than one account signed in, each gets its own row. A line of daily peaks shows the last 14 days. |
+| **More than one account** | Usage Harbor offers the other Claude and Codex folders it finds, like `~/.claude-work`. **Add folder** follows any other folder. |
+| **Accounts** | **Sources and settings** lists each Claude Code and Codex folder and the account it is signed in to: organization, seat tier and role. The email shows only there. |
+| **Real Claude limits with no setup** | Claude Code and the Claude desktop app save their last usage reading on disk. Usage Harbor reads it, so Claude limits are Actual without any setup when that reading exists. |
 | **Alerts before the wall** | Notifications at the levels you pick, 80% and 95% by default, once per window and level. |
-| **Plan value** | See what your Claude and ChatGPT plans delivered at API prices. |
+| **Continue on another folder** | When a Claude Code or Codex account passes your first alert mark and you have another folder for the same tool, a card offers a ready command to resume your latest session there. You run it yourself. |
+| **What used this window** | The current Claude or Codex window split by session, project, model and subagent, with its costly cache misses. |
+| **Nothing to set up** | It finds the logs your tools already keep. The first screen lists what it found. |
 | **Menu bar and tray** | Today's spend, plan limits, a relay switch and quick actions. It keeps running when you close the window on macOS and Windows. |
-| **Show real Claude limits** | An opt-in statusline bridge, offered on first launch, that brings Claude Code's real 5 hour and weekly numbers in. One click to undo. |
-| **More than one account** | **Add another folder** follows a second account, like a work Claude config folder or a second Codex home. |
+| **About 45 tools** | 35 sources, from Claude Code, Codex and Gemini CLI to Cline, Roo Code, Kilo Code, Zed, Amp, Goose and Kimi. The full list is under [What it reads](#what-it-reads). |
+| **Every call priced** | The bundled LiteLLM price list covers 1,642 models from Anthropic, OpenAI, Google, xAI, DeepSeek, Moonshot, Alibaba, Mistral, Zhipu, Groq, Fireworks, Together, OpenRouter and Bedrock. It prices cache reads, 5 minute and 1 hour cache writes, long prompt tiers and fast mode. Your own prices win. |
+| **Cost by tool, model, project and session** | See which folder, branch or session the money went to, plus a 6 month calendar and a weekday by hour rhythm. |
+| **Labelled by app** | Sessions show the app that started them, such as the CLI, VS Code, a desktop app, T3 Code or an SDK. **Activity** can filter by tool and by app. |
+| **Project plans** | Click a project to see five cards: plan headroom, runway, model mix, subagent handoff and cache waste. They are worked out from your own history and spend no tokens. |
+| **Plan value** | See what your Claude and ChatGPT plans delivered at API prices. |
 | **Optional daily caps** | A local relay that forwards each tool's own key and stops an app at its daily limit. |
-| **Update notice** | A daily check tells you when a newer release is out. It never downloads anything by itself. |
-
-## How it works
-
-1. **Your tools keep a log.** Claude Code, Codex and the others write a usage log on your computer as you work.
-2. **Usage Harbor reads and prices it.** It opens those logs read only, picks up new calls within about 20 seconds, and prices each one from the LiteLLM list.
-3. **You see the whole picture.** Cost, plan limits, alerts and a summary in the menu bar or tray. The numbers stay after Claude Code deletes its own logs.
-
-## Supported tools
-
-| Tool | Where it reads | What it reads |
-| --- | --- | --- |
-| Claude Code | `~/.claude/projects`, or each folder in `CLAUDE_CONFIG_DIR` | Each model call: model, tokens, 5 minute and 1 hour cache writes, folder, branch and session |
-| Codex | `sessions` and `archived_sessions` in `~/.codex` or `CODEX_HOME`, plain or `.zst` | Each response: model, tokens, folder and session, plus the weekly plan limit |
-| OpenCode | `opencode.db` in `~/.local/share/opencode` or `XDG_DATA_HOME`, read only | Each finished message: provider, model, tokens and OpenCode's own cost |
-| Gemini CLI | `chats` folders under `~/.gemini/tmp`, or `GEMINI_CLI_HOME` | Each response: model and tokens, thoughts counted as output |
-| Copilot CLI | `~/.copilot/session-state`, and `session-store.db` when present | Each call: model, tokens and its cost, plus the premium-request quota |
-| Cline, Roo Code, Kilo Code | Task logs in the `globalStorage` of VS Code, VS Code Insiders, VSCodium, Cursor and Windsurf | Each request: tokens, cache reads and writes, and the extension's own cost |
-| Qwen Code | `chats` folders under `~/.qwen/projects` | Each response: model and tokens |
-
-On macOS and Windows, Usage Harbor watches these folders and reads changed files within about 20 seconds, and everything again every 10 minutes, so an idle app reads almost nothing. On Linux it checks every file every 20 seconds instead. Only changed files are read, in a background thread. Logs that grow are read from where the last read stopped, and files that are rewritten or compressed are read again whole. The numbers stay in Usage Harbor's own database after Claude Code deletes its logs, which it does after 30 days by default. Each source can be turned off in **Sources and settings**.
-
-A call seen twice, for example by the relay and in a Claude Code log, is counted once by its message or response id.
-
-## Understand the numbers
-
-- **Cost** is what the tokens cost at public API prices. Prices come from the [LiteLLM price list](https://github.com/BerriAI/litellm) (MIT), bundled with the app and refreshed daily from GitHub. **Update daily** turns that download off. The math covers uncached input, cache reads, 5 minute and 1 hour cache writes, output including reasoning, long prompt tiers, fast mode and US-only inference. Your own prices in **Sources and settings** win over the list. Models without a price are listed there.
-- On a **subscription**, cost is the value you got, not a bill. **Plan value** divides the last 30 days of Claude Code and Codex cost by what you pay per month, which you enter in **Budgets**.
-- **Plan limits** show the Codex windows from Codex's own logs, the Copilot premium-request quota, and Claude Code's 5 hour and weekly limits. Each is marked **Actual** when it comes from the tool itself, or **Estimate** when the Claude numbers are guessed from activity because the statusline bridge is off. Each window shows when it resets and, at the current pace, when it would run out. Notifications come at the levels you pick, 80% and 95% by default, once per window and level.
-- **What used this window** splits the current Claude or Codex window by session, project, model and subagent, and lists the costliest cache misses, which resend the whole conversation at full input price.
-- **Next 7 days** estimates spend from the previous 56 full days. The range is a distribution-free bound (Cantelli's inequality), so actual spend can still fall outside it. When the range is too wide to help, the card says it is a rough guess instead.
-- **By model** marks the fewest models that make up 80% of cost. **Prompt cache** shows the share of input served from cache and what that saved.
-
-## Real Claude limits in your terminal
-
-Claude Code reports your real 5 hour and weekly limit use to its statusline command. **Show real Claude limits** adds a small script to that statusline, with one click and your OK. First launch offers it, unticked until you choose, and you can turn it on later in **Sources and settings**.
-
-The script saves the numbers for Usage Harbor and prints one line with today's spend and your limits. Your own statusline keeps running and prints first. Before the first change Usage Harbor backs up `settings.json` to `settings.json.usage-harbor-backup`, and **Undo** puts back the exact statusline you had. The script needs nothing installed, makes no network calls, and keeps working when the app is closed. Without it, Claude limits stay an estimate, because the only other source is an unofficial endpoint that needs your login token.
-
-## Privacy and security
-
-- Logs are opened read only. Only token counts, model, time, folder name, branch and session id are stored, never prompts, answers, tool output or keys. The relay keeps the last four characters of a key to tell keys apart.
-- No account, no telemetry and no keychain prompts. Usage Harbor never uses the OS keychain and never asks for a login token.
-- The relay listens on 127.0.0.1 only, refuses other host names and any browser origin, and blocks OpenAI organization endpoints. Do not expose its port on a network or through a tunnel.
-- The window loads only local files under a strict content policy.
-- Two requests go out on their own: the daily price list from GitHub, and a daily check of the latest release through the GitHub API, which only shows a notice and opens the release page when you click. **Update daily** and **Check for updates** turn them off.
-- App data lives in the operating system's app data folder. **Show folder** in **Sources and settings** opens it, and **Export CSV** saves every call.
+| **Update notice** | A daily check tells you when a newer release is out: a notice in the window, an item at the top of the menu bar or tray menu, and one notification per version. **Download** opens the installer for your computer in your browser. The app never downloads or runs anything by itself. |
+| **Smaller download** | macOS disk images use lzma compression, about 23% smaller than before, and the app ships with English locale files only. |
+| **Looks at home** | System, Light and Dark appearance, native window chrome, real switches and radio buttons, and icons for tools and model makers. |
 
 ## Install
+
+### One line, no prompt
+
+Paste one line into a terminal. It downloads the latest release from GitHub, checks it against the release's `SHA256SUMS.txt`, installs it, and on macOS and Windows opens it. A file fetched this way is not marked as a browser download, so macOS and Windows do not show the first launch prompt. Run the same line again to update the app. Your settings and history are kept.
+
+macOS, Ubuntu and Debian:
+
+```sh
+curl -fsSL https://usage-harbor.vercel.app/install.sh | sh
+```
+
+Windows PowerShell:
+
+```powershell
+irm https://usage-harbor.vercel.app/install.ps1 | iex
+```
+
+You can read each script first: [install.sh](site/install.sh) and [install.ps1](site/install.ps1). On Ubuntu and Debian the script runs `sudo apt-get install`, which may ask for your password.
+
+### Download in a browser
 
 Pick an installer on the [download page](https://usage-harbor.vercel.app/#install) or from [GitHub Releases](https://github.com/Arittra-Bag/UsageHarbor/releases), where availability and checksums are listed. You do not need Homebrew, Node.js or Python.
 
@@ -113,6 +109,8 @@ Pick an installer on the [download page](https://usage-harbor.vercel.app/#instal
 CI artifacts are for testing.
 
 ### First launch
+
+This applies to an installer you downloaded in a browser. The one line install above skips it.
 
 The installers are not yet signed by Apple or Microsoft, so each system asks once. Check the file against `SHA256SUMS.txt` from the release first.
 
@@ -132,6 +130,103 @@ CI also builds Store packages (`UsageHarbor-<version>-Windows-Store-<arch>.appx`
 4. Run the **Installer builds** workflow, download the `usage-harbor-windows-store` artifact and upload both packages in a Partner Center submission.
 
 Without those variables the packages use a placeholder identity. They prove the build works but the Store rejects them.
+
+## What it reads
+
+35 sources cover 45 tools. The count comes from the display names in `desktop/sources.cjs`. 32 sources name one tool each. The Cline source names five (Cline, Cline CLI, Roo Code, Kilo Code and Zoo Code). The Kimi source names two (Kimi Code and Kimi CLI). The Pi source names Pi and OMP, and it also reads four forks it does not name (Prime Agent, Senpi, Kimchi and gajae-code). That makes 32 + 5 + 2 + 6 = 45. Antigravity's IDE and CLI are counted with Antigravity.
+
+Each source reads model and token counts, and the folder, branch and session where the tool records them. The table shows the main folder on macOS and Linux. [docs/privacy.md](docs/privacy.md) lists every path on every system.
+
+| Source | Tools | Where it reads |
+| --- | --- | --- |
+| Claude Code | Claude Code | `~/.claude/projects`, or each folder in `CLAUDE_CONFIG_DIR` |
+| Codex | Codex | `sessions` and `archived_sessions` in `~/.codex` or `CODEX_HOME`, plain or `.zst` |
+| OpenCode | OpenCode | `opencode.db` in `~/.local/share/opencode` |
+| Gemini CLI | Gemini CLI | `~/.gemini/tmp` |
+| Copilot CLI | Copilot CLI | `~/.copilot/session-state` and `session-store.db` |
+| Copilot Chat | Copilot Chat in VS Code | `chatSessions` in VS Code's `workspaceStorage` |
+| Cline | Cline, Cline CLI, Roo Code, Kilo Code, Zoo Code | Task logs in the `globalStorage` of VS Code, VS Code Insiders, VSCodium, Cursor and Windsurf, and `~/.cline/data/sessions` |
+| Qwen Code | Qwen Code | `~/.qwen/projects` |
+| Pi | Pi, OMP, Prime Agent, Senpi, Kimchi, gajae-code | `agent/sessions` in `~/.pi`, `~/.omp` and each fork's folder |
+| OpenClaw | OpenClaw | `~/.openclaw/agents` |
+| DeepSeek Harness | DeepSeek Harness | `~/.dsh/sessions` |
+| Kilo CLI | Kilo CLI | `kilo.db` in `~/.local/share/kilo` |
+| Zed | Zed | `threads.db` in Zed's data folder |
+| Antigravity | Antigravity, Antigravity IDE, Antigravity CLI | `conversations` under `~/.gemini/antigravity` |
+| Grok Build | Grok Build | `~/.grok/sessions` |
+| OpenClaude | OpenClaude | `~/.openclaude/projects` |
+| Amp | Amp | `~/.local/share/amp/threads` |
+| Kimi | Kimi Code, Kimi CLI | `~/.kimi-code/sessions` and `~/.kimi/sessions` |
+| Mux | Mux | `~/.mux/sessions` |
+| Forge | Forge | `.forge.db` in `~/forge` or `~/.forge` |
+| Codebuff | Codebuff | `~/.config/manicode/projects` |
+| Command Code | Command Code | `~/.commandcode/projects` |
+| ZCode | ZCode | `~/.zcode/cli/db/db.sqlite` |
+| Devin CLI | Devin CLI | `sessions.db` in `~/.local/share/devin/cli` |
+| Augment | Augment | `~/.augment/sessions` |
+| MiMo Code | MiMo Code | `mimocode.db` in `~/.local/share/mimocode` |
+| Jcode | Jcode | `~/.jcode/sessions` |
+| Muse Code | Muse Code | `~/.local/share/muse/sessions` |
+| IBM Bob | IBM Bob | Task logs in IBM Bob's `globalStorage` |
+| Hermes | Hermes | `state.db` in `~/.hermes` |
+| Goose | Goose | `sessions.db` in Goose's data folder |
+| Crush | Crush | `crush.db` in each project Crush lists in its `projects.json` |
+| Droid | Droid | `~/.factory/sessions` |
+| Mistral Vibe | Mistral Vibe | `~/.vibe/logs/session` |
+| fx | fx | `~/.fx/sessions` |
+
+On macOS and Windows, Usage Harbor watches these folders and reads changed files within about 20 seconds, and everything again every 10 minutes, so an idle app reads almost nothing. On Linux it checks every file every 20 seconds instead. Only changed files are read, in a background thread. Logs that grow are read from where the last read stopped, and files that are rewritten or compressed are read again whole. The numbers stay in Usage Harbor's own database after Claude Code deletes its logs, which it does after 30 days by default. Each source can be turned off in **Sources and settings**.
+
+A call seen twice, for example by the relay and in a Claude Code log, is counted once by its message or response id.
+
+## Plan limits and accounts
+
+Each limit says where its reading came from and how long ago it was taken:
+
+- **Logs**: Codex writes its limits to its own session logs, so Codex limits need no setup.
+- **Cached by Claude Code**: Claude Code keeps its last usage answer in its `.claude.json` file. Every 5 minutes Usage Harbor parses that file in memory and keeps only the usage answer.
+- **Claude app**: the Claude desktop app keeps a short history of plan use. Usage Harbor reads the newest sample.
+- **Statusline**: the opt-in statusline bridge below. It updates each time Claude Code redraws its statusline.
+- **Codex check**: the opt-in Codex check below.
+
+When several readings exist, the one the tool saw last wins. When there is none for Claude, Usage Harbor estimates the 5 hour window from your activity and marks it **Estimate**. An estimate has no percent, so it cannot set off an alert.
+
+### Show real Claude limits (opt-in)
+
+Claude Code reports your real 5 hour and weekly limit use to its statusline command. **Show real Claude limits** in **Sources and settings** adds a small script to that statusline, with one click and your OK. First launch offers it, unticked until you choose.
+
+The script saves the numbers for Usage Harbor and prints one line with today's spend and your limits. Your own statusline keeps running and prints first. Before the first change Usage Harbor backs up `settings.json` to `settings.json.usage-harbor-backup`, and **Undo** puts back the exact statusline you had. The script needs nothing installed, makes no network calls, and keeps working when the app is closed.
+
+### Codex check (opt-in)
+
+**Codex check** in **Sources and settings** is off by default. When you turn it on, Usage Harbor starts your own `codex app-server` about every 15 minutes while the window is open, asks it for your plan limits, account and workspace, and stops it. Codex uses its own login to answer. Usage Harbor never reads that login and never passes Codex the OpenAI Admin key.
+
+### Accounts and switching
+
+Usage Harbor looks in your home folder for other Claude Code and Codex folders, such as `~/.claude-work` or `~/.codex-personal`, and offers each one. For each Claude Code folder it keeps the account fields from that folder's `.claude.json`: organization, seat tier, role and email. That file can also hold an API key, so it is parsed in memory and every other key is dropped. It never opens a login file. The email shows only in **Sources and settings**.
+
+When an account passes your first alert mark and you have another folder for the same tool, the overview shows **Continue on another folder**. It gives a ready command for macOS and Linux or for Windows that resumes your latest session in the other folder. It warns you when the move crosses from a work account to a personal one or between organizations. **Copy the session file first** copies that one session file into the other folder and never overwrites a file. Usage Harbor runs nothing. You run the command yourself.
+
+## Understand the numbers
+
+- **Cost** is what the tokens cost at public API prices. Prices come from the [LiteLLM price list](https://github.com/BerriAI/litellm) (MIT), bundled with the app and refreshed daily from GitHub. **Update daily** turns that download off. The math covers uncached input, cache reads, 5 minute and 1 hour cache writes, output including reasoning, long prompt tiers, fast mode and US-only inference. Your own prices in **Sources and settings** win over the list. Models without a price are listed there.
+- On a **subscription**, cost is the value you got, not a bill. **Plan value** divides the last 30 days of Claude Code and Codex cost by what you pay per month, which you enter in **Budgets**.
+- **Plan limits** show each window's percent used, when it resets and, at the current pace, when it would reach 100%. Notifications come at the levels you pick, 80% and 95% by default, once per window and level.
+- **What used this window** splits the current Claude or Codex window by session, project, model and subagent, and lists the costly cache misses, which resend the whole conversation at full input price.
+- **Next 7 days** estimates spend from the previous 56 full days. The range is a distribution-free bound (Cantelli's inequality), so actual spend can still fall outside it. When the range is too wide to help, the card says it is a rough guess instead.
+- **By model** marks the models that together make up 80% of cost. **Prompt cache** shows the share of input served from cache and what that saved.
+- **Project plans** read the project's last 30 days of calls and limit readings. They are plain arithmetic on your own history and call no model.
+
+## Privacy and security
+
+[docs/privacy.md](docs/privacy.md) lists every file Usage Harbor reads, everything it keeps and every request it can make.
+
+- Logs and databases are opened read only. Only token counts, model, time, folder name, branch and session id are stored, never prompts, answers, tool output or keys. The organization or account id a call was billed to is kept only as a short hash. The relay keeps the last four characters of a key to tell keys apart.
+- No account, no telemetry and no keychain prompts. Usage Harbor never uses the OS keychain and never opens a tool's `auth.json` or other login file. A key that sits inside `.claude.json` is dropped in memory and never stored or sent.
+- The relay listens on 127.0.0.1 only, refuses other host names and any browser origin, and blocks OpenAI organization endpoints. Do not expose its port on a network or through a tunnel.
+- The window loads only local files under a strict content policy, with the spellchecker off so it never downloads dictionaries.
+- Two requests go out on their own: the daily price list from GitHub, and a daily check of the latest release through the GitHub API, which only shows a notice and, when you click, opens the installer for your computer or the release notes in your browser. **Update daily** and **Check for updates** turn them off.
+- App data lives in the operating system's app data folder. **Show folder** in **Sources and settings** opens it, and **Export CSV** saves every call.
 
 ## Optional: hard daily limits with the relay
 
@@ -180,7 +275,7 @@ No. Cost is what the tokens would cost at public API prices. On a subscription, 
 <details>
 <summary><b>What is the difference between Estimate and Actual limits?</b></summary>
 <br>
-<b>Actual</b> means the number comes from the tool itself, like Codex's own logs, the Copilot quota or Claude Code's statusline. <b>Estimate</b> means Usage Harbor guessed the Claude numbers from your activity because <b>Show real Claude limits</b> is off. Turn it on to make Claude limits Actual.
+<b>Actual</b> means the number comes from the tool itself: Codex's own logs, the Copilot quota, the usage reading Claude Code or the Claude app saved on disk, the statusline bridge or the Codex check. Each one shows its source and age. <b>Estimate</b> means no reading was found, so Usage Harbor guessed the Claude 5 hour window from your activity. Turning on <b>Show real Claude limits</b> gives a fresh Actual reading each time Claude Code redraws its statusline.
 </details>
 
 <details>
@@ -192,7 +287,7 @@ macOS builds are ad hoc signed without notarization, and Windows builds are unsi
 <details>
 <summary><b>Does it send my data anywhere?</b></summary>
 <br>
-No. Your usage stays on your computer, and prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and a daily release check, and you can turn both off. The relay and the OpenAI Admin key only talk to the providers you already use.
+No. Your usage stays on your computer, and prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and a daily release check, and you can turn both off. The relay, the OpenAI Admin key and the Codex check only talk to the providers you already use, and only when you set them up. <a href="docs/privacy.md">docs/privacy.md</a> has the full list.
 </details>
 
 <details>
@@ -224,11 +319,45 @@ The installer workflow runs on native runners for each platform and architecture
 
 ## Contributing
 
-Bug reports and ideas are welcome in [GitHub Issues](https://github.com/Arittra-Bag/UsageHarbor/issues). If a tool you use is missing from the list above, an issue with where it keeps its logs is the best place to start. For code changes, run `npm test` and the desktop walk from **Build and test** before you open a pull request.
+Bug reports and ideas are welcome in [GitHub Issues](https://github.com/Arittra-Bag/UsageHarbor/issues). If a tool you use is missing from the list above, an issue with where it keeps its logs is a good place to start. For code changes, run `npm test` and the desktop walk from **Build and test** before you open a pull request.
 
-## Related work
+## Why not just /usage?
 
-[ccusage](https://github.com/ccusage/ccusage) reports usage from the same logs in the terminal. [CodexBar](https://github.com/steipete/CodexBar) shows plan limits in the macOS menu bar. [LiteLLM](https://github.com/BerriAI/litellm) and [Helicone](https://github.com/Helicone/helicone) are gateways with budgets that run as a server or in the cloud. Usage Harbor puts log import, API-priced cost with cache detail, and a local budget relay in one desktop app for macOS, Windows and Linux.
+If you use one account, the tools' own commands may be all you need. This is what their docs and community posts said on 2 December 2026.
+
+- Claude Code's `/usage` shows plan usage bars for the signed-in account and what counts against its limits. Its statusline input carries the 5 hour and weekly percent and reset time.
+- Codex's `/status` shows the 5 hour and weekly limits, and Codex warns in the terminal as a limit nears.
+- Both need no install and give a fresh reading. Usage Harbor's no-setup Claude reading can be a few minutes old.
+
+Each of them shows the account that is signed in, inside a running session. Usage Harbor adds the parts around that.
+
+- Several accounts side by side, one row each, with Claude Code and Codex in one window.
+- Notifications at the marks you pick, with no terminal session open.
+- The time each window would reach 100% at your pace, and a line of daily peaks for the last 14 days.
+- The current window split by session, project and model.
+
+## How it compares
+
+Usage Harbor is not the only app that does this. CodeBurn and T3 Code overlap with it a lot. What follows comes from their own repos and docs as of 2 December 2026. We have not run either app, so read "not found" as not found in their docs, not as proven missing.
+
+**[CodeBurn](https://github.com/getagentseal/codeburn)** is a free MIT app that reads local logs from 42 tools and shows today's spend in the menu bar or tray. It is ahead of Usage Harbor in four ways.
+
+- Its macOS builds are signed and notarized, and it has a Microsoft Store app. Usage Harbor's installers are not signed yet, so macOS and Windows warn you once.
+- It reads live Claude and Codex limits with no setup. Usage Harbor reads the last reading Claude Code saved, which can be a few minutes old, and needs the opt-in statusline bridge or Codex check for a reading taken right now.
+- It reads Cursor, which Usage Harbor does not.
+- It is much better known, with thousands of stars and a longer track record.
+
+Usage Harbor is ahead in other places. CodeBurn reads live limits by signing requests with each tool's stored login. Usage Harbor never reads a login. CodeBurn's README says it does not predict when you run out. Usage Harbor shows when each window would reach 100% at your pace. CodeBurn's desktop app asks about telemetry on first launch, with the switch on by default outside Europe. Usage Harbor has no telemetry. A split of the current window by session and project, limits per account and a ready command to continue on another account were not found in its docs.
+
+**[T3 Code](https://github.com/pingdotgg/t3code)** is a free MIT app that runs your coding agents for you. Its Usage page reads local history for Codex, Claude Code, Grok Build, OpenCode, Antigravity, Pi and Muse Code. It is ahead of Usage Harbor in three ways.
+
+- It shows live limits with no extra setup, Claude included.
+- It pools each account's limits across your machines.
+- It is a full agent app with a large community and a fast release pace, not only a tracker.
+
+Usage Harbor runs no agents. It only reads the logs your tools already write, so it works whichever app or terminal started the session, and it labels each session with that app. It also reads tools T3 Code's Usage page does not list, such as Gemini CLI, Copilot CLI, Cline, Roo Code, Kilo Code and Qwen Code. A run-out time, limit alerts, a tray item and a split of the current window were not found in T3 Code's docs. T3 Code sends usage events by default. Usage Harbor sends none.
+
+Others: [ccusage](https://github.com/ccusage/ccusage) reports usage from the same logs in the terminal. [CodexBar](https://github.com/steipete/CodexBar) shows plan limits in the macOS menu bar. [LiteLLM](https://github.com/BerriAI/litellm) and [Helicone](https://github.com/Helicone/helicone) are gateways with budgets that run as a server or in the cloud.
 
 ## License
 

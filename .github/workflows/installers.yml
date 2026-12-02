@@ -2,6 +2,7 @@ name: Installer builds
 
 on:
   push:
+    branches: [main, staging]
   pull_request:
   workflow_dispatch:
 

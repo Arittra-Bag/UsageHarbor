@@ -180,8 +180,10 @@ test("commitImport stores rows, read positions and limits together or not at all
   assert.equal(report.totals.calls, 1);
   const window = { name: "5 hour", usedPercent: 42.5, windowMinutes: 300, resetsAt: "2026-11-29T16:00:00.000Z",
     start: "2026-11-29T11:00:00.000Z", runOutAt: null };
-  assert.deepEqual(report.limits.codex, { kind: "actual", at: "2026-11-29T11:00:00.000Z", plan: "plus", ...window, windows: [window],
-    end: window.resetsAt, cost: null, calls: null });
+  assert.deepEqual(report.limits.codex, { kind: "actual", at: "2026-11-29T11:00:00.000Z", origin: "log",
+    observedAt: "2026-11-29T11:00:00.000Z", seat: null, plan: "plus", ...window, windows: [window],
+    end: window.resetsAt, cost: null, calls: null,
+    bySeat: [{ seat: null, windows: [window], origin: "log", observedAt: "2026-11-29T11:00:00.000Z", kind: "actual" }] });
   // Once the window has reset, the old percentage is hidden until Codex logs a new one.
   assert.equal(ledger.report({ now: new Date("2026-11-29T16:00:00.000Z"), days: 1, timeZone: "UTC" }).limits.codex, null);
 });
@@ -323,7 +325,7 @@ test("report ranks models, tools, projects and sessions and forecasts from 56 fu
   assert.deepEqual(report.tools.map(tool => [tool.id, tool.name, tool.cost]), [["claude-code", "Claude Code", 7], ["codex", "Codex", 2], ["relay:Claude Code", "Claude Code", 1]]);
   assert.deepEqual(report.projects.map(project => [project.name, project.sessions, project.cost]), [["a", 1, 7], ["b", 1, 2]]);
   assert.deepEqual({ ...report.sessions[0] }, { id: "s1", source: "claude-code", tool: "Claude Code", folder: "a", branch: null, model: "opus",
-    startedAt: "2026-11-30T09:00:00.000Z", endedAt: "2026-11-30T09:05:00.000Z", input: 7_000_000, cached: 0, output: 0, cost: 7 });
+    startedAt: "2026-11-30T09:00:00.000Z", endedAt: "2026-11-30T09:05:00.000Z", input: 7_000_000, cached: 0, output: 0, cost: 7, via: null });
   assert.equal(report.insights.priciestSession.id, "s1");
   assert.equal(report.insights.forecast, null);
   assert.equal(report.firstRun, false);
@@ -453,9 +455,9 @@ test("migrates a 1.0.4 ledger in place, adding agent and account without losing 
   old.close();
   let ledger = openLedger(filename);
   t.after(() => { ledger.close(); rmSync(temp, { force: true, recursive: true }); });
-  // Adding columns needs no reprice.
+  // Adding columns rebuilds nothing. Calls on models that had no price before 2.0 still wait for one full reprice.
   assert.equal(ledger.migrated, false);
-  assert.equal(ledger.needsReprice(), false);
+  assert.equal(ledger.needsReprice(), true);
   ledger.setPricer(pricer);
   assert.equal(ledger.insert([row({ extId: "msg_new", agent: "subagent", account: "work", at: "2026-11-29T12:20:00.000Z" }),
     row({ extId: "msg_odd", agent: "boss", account: 7, at: "2026-11-29T12:30:00.000Z" })]), 2);
@@ -487,7 +489,7 @@ test("limit history stores a reading when the percent moves or 10 minutes pass, 
   const ledger = openLedger(filename);
   const db = new DatabaseSync(filename);
   t.after(() => { db.close(); ledger.close(); rmSync(temp, { force: true, recursive: true }); });
-  const t0 = Date.parse("2026-11-01T00:00:00.000Z");
+  const t0 = Date.parse("2026-10-01T00:00:00.000Z");
   const at = minutes => new Date(t0 + minutes * 60000).toISOString();
   const codex = (minutes, primary, secondary) => ledger.setLimit("codex", { at: at(minutes), plan: "plus",
     primary: { used_percent: primary, window_minutes: 300, resets_at: null }, secondary: { used_percent: secondary, window_minutes: 10080, resets_at: null } });
@@ -548,7 +550,10 @@ test("limits normalize each source's shape with start, run out time and the bind
   ledger.setLimit("copilot", { at: iso(now), plan: "pro", windows: [{ name: "premium requests", usedPercent: 60, used: 180,
     entitlement: 300, resetsAt: "2026-12-01T00:00:00Z", unlimited: false }] });
   let { limits } = ledger.report({ now: new Date(now), days: 1, timeZone: "UTC" });
-  assert.deepEqual(limits.claude, { kind: "actual", at: iso(now), plan: null, name: "5 hour", usedPercent: 50, windowMinutes: 300,
+  const { bySeat, ...claude } = limits.claude;
+  assert.deepEqual(bySeat, [{ seat: null, windows: claude.windows, origin: "statusline", observedAt: iso(now), kind: "actual" }]);
+  assert.deepEqual(claude, { kind: "actual", at: iso(now), origin: "statusline", observedAt: iso(now), seat: null,
+    plan: null, name: "5 hour", usedPercent: 50, windowMinutes: 300,
     resetsAt: iso(now + 3 * HOUR), runOutAt: iso(now + 2 * HOUR), start: iso(now - 2 * HOUR), end: iso(now + 3 * HOUR), cost: null, calls: null,
     windows: [
       { name: "5 hour", usedPercent: 50, windowMinutes: 300, resetsAt: iso(now + 3 * HOUR), start: iso(now - 2 * HOUR), runOutAt: iso(now + 2 * HOUR) },
@@ -605,7 +610,7 @@ test("window use splits the binding window's calls and lists costly cache misses
   assert.equal(windowUse.codex, null);
   const use = windowUse.claude;
   assert.deepEqual([use.name, use.start, use.end, use.cost, use.calls], ["5 hour", "2026-11-30T10:00:00.000Z", "2026-11-30T15:00:00.000Z", 4, 3]);
-  assert.deepEqual(use.bySession, [{ session: "s1", folder: "a", cost: 3, calls: 2 }, { session: "s2", folder: "b", cost: 1, calls: 1 }]);
+  assert.deepEqual(use.bySession, [{ session: "s1", folder: "a", via: null, cost: 3, calls: 2 }, { session: "s2", folder: "b", via: null, cost: 1, calls: 1 }]);
   assert.deepEqual(use.byProject, [{ name: "a", cost: 3 }, { name: "b", cost: 1 }]);
   assert.deepEqual(use.byModel, [{ name: "haiku", cost: 2 }, { name: "opus", cost: 2 }]);
   // Codex and older rows carry no agent, which counts as the main agent.

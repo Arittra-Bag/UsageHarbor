@@ -29,17 +29,19 @@
       <div class="page">
         <p id="issue" class="banner warn" role="alert" hidden></p>
         <p id="status" class="toast" role="status" aria-live="polite"></p>
-        <div id="update" class="banner" hidden><p id="update-text"></p><button type="button" class="btn small" id="open-release">See what is new</button></div>
+        <div id="update" class="banner" hidden><p id="update-text"></p><span class="actions"><button type="button" class="btn small" id="open-release-notes">What is new</button><button type="button" class="btn small primary" id="open-release">Download</button></span>
+          <p class="note install"><span id="install-note"></span><code id="install-command"></code><button type="button" class="btn small" data-copy="install-command" aria-label="Copy the install command">Copy</button></p></div>
+        <div id="survey" class="banner" hidden><p><b>Would you miss Usage Harbor?</b> A few quick questions on GitHub help decide what comes next.</p><span class="actions"><button type="button" class="btn small" id="survey-later">Not now</button><button type="button" class="btn small primary" id="survey-answer">Answer on GitHub</button></span></div>
 
         <!-- Overview -->
         <section id="view-overview" class="view" aria-labelledby="overview-title">
           <header class="head">
             <div><p class="kicker" id="today"></p><h1 id="overview-title">Where your AI money went</h1></div>
-            <div class="segmented" role="group" aria-label="Date range">
-              <button type="button" data-range="1">Today</button>
-              <button type="button" data-range="7">7 days</button>
-              <button type="button" data-range="30">30 days</button>
-              <button type="button" data-range="90">90 days</button>
+            <div class="segmented" role="radiogroup" aria-label="Date range" id="range">
+              <label><input type="radio" name="range" value="1">Today</label>
+              <label><input type="radio" name="range" value="7">7 days</label>
+              <label><input type="radio" name="range" value="30">30 days</label>
+              <label><input type="radio" name="range" value="90">90 days</label>
             </div>
           </header>
           <div id="no-sources" class="banner" hidden>
@@ -72,12 +74,42 @@
             <div class="limit-list" id="limit-list"></div>
           </section>
 
+          <section class="card" id="switch" aria-labelledby="switch-title" hidden>
+            <div class="card-head top">
+              <div class="prose"><h2 id="switch-title">Continue on another folder</h2><p class="note" id="switch-why"></p></div>
+              <label class="field">Folder<span class="select"><select id="switch-to"></select></span></label>
+            </div>
+            <!-- The handoff strip. The card's own words say the same, so the drawing stays out of the accessibility tree. -->
+            <div class="flow phase-open" id="switch-flow" aria-hidden="true">
+              <div class="node" id="flow-from"><i></i><span class="nd"></span></div>
+              <div class="link">
+                <svg class="route" viewBox="0 0 112 88" width="112" height="88"><path class="r-base" d="M4 44C38 6 74 6 108 44"/><path class="r-draw" pathLength="1" d="M4 44C38 6 74 6 108 44"/></svg>
+                <span class="tok"><svg viewBox="0 0 16 16" width="12" height="12"><path class="glyph" d="M4 1.5h5l3 3v10H4z M9 1.5v3h3"/></svg></span>
+              </div>
+              <div class="node to" id="flow-to"><i></i><span class="nd"></span><span class="ok"><svg viewBox="0 0 12 12" width="10" height="10"><path class="glyph" d="M2.5 6.2l2.2 2.2 4.8-4.9"/></svg></span></div>
+            </div>
+            <p class="note" id="switch-session"></p>
+            <div class="snippet" id="switch-body">
+              <div class="card-head center">
+                <h3>Run this in your own terminal</h3>
+                <div class="segmented" role="radiogroup" aria-label="System for the command">
+                  <label><input type="radio" name="switch-shell" value="posix">macOS and Linux</label>
+                  <label><input type="radio" name="switch-shell" value="windows">Windows</label>
+                </div>
+              </div>
+              <div class="code"><pre class="mono" id="switch-command"></pre><button type="button" class="btn small" data-copy="switch-command" aria-label="Copy the command">Copy</button></div>
+              <p class="banner warn" id="switch-cross" hidden>The whole conversation moves into the other account's organization. Its retention, training and admin rules apply from then on, earlier thinking may be dropped, and the first reply may cost more.</p>
+              <ul class="notes" id="switch-notes"></ul>
+              <div class="actions"><button type="button" class="btn" id="switch-copy">Copy the session file first</button><span class="note" id="switch-copied"></span></div>
+            </div>
+          </section>
+
           <section class="card" id="window-use" aria-labelledby="window-use-title">
             <div class="card-head center">
               <div><h2 id="window-use-title">What used this window</h2><p class="note" id="window-use-note"></p></div>
-              <div class="segmented" role="group" aria-label="Plan window" id="window-switch">
-                <button type="button" data-window="claude">Claude</button>
-                <button type="button" data-window="codex">Codex</button>
+              <div class="segmented" role="radiogroup" aria-label="Plan window" id="window-switch">
+                <label><input type="radio" name="window" value="claude">Claude</label>
+                <label><input type="radio" name="window" value="codex">Codex</label>
               </div>
             </div>
             <p class="empty" id="window-use-empty" hidden>Nothing has used a plan window yet. After your next Claude Code or Codex session, the sessions, projects and models that used it show up here.</p>
@@ -109,7 +141,8 @@
 
           <section class="card" aria-labelledby="daily-title">
             <div class="card-head"><h2 id="daily-title">Every day, by tool</h2><ul class="legend" id="legend"></ul></div>
-            <div class="chart" id="chart" role="img">
+            <p class="readout" id="chart-readout"></p>
+            <div class="chart" id="chart" role="img" tabindex="0">
               <div class="avg" id="avg-line" aria-hidden="true"></div>
               <span class="avg-label" id="avg-label" aria-hidden="true"></span>
               <div class="bars" id="bars"></div>
@@ -122,10 +155,12 @@
             <section class="card" aria-labelledby="models-title">
               <div><h2 id="models-title">By model</h2><p class="note" id="vital-note"></p></div>
               <ol class="rank" id="models"></ol>
+              <button type="button" class="show-all" id="models-more" aria-controls="models" hidden></button>
             </section>
             <section class="card" aria-labelledby="projects-title">
               <div><h2 id="projects-title">By project</h2><p class="note">The folder each session ran in</p></div>
               <ol class="rank" id="projects"></ol>
+              <button type="button" class="show-all" id="projects-more" aria-controls="projects" hidden></button>
             </section>
           </div>
 
@@ -158,13 +193,15 @@
               <h2 id="calendar-title">Six months, one square a day</h2>
               <span class="scale" aria-hidden="true">Less<i class="l0"></i><i class="l1"></i><i class="l2"></i><i class="l3"></i><i class="l4"></i>More</span>
             </div>
-            <div class="scroll"><div class="calendar" id="calendar" role="img"></div></div>
+            <p class="readout" id="calendar-readout"></p>
+            <div class="scroll"><div class="calendar" id="calendar" role="img" tabindex="0"></div></div>
             <p class="note" id="calendar-note"></p>
           </section>
 
           <section class="card" aria-labelledby="rhythm-title">
             <div class="card-head"><h2 id="rhythm-title">When you work with AI</h2><span class="note">Share of spend by hour, local time, last 90 days</span></div>
-            <div class="scroll"><div class="rhythm" id="rhythm" role="img"></div></div>
+            <p class="readout" id="rhythm-readout"></p>
+            <div class="scroll"><div class="rhythm" id="rhythm" role="img" tabindex="0"></div></div>
           </section>
 
           <section class="card" aria-labelledby="sessions-title">
@@ -172,6 +209,7 @@
               <div><h2 id="sessions-title">Sessions</h2><p class="note">Folder and branch only. Prompts and answers are never read.</p></div>
               <label class="field">Search sessions<input type="search" id="session-search" placeholder="Folder, branch or model" autocomplete="off" spellcheck="false"></label>
             </div>
+            <div class="chips" role="group" aria-label="App" id="app-chips" hidden></div>
             <div class="scroll">
               <table>
                 <thead><tr><th scope="col">Session</th><th scope="col">Tool</th><th scope="col">Model</th><th scope="col">Started</th><th scope="col">Length</th><th scope="col" class="num">Tokens</th><th scope="col" class="num">Cost</th></tr></thead>
@@ -202,18 +240,24 @@
                 <h2 id="relay-title">Local relay</h2>
                 <p class="note">Point an app at this address and it keeps using its own key. Usage Harbor counts every call and stops an app once it reaches its daily limit. Subscription sign-ins need nothing here: they are read from logs.</p>
               </div>
-              <label class="switch"><input type="checkbox" role="switch" id="relay-on">Relay on</label>
+              <label class="switch">Relay on<input type="checkbox" role="switch" id="relay-on"></label>
             </div>
             <p id="relay-state" class="note"></p>
             <div class="urls">
               <div class="url"><label for="url-openai">OpenAI base URL</label><input id="url-openai" class="mono" readonly><button type="button" class="btn" data-copy="url-openai" aria-label="Copy OpenAI base URL">Copy</button></div>
               <div class="url"><label for="url-anthropic">Anthropic base URL</label><input id="url-anthropic" class="mono" readonly><button type="button" class="btn" data-copy="url-anthropic" aria-label="Copy Anthropic base URL">Copy</button></div>
             </div>
-            <details>
-              <summary>How to connect a script or a terminal tool</summary>
-              <pre class="mono" id="connect-snippet"></pre>
+            <div class="snippet">
+              <div class="card-head center">
+                <h3 id="connect-title">Connect a script or a terminal tool</h3>
+                <div class="segmented" role="radiogroup" aria-label="System">
+                  <label><input type="radio" name="shell" value="posix">macOS and Linux</label>
+                  <label><input type="radio" name="shell" value="windows">Windows</label>
+                </div>
+              </div>
+              <div class="code"><pre class="mono" id="connect-snippet"></pre><button type="button" class="btn small" data-copy="connect-snippet" aria-label="Copy the lines to connect a script">Copy</button></div>
               <p class="note">Your existing API key stays where it is. Name an app by sending the header x-usage-harbor-client.</p>
-            </details>
+            </div>
           </section>
 
           <section class="card" aria-labelledby="caps-title">
@@ -243,8 +287,20 @@
           </header>
 
           <section class="card" aria-labelledby="sources-title">
-            <div><h2 id="sources-title">Sources</h2><p class="note">Claude Code deletes its logs after 30 days. Usage Harbor keeps the numbers, never the conversations.</p></div>
+            <div class="card-head top">
+              <div><h2 id="sources-title">Sources</h2><p class="note">Claude Code deletes its logs after 30 days. Usage Harbor keeps the numbers, never the conversations.</p></div>
+              <button type="button" class="btn" id="add-folder">Add folder</button>
+            </div>
             <ul class="list" id="sources"></ul>
+          </section>
+
+          <section class="card" id="accounts" aria-labelledby="accounts-title">
+            <div><h2 id="accounts-title">Accounts</h2><p class="note">Each Claude Code and Codex folder on this computer and the account it is signed in to. The email shows only here.</p></div>
+            <ul class="list" id="account-list"></ul>
+            <div class="rows">
+              <label class="line"><span>Codex check<span class="note block">Opt-in. Runs your own Codex about every 15 minutes while this window is open and asks it for your plan limits.</span></span><input type="checkbox" role="switch" id="codex-check"></label>
+              <div class="line"><span class="note" id="codex-check-state" role="status"></span><button type="button" class="btn" id="codex-check-now">Check now</button></div>
+            </div>
           </section>
 
           <section class="card" aria-labelledby="statusline-title">
@@ -274,7 +330,7 @@
             <div class="card-head top">
               <div><h2 id="prices-title">Prices</h2><p class="note" id="prices-meta"></p></div>
               <div class="actions">
-                <label class="switch"><input type="checkbox" role="switch" id="auto-prices">Update daily</label>
+                <label class="switch">Update daily<input type="checkbox" role="switch" id="auto-prices"></label>
                 <button type="button" class="btn" id="update-prices">Update now</button>
               </div>
             </div>
@@ -306,16 +362,41 @@
           <section class="card" aria-labelledby="general-title">
             <h2 id="general-title">General</h2>
             <div class="rows">
+              <div class="line"><span id="theme-label">Appearance</span><div class="segmented" role="radiogroup" aria-labelledby="theme-label">
+                <label><input type="radio" name="theme" value="system">System</label>
+                <label><input type="radio" name="theme" value="light">Light</label>
+                <label><input type="radio" name="theme" value="dark">Dark</label>
+              </div></div>
               <label class="line"><span>Open Usage Harbor when I log in<span class="note block" id="login-note" hidden>Not available on this system.</span></span><input type="checkbox" role="switch" id="open-at-login"></label>
               <label class="line"><span>Show today's spend in the menu bar</span><input type="checkbox" role="switch" id="tray-title"></label>
               <label class="line"><span>Check for updates<span class="note block">Looks once a day for a newer release. Nothing about your usage is sent.</span></span><input type="checkbox" role="switch" id="check-updates"></label>
               <div class="line"><span>Your data</span><span class="actions"><button type="button" class="btn" id="export-csv">Export CSV</button><button type="button" class="btn" id="show-folder">Show folder</button></span></div>
+              <div class="line"><span>Would you miss Usage Harbor?<span class="note block">A few quick questions on GitHub help decide what comes next.</span></span><button type="button" class="btn" id="settings-survey">Answer on GitHub</button></div>
               <p class="line note" id="version"></p>
             </div>
           </section>
         </section>
       </div>
     </main>
+
+    <dialog id="folder-sheet" class="sheet" closedby="any" aria-labelledby="folder-title">
+      <form id="folder-form" autocomplete="off">
+        <div><h2 id="folder-title">Add a folder</h2><p class="note">For a second account, or logs kept somewhere else. Its calls are grouped under the name you give it.</p></div>
+        <!-- Filled from state.folderSources, the tools main.cjs takes extra folders for. -->
+        <label class="field">Tool<span class="select"><select id="folder-tool"></select></span></label>
+        <label class="field">Name for this folder<input id="folder-label" required maxlength="40" placeholder="Work account" spellcheck="false"></label>
+        <p class="toast error" id="folder-error" role="alert"></p>
+        <div class="actions"><button type="button" class="btn" commandfor="folder-sheet" command="close">Cancel</button><button type="submit" class="btn primary">Choose folder</button></div>
+      </form>
+    </dialog>
+
+    <dialog id="sheet" class="sheet slide-over" closedby="any" aria-labelledby="sheet-title">
+      <div class="sheet-head">
+        <div><p class="kicker" id="sheet-kicker"></p><h2 id="sheet-title" tabindex="-1"></h2></div>
+        <button type="button" class="btn small" commandfor="sheet" command="close">Close</button>
+      </div>
+      <div class="sheet-body" id="sheet-body"></div>
+    </dialog>
   </div>
 
   <!-- First run -->
@@ -330,9 +411,9 @@
       <ul class="list" id="found"></ul>
     </section>
     <div class="checks">
-      <label><input type="checkbox" id="ob-login">Open Usage Harbor when I log in</label>
-      <label><input type="checkbox" id="ob-tray">Show today's spend in the menu bar</label>
-      <label id="ob-statusline-row" hidden><input type="checkbox" id="ob-statusline">Show real Claude limits and alerts. Adds a line to Claude Code's statusline, undo any time in Settings</label>
+      <label>Open Usage Harbor when I log in<input type="checkbox" role="switch" id="ob-login"></label>
+      <label>Show today's spend in the menu bar<input type="checkbox" role="switch" id="ob-tray"></label>
+      <label id="ob-statusline-row" hidden>Show real Claude limits and alerts. Adds a line to Claude Code's statusline, undo any time in Settings<input type="checkbox" role="switch" id="ob-statusline"></label>
     </div>
     <div class="go"><button type="button" class="btn primary large" id="finish">Show me the numbers</button><span class="note">Reading continues in the background.</span></div>
     <p class="note fine">Costs are what the same tokens cost at public API prices, from the open LiteLLM price list, refreshed daily. On a subscription that is the value you got, not a bill.</p>

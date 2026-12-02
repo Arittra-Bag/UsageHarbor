@@ -1,0 +1,143 @@
+# Privacy
+
+Usage Harbor reads the usage logs your AI tools already keep and shows them on your computer. This page lists every file it reads, what it never reads, what it keeps and where, every network request it can make, and which features are opt-in. Each point is checked against the code in `desktop/`.
+
+## What it reads
+
+### Usage logs, per tool
+
+Logs are opened read only. Usage Harbor never changes a tool's log or the data in its database. Opening a SQLite database read only can still leave its `-shm` and `-wal` side files next to it, because SQLite needs them to read a database that another program is writing. They hold no data from Usage Harbor.
+
+In the table, `~` is your home folder. Three folders change by system:
+
+- `<config>` is `~/Library/Application Support` on macOS, `%APPDATA%` on Windows and `~/.config` (or `XDG_CONFIG_HOME`) on Linux.
+- `<share>` is `~/.local/share` or `XDG_DATA_HOME` on every system.
+- `**` means any folder below.
+
+| Tool | Files it reads |
+| --- | --- |
+| Claude Code | `~/.claude/projects/**/*.jsonl`, `~/.config/claude/projects/**/*.jsonl`, and `projects` in each folder of `CLAUDE_CONFIG_DIR` |
+| Codex | `sessions/**` and `archived_sessions/**` in `~/.codex` or `CODEX_HOME`, `.jsonl` and `.jsonl.zst` |
+| OpenCode | `<share>/opencode/opencode.db`, `opencode-*.db` beside it, the file in `OPENCODE_DB`, and older `<share>/opencode/storage/message/**/*.json` |
+| Gemini CLI | `~/.gemini/tmp/**/*.json` and `*.jsonl`, or the same under `GEMINI_CLI_HOME` |
+| Copilot CLI | `~/.copilot/session-state/*/events.jsonl`, the `client_name` line of `workspace.yaml` beside it, and `~/.copilot/session-store.db` |
+| Copilot Chat | `<config>/Code/User` and `<config>/Code - Insiders/User`, plus `~/.vscode-server/data/User` and `~/.vscode-server-insiders/data/User`: `workspaceStorage/*/chatSessions/*.json` and `*.jsonl`, `globalStorage/emptyWindowChatSessions`, and each workspace's `workspace.json` for the folder name |
+| Cline, Roo Code, Kilo Code, Zoo Code | `globalStorage/<extension>/tasks/*/ui_messages.json` and `api_conversation_history.json` in the `User` folder of `<config>/Code`, `Code - Insiders`, `VSCodium`, `Cursor` and `Windsurf`, and of `~/.vscode-server/data` and `~/.vscode-server-insiders/data` |
+| Cline CLI | `~/.cline/data/sessions/**/*.messages.json` and the task `.json` beside each, or the folder in `CLINE_SESSION_DATA_DIR`, `CLINE_DATA_DIR` or `CLINE_DIR` |
+| Qwen Code | `~/.qwen/projects/**/*.jsonl` |
+| Pi and forks | `**/*.jsonl` in `~/.pi/agent/sessions`, `~/.omp/agent/sessions`, `~/.prime/agent/sessions` and `session-artifacts`, `~/.senpi/agent/sessions`, `~/.omo/agent/sessions`, `~/.omo/agent/projects`, `~/.omo/senpi-task/children`, `~/.config/kimchi/harness/sessions` and `~/.gjc/agent/sessions` |
+| OpenClaw | `agents/*/sessions/*.jsonl` and `agents/*/agent/openclaw-agent.sqlite` in `~/.openclaw`, `~/.clawdbot`, `~/.moltbot` and `~/.moldbot` |
+| DeepSeek Harness | `~/.dsh/sessions/**/*.jsonl` and `*.jsonl.zstd`, or the same under `DSH_HOME` |
+| Kilo CLI | `<share>/kilo/kilo*.db` |
+| Zed | `threads/threads.db` in `~/Library/Application Support/Zed` on macOS, `%LOCALAPPDATA%\Zed` on Windows and `<share>/zed` on Linux |
+| Antigravity | `~/.gemini/antigravity/conversations/*.db`, and the same under `antigravity-ide` and `antigravity-cli` |
+| Grok Build | `~/.grok/sessions/**/updates.jsonl`, or the same under `GROK_HOME` |
+| OpenClaude | `~/.openclaude/projects/**/*.jsonl` |
+| Amp | `~/.local/share/amp/threads/*.json`, or `threads` in each folder of `AMP_DATA_DIR` |
+| Kimi Code, Kimi CLI | `**/wire.jsonl` and `state.json` in `~/.kimi-code/sessions` (or `KIMI_CODE_HOME`), the Kimi desktop app's `kimi-code/home/sessions` on macOS, and `~/.kimi/sessions` (or `KIMI_SHARE_DIR`), plus the work folder list in `~/.kimi/kimi.json` |
+| Mux | `~/.mux/sessions/**/chat.jsonl` and the project list in `~/.mux/config.json`, or the same under `MUX_ROOT` |
+| Forge | `.forge.db` in `~/forge`, `~/.forge` or `FORGE_CONFIG` |
+| Codebuff | `projects/**/chat-messages.json` in `~/.config/manicode`, `manicode-dev` and `manicode-staging`, or `FREEBUFF_CONFIG_DIR` |
+| Command Code | `~/.commandcode/projects/**/*.jsonl` |
+| ZCode | `~/.zcode/cli/db/db.sqlite` |
+| Devin CLI | `<share>/devin/cli/sessions.db` |
+| Augment | `~/.augment/sessions/*.json` |
+| MiMo Code | `<share>/mimocode/mimocode*.db` |
+| Jcode | `~/.jcode/sessions/*.json` and `*.journal.jsonl`, or the same under `JCODE_HOME` |
+| Muse Code | `<share>/muse/sessions/**/session.jsonl` |
+| IBM Bob | `tasks/*/ui_messages.json` in `<config>/IBM Bob/User/globalStorage/ibm.bob-code` and `<config>/Bob-IDE/User/globalStorage/ibm.bob-code` |
+| Hermes | `state.db` and `profiles/*/state.db` in `~/.hermes`, `%LOCALAPPDATA%\hermes` on Windows, or `HERMES_HOME` |
+| Goose | `sessions.db` in `<share>/goose/sessions`, also `~/Library/Application Support/goose/sessions` on macOS and `%APPDATA%\Block\goose\data\sessions` on Windows, or `data/sessions` in `GOOSE_PATH_ROOT` |
+| Crush | `projects.json` in `<share>/crush` (`%LOCALAPPDATA%\crush` on Windows, or `CRUSH_GLOBAL_DATA`), then `.crush/crush.db` in each project folder it lists |
+| Droid | `~/.factory/sessions/**/*.settings.json`, or the same under `FACTORY_DIR` |
+| Mistral Vibe | `~/.vibe/logs/session/**` (session `meta.json`, `CURRENT`, `journal/*.jsonl` and generation state files), and `~/.vibe/config.toml`, of which it uses only the `active_model` line, or the same under `VIBE_HOME` |
+| fx | `~/.fx/sessions/**/usage-v2.json` and `session.json` beside it, or the same under `FX_HOME` |
+
+**Add folder** in **Sources and settings** reads the same file names inside the folder you pick, for a second account. Each source can be turned off there, and a source that is off reads nothing.
+
+On macOS and Windows Usage Harbor watches the folders above for changes. On Linux it checks the files every 20 seconds.
+
+### Plan limits and accounts
+
+These files are read on their own schedule, not as usage logs.
+
+| What | File | What is used |
+| --- | --- | --- |
+| Other Claude Code and Codex folders | The names of the entries in your home folder | Folders named `.claude-*` or `.codex-*` count when they hold `.claude.json` or `projects` (Claude Code), or `config.toml` or `sessions` (Codex). Only the names are checked. `.claude-swap-backup` is always skipped. Folders in `CLAUDE_CONFIG_DIR` and `CODEX_HOME` count too. |
+| Claude Code account | `~/.claude.json` for the default folder, `.claude.json` inside each other Claude Code folder | From `oauthAccount`, only `emailAddress`, `organizationUuid`, `organizationName`, `organizationType`, `seatTier` and `organizationRole`. The file is parsed in memory and every other key is dropped. |
+| Claude Code limits | The same `.claude.json` files, every 5 minutes | Only `cachedUsageUtilization`: the percent used, reset time and when Claude Code fetched it. |
+| Claude desktop app limits | `Claude/plan-usage-history.json` in `~/Library/Application Support` on macOS, `~/AppData/Roaming` on Windows and `~/.config` on Linux | The newest sample's 5 hour and weekly percent and its time. Its organization id is ignored. |
+| Statusline readings | `statusline/latest.json` in Usage Harbor's own folder | What the statusline script saved, only after you turn on **Show real Claude limits**. |
+
+### Session files, only when you click
+
+**Copy the session file first** on the **Continue on another folder** card looks for one Claude Code session in the `projects` folder, or one Codex session in the `sessions` folder, of the account you are leaving. It reads that file's lines to check the session id, then copies it into the same place in the other folder. It never overwrites a file and never follows a link out of either folder. Nothing is copied until you click.
+
+## What it never reads
+
+- Login files. It never opens `auth.json`, `.credentials.json`, Amp's `secrets.json` or Augment's `session.json`, even in a folder you add.
+- Tokens and API keys. `.claude.json` can hold an API key next to the account fields. Usage Harbor parses that file in memory and keeps only the keys listed above, so a key in it is never stored or sent.
+- The OS keychain. Usage Harbor never asks for keychain access.
+- Prompts, answers and tool output for storage. Some logs hold them next to the token counts. Only the counts and the fields listed under [What it keeps](#what-it-keeps) are taken.
+- Browser data, cookies and browser history.
+
+## Files it writes outside its own folder
+
+Only these, and only when you ask, apart from the SQLite side files described under [What it reads](#what-it-reads):
+
+- **Show real Claude limits** adds a statusline command to Claude Code's `settings.json` (in `~/.claude` or the first folder of `CLAUDE_CONFIG_DIR`). It backs the file up first to `settings.json.usage-harbor-backup`, and **Undo** puts back the statusline you had. The script it adds lives in Usage Harbor's own folder and makes no network calls.
+- **Copy the session file first** copies one session file into another Claude Code or Codex folder, as described above.
+- **Export CSV** saves a file where you choose.
+
+## What it keeps
+
+Usage Harbor keeps its data in the operating system's app data folder, or in `USAGE_HARBOR_HOME` when that is set: `~/Library/Application Support/Usage Harbor` on macOS, `%APPDATA%\Usage Harbor` on Windows and `~/.config/Usage Harbor` on Linux. **Show folder** in **Sources and settings** opens it.
+
+- For each call: time, tool, model, provider, token counts (input, cache reads, cache writes, output, reasoning), the tool's own cost when it records one, the price worked out from the list, the folder name (not the full path), branch, session id, the app that started the session, and whether a subagent made the call.
+- The organization or account id a call was billed to, when the log names one, is kept only as the first 16 characters of its SHA-256 hash. The raw id never reaches the database.
+- Per account: the hashed id, folder label, organization name and type, seat tier, role and email. The email comes from `.claude.json` or from the Codex check. It shows only in **Sources and settings**, never in the overview, the menu bar or a notification.
+- Limit readings: the percent used, when the window resets, where the reading came from, when it was seen and which account it belongs to.
+- Where it stopped reading each log file, under that file's path, so it never reads the same lines twice. Folders you add are kept in its settings the same way.
+- For relay calls, the last four characters of the API key, to tell keys apart. The key itself is never stored.
+- An OpenAI Admin key, only if you enter one, in `secrets.json`, readable only by your user account on macOS and Linux.
+
+Nothing in the database leaves this machine unless you export it. **Export CSV** saves every stored call to a file you pick. The export has no email, organization or seat details.
+
+## Every network request
+
+Usage Harbor sends two requests on its own, each at most once a day. Both are on by default and both can be turned off.
+
+| Request | Where it goes | What it sends | Setting |
+| --- | --- | --- | --- |
+| Price list | `raw.githubusercontent.com`, the LiteLLM `model_prices_and_context_window.json` file | A plain download. Nothing about your usage. | **Update daily** under Prices in **Sources and settings** |
+| Release check | `api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest` | A plain request with the user agent `UsageHarbor`. Nothing about your usage. It shows a notice, a menu item and one notification per version. Only when you click does your browser open the installer for your computer or the release notes, both on GitHub. The app downloads and runs nothing. | **Check for updates** under General in **Sources and settings** |
+
+Three more features can reach the network, and only after you set them up.
+
+| Feature | Where it goes | What it sends | Setting |
+| --- | --- | --- | --- |
+| Relay | `api.openai.com` or `api.anthropic.com` | The calls your own tools send through it, with their own keys. It listens on 127.0.0.1 only and makes no request of its own. Nothing goes through it until you point a tool's base URL at it. | **Relay on** under Local relay in **Budgets** |
+| OpenAI report | `api.openai.com` | Your OpenAI Admin key, to read your organization's usage and cost for the last seven days. | **Match your OpenAI bill** in **Sources and settings**, or `OPENAI_ADMIN_KEY` |
+| Codex check | None from Usage Harbor. It starts your own `codex app-server` and talks to it over a local pipe. Codex may contact OpenAI with its own login to answer. | Nothing. Codex gets the app's environment without `OPENAI_ADMIN_KEY`. | **Codex check** in **Sources and settings**, off by default |
+
+The Codex check looks for `codex` on your `PATH` and in `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. It runs when you turn it on, when you click **Check now**, and about every 15 minutes while the window is open.
+
+The window itself cannot make network requests. Its content policy blocks every connection, and the spellchecker is off so it never downloads dictionaries.
+
+## Opt-in and off by default
+
+| Feature | Setting | What it does |
+| --- | --- | --- |
+| Statusline bridge | **Show real Claude limits** in **Sources and settings**, also offered unticked on first launch | Edits Claude Code's `settings.json` as described above |
+| Codex check | **Codex check** in **Sources and settings** | Starts your own Codex for plan limits |
+| OpenAI report | **Match your OpenAI bill** in **Sources and settings** | Sends your Admin key to `api.openai.com` |
+| Session copy | **Copy the session file first** on the **Continue on another folder** card | Copies one session file |
+| Extra folders | **Add folder** in **Sources and settings** | Reads one more folder |
+
+## What it never does
+
+- It never reads a login, as listed above.
+- It never sends telemetry, crash reports or analytics. There is no account. The fit survey link only opens a GitHub form in your browser, and the app sends nothing.
+- It never spends tokens. It does not call a model. The project plans are arithmetic on your own history. The Codex check asks Codex for limits only and starts no session. The relay only forwards calls your tools already make.
+- It never runs a coding agent for you. **Continue on another folder** gives you a command, and you run it yourself.
+- It never downloads or installs an update by itself.

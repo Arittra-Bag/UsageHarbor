@@ -72,7 +72,7 @@ test('Claude Code lines dedupe by message id, skip synthetic messages and map us
     source: 'claude-code', extId: 'msg_fixture1', at: '2026-11-30T10:00:00.000Z', provider: 'anthropic', model: 'fixture-claude',
     client: 'Claude Code', project: 'harbor', branch: 'main', session: 'fixture-session', endpoint: 'claude-code', status: 200,
     milliseconds: null, input: 240, cached: 200, cacheWrite: 30, cacheWrite1h: 20, output: 7, reasoning: 3, speed: 'fast', geo: 'us',
-    keyHint: null, knownCost: null, agent: 'main', account: null,
+    keyHint: null, knownCost: null, agent: 'main', via: 'cli', account: null,
   });
   assert.equal(rows[1].agent, 'subagent');
   const claude = summary.sources.find((source) => source.id === 'claude-code');
@@ -336,9 +336,9 @@ test('each source summary lists the read position keys it saw', async (t) => {
   const importer = createImporter({ home, env: {}, platform: process.platform, commit: async () => {} });
   const { sources } = await importer.runOnce();
   const keys = Object.fromEntries(sources.map((source) => [source.id, source.keys]));
-  assert.deepEqual(keys, { 'claude-code': [`claude:${claudeFile(home)}`], codex: [`codex:${codexFile(home, 'rollout-keys.jsonl')}`],
-    opencode: ['message', 'session_message'].map((table) => `opencode:${join(home, '.local', 'share', 'opencode', 'opencode.db')}:${table}`),
-    gemini: [], copilot: [], cline: [], qwen: [] });
+  const none = Object.fromEntries(require('../desktop/sources.cjs').SOURCES.map((source) => [source.id, []]));
+  assert.deepEqual(keys, { ...none, 'claude-code': [`claude:${claudeFile(home)}`], codex: [`codex:${codexFile(home, 'rollout-keys.jsonl')}`],
+    opencode: ['message', 'session_message'].map((table) => `opencode:${join(home, '.local', 'share', 'opencode', 'opencode.db')}:${table}`) });
 });
 
 test('a log file replaced at the same path is read again from the start', async (t) => {

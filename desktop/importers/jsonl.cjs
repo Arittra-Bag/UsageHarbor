@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const zlib = require('node:zlib');
+const { createHash } = require('node:crypto');
 
 const HEAD = 300;
 const BATCH = 2000;
@@ -250,8 +251,9 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
 }
 
 // Reads whole JSON files that are rewritten in place, again whenever size, mtime or identity changes.
-// source: { id, keyPrefix, onFile(data, file, emit, skip) }. A file that does not parse yet (mid write) keeps its old
-// state and is tried again next run; the source skips bad entries one by one through skip().
+// source: { id, keyPrefix, onFile(data, file, emit, skip), stamp?(file) }. A file that does not parse yet (mid write)
+// keeps its old state and is tried again next run; the source skips bad entries one by one through skip(). stamp names
+// the state of another file the source reads with this one, so a change there reads this file again.
 async function importJsonFiles({ source, files, state, commit, summary, onProgress, accounts }) {
   let done = 0;
   for (const file of files) {
@@ -265,7 +267,9 @@ async function importJsonFiles({ source, files, state, commit, summary, onProgre
       const stat = fs.statSync(file);
       const identity = identityOf(file, stat);
       const previous = state[key];
-      if (previous && previous.identity === identity && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs) continue;
+      const stamp = source.stamp?.(file) ?? null;
+      if (previous && previous.identity === identity && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs
+        && (previous.stamp ?? null) === stamp) continue;
       const data = JSON.parse(fs.readFileSync(file, 'utf8'));
       summary.bytes += stat.size;
       const account = accounts?.get(file) ?? null;
@@ -273,7 +277,7 @@ async function importJsonFiles({ source, files, state, commit, summary, onProgre
         row.account = account;
         rows.push(row);
       }, () => summary.skipped++);
-      fileState = { size: stat.size, mtimeMs: stat.mtimeMs, identity };
+      fileState = { size: stat.size, mtimeMs: stat.mtimeMs, identity, ...(stamp !== null && { stamp }) };
     } catch {
       summary.skipped++;
       continue;
@@ -291,7 +295,53 @@ async function importJsonFiles({ source, files, state, commit, summary, onProgre
   }
 }
 
+// An organization or account id as the 16 hex characters the ledger keeps for a seat. An importer hashes the id as
+// it reads it, because its ctx is saved with the file's read position and the raw id must never reach the ledger.
+const seatHash = (id) => (typeof id === 'string' && id ? createHash('sha256').update(id).digest('hex').slice(0, 16) : null);
+
+// One SQLite file of session totals (Goose, Hermes): read each session, turn it into a growth row against the totals
+// seen before, and commit once with the totals now seen. records(db) returns the session rows.
+// shortcut: one commit per database, fine for thousands of sessions. Page it like opencode.cjs if that grows.
+async function importSessionTotals({ file, account }, { state, commit, summary }, { source, name, records, toRow }) {
+  summary.files++;
+  const key = `${source}:${file}`;
+  summary.keys.push(key);
+  let db;
+  let commitError = null;
+  try {
+    const { DatabaseSync } = require('node:sqlite');
+    db = new DatabaseSync(file, { readOnly: true });
+    db.exec('PRAGMA busy_timeout = 3000');
+    const seen = { ...state[key]?.seen };
+    const rows = [];
+    for (const record of records(db)) {
+      try {
+        const row = toRow(record, seen);
+        if (!row) continue;
+        row.account = account;
+        rows.push(row);
+        if (!summary.lastAt || row.at > summary.lastAt) summary.lastAt = row.at;
+      } catch {
+        summary.skipped++;
+      }
+    }
+    summary.rows += rows.length;
+    try {
+      await commit({ rows, states: { [key]: { seen } }, limits: null });
+    } catch (error) {
+      commitError = error;
+      throw error;
+    }
+  } catch {
+    // A commit failure is rethrown, a read failure only marks this source as unreadable.
+    if (commitError) throw commitError;
+    summary.error = `Could not read the ${name} database.`;
+  } finally {
+    db?.close();
+  }
+}
+
 module.exports = {
   HEAD, BATCH, MAX_LINE, listFiles, exists, inside, collect, extraRoots, scanLines, importFiles, importJsonFiles, iso, count, project,
-  newSummary, limitTracker, NO_LIMITS, identityOf,
+  newSummary, limitTracker, NO_LIMITS, identityOf, seatHash, importSessionTotals,
 };
