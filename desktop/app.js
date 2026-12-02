@@ -1515,7 +1515,7 @@ get("bill-form").addEventListener("submit", event => {
 });
 get("open-at-login").addEventListener("change", event => void act(null, () => harbor.setSetting("openAtLogin", event.target.checked)));
 get("check-updates").addEventListener("change", event => void act(null, () => harbor.setSetting("checkUpdates", event.target.checked),
-  event.target.checked ? "Usage Harbor looks for updates once a day." : "Usage Harbor no longer looks for updates."));
+  event.target.checked ? "Usage Harbor looks for updates now and every 6 hours." : "Usage Harbor no longer looks for updates."));
 get("open-release").addEventListener("click", event => void act(event.currentTarget, () => harbor.openRelease()));
 get("open-release-notes").addEventListener("click", event => void act(event.currentTarget, () => harbor.openReleaseNotes()));
 for (const id of ["survey-answer", "settings-survey"]) get(id).addEventListener("click", event => void act(event.currentTarget, () => harbor.openSurvey()));

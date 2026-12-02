@@ -105,7 +105,7 @@ Nothing in the database leaves this machine unless you export it. **Export CSV**
 
 ## Every network request
 
-Usage Harbor sends two requests on its own, each at most once a day. Both are on by default and both can be turned off.
+Usage Harbor sends two requests on its own. The price list goes at most once a day. The release check goes every 6 hours, and when the app starts if the last check is over an hour old. Both are on by default and both can be turned off.
 
 | Request | Where it goes | What it sends | Setting |
 | --- | --- | --- | --- |
