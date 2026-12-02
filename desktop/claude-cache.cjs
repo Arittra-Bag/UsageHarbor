@@ -28,7 +28,7 @@ function readClaudeCache(settingsFile) {
   }
 }
 
-// Samples carry no reset times, and their org id is left out on purpose.
+// Samples carry no reset times. The org id says which account the newest one is from.
 function readClaudeAppHistory(options) {
   try {
     const { home, platform = process.platform } = options;
@@ -42,7 +42,7 @@ function readClaudeAppHistory(options) {
       const usedPercent = percent(latest?.u[key]);
       return usedPercent === null ? [] : [{ name, usedPercent, resetsAt: null, windowMinutes }];
     });
-    return windows.length ? { origin: "claude-app", observedAt: iso(latest.t), windows } : null;
+    return windows.length ? { origin: "claude-app", observedAt: iso(latest.t), org: (typeof latest.org === "string" && latest.org) || null, windows } : null;
   } catch {
     return null;
   }

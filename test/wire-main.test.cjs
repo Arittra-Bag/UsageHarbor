@@ -75,6 +75,21 @@ test("a reading with reset times beats a fresher one without, and other seats al
   assert.equal(copilot, null);
 });
 
+// Liveness is judged by the real clock, so these times follow it.
+test("a desktop app sample keeps its seat's live reading with reset times, and takes the seat once that reading has ended", t => {
+  const ledger = ledgerIn(t);
+  const now = Date.now();
+  const weekly = (usedPercent, resetsAt) => [{ name: "weekly", usedPercent, resetsAt, windowMinutes: 10080 }];
+  const seat = id => ledger.limits().claude.bySeat.filter(found => found.seat === hash(id))
+    .map(found => [found.origin, found.windows[0].usedPercent, found.windows[0].resetsAt]);
+  for (const [id, resetsAt] of [["org-work", iso(now + 48 * HOUR)], ["org-ended", iso(now - 1000)]]) {
+    ledger.setLimit("claude", { at: iso(now - 60000), origin: "claude-cache", seat: id, isDefault: false, windows: weekly(30, resetsAt) });
+    ledger.setLimit("claude", { at: iso(now - 1000), origin: "claude-app", seat: id, isDefault: false, windows: weekly(33, null) });
+  }
+  assert.deepEqual(seat("org-work"), [["claude-cache", 30, iso(now + 48 * HOUR)]]);
+  assert.deepEqual(seat("org-ended"), [["claude-app", 33, null]]);
+});
+
 test("readings in the shape the Codex check and the Claude cache return are stored under the time they were seen", t => {
   const ledger = ledgerIn(t);
   const now = Date.parse("2026-12-01T12:00:00.000Z");
@@ -235,7 +250,7 @@ test("the main process wiring", async t => {
     Object.assign(process.env, savedEnv);
     rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
   });
-  const { countsAsChange, readStatusline } = require(main);
+  const { countsAsChange, readClaudeLimits, readStatusline } = require(main);
   // Everything after the relay starts runs in one turn, so the last handler means the app is up.
   while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
 
@@ -282,6 +297,30 @@ test("the main process wiring", async t => {
     // Only the usage key and the approved account fields are kept. Raw ids are stored as hashes.
     for (const secret of ["sk-never-kept", "org-home", "org-work", "acct-org-home"]) assert.ok(!stored().includes(secret), secret);
     assert.ok(!JSON.stringify(state).includes("org-home"));
+  });
+
+  await t.test("desktop app samples go to the seat with their org and keep its reset times, and an unknown org's never land", async () => {
+    // The desktop app keeps its samples in the system's app data folder.
+    const base = { darwin: ["Library", "Application Support"], win32: ["AppData", "Roaming"] }[process.platform] ?? [".config"];
+    const file = join(home, ...base, "Claude", "plan-usage-history.json");
+    const samples = [];
+    // Each read takes only the newest sample, so a newer one is added before every read. All are newer than the cache readings.
+    for (const [org, fh] of [["org-work", 50], ["org-stranger", 99], ["org-home", 70], [null, 75]]) {
+      samples.push({ t: Date.now() - (4 - samples.length) * 1000, ...(org && { org }), u: { fh, sd: 30 } });
+      put(file, { version: 1, samples });
+      readClaudeLimits();
+    }
+    const db = new DatabaseSync(join(profile, "usage.sqlite"), { readOnly: true });
+    const rows = db.prepare("SELECT seat, name, used_percent AS usedPercent FROM limit_history WHERE origin = 'claude-app' ORDER BY rowid").all();
+    db.close();
+    assert.deepEqual(rows.map(row => [row.seat, row.name, row.usedPercent]), [[hash("org-work"), "5 hour", 50], [hash("org-work"), "weekly", 30],
+      [hash("org-home"), "5 hour", 70], [hash("org-home"), "weekly", 30], [null, "5 hour", 75], [null, "weekly", 30]]);
+    // The samples have no reset times, so every seat keeps its cache reading.
+    const { claude } = (await call("state", 30)).limits;
+    assert.deepEqual([claude.origin, claude.usedPercent], ["claude-cache", 86]);
+    assert.deepEqual(claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
+      [[hash("org-home"), "claude-cache", 86], [hash("org-work"), "claude-cache", 96]].sort());
+    for (const secret of ["org-home", "org-work", "org-stranger"]) assert.ok(!stored().includes(secret), secret);
   });
 
   await t.test("statusline numbers go to the seat of the folder whose session sent them, and an unknown folder's never land", async () => {

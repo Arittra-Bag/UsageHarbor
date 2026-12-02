@@ -400,7 +400,15 @@ function readClaudeLimits() {
     if (reading) readings.push({ ...reading, seat: id, isDefault: home.isDefault || id === own });
   }
   const app = readClaudeAppHistory({ home: scanHome, platform: process.platform });
-  if (app) readings.push(app);
+  if (app) {
+    const { org, ...sample } = app;
+    // The desktop app can be signed in to any account, so a sample goes to the seat of the folder with its org, and one
+    // whose org no folder has is skipped. A sample with no org stays seatless.
+    if (!org) readings.push(sample);
+    else if (homes.some(home => home.kind === "claude" && homeSeats.get(home.dir)?.id === org)) {
+      readings.push({ ...sample, seat: org, isDefault: org === own });
+    }
+  }
   if (!readings.length) return;
   // The ledger files each under the time the tool saw it, so an old file never replaces a fresher statusline reading.
   for (const reading of readings) ledger.setLimit("claude", reading);
@@ -895,4 +903,4 @@ else {
   });
 }
 
-module.exports = { countsAsChange, readStatusline };
+module.exports = { countsAsChange, readClaudeLimits, readStatusline };
