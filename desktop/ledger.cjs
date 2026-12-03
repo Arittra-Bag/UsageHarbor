@@ -357,7 +357,7 @@ function openLedger(filename) {
   // A reading with a seat lives in seat_limits, so two seats of one tool never overwrite each other. The limits table
   // keeps the readings without one, where a 1.x build still finds them.
   const putSeatLimit = db.prepare("INSERT OR REPLACE INTO seat_limits (source, seat, is_default, value) VALUES (?, ?, ?, ?)");
-  const getSeatLimit = db.prepare("SELECT value FROM seat_limits WHERE source = ? AND seat = ?");
+  const getSeatLimit = db.prepare("SELECT value, is_default AS isDefault FROM seat_limits WHERE source = ? AND seat = ?");
   const seatLimits = db.prepare("SELECT is_default AS isDefault, value FROM seat_limits WHERE source = ? ORDER BY seat");
   const storedLimit = (source, seat = null) => JSON.parse((seat ? getSeatLimit.get(source, seat) : getLimit.get(source))?.value ?? "null");
   const storedLimits = source => [{ isDefault: 1, value: getLimit.get(source)?.value }, ...seatLimits.all(source)]
@@ -392,7 +392,9 @@ function openLedger(filename) {
     const keep = reading.origin === "claude-app" && old && liveLimit(source, Date.parse(now), old)?.windows.some(window => window.resetsAt);
     if (!stored || (at >= stored && !keep)) {
       const json = JSON.stringify({ ...value, at, ...reading });
-      if (seat) putSeatLimit.run(source, seat, value.isDefault === false ? 0 : 1, json);
+      // An added folder signed in to the default account's seat leaves that seat the default.
+      const isDefault = value.isDefault !== false || Boolean(value.account && getSeatLimit.get(source, seat)?.isDefault);
+      if (seat) putSeatLimit.run(source, seat, isDefault ? 1 : 0, json);
       else putLimit.run(source, json);
     }
     for (const window of limitWindows(source, value)) {
@@ -787,7 +789,7 @@ function openLedger(filename) {
       return transaction(() => rows.reduce((count, row) => count + insertOne(row), 0));
     },
     // An import run's rows, per file read positions and rate limits land together or not at all.
-    // Importers send null for parts a batch does not have.
+    // Importers send null for parts a batch does not have. A source's limits can be one reading or a list of them.
     // drop: [{ source, extId }] names stored calls an importer has learned were copies, removed before the rows go in.
     commitImport({ rows, states, limits, drop } = {}) {
       return transaction(() => {
@@ -800,7 +802,9 @@ function openLedger(filename) {
         }
         const inserted = (rows ?? []).reduce((count, row) => count + insertOne(row), 0);
         for (const [key, value] of Object.entries(states ?? {})) setState.run(key, JSON.stringify(value));
-        for (const [source, value] of Object.entries(limits ?? {})) if (value && source in LIMIT_SOURCES) storeLimit(source, value, "log");
+        for (const [source, value] of Object.entries(limits ?? {})) {
+          for (const one of [value].flat()) if (one && source in LIMIT_SOURCES) storeLimit(source, one, "log");
+        }
         return inserted;
       });
     },

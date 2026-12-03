@@ -118,7 +118,7 @@ test('Codex token_usage_record files use records and keep the newest rate limits
   });
   const limits = batches.map((batch) => batch.limits).filter(Boolean);
   assert.equal(limits.length, 1);
-  assert.deepEqual(limits[0].codex, { at: at(3), primary: limit(12).primary, secondary: null, plan: 'fixture' });
+  assert.deepEqual(limits[0].codex, [{ at: at(3), primary: limit(12).primary, secondary: null, plan: 'fixture' }]);
 });
 
 test('Codex token_count files count increases, ignore repeats and inherited totals, and switch to records', async (t) => {
@@ -561,21 +561,28 @@ test('Copilot CLI session store saves a cursor reset at once when its table is e
   assert.deepEqual(later.rows.map((row) => row.extId), [1, 2, 3, 4].map((id) => `copilot:store:fixture-new:${id}`));
 });
 
-test('plan limits come only from the default folders, never from an added account', async (t) => {
+test('an added Codex folder offers its plan limits under its own seat, and Copilot CLI only from the default folder', async (t) => {
   const home = tempHome(t);
   write(codexFile(home, 'rollout-default.jsonl'), [meta('fixture-default'), tokenCount(2, null, limit(10))]);
   const codexWork = join(home, 'work-codex');
-  write(join(codexWork, 'sessions', 'rollout-work.jsonl'), [meta('fixture-work'), tokenCount(3, null, limit(50))]);
+  write(join(codexWork, 'sessions', 'rollout-work.jsonl'), [meta('fixture-work', { creator_account_id: 'fixture-acct-work' }), tokenCount(3, null, limit(50))]);
+  // A rollout with no account id goes under one id for its folder.
+  const codexLab = join(home, 'lab-codex');
+  write(join(codexLab, 'sessions', 'rollout-lab.jsonl'), [meta('fixture-lab'), tokenCount(4, null, limit(20))]);
   write(join(copilotDir(home, 'fixture-default'), 'events.jsonl'), [modelCall(2, 'svc-fixture-default', 80, 60)]);
   const copilotWork = join(home, 'work-copilot');
   write(join(copilotWork, '.copilot', 'session-state', 'fixture-work', 'events.jsonl'), [modelCall(3, 'svc-fixture-work', 10, 270)]);
-  const extraRoots = [{ source: 'codex', path: codexWork, label: 'Work' }, { source: 'copilot', path: copilotWork, label: 'Work' }];
+  const extraRoots = [{ source: 'codex', path: codexWork, label: 'Work' }, { source: 'codex', path: codexLab, label: 'Lab' },
+    { source: 'copilot', path: copilotWork, label: 'Work' }];
   const { rows, batches } = await run(home, {}, undefined, { extraRoots });
   // The added account's calls still count.
   assert.ok(rows.some((row) => row.extId === 'copilot:svc-fixture-work' && row.account === 'Work'));
-  const limits = Object.assign({}, ...batches.map((batch) => batch.limits).filter(Boolean));
-  assert.equal(limits.codex.primary.used_percent, 10);
-  assert.equal(limits.copilot.windows[0].usedPercent, 20);
+  const limits = batches.map((batch) => batch.limits).filter(Boolean);
+  const hash = (id) => require('node:crypto').createHash('sha256').update(id).digest('hex').slice(0, 16);
+  // The default folder's reading stays seatless, as before. Each added folder's carries its seat and folder.
+  assert.deepEqual(limits.flatMap((batch) => batch.codex ?? []).map((r) => [r.primary.used_percent, r.seat ?? null, r.isDefault ?? null, r.account ?? null])
+    .sort((a, b) => a[0] - b[0]), [[10, null, null, null], [20, hash('codex-folder:Lab'), false, 'Lab'], [50, hash('fixture-acct-work'), false, 'Work']]);
+  assert.equal(Object.assign({}, ...limits).copilot.windows[0].usedPercent, 20);
 });
 
 const apiReq = (ts, request, extra = {}) => ({ ts, type: 'say', say: 'api_req_started', text: JSON.stringify(request), ...extra });

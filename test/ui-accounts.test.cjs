@@ -30,7 +30,7 @@ test("the switch card only shows a command and copies a session on a click", () 
 const pick = pattern => js.match(pattern)[0];
 const offerCode = [/const LIMIT_TOOLS = .*;/, /const SWITCH_TOOLS = .*;/, /const thresholdsOf = .*;/, /const seatHome = .*;/,
   /const seatUse = .*;/, /function homeUse\(kind, home\) \{[\s\S]*?\n\}/, /function switchOffers\(\) \{[\s\S]*?\n\}/].map(pick).join("\n") + "\nswitchOffers();";
-const offersFor = state => vm.runInNewContext(offerCode, { state });
+const offersFor = (state, switchFrom = null) => vm.runInNewContext(offerCode, { state, switchFrom });
 const folder = (kind, label, seat) => ({ id: `${kind}-${label}`, kind, label, isDefault: label === "default", found: true, seats: seat ? [{ seat }] : [] });
 const reading = (seat, usedPercent) => ({ seat, windows: [{ name: "5 hour", usedPercent }] });
 const brief = offers => offers.map(({ kind, used, from, targets, urgent }) => [kind, used, from?.label, targets.map(home => home.label), urgent]);
@@ -90,8 +90,42 @@ test("switch targets carry their room and the one with the most room comes first
   assert.deepEqual([shared.from.label, order(shared)], ["default", [["three", 20], ["two", 70]]]);
 });
 
+test("with three or more folders the person picks the folder to leave, and the targets drop it and rank by room", async () => {
+  const homes = [folder("claude", "default", "s-home"), folder("claude", "two", "s-two"), folder("claude", "three", "s-three")];
+  const state = { accounts: homes, limits: { claude: { bySeat: [reading("s-home", 91), reading("s-two", 30), reading("s-three", 50)] } } };
+  const order = offer => [offer.from.label, offer.targets.map(home => [home.label, home.used])];
+  // Unpicked, the busiest folder is left. Picking two leaves two, and default, past the mark, comes after three.
+  assert.deepEqual(order(offersFor(state)[0]), ["default", [["two", 30], ["three", 50]]]);
+  assert.deepEqual(order(offersFor(state, "claude-two")[0]), ["two", [["three", 50], ["default", 91]]]);
+  // With two folders a pick is ignored, so the card works as before.
+  assert.deepEqual(order(offersFor({ ...state, accounts: homes.slice(0, 2) }, "claude-two")[0]), ["default", [["two", 30]]]);
+  // An added Codex folder's reading sits under its seat, so it ranks like any other folder.
+  const codex = [folder("codex", "default"), folder("codex", "work", "c-work"), folder("codex", "lab", "c-lab")];
+  assert.deepEqual(order(offersFor({ accounts: codex, limits: { codex: { bySeat: [reading(null, 92), reading("c-work", 60), reading("c-lab", 20)] } } })[0]),
+    ["default", [["lab", 20], ["work", 60]]]);
+
+  // On the card: the From select shows with three folders, its pick drives the To options and the command.
+  const { app, get, harbor } = load();
+  harbor.switchCommand = async input => ({ session: { id: "s1", at: new Date().toISOString() }, posix: `${input.fromId} to ${input.toId}`, powershell: "" });
+  app.state = { ...state, updatedAt: "t1" };
+  app.renderSwitch();
+  await tick();
+  const leave = get("switch-from");
+  const values = select => select.children.map(option => option.value);
+  assert.deepEqual([get("switch-leave").hidden, leave.value, values(get("switch-to")), get("switch-to-name").textContent], [false, "claude-default", ["claude-two", "claude-three"], "To"]);
+  leave.value = "claude-two";
+  leave.listeners.change[0]({ target: leave });
+  await tick();
+  assert.deepEqual([values(get("switch-to")), get("switch-to").value, get("switch-command").textContent], [["claude-three", "claude-default"], "claude-three", "claude-two to claude-three"]);
+  // Two folders: no From select, and the picker keeps its old name.
+  app.state = { ...state, accounts: homes.slice(0, 2), updatedAt: "t2" };
+  app.renderSwitch();
+  await tick();
+  assert.deepEqual([get("switch-leave").hidden, get("switch-to-name").textContent, get("switch-command").textContent], [true, "Folder", "claude-default to claude-two"]);
+});
+
 test("a collapsed switch card opens from a real button that says whether it is open", () => {
-  assert.match(html, /<button type="button" class="btn small" id="switch-open" aria-expanded="false" aria-controls="switch-pick switch-more" hidden>/);
+  assert.match(html, /<button type="button" class="btn small" id="switch-open" aria-expanded="false" aria-controls="switch-leave switch-pick switch-more" hidden>/);
   assert.match(html, /<label class="field" id="switch-pick">/);
   // The strip, the command, the warnings and the copy button sit inside what the button opens.
   const more = html.slice(html.indexOf('<div id="switch-more">'), html.indexOf("</section>", html.indexOf('<div id="switch-more">')));
