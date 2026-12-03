@@ -78,8 +78,11 @@
           <section class="card" id="switch" aria-labelledby="switch-title" hidden>
             <div class="card-head top">
               <div class="prose"><h2 id="switch-title">Continue in another folder</h2><p class="note" id="switch-why"></p>
-                <button type="button" class="btn small" id="switch-open" aria-expanded="false" aria-controls="switch-pick switch-more" hidden>Show the steps</button></div>
-              <label class="field" id="switch-pick">Folder<span class="select"><select id="switch-to"></select></span></label>
+                <button type="button" class="btn small" id="switch-open" aria-expanded="false" aria-controls="switch-leave switch-pick switch-more" hidden>Show the steps</button></div>
+              <div id="switch-pickers">
+                <label class="field" id="switch-leave" hidden>From<span class="select"><select id="switch-from"></select></span></label>
+                <label class="field" id="switch-pick"><span id="switch-to-name">Folder</span><span class="select"><select id="switch-to"></select></span></label>
+              </div>
             </div>
             <!-- Laid out as the card's own children, so the card keeps its spacing. -->
             <div id="switch-more">
@@ -146,6 +149,7 @@
 
           <section class="card" aria-labelledby="daily-title">
             <div class="card-head"><h2 id="daily-title">Every day, by tool</h2><ul class="legend" id="legend"></ul></div>
+            <p class="note" id="remote-note" hidden></p>
             <p class="readout" id="chart-readout"></p>
             <div class="chart" id="chart" role="img" tabindex="0">
               <div class="avg" id="avg-line" aria-hidden="true"></div>
@@ -180,17 +184,7 @@
         <section id="view-activity" class="view" aria-labelledby="activity-title" hidden>
           <header class="head">
             <div><p class="kicker" id="activity-kicker"></p><h1 id="activity-title">Activity</h1></div>
-            <div class="chips" role="group" aria-label="Tool" id="tool-chips">
-              <button type="button" data-tool="">All tools</button>
-              <button type="button" data-tool="claude-code">Claude Code</button>
-              <button type="button" data-tool="codex">Codex</button>
-              <button type="button" data-tool="opencode">OpenCode</button>
-              <button type="button" data-tool="gemini">Gemini CLI</button>
-              <button type="button" data-tool="copilot">Copilot CLI</button>
-              <button type="button" data-tool="cline">Cline, Roo, Kilo</button>
-              <button type="button" data-tool="qwen">Qwen Code</button>
-              <button type="button" data-tool="relay">API</button>
-            </div>
+            <div class="chips" role="group" aria-label="Tool" id="tool-chips"></div>
           </header>
 
           <section class="card" aria-labelledby="calendar-title">
@@ -263,11 +257,11 @@
               <label class="switch">Relay on<input type="checkbox" role="switch" id="relay-on"></label>
             </div>
             <p id="relay-state" class="note"></p>
-            <div class="urls">
+            <div class="urls" id="relay-urls">
               <div class="url"><label for="url-openai">OpenAI base URL</label><input id="url-openai" class="mono" readonly><button type="button" class="btn" data-copy="url-openai" aria-label="Copy OpenAI base URL">Copy</button></div>
               <div class="url"><label for="url-anthropic">Anthropic base URL</label><input id="url-anthropic" class="mono" readonly><button type="button" class="btn" data-copy="url-anthropic" aria-label="Copy Anthropic base URL">Copy</button></div>
             </div>
-            <div class="snippet">
+            <div class="snippet" id="relay-snippet">
               <div class="card-head center">
                 <h3 id="connect-title">Connect a script or a terminal tool</h3>
                 <div class="segmented" role="radiogroup" aria-label="System">
@@ -312,6 +306,17 @@
               <button type="button" class="btn" id="add-folder">Add folder</button>
             </div>
             <ul class="list" id="sources"></ul>
+          </section>
+
+          <section class="card" aria-labelledby="servers-title">
+            <div><h2 id="servers-title">Remote servers <span class="optional">Optional</span></h2>
+              <p class="note">Tools you run on a server over SSH. Usage Harbor runs your own ssh, copies only the tools' usage logs to this computer and reads them here. It needs key based SSH that already works in a terminal, and never asks for a password or copies a login file. The copied logs stay in Usage Harbor's folder until you remove the server.</p></div>
+            <form id="server-form" class="row-form" autocomplete="off">
+              <label class="field">SSH host<input id="server-host" required maxlength="253" placeholder="myserver or user@host" spellcheck="false" autocapitalize="off"></label>
+              <button type="submit" class="btn" id="server-add">Add a server</button>
+            </form>
+            <p class="toast error" id="server-error" role="alert"></p>
+            <ul class="list" id="servers"></ul>
           </section>
 
           <section class="card" id="accounts" aria-labelledby="accounts-title">
@@ -432,7 +437,7 @@
       <ul class="list" id="found"></ul>
     </section>
     <div class="checks">
-      <label>Open Usage Harbor when I log in<input type="checkbox" role="switch" id="ob-login"></label>
+      <label><span>Open Usage Harbor when I log in<span class="note block" id="ob-login-note" hidden>Not available on this system.</span></span><input type="checkbox" role="switch" id="ob-login"></label>
       <label>Show today's spend in the menu bar<input type="checkbox" role="switch" id="ob-tray"></label>
       <label id="ob-statusline-row" hidden>Show real Claude limits and alerts. Adds a line to Claude Code's statusline, undo any time in Settings<input type="checkbox" role="switch" id="ob-statusline"></label>
     </div>

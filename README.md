@@ -214,6 +214,8 @@ Each limit says where its reading came from and how long ago it was taken:
 
 When several readings exist, the one the tool saw last wins. When there is none for Claude, Usage Harbor estimates the 5 hour window from your activity and marks it **Estimate**. An estimate has no percent, so it cannot set off an alert.
 
+The Claude app saves a new reading only every few hours. When a reading is more than 15 minutes old and the tool has logged calls since, the limit shows the time it was taken, such as "3% at 12:06 PM", with a muted bar, because more has been used since.
+
 <details>
 <summary><a name="show-real-claude-limits-opt-in"></a><b>Show real Claude limits (opt-in)</b></summary>
 
@@ -235,9 +237,24 @@ The script saves the numbers for Usage Harbor and prints one line with today's s
 
 Usage Harbor looks in your home folder for other Claude Code, Codex and Gemini CLI folders, such as `~/.claude-work`, `~/.codex-personal` or `~/.gemini-work`, and offers each one. A Gemini CLI folder is the one you set `GEMINI_CLI_HOME` to, so `~/.gemini-work` holds its own `.gemini` folder. For each Claude Code folder it keeps the account fields from that folder's `.claude.json`: organization, seat tier, role and email. That file can also hold an API key, so it is parsed in memory and every other key is dropped. It never opens a login file. The email shows only in **Sources and settings**.
 
-When you have two or more folders for Claude Code, Codex or Gemini CLI, the overview shows **Continue in another folder**. It names your busiest folder and stays collapsed until you open it. Once an account passes your first alert mark it opens by itself. Each folder in its picker shows how much of its limit is used, and the one with the most room comes first. It gives a ready command for macOS and Linux or for Windows that resumes the latest session of the folder you are leaving in the one you pick. When every other folder is past your first alert mark too, it says so. It warns you when the move crosses from a work account to a personal one or between organizations. **Copy the session file first** copies that one session file into the other folder and never overwrites a file. Usage Harbor runs nothing. You run the command yourself.
+When you have two or more folders for Claude Code, Codex or Gemini CLI, the overview shows **Continue in another folder**. It names your busiest folder and stays collapsed until you open it. Once an account passes your first alert mark it opens by itself. Each folder in its picker shows how much of its limit is used, and the one with the most room comes first. It gives a ready command for macOS and Linux or for Windows that resumes the latest session of the folder you are leaving in the one you pick. When every other folder is past your first alert mark too, it says so. It warns you when the move crosses from a work account to a personal one or between organizations. **Copy the session file first** copies that one session file into the other folder and never overwrites a file. When you come back to a folder that still has the copy from your last move, it adds only the turns made since. If both copies gained turns of their own, it copies nothing and says so. Usage Harbor runs nothing. You run the command yourself.
 
 Gemini CLI has no limit reading in Usage Harbor, so its card starts from the default folder and does not open by itself. Run its command from the project's folder, as for Claude Code. Gemini CLI files a project's chats under a short name that each folder picks for itself, so the copy goes under the name the other folder already uses for that project, or under a new one with the `.project_root` file Gemini CLI looks for. If you set `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=true`, Gemini CLI keeps one login in the system keychain for every folder, so switching folders does not switch accounts. Copilot CLI is not offered: its source is not published, so it could not be checked that each `COPILOT_HOME` keeps its own login.
+
+</details>
+
+<details>
+<summary><a name="remote-servers-over-ssh"></a><b>Remote servers over SSH</b></summary>
+
+When you run your tools on a server, **Remote servers** in **Sources and settings** brings that usage into the app on this computer. Type the host the way you use it in a terminal, like `myserver` from `~/.ssh/config` or `user@host`, and click **Add a server**. You can add several. Each row shows the last sync and its result, with **Sync now** and **Remove**.
+
+It needs key based SSH that already works in a terminal with only that name, so `ssh myserver` must log in without more flags. If you connect with `ssh -i ~/.ssh/mykey user@host`, add a `Host myserver` entry with `HostName`, `User`, `IdentityFile` and `IdentitiesOnly yes` to `~/.ssh/config` and type `myserver`. Usage Harbor runs your own `ssh` in batch mode, so it never asks for a password, a passphrase or a host key. If the server is new to this computer, connect once in a terminal first. A key with a passphrase needs your ssh agent. The server needs `find` and `tar`, which Linux and macOS have. Nothing is installed or written on the server.
+
+**What is copied.** Only log files (`.jsonl`, `.json` and compressed `.jsonl`) from these folders in the server's home folder: `.claude/projects`, `.config/claude/projects`, `.codex/sessions`, `.codex/archived_sessions`, `.gemini/tmp`, `.qwen/projects`, `.openclaude/projects`, `.commandcode/projects`, `.pi/agent/sessions`, `.omp/agent/sessions`, `.dsh/sessions`, `.grok/sessions`, `.kimi-code/sessions`, `.kimi/sessions`, `.mux/sessions`, `.xum/sessions`, `.factory/sessions`, `.augment/sessions` and `.local/share/amp/threads`. A sync runs when you add the server, when you click **Sync now** and every 10 minutes, and brings only files changed since the last one. The copies go to `remote/<host>` in Usage Harbor's own folder and are read like an added folder, so the overview, **Activity** and **Sources** name the server the usage came from. These copies are whole log files, so they can hold the prompts and answers the tool saved. They stay on this computer and **Remove** deletes them.
+
+**What is never copied.** Login files and keys: `.credentials.json`, `auth.json`, `oauth_creds.json`, `.claude.json`, `.env`, anything named like a token, a secret or a key, your `~/.ssh` folder and every folder not in the list. Links on the server are not followed.
+
+Tools that keep a database instead of log files, such as OpenCode, are not synced yet. A server's plan limits are not read, and a server is never offered in **Continue in another folder**. A self hosted web dashboard is not part of this release.
 
 </details>
 
@@ -250,7 +267,7 @@ Gemini CLI has no limit reading in Usage Harbor, so its card starts from the def
 <summary><b>Limits, forecasts, project plans and suggestions</b></summary>
 
 - **Plan limits** show each window's percent used, when it resets and, at the current pace, when it would reach 100%. Notifications come at the levels you pick, 80% and 95% by default, once per window and level.
-- **What used this window** splits the current Claude or Codex window by session, project, model and subagent, and lists the costly cache misses, which resend the whole conversation at full input price.
+- **What used this window** splits the current Claude or Codex window by session, project, model and subagent, and lists the costly cache misses, which resend the whole conversation at full input price. A Claude app reading has no reset time, so then the window is the 5 hour block estimated from your activity, and the card says so.
 - **Next 7 days** estimates spend from the previous 56 full days. The range is a distribution-free bound (Cantelli's inequality), so actual spend can still fall outside it. When the range is too wide to help, the card says it is a rough guess instead.
 - **By model** marks the models that together make up 80% of cost. **Prompt cache** shows the share of input served from cache and what that saved.
 - **Project plans** read the project's last 30 days of calls and limit readings. They are plain arithmetic on your own history and call no model.
@@ -267,6 +284,7 @@ Gemini CLI has no limit reading in Usage Harbor, so its card starts from the def
 - The relay listens on 127.0.0.1 only, refuses other host names and any browser origin, and blocks OpenAI organization endpoints. Do not expose its port on a network or through a tunnel.
 - The window loads only local files under a strict content policy, with the spellchecker off so it never downloads dictionaries.
 - Two requests go out on their own: the daily price list from GitHub, and a check of the latest release through the GitHub API when the app starts, every hour and when the computer wakes. The check only shows a notice. The new installer and its `SHA256SUMS.txt` are downloaded from the GitHub release only when you click **Update and restart**. **Update daily** and **Check for updates** turn the two checks off.
+- **Remote servers** is off until you add a server. Then Usage Harbor runs your own `ssh` to that server only, copies usage logs from it to this computer and sends your usage to no one. See [Remote servers over SSH](#remote-servers-over-ssh).
 - App data lives in the operating system's app data folder. **Show folder** in **Sources and settings** opens it, and **Export CSV** saves every call.
 
 ## Optional: hard daily limits with the relay
@@ -331,7 +349,7 @@ macOS builds are ad hoc signed without notarization, and Windows builds are unsi
 <details>
 <summary><b>Does it send my data anywhere?</b></summary>
 <br>
-No. Your usage stays on your computer, and prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and an hourly release check, and you can turn both off. The relay, the OpenAI Admin key and the Codex check only talk to the providers you already use, and only when you set them up. <a href="docs/privacy.md">docs/privacy.md</a> has the full list.
+No. Your usage stays on your computer, and prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and an hourly release check, and you can turn both off. The relay, the OpenAI Admin key and the Codex check only talk to the providers you already use, and only when you set them up. A server you add under Remote servers is reached with your own ssh, and only to copy its usage logs to this computer. Those copies are whole log files that can hold the prompts the tool saved, and Remove deletes them. <a href="docs/privacy.md">docs/privacy.md</a> has the full list.
 </details>
 
 <details>

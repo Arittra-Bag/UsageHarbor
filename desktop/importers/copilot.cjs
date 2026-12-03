@@ -214,9 +214,10 @@ async function importStore({ file, account, stateDir }, { state, commit, summary
   }
 }
 
-async function importCopilot({ home, state, commit, onProgress, only, extra }) {
+async function importCopilot({ home, env, state, commit, onProgress, only, extra }) {
   const homes = [
-    { dir: path.join(home, '.copilot'), account: null },
+    // COPILOT_HOME moves ~/.copilot: https://docs.github.com/en/copilot/reference/copilot-cli-reference/cli-config-dir-reference
+    { dir: env?.COPILOT_HOME ? path.resolve(env.COPILOT_HOME) : path.join(home, '.copilot'), account: null },
     ...extraRoots(extra, 'copilot', (base) => [path.join(base, '.copilot')]),
   ];
   const roots = homes.map((entry) => ({ dir: path.join(entry.dir, 'session-state'), account: entry.account })).filter((root) => exists(root.dir));

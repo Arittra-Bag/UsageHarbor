@@ -28,6 +28,9 @@ function money(value) {
   if (value > 0 && value < 0.0001) return "<$0.0001";
   return (value > 0 && value < 0.01 ? precise : dollars).format(value);
 }
+// Calls with no price yet read No price, as $0.00 would say they were free.
+const noPrice = item => item?.unpriced > 0 && !(item.cost > 0);
+const costText = item => noPrice(item) ? "No price" : money(item?.cost);
 const plural = (n, one, many) => `${count(n)} ${n === 1 ? one : many}`;
 const errorText = error => String(error?.message ?? error).replace(/^Error invoking remote method '[^']+': Error: /, "");
 const localDay = day => { const [y, m, d] = day.split("-").map(Number); return new Date(y, m - 1, d); };
@@ -51,10 +54,11 @@ function duration(ms) {
   return h ? `${h} h${m ? ` ${m} min` : ""}` : `${m} min`;
 }
 
-// Day buckets arrive as YYYY-MM-DD and hour buckets as HH:MM, both in local time.
+// Day buckets arrive as YYYY-MM-DD in local time. Hour buckets read from their start, in the clock style the rest of the page uses.
 function bucketLabel(bucket) {
   const day = /^(\d{4})-(\d{2})-(\d{2})$/.exec(bucket.label ?? "");
-  return day ? shortDay.format(new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3]))) : bucket.label ?? "";
+  if (day) return shortDay.format(new Date(Number(day[1]), Number(day[2]) - 1, Number(day[3])));
+  return bucket.start ? clock.format(new Date(bucket.start)) : bucket.label ?? "";
 }
 
 function el(tag, className, content) {
@@ -132,6 +136,12 @@ async function act(button, fn, done) {
   await refresh();
 }
 
+// A redraw can remove the control that had focus, so focus goes to the control drawn with the same key, or else a nearby one.
+function refocus(key, fallback) {
+  if (document.activeElement && document.activeElement !== document.body) return;
+  (key && document.querySelector(`[data-key="${CSS.escape(key)}"]`) || fallback && get(fallback))?.focus();
+}
+
 // The update banner's words for this system. Update and restart fetches and checks the file itself, so it involves
 // no browser download and no system prompt. Finder will not replace an app that is still running, so the Mac download
 // note says to quit from the menu bar first. The install script is the other way to update. On Linux it runs sudo
@@ -162,6 +172,14 @@ function morph(update) {
     try { update(); } finally { morphing = false; }
   }).ready.catch(() => {});
 }
+// While a morph runs the browser sends every click to the page root, so a quick second pick would be lost. The morph
+// ends at once and the click goes on to what is under the pointer, so the last pick wins.
+document.addEventListener("click", event => {
+  const transition = document.activeViewTransition;
+  if (!transition || event.target !== document.documentElement) return;
+  transition.skipTransition();
+  transition.finished.then(() => document.elementFromPoint(event.clientX, event.clientY)?.click()).catch(() => {});
+});
 
 // cubic-bezier(0.2, 0, 0, 1), the --ease curve. Its x climbs steadily with t, so halving finds t for a given x.
 function ease(x) {
@@ -386,19 +404,22 @@ function limitWindow(w, toolName, id, note) {
   const tone = used >= 90 ? "clay" : used >= 75 ? "amber" : "";
   const row = el("div", "limit-row");
   const label = el("span", null, windowName(w));
-  const amount = w.unlimited ? "Unlimited" : used == null ? "Not known" : `${Math.round(used)}% used`;
+  // A reading with calls logged after it names its time, because more was used since.
+  const shown = v => w.asOf ? `${Math.round(v)}% at ${when(w.asOf)}` : `${Math.round(v)}% used`;
+  const amount = w.unlimited ? "Unlimited" : used == null ? "Not known" : shown(used);
   const name = `limit-${id}-${w.name}`.replace(/[^\w-]/g, "_");
   const figure = el("b", tone ? "c-" + tone : null, amount);
-  if (!w.unlimited && used != null) roll(figure, name, used, v => `${Math.round(v)}% used`);
+  if (!w.unlimited && used != null) roll(figure, name, used, shown);
   row.append(label, figure);
-  const track = fillMeter(el("div", "track"), w.unlimited ? 0 : used ?? 0, amount, tone);
+  const track = fillMeter(el("div", w.asOf ? "track behind" : "track"), w.unlimited ? 0 : used ?? 0, amount, tone);
   track.style.viewTransitionName = name;
   track.setAttribute("aria-label", `${toolName} ${windowName(w).toLowerCase()}`);
   const parts = [];
   if (w.used != null && w.entitlement) parts.push(`${count(w.used)} of ${count(w.entitlement)} used.`);
   if (w.resetsAt) parts.push(`Resets ${when(w.resetsAt)}.`);
+  if (w.asOf) parts.push("More was used since, so it is higher now.");
   if (note) parts.push(note);
-  else if (w.runOutAt && w.resetsAt) parts.push(`At this pace you reach 100% at ${when(w.runOutAt)}, ${span(new Date(w.resetsAt) - new Date(w.runOutAt))} before it resets.`);
+  else if (!w.asOf && w.runOutAt && w.resetsAt) parts.push(`At this pace you reach 100% at ${when(w.runOutAt)}, ${span(new Date(w.resetsAt) - new Date(w.runOutAt))} before it resets.`);
   box.append(row, track, el("p", "note", parts.join(" ")));
   return box;
 }
@@ -483,6 +504,8 @@ function seatName(kind, seat) {
   return (state.accounts ?? []).some(a => a.kind === kind) ? "Another account" : "This computer";
 }
 
+const behind = (reading, w) => reading.usedSince ? { ...w, asOf: reading.observedAt ?? reading.at } : w;
+
 // prefix keeps another view's copy of a bar apart for view transitions. notes holds a note per window name.
 function seatRow(kind, reading, toolName, prefix = "", notes = null) {
   const row = el("div", "seat");
@@ -491,7 +514,7 @@ function seatRow(kind, reading, toolName, prefix = "", notes = null) {
   tag.append(name, sourceChip(reading));
   const grid = el("div", "windows");
   grid.append(...reading.windows.filter(w => w.usedPercent != null || w.unlimited)
-    .map(w => limitWindow(w, `${toolName} ${name}`, `${prefix}${kind}-${reading.seat ?? "default"}`, notes?.[w.name])));
+    .map(w => limitWindow(behind(reading, w), `${toolName} ${name}`, `${prefix}${kind}-${reading.seat ?? "default"}`, notes?.[w.name])));
   row.append(tag, grid);
   return row;
 }
@@ -518,7 +541,7 @@ function renderLimits() {
     if (!perSeat || limit.kind === "estimate") {
       const windows = (limit.windows ?? []).filter(w => w.usedPercent != null || w.unlimited);
       const grid = el("div", "windows");
-      if (windows.length) grid.append(...windows.map(w => limitWindow(w, toolName, key)));
+      if (windows.length) grid.append(...windows.map(w => limitWindow(behind(limit, w), toolName, key)));
       else if (limit.start && limit.end) grid.append(estimateWindow(limit));
       item.append(grid);
     }
@@ -549,6 +572,8 @@ function renderLimits() {
 const SWITCH_TOOLS = [["claude", "claude-code", "Claude Code"], ["codex", "codex", "Codex"], ["gemini", "gemini", "Gemini CLI"]];
 const SESSION_SOURCES = Object.fromEntries(SWITCH_TOOLS.map(([kind, source]) => [kind, source]));
 let switchTo = null;
+// The folder the person leaves, picked only when a tool has three or more. Until then it is the busiest one.
+let switchFrom = null;
 let switchAsk = null;
 let switchNow = null;
 let switchCopied = "";
@@ -565,34 +590,38 @@ function homeUse(kind, home) {
 }
 
 // One offer per tool with two or more found folders, busiest first, so switching is always within reach. Each starts
-// from its seat with the highest usage and is urgent once that seat is at or above the first alert mark. Targets come
-// with their own use, the most room first: below the mark from the lowest, then no reading, then at or above the mark.
+// from its seat with the highest usage, or from the folder the person picked when the tool has three or more, and is
+// urgent once that seat is at or above the first alert mark. Targets come with their own use, the most room first:
+// below the mark from the lowest, then no reading, then at or above the mark.
 function switchOffers() {
   const first = Math.min(...thresholdsOf());
   const offers = [];
   for (const [kind, , toolName] of SWITCH_TOOLS) {
     // A folder added by hand outside the usual names is read, but main refuses it as a switch target.
-    const homes = (state.accounts ?? []).filter(a => a.kind === kind && a.found);
+    const homes = (state.accounts ?? []).filter(a => a.kind === kind && a.found).map(home => ({ ...home, used: homeUse(kind, home) }));
     if (homes.length < 2) continue;
     const top = (state.limits?.[kind]?.bySeat ?? []).reduce((best, r) => !best || seatUse(r) > seatUse(best) ? r : best, null);
     // With no reading yet the default folder stands in, so the card still opens. Without a default folder, as when
     // every folder has a name of its own, the first one found does.
     const reading = top ?? { seat: null, windows: [] };
     const used = top ? seatUse(top) : null;
-    const from = seatHome(kind, reading.seat) ?? (top ? undefined : homes[0]);
+    const from = (homes.length > 2 ? homes.find(home => home.id === switchFrom) : null)
+      ?? seatHome(kind, reading.seat) ?? (top ? undefined : homes[0]);
     const rank = home => home.used === null ? 1 : home.used < first ? 0 : 2;
-    const targets = homes.filter(home => home !== from).map(home => ({ ...home, used: homeUse(kind, home) }))
-      .sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
-    offers.push({ kind, toolName, reading, used, from, targets, urgent: used !== null && used >= first, full: targets.every(home => rank(home) === 2), first,
+    const targets = homes.filter(home => home.id !== from?.id).sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
+    offers.push({ kind, toolName, reading, used, from, homes, targets, urgent: used !== null && used >= first, full: targets.every(home => rank(home) === 2), first,
       limited: LIMIT_TOOLS.some(([key]) => key === kind) });
   }
   return offers.sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
 }
 
 // The home folder is the one that holds the default Claude or Codex folder. A folder named by an environment variable
-// is a default too, but it can sit anywhere.
+// is a default too, but it can sit anywhere. Without a default folder, another account's folder found in home, as
+// ~/.claude-work, names it, since only home is searched for those.
 function homeFolder() {
-  const dir = (state.accounts ?? []).find(home => home.isDefault && /[\\/]\.(claude|codex)$/.test(home.dir))?.dir;
+  const accounts = state.accounts ?? [];
+  const dir = (accounts.find(home => home.isDefault && /[\\/]\.(claude|codex)$/.test(home.dir))
+    ?? accounts.find(home => home.found && !home.isDefault && /[\\/]\.(claude|codex)-[^\\/]+$/.test(home.dir)))?.dir;
   return dir ? dir.slice(0, Math.max(dir.lastIndexOf("/"), dir.lastIndexOf("\\"))) : null;
 }
 
@@ -618,19 +647,24 @@ function renderSwitch() {
   get("switch").hidden = !offers.length;
   if (!offers.length) return;
   // The folder picked decides the tool, so every tool with two folders stays reachable from one card.
-  const offer = offers.find(o => o.targets.some(home => home.id === switchTo)) ?? offers[0];
+  // A target picked as the folder to leave keeps its tool's offer.
+  const offer = offers.find(o => [o.from, ...o.targets].some(home => home?.id === switchTo)) ?? offers[0];
   const { kind, toolName, reading, used, from, targets } = offer;
   // Until the person picks one, the folder with the most room is picked.
   const to = targets.find(home => home.id === switchTo) ?? targets[0];
   const urgent = offers[0].urgent;
   // The steps never fold away under the person's focus, as when a limit resets while they read the command.
-  if (!urgent && [get("switch-pick"), get("switch-more")].some(node => node.contains(document.activeElement))) switchOpen = true;
+  if (!urgent && [get("switch-leave"), get("switch-pick"), get("switch-more")].some(node => node.contains(document.activeElement))) switchOpen = true;
   const open = urgent || switchOpen;
   const toggle = get("switch-open");
   toggle.hidden = urgent;
   toggle.setAttribute("aria-expanded", String(open));
   toggle.textContent = open ? "Hide the steps" : "Show the steps";
   get("switch-pick").hidden = get("switch-more").hidden = !open;
+  // Only a tool with three or more folders asks which one to leave. With two the other one is the only target.
+  const many = offer.homes.length > 2;
+  get("switch-leave").hidden = !open || !many;
+  text("switch-to-name", many ? "To" : "Folder");
   const seat = seatName(kind, reading.seat);
   const carry = offer.full ? `Every other ${toolName} folder is at or above ${offer.first}% too, so none has much room left.`
     : "You can carry on in another folder signed in to another of your accounts.";
@@ -640,16 +674,21 @@ function renderSwitch() {
     : !offer.limited ? `Usage Harbor reads no plan limit for ${toolName}. ${carry}`
     : used === null ? `No ${toolName} folder has a plan limit reading yet. ${carry}`
     : `${toolName} is busiest on ${seat}, at ${Math.round(used)}% of a plan limit. ${carry}`);
+  const option = (home, o) => {
+    const room = home.used !== null ? `${Math.round(home.used)}% used` : o.limited ? "no reading yet" : "no limit reading";
+    const item = el("option", null, `${homeTitle(home)} · ${room}`);
+    item.value = home.id;
+    return item;
+  };
+  const leave = get("switch-from");
+  if (many && (document.activeElement !== leave || leave.value !== from?.id)) {
+    leave.replaceChildren(...offer.homes.map(home => option(home, offer)));
+    leave.value = from?.id ?? "";
+  }
   const select = get("switch-to");
   // The options stay as they are under the person's focus, unless the folder they show is no longer the one the
   // command below goes to.
   if (document.activeElement !== select || select.value !== to.id) {
-    const option = (home, o) => {
-      const room = home.used !== null ? `${Math.round(home.used)}% used` : o.limited ? "no reading yet" : "no limit reading";
-      const item = el("option", null, `${homeTitle(home)} · ${room}`);
-      item.value = home.id;
-      return item;
-    };
     // With more than one tool the folders are grouped under the tool's name.
     select.replaceChildren(...offers.length < 2 ? targets.map(home => option(home, offer)) : offers.map(o => {
       const group = el("optgroup");
@@ -730,13 +769,14 @@ function renderWindowUse() {
   // A weekly window starts and ends on the same weekday, so a window of a day or more names its dates.
   const long = Date.parse(use.end) - Date.parse(use.start) >= 86400000;
   const at = value => (long ? started.format(new Date(value)) : when(value));
-  text("window-use-note", `${windowPick === "claude" ? "Claude Code" : "Codex"} ${name ? name + " window" : "window"}, ${at(use.start)} to ${at(use.end)}`);
+  text("window-use-note", `${windowPick === "claude" ? "Claude Code" : "Codex"} ${name ? name + " window" : "window"}, ${at(use.start)} to ${at(use.end)}${use.estimated ? ", estimated from your activity" : ""}`);
   roll(get("window-cost"), "window-cost", use.cost ?? 0, v => `${money(v)} across ${plural(use.calls ?? 0, "call", "calls")}`);
 
   const ranked = (rows, id, name, sub, mark = () => null, chip = () => null) => {
     const top = Math.max(0, ...rows.map(r => r.cost)) || 1;
     get(id).replaceChildren(...rows.map(r => {
       const item = rankItem(name(r), sub(r), r.cost, [["vital", Math.max(2, r.cost / top * 100)]], mark(r));
+      if (noPrice(r)) item.querySelector(".cost").textContent = "No price";
       const tag = chip(r);
       if (tag) item.querySelector(".name").append(tag);
       return item;
@@ -779,13 +819,24 @@ function renderWindowUse() {
 function renderChart() {
   const buckets = state.series?.buckets ?? [];
   const hourly = state.series?.unit === "hour";
-  const totals = Object.fromEntries((state.tools ?? []).map(t => [t.id, t]));
+  // A row arrives per source and client, and every relay client is one series, so the legend sums them per tool.
+  const totals = {};
+  for (const t of state.tools ?? []) {
+    const sum = totals[t.id.startsWith("relay:") ? "relay" : t.id] ??= { cost: 0, calls: 0, unpriced: 0 };
+    sum.cost += t.cost ?? 0;
+    sum.calls += t.calls ?? 0;
+    sum.unpriced += t.unpriced ?? 0;
+  }
   get("legend").replaceChildren(...TOOL_IDS.filter(id => totals[id]?.cost > 0 || totals[id]?.calls > 0).map(id => {
     const item = el("li");
-    item.append(swatch(id), logo(id, TOOL_NAMES[id]), TOOL_NAMES[id], el("b", null, money(totals[id].cost)));
+    item.append(swatch(id), logo(id, TOOL_NAMES[id]), TOOL_NAMES[id], el("b", null, costText(totals[id])));
     return item;
   }));
   text("daily-title", hourly ? "Today, hour by hour" : "Every day, by tool");
+  // Usage copied from servers is part of every number here, so one line says how much came from each.
+  const remote = (state.servers ?? []).filter(server => server.calls > 0);
+  get("remote-note").hidden = !remote.length;
+  text("remote-note", remote.length ? "From servers: " + remote.map(server => `${server.label} ${money(server.cost)} (${plural(server.calls, "call", "calls")})`).join(", ") : "");
   const max = Math.max(0, ...buckets.map(b => b.total || 0));
   const empty = !max;
   get("chart").hidden = empty;
@@ -839,7 +890,7 @@ function renderChart() {
   }
   const peak = buckets.reduce((a, b) => b.total > a.total ? b : a);
   get("chart").setAttribute("aria-label", `${hourly ? "Cost by hour today" : `Daily cost for the last ${range} days`}, stacked by tool. `
-    + `Highest ${money(peak.total)} at ${peak.label}.${showAverage ? ` 7 day average ${money(average)}.` : ""} Use the arrow keys to read each ${hourly ? "hour" : "day"}.`);
+    + `Highest ${money(peak.total)} at ${hourly ? bucketLabel(peak) : peak.label}.${showAverage ? ` 7 day average ${money(average)}.` : ""} Use the arrow keys to read each ${hourly ? "hour" : "day"}.`);
 }
 
 function rankItem(name, sub, cost, meterParts, mark) {
@@ -881,7 +932,9 @@ function renderModels() {
   const top = Math.max(...models.map(m => m.cost), 0) || 1;
   get("models").replaceChildren(...shownRows("models", models, 6, "models").map(m => {
     const width = Math.max(2, m.cost / top * 100);
-    const item = rankItem(m.name, (m.tools ?? []).join(", "), m.cost, [[m.vital ? "vital" : "minor", width]], makerLogo(m.name));
+    // A model with some calls priced still says how many have no price, before the tool names that can run long.
+    const some = m.cost > 0 && m.unpriced > 0 ? `${plural(m.unpriced, "call has", "calls have")} no price · ` : "";
+    const item = rankItem(m.name, some + (m.tools ?? []).join(", "), m.cost, [[m.vital ? "vital" : "minor", width]], makerLogo(m.name));
     if (m.vital) item.querySelector(".name").append(el("span", "sr", "Part of the top 80%"));
     if (!(m.cost > 0)) item.querySelector(".cost").textContent = "No price";
     return item;
@@ -988,7 +1041,7 @@ function level(value, max) {
 function renderActivity() {
   const sessions = state.sessions ?? [];
   text("activity-kicker", `182 days kept · ${plural(sessions.length, "session", "sessions")} ${range === 1 ? "today" : `in the last ${range} days`}`);
-  for (const chip of document.querySelectorAll("[data-tool]")) chip.setAttribute("aria-pressed", String(chip.dataset.tool === tool));
+  renderTools(sessions);
 
   const days = state.calendar ?? [];
   const max = Math.max(0, ...days.map(d => d.cost));
@@ -1066,7 +1119,7 @@ function renderSessions() {
     row.append(where, who, el("td", null, s.model ?? "Unknown model"),
       el("td", "muted", started.format(new Date(s.startedAt))),
       el("td", "muted", s.endedAt ? duration(new Date(s.endedAt) - new Date(s.startedAt)) : ""),
-      tokens, el("td", "num strong", money(s.cost)));
+      tokens, el("td", "num strong", costText(s)));
     return row;
   }));
   const empty = get("sessions-empty");
@@ -1074,6 +1127,24 @@ function renderSessions() {
   empty.textContent = all.length ? "No sessions match. Try another tool, another app or a shorter search." : "No sessions in this range yet.";
   get("more-sessions").hidden = rows.length <= shown;
   text("more-sessions", `Show ${Math.min(50, rows.length - shown)} more`);
+}
+
+// All tools plus each tool with a session in range, and the one picked so a filter never vanishes under the person.
+// Rebuilt only when that set changes, so focus stays on its chip.
+function renderTools(sessions) {
+  const values = TOOL_IDS.filter(id => id === tool || sessions.some(s => s.source === id));
+  const chips = get("tool-chips");
+  const key = values.map(id => id + "=" + TOOL_NAMES[id]).join("\n");
+  if (chips.dataset.values !== key) {
+    chips.dataset.values = key;
+    chips.replaceChildren(...["", ...values].map(value => {
+      const chip = el("button", null, value ? TOOL_NAMES[value] : "All tools");
+      chip.type = "button";
+      chip.dataset.tool = value;
+      return chip;
+    }));
+  }
+  for (const chip of chips.children) chip.setAttribute("aria-pressed", String(chip.dataset.tool === tool));
 }
 
 // All apps plus each app that started a session in range. Rebuilt only when that set changes, so focus stays on its chip.
@@ -1098,7 +1169,7 @@ function showSession(s) {
   text("sheet-kicker", s.tool ?? TOOL_NAMES[s.source] ?? s.source);
   text("sheet-title", s.folder ?? "No folder");
   const facts = el("dl", "facts");
-  for (const [term, value] of [["Cost", money(s.cost)], ["Branch", s.branch ?? "No branch"], ["Model", s.model ?? "Unknown model"],
+  for (const [term, value] of [["Cost", costText(s)], ["Branch", s.branch ?? "No branch"], ["Model", s.model ?? "Unknown model"],
     ["Started", started.format(new Date(s.startedAt))], ["Length", s.endedAt ? duration(new Date(s.endedAt) - new Date(s.startedAt)) : "Not known"],
     ["Input", `${compact(s.input)} tokens`], ["From cache", s.input > 0 ? percent((s.cached ?? 0) / s.input) : "None"],
     ["Output", `${compact(s.output)} tokens`], ...(s.account ? [["Account", s.account]] : [])]) {
@@ -1350,7 +1421,11 @@ function renderSuggestions() {
 function renderBudgets() {
   const relay = state.relay ?? {};
   const paused = !!state.settings?.relayPaused;
-  get("relay-on").checked = !paused;
+  // A relay that did not start serves nothing, so the switch reads off and no address is offered, as another program may hold the port.
+  const down = !relay.running;
+  get("relay-on").checked = !paused && !down;
+  get("relay-on").disabled = down;
+  get("relay-urls").hidden = get("relay-snippet").hidden = down;
   const line = get("relay-state");
   line.className = "note" + (relay.error ? " c-clay" : "");
   line.textContent = relay.error ? relay.error
@@ -1380,7 +1455,9 @@ function renderBudgets() {
     if (call.keyHint) app.append(el("span", "muted", " " + call.keyHint));
     const ok = call.status >= 200 && call.status < 300;
     const result = call.status === 429 ? "429 Stopped by limit" : ok ? `${call.status} OK` : `${call.status} Error`;
-    row.append(el("td", "muted", clockSeconds.format(new Date(call.at))), app, el("td", null, call.model ?? call.endpoint),
+    // A call from before today carries its day, so it does not read as today's.
+    const at = new Date(call.at);
+    row.append(el("td", "muted", at.toDateString() === new Date().toDateString() ? clockSeconds.format(at) : started.format(at)), app, el("td", null, call.model ?? call.endpoint),
       el("td", ok ? null : "c-clay", result), el("td", "num muted", call.milliseconds == null ? "" : `${number.format(call.milliseconds)} ms`),
       el("td", "num strong", money(call.cost)));
     return row;
@@ -1451,6 +1528,7 @@ function renderSettings() {
   renderThresholds();
   renderAccounts();
   renderFolderTools();
+  renderServers();
   get("check-updates").checked = settings.checkUpdates !== false;
   for (const radio of document.querySelectorAll("[name=theme]")) radio.checked = radio.value === (settings.theme ?? "system");
   const sources = state.sources ?? [];
@@ -1542,7 +1620,8 @@ function renderGeneral(settings) {
   } else text("bill-report", saved ? "Key saved. Press Save and sync to read the last 7 days." : "Not synced yet.");
 
   const login = get("open-at-login");
-  login.checked = !!settings.openAtLogin;
+  // Where the system cannot open apps at login the switch reads off, as nothing will open.
+  login.checked = !!settings.openAtLogin && settings.loginItemSupported !== false;
   login.disabled = settings.loginItemSupported === false;
   get("login-note").hidden = settings.loginItemSupported !== false;
   get("tray-title").checked = !!settings.trayTitle;
@@ -1585,8 +1664,9 @@ function renderAccounts() {
       const add = el("button", "btn small", "Add");
       add.type = "button";
       add.setAttribute("aria-label", `Add the ${home.label} ${TOOL_NAMES[sourceId]} folder`);
+      add.dataset.key = "home:" + home.id;
       add.addEventListener("click", () => void act(add, () => harbor.addHome(home.kind, home.id),
-        `Added the ${home.label} folder. Its calls are grouped under that name.`));
+        `Added the ${home.label} folder. Its calls are grouped under that name.`).then(() => refocus(add.dataset.key, "add-folder")));
       item.append(add);
     }
     return item;
@@ -1624,14 +1704,65 @@ function folderParts(source, sources, settings) {
       const remove = el("button", "btn small", "Remove");
       remove.type = "button";
       remove.setAttribute("aria-label", `Remove the ${folder.label} folder from ${source.name}`);
+      remove.dataset.key = "folder:" + folder.id;
       remove.addEventListener("click", () => void act(remove, () => harbor.removeFolder(folder.id),
-        `Stopped reading the ${folder.label} folder. Numbers already counted stay.`));
+        `Stopped reading the ${folder.label} folder. Numbers already counted stay.`).then(() => refocus(remove.dataset.key, "add-folder")));
       item.append(what, remove);
       return item;
     }));
     parts.push(list);
   }
+  // What each server holds of this tool. A server is removed as a whole, in Remote servers.
+  const remote = sources.filter(s => s.id === source.id && s.server);
+  if (remote.length) {
+    const list = el("ul", "folders");
+    list.append(...remote.map(read => {
+      const item = el("li");
+      const what = el("span");
+      what.append(el("b", null, read.account), " · server", el("span", "muted", ` · ${plural(read.rows ?? 0, "call", "calls")}${read.lastAt ? " · latest " + ago(read.lastAt) : ""}`));
+      item.append(what);
+      return item;
+    }));
+    parts.push(list);
+  }
   return parts;
+}
+
+// One row per server with its last sync in plain words. Redrawn only when a row's words change, so a refresh never
+// takes keyboard focus off its buttons.
+let serversKey = null;
+function renderServers() {
+  const rows = (state.servers ?? []).map(server => ({ ...server,
+    chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.lastAt ? "Synced" : "Waiting",
+    line: server.lastAt ? `Last sync ${ago(server.lastAt)} · ${plural(server.files, "file", "files")} copied · ${plural(server.calls, "call", "calls")} in this range` : "Not synced yet" }));
+  const key = JSON.stringify(rows);
+  if (key === serversKey) return;
+  serversKey = key;
+  get("servers").replaceChildren(...rows.map(server => {
+    const item = el("li");
+    const body = el("div", "body");
+    const title = el("p", null, server.host);
+    title.append(el("span", server.chip === "Problem" ? "chip stop" : server.chip === "Synced" ? "chip" : "chip off", server.chip));
+    body.append(title, el("p", null, server.line));
+    if (server.error) body.append(el("p", "error", server.error));
+    const actions = el("span", "actions");
+    const sync = el("button", "btn small", "Sync now");
+    sync.type = "button";
+    sync.disabled = server.syncing;
+    sync.setAttribute("aria-label", `Sync ${server.host} now`);
+    sync.dataset.key = "server-sync:" + server.id;
+    sync.addEventListener("click", () => void act(sync, () => harbor.syncServer(server.id), `The sync with ${server.host} ended. Its row shows the result.`)
+      .then(() => refocus(sync.dataset.key, "server-host")));
+    const remove = el("button", "btn small", "Remove");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Remove the server ${server.host}`);
+    remove.dataset.key = "server-remove:" + server.id;
+    remove.addEventListener("click", () => void act(remove, () => harbor.removeServer(server.id),
+      `Removed ${server.host} and deleted its copied logs. Numbers already counted stay.`).then(() => refocus(remove.dataset.key, "server-host")));
+    actions.append(sync, remove);
+    item.append(body, actions);
+    return item;
+  }));
 }
 
 // The bridge control's name says which folder it changes, as several folders each have one.
@@ -1662,10 +1793,11 @@ function renderStatusline() {
       button.type = "button";
       button.disabled = !folder.available && !folder.installed;
       button.setAttribute("aria-label", bridgeName(folder));
+      button.dataset.key = "bridge:" + folder.id;
       const place = folder.isDefault ? "the default folder" : `the ${folder.label} folder`;
       button.addEventListener("click", () => void act(button, () => harbor.setStatusline(!folder.installed, folder.id), !folder.installed
         ? `Added the limits line to Claude Code in ${place}. Real numbers arrive the next time it runs.`
-        : `Removed the limits line from ${place}. Its statusline is back to how it was.`));
+        : `Removed the limits line from ${place}. Its statusline is back to how it was.`).then(() => refocus(button.dataset.key)));
       item.append(swatch("claude-code"), body, button);
       return item;
     }));
@@ -1796,8 +1928,10 @@ function renderOnboarding() {
     s.reading ? "Reading" : s.found ? "Done" : "Not found", !s.found)),
   foundItem("relay", "API keys through the relay", "Optional. Hard daily limits for scripts and apps that use an API key", "Set up later", true));
   const settings = state.settings ?? {};
-  get("ob-login").checked = !!settings.openAtLogin;
+  // Where the system cannot open apps at login the switch reads off and says why, as Settings does.
+  get("ob-login").checked = !!settings.openAtLogin && settings.loginItemSupported !== false;
   get("ob-login").disabled = settings.loginItemSupported === false;
+  get("ob-login-note").hidden = settings.loginItemSupported !== false;
   get("ob-tray").checked = !!settings.trayTitle;
   const line = state.statusline ?? {};
   get("ob-statusline-row").hidden = !line.available && !line.installed;
@@ -1833,9 +1967,10 @@ for (const [id, across, down] of [["chart", 1, 0], ["calendar", 7, 1], ["rhythm"
     pick(chart, Number(chart.dataset.at) + step)?.scrollIntoView({ block: "nearest", inline: "nearest" });
   });
 }
-for (const chip of document.querySelectorAll("[data-tool]")) {
-  chip.addEventListener("click", () => { tool = chip.dataset.tool; shown = 50; morph(renderActivity); });
-}
+get("tool-chips").addEventListener("click", event => {
+  const chip = event.target.closest("[data-tool]");
+  if (chip) { tool = chip.dataset.tool; shown = 50; morph(renderActivity); }
+});
 get("app-chips").addEventListener("click", event => {
   const chip = event.target.closest("[data-app]");
   if (chip) { app = chip.dataset.app; shown = 50; morph(renderSessions); }
@@ -1912,7 +2047,8 @@ get("bill-form").addEventListener("submit", event => {
     projectEdited = false;
   }, "Synced with OpenAI.");
 });
-get("open-at-login").addEventListener("change", event => void act(null, () => harbor.setSetting("openAtLogin", event.target.checked)));
+get("open-at-login").addEventListener("change", event => void act(null, () => harbor.setSetting("openAtLogin", event.target.checked),
+  event.target.checked ? "Usage Harbor opens when you log in." : "Usage Harbor no longer opens when you log in."));
 get("check-updates").addEventListener("change", event => void act(null, () => harbor.setSetting("checkUpdates", event.target.checked),
   event.target.checked ? "Usage Harbor looks for updates now, every hour and when the computer wakes." : "Usage Harbor no longer looks for updates."));
 get("open-release").addEventListener("click", event => void act(event.currentTarget, () => harbor.openRelease()));
@@ -1957,6 +2093,23 @@ get("folder-form").addEventListener("submit", async event => {
     button.disabled = false;
   }
 });
+get("server-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  const host = get("server-host").value.trim();
+  text("server-error", "");
+  button.disabled = true;
+  try {
+    await harbor.addServer(host);
+    get("server-form").reset();
+    say(`Added ${host}. The first sync is running.`);
+  } catch (error) {
+    text("server-error", errorText(error));
+  } finally {
+    button.disabled = false;
+  }
+  await refresh();
+});
 get("switch-open").addEventListener("click", () => {
   switchOpen = !switchOpen;
   renderSwitch();
@@ -1967,6 +2120,10 @@ get("switch-to").addEventListener("change", event => {
   get("switch-flow").className = "flow phase-open";
   void get("switch-flow").offsetWidth;
   switchFlow = "picked";
+  renderSwitch();
+});
+get("switch-from").addEventListener("change", event => {
+  switchFrom = event.target.value;
   renderSwitch();
 });
 for (const radio of document.querySelectorAll("[name=switch-shell]")) radio.addEventListener("change", () => { shell = radio.value; renderSwitch(); renderBudgets(); });
@@ -1981,7 +2138,9 @@ get("switch-copy").addEventListener("click", async event => {
   try {
     const result = await harbor.copySession(input);
     copied = Boolean(result.copied);
-    note = switchProse(copied ? `Copied the session file to ${result.copied}.` : result.error, toolName);
+    const done = result.same ? `The session file at ${result.copied} is already up to date.`
+      : result.updated ? `Added the newer turns to the session file at ${result.copied}.` : `Copied the session file to ${result.copied}.`;
+    note = switchProse(copied ? done : result.error, toolName);
   } catch (error) {
     note = switchProse(errorText(error), toolName);
   }
@@ -1997,11 +2156,20 @@ get("switch-copy").addEventListener("click", async event => {
 });
 get("codex-check").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheck", event.target.checked),
   event.target.checked ? "The Codex check is on." : "The Codex check is off."));
-get("codex-check-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.checkCodexNow()));
-get("tray-title").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked)));
-for (const radio of document.querySelectorAll("[name=theme]")) radio.addEventListener("change", () => void act(null, () => harbor.setSetting("theme", radio.value)));
-get("export-csv").addEventListener("click", event => void act(event.currentTarget, () => harbor.exportCsv()));
-get("show-folder").addEventListener("click", event => void act(event.currentTarget, () => harbor.showDataFolder()));
+get("codex-check-now").addEventListener("click", event => void act(event.currentTarget, async () => {
+  const check = await harbor.checkCodexNow();
+  say(check?.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"] : "Codex answered.", !!check?.error);
+}));
+get("tray-title").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked),
+  event.target.checked ? "Today's spend shows in the menu bar." : "Today's spend no longer shows in the menu bar."));
+for (const radio of document.querySelectorAll("[name=theme]")) radio.addEventListener("change", () => void act(null, () => harbor.setSetting("theme", radio.value),
+  radio.value === "system" ? "Appearance follows the system." : `Appearance is ${radio.value}.`));
+// A closed save dialog writes nothing, so it clears the line instead of naming a file.
+get("export-csv").addEventListener("click", event => void act(event.currentTarget, async () => {
+  const file = await harbor.exportCsv();
+  say(file ? `Saved your usage to ${tilde(file)}.` : "");
+}));
+get("show-folder").addEventListener("click", event => void act(event.currentTarget, () => harbor.showDataFolder(), "Opened the data folder."));
 
 get("ob-login").addEventListener("change", event => void act(null, () => harbor.setSetting("openAtLogin", event.target.checked)));
 get("ob-tray").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked)));
@@ -2009,7 +2177,8 @@ get("ob-statusline").addEventListener("change", event => void act(null, () => ha
 get("finish").addEventListener("click", event => {
   history.replaceState(null, "", "#overview");
   route(false);
-  void act(event.currentTarget, () => harbor.finishOnboarding());
+  // The Finish button hides with the first-run page, so focus lands on the Overview heading once the page shows.
+  void act(event.currentTarget, () => harbor.finishOnboarding()).then(() => { if (!state.firstRun) route(true); });
 });
 
 harbor.onChange(refresh);

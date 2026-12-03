@@ -1,7 +1,7 @@
 'use strict';
 
 const path = require('node:path');
-const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, NO_LIMITS, seatHash } = require('./jsonl.cjs');
+const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, seatHash } = require('./jsonl.cjs');
 
 const LINE_TYPE = /"type":"([a-z_]+)"/;
 const WANTED = new Set(['session_meta', 'turn_context', 'token_usage_record']);
@@ -128,10 +128,24 @@ async function importCodex({ home, env, state, commit, onProgress, only, extra }
   summary.found = roots.length > 0;
   // Codex compresses older rollouts to .jsonl.zst, which hold most of a long-time user's history.
   const accounts = collect(roots, ['.jsonl', '.jsonl.zst'], only);
-  const limits = limitTracker('codex');
+  const own = limitTracker('codex');
+  // An added folder's readings are kept per seat and stored as another account's, so each one ranks its own folder.
+  const seats = new Map();
+  const added = (account, ctx) => {
+    // A rollout without an account id goes under one id per folder, so it never lands on another account's seat.
+    const seat = ctx.seat ?? seatHash(`codex-folder:${account}`);
+    if (!seats.has(seat)) seats.set(seat, limitTracker('codex'));
+    return { offer: (value) => seats.get(seat).offer({ ...value, seat, isDefault: false, account }) };
+  };
+  const limits = {
+    take() {
+      const all = [own, ...seats.values()].map((tracker) => tracker.take()?.codex).filter(Boolean);
+      return all.length ? { codex: all } : null;
+    },
+  };
   const source = {
     id: 'codex', keyPrefix: 'codex', wants, newCtx,
-    onLine: (line, ctx, emit, file) => onLine(line, ctx, emit, accounts.get(file) === null ? limits : NO_LIMITS),
+    onLine: (line, ctx, emit, file) => onLine(line, ctx, emit, accounts.get(file) === null ? own : added(accounts.get(file), ctx)),
   };
   await importFiles({ source, files: [...accounts.keys()], state, commit, summary, onProgress, limits, accounts });
   const last = limits.take();

@@ -1,8 +1,8 @@
 "use strict";
 // Switch helper: the command that resumes a session under another profile, and the opt-in copy of one session file.
 // It never reads or writes a login or settings file and never runs a tool. The user runs the command.
-const { closeSync, constants, copyFileSync, existsSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync, statSync,
-  writeFileSync } = require("node:fs");
+const { closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync,
+  statSync, writeFileSync, writeSync } = require("node:fs");
 const { basename, dirname, join, relative, resolve, sep } = require("node:path");
 
 // listed: a session file's name. idOf: its session id. folder: the folder a session file must sit in, when the root
@@ -128,6 +128,45 @@ function holds(file, test) {
 const sessionFiles = (t, dir, named) => find(join(dir, t.root), t.depth, named)
   .filter(file => (!t.folder || basename(dirname(file)) === t.folder) && !(file.endsWith(".json") && existsSync(file + "l")));
 
+// Whether file starts with every byte of head, read a chunk at a time so neither is held whole.
+function startsWith(file, head) {
+  const size = statSync(head).size;
+  if (size > statSync(file).size) return false;
+  const a = openSync(file, "r"), b = openSync(head, "r");
+  try {
+    const x = Buffer.alloc(1 << 20), y = Buffer.alloc(1 << 20);
+    for (let at = 0, got; at < size; at += got) {
+      got = readSync(b, y, 0, Math.min(y.length, size - at), at);
+      if (got <= 0 || readSync(a, x, 0, got, at) !== got || !x.subarray(0, got).equals(y.subarray(0, got))) return false;
+    }
+    return true;
+  } finally {
+    closeSync(a);
+    closeSync(b);
+  }
+}
+
+// Adds what file holds past byte at to the end of target.
+function appendFrom(file, target, at) {
+  const a = openSync(file, "r"), b = openSync(target, "a");
+  try {
+    const chunk = Buffer.alloc(1 << 20);
+    for (let got; (got = readSync(a, chunk, 0, chunk.length, at)) > 0; at += got) writeSync(b, chunk, 0, got);
+  } finally {
+    closeSync(a);
+    closeSync(b);
+  }
+}
+
+const FAILED = {
+  EEXIST: "The target already has a file there, so nothing was copied.",
+  EACCES: "Usage Harbor may not write to that folder, so nothing was copied.",
+  EPERM: "Usage Harbor may not write to that folder, so nothing was copied.",
+  EROFS: "That folder is read only, so nothing was copied.",
+  ENOENT: "That folder is gone, so nothing was copied.",
+  ENOSPC: "The disk is full, so nothing was copied.",
+};
+
 function copySession({ tool, fromDir, toDir, sessionId }) {
   try {
     const t = toolFor(tool, sessionId);
@@ -139,12 +178,23 @@ function copySession({ tool, fromDir, toDir, sessionId }) {
     let existing = dirname(target);
     while (!existsSync(existing)) existing = dirname(existing);
     if (!inside(to, realpathSync(existing))) return { error: `A link under ${to} points outside it, so nothing was copied.` };
+    // The way back finds the copy made on the way out. The tools only add to a session file, so when the source starts
+    // with that copy, only the turns added since are written after it. Its own bytes are never changed.
+    const old = lstatSync(target, { throwIfNoEntry: false });
+    if (old) {
+      if (!old.isFile() || !startsWith(found[0], target)) {
+        return { error: "The target already has a different copy of this session, so nothing was copied. Resume it in the folder you used last." };
+      }
+      if (old.size === statSync(found[0]).size) return { copied: target, same: true };
+      appendFrom(found[0], target, old.size);
+      return { copied: target, updated: true };
+    }
     mkdirSync(dirname(target), { recursive: true });
     if (marker) writeFileSync(marker.file, marker.text, { flag: "wx" });
     copyFileSync(found[0], target, constants.COPYFILE_EXCL);
     return { copied: target };
   } catch (err) {
-    return { error: err.code === "EEXIST" ? "The target already has a file there, so nothing was copied." : err.message };
+    return { error: FAILED[err.code] ?? err.message };
   }
 }
 

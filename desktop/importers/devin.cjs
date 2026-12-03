@@ -120,9 +120,11 @@ async function importStore({ file, account }, { state, commit, summary }) {
   }
 }
 
-async function importDevin({ home, env, state, commit, only, extra }) {
+async function importDevin({ home, env, platform, state, commit, only, extra }) {
   const cli = (base) => path.join(base, 'devin', 'cli');
   const dirs = [
+    // Windows keeps it under %APPDATA%\devin\cli: https://docs.devin.ai/federal/air-gapped/on-disk-formats (one third-party guide says ~/.local/share, still read below).
+    ...(platform === 'win32' ? [{ dir: cli(env?.APPDATA || path.join(home, 'AppData', 'Roaming')), account: null }] : []),
     { dir: cli(env?.XDG_DATA_HOME || path.join(home, '.local', 'share')), account: null },
     ...extraRoots(extra, 'devin-cli', (base) => [cli(path.join(base, '.local', 'share')), cli(base)]),
   ];

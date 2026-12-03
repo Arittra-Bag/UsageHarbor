@@ -182,8 +182,8 @@ test("commitImport stores rows, read positions and limits together or not at all
     start: "2026-11-29T11:00:00.000Z", runOutAt: null };
   assert.deepEqual(report.limits.codex, { kind: "actual", at: "2026-11-29T11:00:00.000Z", origin: "log",
     observedAt: "2026-11-29T11:00:00.000Z", seat: null, plan: "plus", ...window, windows: [window],
-    end: window.resetsAt, cost: null, calls: null,
-    bySeat: [{ seat: null, windows: [window], origin: "log", observedAt: "2026-11-29T11:00:00.000Z", kind: "actual" }] });
+    end: window.resetsAt, cost: null, calls: null, usedSince: false,
+    bySeat: [{ seat: null, windows: [window], origin: "log", observedAt: "2026-11-29T11:00:00.000Z", kind: "actual", usedSince: false }] });
   // Once the window has reset, the old percentage is hidden until Codex logs a new one.
   assert.equal(ledger.report({ now: new Date("2026-11-29T16:00:00.000Z"), days: 1, timeZone: "UTC" }).limits.codex, null);
 });
@@ -252,7 +252,8 @@ test("daily caps count relay spend over 24 hours and reuse a sum within one seco
   assert.equal(ledger.budget("codex", later).cap, 10);
   ledger.setCap("codex", null);
   assert.equal(ledger.budget("codex", later), null);
-  assert.deepEqual(ledger.report({ now: later, days: 1, timeZone: "UTC" }).budgets, []);
+  // An app that used the relay keeps its row with no limit, so a first limit can be set.
+  assert.deepEqual(ledger.report({ now: later, days: 1, timeZone: "UTC" }).budgets, [{ client: "codex", cap: null, spent: 5.5, unpriced: 1, stopped: false }]);
 });
 
 test("budget reuses a client's sum within one second", t => {
@@ -341,7 +342,7 @@ test("report ranks models, tools, projects and sessions and forecasts from 56 fu
   assert.deepEqual(report.tools.map(tool => [tool.id, tool.name, tool.cost]), [["claude-code", "Claude Code", 7], ["codex", "Codex", 2], ["relay:Claude Code", "Claude Code", 1]]);
   assert.deepEqual(report.projects.map(project => [project.name, project.sessions, project.cost]), [["a", 1, 7], ["b", 1, 2]]);
   assert.deepEqual({ ...report.sessions[0] }, { id: "s1", source: "claude-code", tool: "Claude Code", folder: "a", branch: null, model: "opus",
-    startedAt: "2026-11-30T09:00:00.000Z", endedAt: "2026-11-30T09:05:00.000Z", input: 7_000_000, cached: 0, output: 0, cost: 7, via: null });
+    startedAt: "2026-11-30T09:00:00.000Z", endedAt: "2026-11-30T09:05:00.000Z", input: 7_000_000, cached: 0, output: 0, cost: 7, unpriced: 0, via: null });
   assert.equal(report.insights.priciestSession.id, "s1");
   assert.equal(report.insights.forecast, null);
   assert.equal(report.firstRun, false);
@@ -567,8 +568,8 @@ test("limits normalize each source's shape with start, run out time and the bind
     entitlement: 300, resetsAt: "2026-12-01T00:00:00Z", unlimited: false }] });
   let { limits } = ledger.report({ now: new Date(now), days: 1, timeZone: "UTC" });
   const { bySeat, ...claude } = limits.claude;
-  assert.deepEqual(bySeat, [{ seat: null, windows: claude.windows, origin: "statusline", observedAt: iso(now), kind: "actual" }]);
-  assert.deepEqual(claude, { kind: "actual", at: iso(now), origin: "statusline", observedAt: iso(now), seat: null,
+  assert.deepEqual(bySeat, [{ seat: null, windows: claude.windows, origin: "statusline", observedAt: iso(now), kind: "actual", usedSince: false }]);
+  assert.deepEqual(claude, { kind: "actual", at: iso(now), origin: "statusline", observedAt: iso(now), seat: null, usedSince: false,
     plan: null, name: "5 hour", usedPercent: 50, windowMinutes: 300,
     resetsAt: iso(now + 3 * HOUR), runOutAt: iso(now + 2 * HOUR), start: iso(now - 2 * HOUR), end: iso(now + 3 * HOUR), cost: null, calls: null,
     windows: [
@@ -626,7 +627,7 @@ test("window use splits the binding window's calls and lists costly cache misses
   assert.equal(windowUse.codex, null);
   const use = windowUse.claude;
   assert.deepEqual([use.name, use.start, use.end, use.cost, use.calls], ["5 hour", "2026-11-30T10:00:00.000Z", "2026-11-30T15:00:00.000Z", 4, 3]);
-  assert.deepEqual(use.bySession, [{ session: "s1", folder: "a", via: null, cost: 3, calls: 2 }, { session: "s2", folder: "b", via: null, cost: 1, calls: 1 }]);
+  assert.deepEqual(use.bySession, [{ session: "s1", folder: "a", via: null, cost: 3, calls: 2, unpriced: 0 }, { session: "s2", folder: "b", via: null, cost: 1, calls: 1, unpriced: 0 }]);
   assert.deepEqual(use.byProject, [{ name: "a", cost: 3 }, { name: "b", cost: 1 }]);
   assert.deepEqual(use.byModel, [{ name: "haiku", cost: 2 }, { name: "opus", cost: 2 }]);
   // Codex and older rows carry no agent, which counts as the main agent.
@@ -653,4 +654,36 @@ test("a second account stays out of the default account's Claude window and limi
   assert.equal(report.windowUse.claude.calls, 1);
   assert.deepEqual(report.windowUse.claude.bySession.map(entry => entry.session), ["main-session"]);
   assert.deepEqual(JSON.parse(JSON.stringify(ledger.limits(now))), JSON.parse(JSON.stringify(report.limits)));
+});
+
+test("the Claude app's window falls back to the activity block and an old reading with calls since is a floor", t => {
+  const ledger = priced(t);
+  const windows = [{ name: "5 hour", usedPercent: 3, resetsAt: null, windowMinutes: 300 }, { name: "weekly", usedPercent: 64, resetsAt: null, windowMinutes: 10080 }];
+  ledger.insert([row({ extId: "early", at: "2026-11-30T11:55:00.000Z", session: "s1" })]);
+  ledger.setLimit("claude", { at: "2026-11-30T12:06:00.000Z", origin: "claude-app", windows });
+  const report = when => ledger.report({ now: new Date(when), days: 1, timeZone: "UTC" });
+  // The app's numbers carry no reset time, so the window is the 5 hour block that started with the first call.
+  const use = report("2026-11-30T12:16:00.000Z").windowUse.claude;
+  assert.deepEqual([use.name, use.start, use.end, use.estimated, use.cost], ["5 hour", "2026-11-30T11:00:00.000Z", "2026-11-30T16:00:00.000Z", true, 1]);
+  assert.equal(report("2026-11-30T12:16:00.000Z").limits.claude.origin, "claude-app");
+  ledger.insert([row({ extId: "after", at: "2026-11-30T12:10:00.000Z", session: "s1" })]);
+  // Ten minutes old is still current. Past 15 minutes with a call after it, the reading is a floor.
+  assert.equal(report("2026-11-30T12:16:00.000Z").limits.claude.usedSince, false);
+  const later = report("2026-11-30T12:30:00.000Z").limits.claude;
+  assert.deepEqual([later.usedSince, later.bySeat.map(seat => seat.usedSince)], [true, [true]]);
+  // A reading with reset times keeps its own window, not the estimate.
+  ledger.setLimit("claude", { at: "2026-11-30T12:29:00.000Z", origin: "statusline", windows: [{ name: "5 hour", usedPercent: 30, resetsAt: "2026-11-30T16:50:00.000Z", windowMinutes: 300 }] });
+  const live = report("2026-11-30T12:30:00.000Z");
+  assert.deepEqual([live.limits.claude.usedSince, live.windowUse.claude.start, live.windowUse.claude.estimated], [false, "2026-11-30T11:50:00.000Z", false]);
+});
+
+test("calls from another folder never mark the default account's reading as behind", t => {
+  const ledger = priced(t);
+  const seat = ledger.upsertSeat({ seat: "org-work", source: "claude", account: "Work", label: "Work" });
+  const weekly = percent => [{ name: "weekly", usedPercent: percent, resetsAt: null, windowMinutes: 10080 }];
+  ledger.setLimit("claude", { at: "2026-11-30T12:00:00.000Z", origin: "claude-app", windows: weekly(64) });
+  ledger.setLimit("claude", { at: "2026-11-30T12:00:00.000Z", origin: "claude-cache", seat: "org-work", isDefault: false, windows: weekly(65) });
+  ledger.insert([row({ extId: "work", at: "2026-11-30T12:20:00.000Z", account: "Work" })]);
+  const { bySeat } = ledger.report({ now: new Date("2026-11-30T13:00:00.000Z"), days: 1, timeZone: "UTC" }).limits.claude;
+  assert.deepEqual(bySeat.map(entry => [entry.seat === seat ? "work" : "default", entry.usedSince]).sort(), [["default", false], ["work", true]]);
 });
