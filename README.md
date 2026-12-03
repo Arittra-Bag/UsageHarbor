@@ -134,7 +134,7 @@ The installers are not yet signed by Apple or Microsoft, so each system asks onc
 Then the first screen lists the tools it found, and the overview fills in while it reads.
 
 <details>
-<summary><b>Microsoft Store package</b></summary>
+<summary><a name="microsoft-store-package"></a><b>Microsoft Store package</b></summary>
 
 CI also builds Store packages (`UsageHarbor-<version>-Windows-Store-<arch>.appx`, x64 and Arm64). The Store re-signs packages it accepts, so Store installs show no SmartScreen warning and need no certificate. To submit:
 
@@ -215,7 +215,7 @@ Each limit says where its reading came from and how long ago it was taken:
 When several readings exist, the one the tool saw last wins. When there is none for Claude, Usage Harbor estimates the 5 hour window from your activity and marks it **Estimate**. An estimate has no percent, so it cannot set off an alert.
 
 <details>
-<summary><b>Show real Claude limits (opt-in)</b></summary>
+<summary><a name="show-real-claude-limits-opt-in"></a><b>Show real Claude limits (opt-in)</b></summary>
 
 Claude Code reports your real 5 hour and weekly limit use to its statusline command. **Show real Claude limits** in **Sources and settings** adds a small script to that statusline, with one click and your OK. Each Claude Code folder Usage Harbor reads has its own button, so every account can share fresh limits, and each button changes only that folder's `settings.json`. First launch offers it for the default folder, unticked until you choose.
 
@@ -224,14 +224,14 @@ The script saves the numbers for Usage Harbor and prints one line with today's s
 </details>
 
 <details>
-<summary><b>Codex check (opt-in)</b></summary>
+<summary><a name="codex-check-opt-in"></a><b>Codex check (opt-in)</b></summary>
 
 **Codex check** in **Sources and settings** is off by default. When you turn it on, Usage Harbor starts your own `codex app-server` about every 15 minutes while the window is open, asks it for your plan limits, banked resets, account and workspace, and stops it. Codex uses its own login to answer. Usage Harbor never reads that login and never passes Codex the OpenAI Admin key.
 
 </details>
 
 <details>
-<summary><b>Accounts and switching</b></summary>
+<summary><a name="accounts-and-switching"></a><b>Accounts and switching</b></summary>
 
 Usage Harbor looks in your home folder for other Claude Code, Codex and Gemini CLI folders, such as `~/.claude-work`, `~/.codex-personal` or `~/.gemini-work`, and offers each one. A Gemini CLI folder is the one you set `GEMINI_CLI_HOME` to, so `~/.gemini-work` holds its own `.gemini` folder. For each Claude Code folder it keeps the account fields from that folder's `.claude.json`: organization, seat tier, role and email. That file can also hold an API key, so it is parsed in memory and every other key is dropped. It never opens a login file. The email shows only in **Sources and settings**.
 
@@ -269,14 +269,12 @@ Gemini CLI has no limit reading in Usage Harbor, so its card starts from the def
 - Two requests go out on their own: the daily price list from GitHub, and a check of the latest release through the GitHub API when the app starts, every hour and when the computer wakes. The check only shows a notice. The new installer and its `SHA256SUMS.txt` are downloaded from the GitHub release only when you click **Update and restart**. **Update daily** and **Check for updates** turn the two checks off.
 - App data lives in the operating system's app data folder. **Show folder** in **Sources and settings** opens it, and **Export CSV** saves every call.
 
-## Optional extras
-
-Two things you can turn on. Nothing above needs them.
-
-<details>
-<summary><b>Hard daily limits with the relay</b></summary>
+## Optional: hard daily limits with the relay
 
 Logs show spend after the fact. To stop an app that uses an API key, route it through the local relay. It forwards the app's own key to OpenAI or Anthropic, records the call, and answers 429 once the app's daily limit is spent.
+
+<details>
+<summary><b>Set up the relay</b></summary>
 
 ```sh
 export OPENAI_BASE_URL=http://127.0.0.1:8766/v1
@@ -302,16 +300,13 @@ Codex signed in with ChatGPT and Claude Code signed in with a Claude plan need n
 
 The relay meters Responses, Chat Completions, Embeddings and Anthropic Messages, streaming included. Other calls under `/v1` and `/anthropic/v1` pass through unmetered. Streaming Chat Completions needs `stream_options.include_usage` for token counts. A limit refuses calls with HTTP 429 in the provider's own error format and `x-should-retry: false`, so the SDKs do not retry. The relay switch in the menu bar stops all relay traffic at once. A call already running can finish past the limit, and only priced calls count toward it.
 
-**Upgrading from 1.0.3.** Local `uh_` tokens are retired. The relay no longer stores an API key, so a tool that still sends a `uh_` token gets a 401 that says what to change: set its API key back to your own key and keep the base URL. Your history, prices and daily limits are kept. Daily limits set in 1.0.3 belong to the old token names. To keep one, send the header `x-usage-harbor-client` with the old client name.
+<a name="upgrading-from-103"></a>**Upgrading from 1.0.3.** Local `uh_` tokens are retired. The relay no longer stores an API key, so a tool that still sends a `uh_` token gets a 401 that says what to change: set its API key back to your own key and keep the base URL. Your history, prices and daily limits are kept. Daily limits set in 1.0.3 belong to the old token names. To keep one, send the header `x-usage-harbor-client` with the old client name.
 
 </details>
 
-<details>
-<summary><b>Match your OpenAI bill</b></summary>
+## Optional: match your OpenAI bill
 
 An optional OpenAI organization Admin key lets Usage Harbor read official usage and spend for the last seven UTC days, for the whole organization or one project. Enter it in **Sources and settings**, or set `OPENAI_ADMIN_KEY` before starting the app. The key is saved in `secrets.json` in the app data folder, readable only by your user account, and sent only to `api.openai.com`. Usage Harbor never uses the OS keychain, because unsigned updates made macOS ask for the login password again and again. Anthropic billing sync waits for Anthropic's new analytics API.
-
-</details>
 
 ## FAQ
 
@@ -365,7 +360,7 @@ The installer workflow runs on native runners for each platform and architecture
 </details>
 
 <details>
-<summary><b>Release</b></summary>
+<summary><a name="release"></a><b>Release</b></summary>
 
 1. In a pull request, bump `version` in `package.json` and `package-lock.json` and add `docs/releases/<version>.md`.
 2. Merge it. Wait for the **Installer builds** push run on `main` to pass. It builds and smoke-tests all six installers, including upgrades from an earlier release.
