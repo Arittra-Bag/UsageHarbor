@@ -312,6 +312,8 @@ function runImporter(only) {
     ...(only && { only }),
     onBatch: batch => {
       ledger.commitImport(batch);
+      // An added Codex folder's reading names its folder, so readAccounts can find that folder's seat after a restart.
+      for (const reading of [batch.limits?.codex ?? []].flat()) if (reading.account) ledger.upsertSeat({ seat: reading.seat, source: "codex", account: reading.account });
       if (batch.rows.length) lastUpdate = new Date().toISOString();
       notify();
     },
@@ -425,8 +427,16 @@ function listHomes() {
 // Which organization each Claude folder is signed in to. Only the fields accounts.cjs names are read.
 function readAccounts() {
   homes = listHomes();
+  const seats = ledger.seats();
   // The default folder is read last, so a seat that another folder shares keeps the default folder's name.
   for (const home of [...homes].sort((a, b) => a.isDefault - b.isDefault)) {
+    // An added Codex folder has the seat its newest reading came from. The default one's comes from the Codex check.
+    if (home.kind === "codex" && !home.isDefault) {
+      const seat = seats.filter(seat => seat.source === "codex" && seat.account === home.label)
+        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.seat;
+      if (seat) homeSeats.set(home.dir, { id: seat, seat });
+      else homeSeats.delete(home.dir);
+    }
     if (home.kind !== "claude") continue;
     const account = readClaudeAccount(home.dir, { home: scanHome });
     if (!account?.orgId) { homeSeats.delete(home.dir); continue; }
