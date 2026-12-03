@@ -129,18 +129,22 @@ test("By model keeps a model with no price, marked No price, and the empty state
   const code = js.match(/function renderModels\(\) \{[\s\S]*?\n\}/)[0];
   const said = {};
   const items = [];
-  const rankItem = name => {
+  const rankItem = (name, sub) => {
     const parts = { ".name": { append() {} }, ".cost": { textContent: "$0.00" } };
-    const item = { name, querySelector: selector => parts[selector] };
+    const item = { name, sub, querySelector: selector => parts[selector] };
     items.push(item);
     return item;
   };
   vm.runInNewContext(code + "; renderModels()", { state: { models: [{ name: "claude-x", cost: 2, unpriced: 0, vital: true },
-    { name: "claude-mystery-9", cost: 0, unpriced: 3, vital: false }, { name: "idle", cost: 0, unpriced: 0 }] },
+    { name: "claude-mystery-9", cost: 0, unpriced: 3, vital: false }, { name: "idle", cost: 0, unpriced: 0 },
+    { name: "half-priced", cost: 1, unpriced: 32, tools: ["Kimi CLI"] }] },
   text: (id, value) => { said[id] = value; }, count: String, plural: (n, one, many) => `${n} ${n === 1 ? one : many}`,
   get: () => ({ replaceChildren() {} }), shownRows: (id, rows) => rows, rankItem, makerLogo: () => null, el: () => ({}) });
-  assert.deepStrictEqual(items.map(item => [item.name, item.querySelector(".cost").textContent]), [["claude-x", "$0.00"], ["claude-mystery-9", "No price"]]);
-  assert.equal(said["vital-note"], "1 of 1 model makes up 80% of the cost");
+  assert.deepStrictEqual(items.map(item => [item.name, item.querySelector(".cost").textContent]),
+    [["claude-x", "$0.00"], ["claude-mystery-9", "No price"], ["half-priced", "$0.00"]]);
+  // A model with some calls priced keeps its cost and says how many have none.
+  assert.deepStrictEqual(items.map(item => item.sub), ["", "", "32 calls have no price · Kimi CLI"]);
+  assert.equal(said["vital-note"], "1 of 2 models make up 80% of the cost");
   assert.match(js, /const calls = buckets\.reduce\(\(sum, b\) => sum \+ \(b\.calls \?\? 0\), 0\);/);
   assert.match(js, /const used = days\.filter\(d => d\.calls > 0\)\.length;/);
 });

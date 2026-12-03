@@ -448,6 +448,10 @@ test("past the first alert mark a card leads with the limit, with no history nee
   assert.deepEqual(full.main, { head: "Wait for the reset.", text: "Sonnet 5.5 again once it resets at 2:00 PM." });
   assert.deepEqual(full.subagents, { head: "No.", text: "Subagents draw on the same limit, so they would not make it last." });
   assert.doesNotMatch(full.prompt, /last/);
+  // A weekly limit past the mark too keeps the usual model away until it resets as well, so that later reset is named.
+  const both = suggestions({ calls: [], readings: [reading("claude", "5 hour", NOW - 5 * MINUTE, 99, NOW + 2 * HOUR),
+    reading("claude", "weekly", NOW - 5 * MINUTE, 95, NOW + 50 * HOUR)], prices: ROLE_PRICES, now: NOW, timeZone: "UTC", locale: "en-US" }).tools[0];
+  assert.equal(both.main.text, "It has the lowest price per token of the models below. Sonnet 5.5 again once it resets Friday 2:00 PM.");
   // The mark is the first one set in Settings.
   assert.equal(one(85, 90).answer, "Sonnet 5.5");
   assert.match(one(79).prompt, /, so my Claude Code limits last until they reset\./);

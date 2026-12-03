@@ -151,6 +151,7 @@ async function importCopilotChat({ home, env, platform, state, commit, onProgres
   const files = [...accounts.keys()].filter((file) => SESSION_DIRS.has(path.basename(path.dirname(file))))
     .sort((a, b) => a.endsWith('.json') - b.endsWith('.json'));
   const seen = new Set();
+  const copilotHome = env?.COPILOT_HOME ? path.resolve(env.COPILOT_HOME) : path.join(home, '.copilot');
   let done = 0;
   for (const file of files) {
     done++;
@@ -168,7 +169,7 @@ async function importCopilotChat({ home, env, platform, state, commit, onProgres
       summary.bytes += stat.size;
       const session = text(root?.sessionId) ?? path.basename(file).replace(/\.jsonl?$/, '');
       // A session that also ran on the Copilot agent host is counted from there, by the Copilot CLI source.
-      const onHost = fs.existsSync(path.join(home, '.copilot', 'session-state', session, 'events.jsonl'));
+      const onHost = fs.existsSync(path.join(copilotHome, 'session-state', session, 'events.jsonl'));
       const projectName = workspaceProject(file);
       (!onHost && Array.isArray(root?.requests) ? root.requests : []).forEach((req, index) => {
         try {

@@ -140,3 +140,12 @@ test('Copilot Chat honours APPDATA on Windows', async (t) => {
   const { rows } = await run(home, {}, { platform: 'win32', env: { APPDATA: join(home, 'Roaming') } });
   assert.deepEqual(rows.map((row) => [row.extId, row.input, row.output]), [['copilot-chat:session-w:r1', 4, 2]]);
 });
+
+test('Copilot Chat leaves a session to the Copilot CLI source when it is under COPILOT_HOME', async (t) => {
+  const home = tempHome(t);
+  write(join(home, 'Library', 'Application Support', 'Code', 'User', 'globalStorage', 'emptyWindowChatSessions', 'session-h.jsonl'),
+    [{ kind: 0, v: { sessionId: 'session-h', requests: [request('r1', { promptTokens: 4, completionTokens: 2 })] } }]);
+  write(join(home, 'moved', 'session-state', 'session-h', 'events.jsonl'), [{ type: 'session.start' }]);
+  assert.equal((await run(home, {})).rows.length, 1);
+  assert.equal((await run(home, {}, { env: { COPILOT_HOME: join(home, 'moved') } })).rows.length, 0);
+});

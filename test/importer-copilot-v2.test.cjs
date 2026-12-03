@@ -23,9 +23,9 @@ function session(home, id, clientLine, lines) {
   return file;
 }
 
-async function run(home, state = {}) {
+async function run(home, state = {}, env = {}) {
   const batches = [];
-  const summary = await importCopilot({ home, env: {}, platform: 'darwin', state, onProgress: () => {}, commit: async (batch) => {
+  const summary = await importCopilot({ home, env, platform: 'darwin', state, onProgress: () => {}, commit: async (batch) => {
     batches.push(batch);
     Object.assign(state, batch.states);
   } });
@@ -85,6 +85,18 @@ test('CLI sessions skip the rollup, keep quota readings and map client_name to v
   ]);
   assert.equal(new Set(rows.map((row) => row.extId)).size, rows.length);
   assert.equal(limits.at(-1).copilot.windows[0].usedPercent, 25);
+});
+
+test('COPILOT_HOME moves the Copilot CLI folder', async (t) => {
+  const home = tempHome(t);
+  const moved = tempHome(t);
+  session(moved, 'fixture-moved', 'client_name: github/cli', [
+    start('fixture-moved'),
+    event('session.usage_record', 1, { usage: { model: 'fixture-mini', inputTokens: 900, outputTokens: 40, serviceRequestId: 'svc-fixture-moved' } }),
+  ]);
+  assert.equal((await run(home)).rows.length, 0);
+  const { rows } = await run(home, {}, { COPILOT_HOME: join(moved, '.copilot') });
+  assert.deepEqual(rows.map((row) => row.extId), ['copilot:svc-fixture-moved']);
 });
 
 test('a session read before the calls key existed does not count its rollup again', async (t) => {

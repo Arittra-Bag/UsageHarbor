@@ -586,6 +586,9 @@ function suggestions(opts) {
       // At or past the first alert mark: another seat of this tool under it, else the cheapest model while there is
       // room, else the reset.
       const warn = top !== null && top.usedPercent >= mark ? top : null;
+      // The usual model is back only once every window at or past the mark has reset, so the last of those resets is named.
+      const back = warn && plan.windows.filter(window => window.usedPercent >= mark)
+        .reduce((last, window) => (window.resets ?? Infinity) > (last.resets ?? Infinity) ? window : last, warn);
       const roomy = warn && found.filter(other => other !== item && other.top !== null && other.top.usedPercent < mark)
         .reduce((a, b) => !a || b.top.usedPercent < a.top.usedPercent ? b : a, null);
       // Rounded as the bar beside it is, so a bar reading 100% used never sits beside a model to switch to.
@@ -617,8 +620,8 @@ function suggestions(opts) {
       // Another folder runs on its own account, so the line starts the tool there.
       const there = roomy && (roomy.seat.isDefault ? startLine(main) : roomy.seat.dir ? startLine(main, roomy.seat.dir) : null);
       const model = roomy ? { head: `${main.name}, in ${folderName(roomy.seat)}.`, text: there ? `The line below starts ${plan.name} there.` : `Start ${plan.name} there.`, start: there }
-        : wait ? { head: "Wait for the reset.", text: `${main.name} again${after(warn)}.` }
-        : warn ? { head: `${research.name}.`, text: `It has the lowest price per token of the models below. ${main.name} again${after(warn)}.`, ...line(research) }
+        : wait ? { head: "Wait for the reset.", text: `${main.name} again${after(back)}.` }
+        : warn ? { head: `${research.name}.`, text: `It has the lowest price per token of the models below. ${main.name} again${after(back)}.`, ...line(research) }
         : tight ? { head: `${research.name}.`, text: `Your usual session runs ${hrs(usual.hours)}, and the ${limitName(binding.name)} limit has ${hrs(plan.hours)} of work left. ${main.name} again${after(binding)}.`, ...line(research) }
         : { head: `${main.name}.`, text: `${main.note}.${usual && plan.hours !== null && !plan.stale ? " Your usual session fits in the room left." : ""}`, ...line(main) };
       // What a usual session would cost here. Not shown when the work moves to another folder or waits for the reset.

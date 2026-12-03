@@ -117,20 +117,45 @@ test("copySession stops at the session line of a transcript too large to read wh
   put(file, claudeLines());
   // A sparse 600 MB tail is past the longest string Node builds, so reading the file whole throws.
   truncateSync(file, 600 * 1024 * 1024);
-  // A file already in the target stops the copy right after the session is found.
+  // A different file already in the target stops the copy after its first bytes are compared.
   put(join(to, PROJECT, `${ID}.jsonl`), "mine\n");
   const started = Date.now();
-  assert.match(copySession({ tool: "claude", fromDir: from, toDir: to, sessionId: ID }).error, /already has a file/);
+  assert.match(copySession({ tool: "claude", fromDir: from, toDir: to, sessionId: ID }).error, /different copy/);
   assert.ok(Date.now() - started < 2000);
 });
 
-test("copySession refuses to overwrite a file already in the target", t => {
+test("copySession refuses to overwrite a different file already in the target", t => {
   const { from, to } = homes(t);
   put(join(from, PROJECT, `${ID}.jsonl`), claudeLines());
   put(join(to, PROJECT, `${ID}.jsonl`), "mine\n");
-  assert.match(copySession({ tool: "claude", fromDir: from, toDir: to, sessionId: ID }).error, /already has a file/);
+  assert.match(copySession({ tool: "claude", fromDir: from, toDir: to, sessionId: ID }).error, /different copy/);
   assert.equal(readFileSync(join(to, PROJECT, `${ID}.jsonl`), "utf8"), "mine\n");
-  assert.match(copySession({ tool: "claude", fromDir: from, toDir: from, sessionId: ID }).error, /already has a file/);
+  const self = copySession({ tool: "claude", fromDir: from, toDir: from, sessionId: ID });
+  assert.deepEqual(self, { copied: join(realpathSync(from), PROJECT, `${ID}.jsonl`), same: true });
+});
+
+test("copySession brings an older copy up to date on the way back and refuses two copies that both moved on", t => {
+  const { from: a, to: b } = homes(t);
+  const inA = join(a, PROJECT, `${ID}.jsonl`), inB = join(b, PROJECT, `${ID}.jsonl`);
+  put(inA, claudeLines());
+  assert.deepEqual(copySession({ tool: "claude", fromDir: a, toDir: b, sessionId: ID }), { copied: join(realpathSync(b), PROJECT, `${ID}.jsonl`) });
+  // More turns in B, then back to A: A's old copy gets only the turns added since.
+  const more = `{"type":"assistant","sessionId":"${ID}","message":{"content":"done in b"}}\n`;
+  writeFileSync(inB, claudeLines() + more);
+  assert.deepEqual(copySession({ tool: "claude", fromDir: b, toDir: a, sessionId: ID }), { copied: join(realpathSync(a), PROJECT, `${ID}.jsonl`), updated: true });
+  assert.equal(readFileSync(inA, "utf8"), claudeLines() + more);
+  assert.equal(copySession({ tool: "claude", fromDir: b, toDir: a, sessionId: ID }).same, true);
+  // Both copies moved on: neither is changed.
+  writeFileSync(inA, claudeLines() + more + "a\n");
+  writeFileSync(inB, claudeLines() + more + "b\n");
+  assert.match(copySession({ tool: "claude", fromDir: b, toDir: a, sessionId: ID }).error, /different copy/);
+  assert.equal(readFileSync(inA, "utf8"), claudeLines() + more + "a\n");
+  // Codex appends to the same rollout when it resumes, so it comes back the same way.
+  put(join(a, ROLLOUT), codexLines());
+  copySession({ tool: "codex", fromDir: a, toDir: b, sessionId: ID });
+  writeFileSync(join(b, ROLLOUT), codexLines() + "{}\n");
+  assert.equal(copySession({ tool: "codex", fromDir: b, toDir: a, sessionId: ID }).updated, true);
+  assert.equal(readFileSync(join(a, ROLLOUT), "utf8"), codexLines() + "{}\n");
 });
 
 test("copySession refuses a file that is not that session, a missing session and a bad tool", t => {
@@ -141,7 +166,7 @@ test("copySession refuses a file that is not that session, a missing session and
   assert.match(copySession({ tool: "codex", fromDir: from, toDir: to, sessionId: ID }).error, /No codex session/);
   assert.match(copySession({ tool: "claude", fromDir: from, toDir: to, sessionId: "missing" }).error, /No claude session/);
   assert.match(copySession({ tool: "copilot", fromDir: from, toDir: to, sessionId: ID }).error, /Unknown tool/);
-  assert.match(copySession({ tool: "claude", fromDir: join(from, "nope"), toDir: to, sessionId: ID }).error, /ENOENT/);
+  assert.match(copySession({ tool: "claude", fromDir: join(from, "nope"), toDir: to, sessionId: ID }).error, /folder is gone/);
   assert.deepEqual(files(to), []);
 });
 
@@ -214,8 +239,8 @@ test("copySession puts a Gemini CLI chat in the target's folder for the same pro
   assert.deepEqual(result, { copied: join(realpathSync(to), "tmp", "app-1", "chats", CHAT) });
   assert.equal(readFileSync(result.copied, "utf8"), geminiLines());
   assert.deepEqual(files(to), [join("tmp", "app-1", ".project_root"), join("tmp", "app-1", "chats", CHAT), join("tmp", "app", ".project_root")]);
-  // A second copy never overwrites the first.
-  assert.match(copySession({ tool: "gemini", fromDir: from, toDir: to, sessionId: ID }).error, /already has a file/);
+  // A second copy finds the same file there and writes nothing.
+  assert.equal(copySession({ tool: "gemini", fromDir: from, toDir: to, sessionId: ID }).same, true);
 });
 
 test("copySession gives a Gemini CLI chat a new marked folder when the target never opened the project", t => {

@@ -61,3 +61,27 @@ test("calls on a no-cost model are said to cost nothing, and only calls without 
   assert.deepEqual(texts(), ["1 call in this range has no price yet, so there is no cost to chart. By model names each model without a price.",
     "Calls on 1 day, with no price yet, so the calendar has no cost to shade."]);
 });
+
+test("the legend sums every client of a tool and every relay app, hours read in the page's clock, and each tool with sessions has a chip", t => {
+  const folder = mkdtempSync(join(tmpdir(), "usage-harbor-legend-"));
+  const ledger = openLedger(join(folder, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(folder, { recursive: true, force: true }); });
+  ledger.setPricer(pricer);
+  const now = new Date();
+  const at = new Date(now - 60000).toISOString();
+  // Cline and Roo Code share the cline source, and each relay app is its own client.
+  ledger.insert([row({ extId: "a", at, session: "s1" }), row({ extId: "b", at, source: "cline", client: "Cline", session: "s2" }),
+    row({ extId: "c", at, source: "cline", client: "Roo Code", input: 2_000_000, session: "s3" }),
+    row({ extId: "d", at, source: "relay", client: "nightly", input: 4_000_000 }), row({ extId: "e", at, source: "relay", client: "batch-bot", input: 8_000_000 })]);
+  const { app, get } = load();
+  const report = ledger.report({ now, days: 1 });
+  app.state = report;
+  app.renderChart();
+  const legend = get("legend").children.map(item => [item.children[2], item.children[3].textContent]);
+  assert.deepEqual(legend, [["Claude Code", "$1.00"], ["Cline, Roo Code, Kilo Code", "$3.00"], ["API via relay", "$12.00"]]);
+  const hour = new Intl.DateTimeFormat(undefined, { hour: "numeric", minute: "2-digit" });
+  const buckets = report.series.buckets;
+  assert.equal(get("axis").children[0].textContent, hour.format(new Date(buckets[0].start)));
+  app.renderActivity();
+  assert.deepEqual(get("tool-chips").children.map(chip => chip.dataset.tool), ["", "claude-code", "cline"]);
+});
