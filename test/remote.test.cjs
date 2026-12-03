@@ -351,3 +351,19 @@ test('a sync through a stand-in ssh copies only logs, and the import labels them
   await assert.rejects(remote.sync({ host: server.host, dir, ssh: path.join(base, 'no-such-ssh') }), /ssh was not found/);
   await assert.rejects(async () => remote.sync({ host: '-box', dir, ssh }), /dash/);
 });
+
+test('a server\'s plan limit readings are dropped before they are stored, and a local folder\'s stay', () => {
+  const servers = [{ id: remote.hostId('devbox'), host: 'devbox' }];
+  const own = { seat: 'a', windows: [] };
+  const added = { seat: 'b', account: 'work', isDefault: false, windows: [] };
+  const server = { seat: 'c', account: 'devbox', isDefault: false, windows: [] };
+  assert.deepEqual(remote.localLimits({ codex: [own, added, server], claude: server, copilot: null }, servers),
+    { codex: [own, added], claude: [], copilot: [] });
+  assert.equal(remote.localLimits(null, servers), null);
+  assert.deepEqual(remote.localLimits({ codex: own }, []), { codex: [own] });
+});
+
+test('the app runs the system\'s own ssh at a fixed path, never one found through PATH', () => {
+  assert.ok(path.isAbsolute(remote.systemSsh()));
+  assert.match(remote.systemSsh(), process.platform === 'win32' ? /OpenSSH[\\/]ssh\.exe$/ : /\/ssh$/);
+});

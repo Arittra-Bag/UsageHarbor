@@ -169,8 +169,8 @@ async function extract(stream, dir) {
     if (head.every((byte) => byte === 0)) break;
     let sum = 0;
     for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : head[i];
-    const size = parseInt(head.toString('latin1', 124, 136).replace(/\0.*$/, '').trim() || '0', 8);
-    if (sum !== parseInt(head.toString('latin1', 148, 156).replace(/\0.*$/, '').trim(), 8) || !Number.isSafeInteger(size) || size < 0) throw new Error(BAD_ARCHIVE);
+    const size = parseInt(head.toString('latin1', 124, 136).split('\0')[0].trim() || '0', 8);
+    if (sum !== parseInt(head.toString('latin1', 148, 156).split('\0')[0].trim(), 8) || !Number.isSafeInteger(size) || size < 0) throw new Error(BAD_ARCHIVE);
     const type = String.fromCharCode(head[156]);
     if (type === 'L' || type === 'x') {
       // The next entry's name when it is longer than the header holds: GNU sends L, POSIX sends x.
@@ -178,7 +178,7 @@ async function extract(stream, dir) {
       const chunks = [];
       await body(size, (part) => { chunks.push(Buffer.from(part)); });
       const data = Buffer.concat(chunks);
-      longName = type === 'L' ? data.toString('utf8').replace(/\0.*$/, '') : paxPath(data) ?? longName;
+      longName = type === 'L' ? data.toString('utf8').split('\0')[0] : paxPath(data) ?? longName;
       continue;
     }
     const rel = type === '0' || type === '\0' ? allowed(longName ?? headerName(head)) : null;
@@ -226,9 +226,16 @@ function explain(stderr, code) {
 
 const SYNC_LIMIT = 15 * 60000;
 
+// The system's own ssh at a fixed place, never one looked up through PATH, so a program dropped into a folder on PATH
+// cannot stand in for it. shortcut: only the usual install places, add one when a system keeps ssh elsewhere.
+const SSH = process.platform === 'win32'
+  ? [path.join(process.env.SystemRoot ?? 'C:\\Windows', 'System32', 'OpenSSH', 'ssh.exe')]
+  : ['/usr/bin/ssh', '/run/current-system/sw/bin/ssh'];
+const systemSsh = () => SSH.find((file) => fs.existsSync(file)) ?? SSH[0];
+
 // Copies what changed since the last good sync (a time in ms, or nothing for everything) into dir.
-// ssh is the program to run: tests pass a stand-in, the app always uses the ssh on PATH.
-function sync({ host, dir, since, ssh = 'ssh', signal, now = Date.now() }) {
+// ssh is the program to run: tests pass a stand-in, the app always uses the system's ssh.
+function sync({ host, dir, since, ssh = systemSsh(), signal, now = Date.now() }) {
   // Two spare minutes cover a file written while the last sync was reading.
   const minutes = since ? Math.ceil((now - since) / 60000) + 2 : null;
   return new Promise((resolve, reject) => {
@@ -253,8 +260,16 @@ function sync({ host, dir, since, ssh = 'ssh', signal, now = Date.now() }) {
       if (result instanceof Error) return reject(result);
       if (code !== 0 && !result.files) return reject(new Error(explain(stderr, code)));
       return resolve(result);
-    });
+    }).catch(reject);
   });
+}
+
+// Plan limit readings found in a server's logs are not this computer's accounts, so they are dropped before they are
+// stored. Otherwise a server would show up as another local seat and the switch card would offer to leave it.
+function localLimits(limits, servers) {
+  if (!limits) return limits;
+  const labels = new Set((servers ?? []).map(labelOf));
+  return Object.fromEntries(Object.entries(limits).map(([source, value]) => [source, [value].flat().filter((one) => one && !labels.has(one.account))]));
 }
 
 // One extra folder per tool found in a server's mirror, labelled with the host. A tool is listed only when its folder
@@ -285,4 +300,4 @@ function removeMirror(remoteDir, id) {
   fs.rmSync(target, { recursive: true, force: true });
 }
 
-module.exports = { ALLOW, DENY_NAMES, DENY_PARTS, allowed, denied, checkHost, hostId, labelOf, remoteCommand, sshArgs, extract, explain, sync, extraRoots, removeMirror };
+module.exports = { ALLOW, DENY_NAMES, DENY_PARTS, allowed, denied, checkHost, hostId, labelOf, remoteCommand, sshArgs, extract, explain, sync, extraRoots, removeMirror, localLimits, systemSsh };

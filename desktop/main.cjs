@@ -319,7 +319,8 @@ function runImporter(only) {
     extraRoots: [...settings.extraFolders, ...remote.extraRoots(remoteDir(), settings.servers)]
       .filter(folder => settings.sources[folder.source] !== false).map(({ source, path, label }) => ({ source, path, label })),
     ...(only && { only }),
-    onBatch: batch => {
+    onBatch: given => {
+      const batch = { ...given, limits: remote.localLimits(given.limits, settings.servers) };
       ledger.commitImport(batch);
       // An added Codex folder's reading names its folder, so readAccounts can find that folder's seat after a restart.
       for (const reading of [batch.limits?.codex ?? []].flat()) if (reading.account) ledger.upsertSeat({ seat: reading.seat, source: "codex", account: reading.account });
@@ -594,7 +595,9 @@ function checkAlerts() {
   const seats = send.length ? ledger.seats() : [];
   for (const { label, seat, window: limit } of send) {
     // Another folder's seat is named, so two seats of one tool can be told apart.
-    const name = seats.find(found => found.seat === seat)?.label;
+    // An added Codex folder's seat has no organization label, so it goes by the folder's name.
+    const found = seats.find(one => one.seat === seat);
+    const name = found?.label ?? found?.account;
     tell(`${label}${name && name !== "default" ? ` (${name})` : ""} ${limitName(limit.name)} limit at ${Math.round(limit.usedPercent)}%`, limit.runOutAt
       ? `At this pace it runs out ${when.format(new Date(limit.runOutAt))}, before it resets ${when.format(new Date(limit.resetsAt))}.`
       : `It resets ${when.format(new Date(limit.resetsAt))}.`);

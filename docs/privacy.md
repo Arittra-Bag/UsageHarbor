@@ -59,7 +59,7 @@ On macOS and Windows Usage Harbor watches the folders above for changes. On Linu
 
 ### Remote servers over SSH
 
-Nothing here happens until you add a server under **Remote servers** in **Sources and settings**. Then Usage Harbor starts the `ssh` program on your `PATH` with your own SSH setup: your `~/.ssh/config`, keys, agent and known hosts, which ssh reads itself. Usage Harbor never opens them. It runs ssh in batch mode with a 10 second connect timeout, so ssh cannot ask for a password, a passphrase or a host key, and with port forwarding off.
+Nothing here happens until you add a server under **Remote servers** in **Sources and settings**. Then Usage Harbor starts the system's own `ssh` (`/usr/bin/ssh`, or OpenSSH in `System32` on Windows), never one found through `PATH`, with your own SSH setup: your `~/.ssh/config`, keys, agent and known hosts, which ssh reads itself. Usage Harbor never opens them. It runs ssh in batch mode with a 10 second connect timeout, so ssh cannot ask for a password, a passphrase or a host key, and with port forwarding off.
 
 On the server, ssh runs one fixed command: `find` lists the log files in the folders below and `tar` sends them back through the same connection. The command is built from the list in `desktop/remote.cjs` and the age of the last sync, never from anything you type. Nothing is written or installed on the server. Usage Harbor does not use rsync and does not start a local `tar`. It reads the stream itself.
 
