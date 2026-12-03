@@ -215,7 +215,7 @@ function explain(stderr, code) {
     return 'This computer does not trust the server\'s host key yet. Connect once in a terminal first, then sync again.';
   }
   if (/permission denied|too many authentication failures/i.test(said)) {
-    return 'The server refused the login. Usage Harbor needs key based SSH that already works in a terminal, and never asks for a password.';
+    return 'The server refused the login. Usage Harbor needs key based SSH that works in a terminal with only the name you typed, and never asks for a password. A key you pass with ssh -i needs a Host entry with IdentityFile in ~/.ssh/config.';
   }
   if (/timed out|timeout/i.test(said)) return 'The server did not answer in time.';
   if (/could not resolve hostname|name or service not known/i.test(said)) return 'No server with that name was found.';
