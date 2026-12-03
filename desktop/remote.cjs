@@ -29,7 +29,8 @@ const ALLOW = [
   { source: 'kimi', dir: '.kimi/sessions', root: '.kimi', suffixes: ['.jsonl', '.json'] },
   { source: 'mux', dir: '.mux/sessions', root: '.mux', suffixes: ['.jsonl'] },
   { source: 'mux', dir: '.xum/sessions', root: '.xum', suffixes: ['.jsonl'] },
-  { source: 'droid', dir: '.factory/sessions', root: '.factory', suffixes: ['.settings.json'] },
+  // The .jsonl transcript next to each settings file names the session's folder.
+  { source: 'droid', dir: '.factory/sessions', root: '.factory', suffixes: ['.settings.json', '.jsonl'] },
   { source: 'augment', dir: '.augment/sessions', root: '.augment', suffixes: ['.json'] },
   { source: 'amp', dir: '.local/share/amp/threads', root: '.local/share/amp', suffixes: ['.json'] },
 ];
@@ -69,6 +70,8 @@ function checkHost(value) {
   const parts = host.split('@');
   if (parts.length > 2 || !parts.every((part) => HOST.test(part))) bad('A server name can only hold letters, digits and . _ - : with one @ after the user name.');
   if (parts.some((part) => part.startsWith('-'))) bad('A server name cannot start with a dash.');
+  // "box:2222" is a port, which ssh would read as part of the name. IPv6 such as ::1 has two colons or more.
+  if (/^[^:]*:\d+$/.test(parts.at(-1))) bad('A port needs a Host entry with Port in ~/.ssh/config. Add one and type its name.');
   return host;
 }
 
@@ -158,7 +161,7 @@ async function extract(stream, dir) {
       left -= part.length;
     }
   };
-  const result = { files: 0, bytes: 0, skipped: 0 };
+  const result = { files: 0, bytes: 0, skipped: 0, ended: false };
   let longName = null;
   for (;;) {
     while (buf.length < 512 && await more());
@@ -166,10 +169,14 @@ async function extract(stream, dir) {
     if (buf.length < 512) throw new Error(BAD_ARCHIVE);
     const head = buf.subarray(0, 512);
     buf = buf.subarray(512);
-    if (head.every((byte) => byte === 0)) break;
+    if (head.every((byte) => byte === 0)) {
+      result.ended = true;
+      break;
+    }
     let sum = 0;
     for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : head[i];
     const size = parseInt(head.toString('latin1', 124, 136).split('\0')[0].trim() || '0', 8);
+    const mtime = Number.parseInt(head.toString('latin1', 136, 148).split('\0')[0].trim() || '0', 8);
     if (sum !== parseInt(head.toString('latin1', 148, 156).split('\0')[0].trim(), 8) || !Number.isSafeInteger(size) || size < 0) throw new Error(BAD_ARCHIVE);
     const type = String.fromCharCode(head[156]);
     if (type === 'L' || type === 'x') {
@@ -197,6 +204,9 @@ async function extract(stream, dir) {
       let at = 0;
       await body(size, async (part) => { await handle.write(part, 0, part.length, at); at += part.length; });
       await handle.truncate(size);
+      // The server's file time, as an importer such as Droid's dates usage by it. Entries arrive in stream order and are
+      // written one at a time, so NOSONAR marks this wait inside the loop as meant.
+      if (mtime > 0) await handle.utimes(mtime, mtime); // NOSONAR
     } finally {
       await handle.close();
     }
@@ -215,7 +225,7 @@ function explain(stderr, code) {
     return 'This computer does not trust the server\'s host key yet. Connect once in a terminal first, then sync again.';
   }
   if (/permission denied|too many authentication failures/i.test(said)) {
-    return 'The server refused the login. Usage Harbor needs key based SSH that works in a terminal with only the name you typed, and never asks for a password. A key you pass with ssh -i needs a Host entry with IdentityFile in ~/.ssh/config.';
+    return 'The server refused the login. Usage Harbor needs key based SSH that works in a terminal with only the name you typed, and never asks for a password. A key you pass with ssh -i needs a Host entry with IdentityFile in ~/.ssh/config. If it works in your terminal but not here, your ssh agent is set only in your shell, so add IdentityAgent for this host to ~/.ssh/config.';
   }
   if (/timed out|timeout/i.test(said)) return 'The server did not answer in time.';
   if (/could not resolve hostname|name or service not known/i.test(said)) return 'No server with that name was found.';
@@ -235,13 +245,15 @@ const systemSsh = () => SSH.find((file) => fs.existsSync(file)) ?? SSH[0];
 
 // Copies what changed since the last good sync (a time in ms, or nothing for everything) into dir.
 // ssh is the program to run: tests pass a stand-in, the app always uses the system's ssh.
-function sync({ host, dir, since, ssh = systemSsh(), signal, now = Date.now() }) {
+function sync({ host, dir, since, ssh = systemSsh(), signal, now = Date.now(), limit = SYNC_LIMIT }) {
   // Two spare minutes cover a file written while the last sync was reading.
   const minutes = since ? Math.ceil((now - since) / 60000) + 2 : null;
   return new Promise((resolve, reject) => {
     const child = spawn(ssh, sshArgs(host, minutes), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal });
     let timedOut = false;
-    const timer = setTimeout(() => { timedOut = true; child.kill(); }, SYNC_LIMIT);
+    const timer = setTimeout(() => { timedOut = true; child.kill(); }, limit);
+    // The limit counts only silence, so a long first sync that keeps sending can finish.
+    child.stdout.on('data', () => timer.refresh());
     let stderr = '';
     let failed = null;
     child.stderr.on('data', (chunk) => { if (stderr.length < 8192) stderr += chunk; });
@@ -258,7 +270,8 @@ function sync({ host, dir, since, ssh = systemSsh(), signal, now = Date.now() })
       // 255 is ssh's own failure. tar ends with 1 when a log grew while it was read, which still leaves a good copy.
       if (code === 255) return reject(new Error(explain(stderr, code)));
       if (result instanceof Error) return reject(result);
-      if (code !== 0 && !result.files) return reject(new Error(explain(stderr, code)));
+      // Without the archive's end blocks the stream was cut, and files not yet sent would never be asked for again.
+      if (code !== 0 && (!result.ended || !result.files)) return reject(new Error(explain(stderr, code)));
       return resolve(result);
     }).catch(reject);
   });

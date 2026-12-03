@@ -359,6 +359,7 @@ function openLedger(filename) {
   const putSeatLimit = db.prepare("INSERT OR REPLACE INTO seat_limits (source, seat, is_default, value) VALUES (?, ?, ?, ?)");
   const getSeatLimit = db.prepare("SELECT value, is_default AS isDefault FROM seat_limits WHERE source = ? AND seat = ?");
   const seatLimits = db.prepare("SELECT is_default AS isDefault, value FROM seat_limits WHERE source = ? ORDER BY seat");
+  const otherCodexSeats = db.prepare("UPDATE seat_limits SET is_default = 0 WHERE source = 'codex' AND seat != ?");
   const storedLimit = (source, seat = null) => JSON.parse((seat ? getSeatLimit.get(source, seat) : getLimit.get(source))?.value ?? "null");
   const storedLimits = source => [{ isDefault: 1, value: getLimit.get(source)?.value }, ...seatLimits.all(source)]
     .filter(row => row.value).map(row => ({ isDefault: Boolean(row.isDefault), value: JSON.parse(row.value) }));
@@ -391,11 +392,15 @@ function openLedger(filename) {
     // A desktop app sample has no reset times, so it never replaces a live reading that has them, the order sourceLimit uses.
     const keep = reading.origin === "claude-app" && old && liveLimit(source, Date.parse(now), old)?.windows.some(window => window.resetsAt);
     if (!stored || (at >= stored && !keep)) {
-      const json = JSON.stringify({ ...value, at, ...reading });
+      // A log reading on the Codex check's seat keeps the resets the check banked, with when the check saw them.
+      const banked = !("resetCredits" in value) && old?.resetCredits ? { resetCredits: old.resetCredits, resetsCheckedAt: old.resetsCheckedAt ?? old.observedAt } : {};
+      const json = JSON.stringify({ ...banked, ...value, at, ...reading });
       // An added folder signed in to the default account's seat leaves that seat the default.
       const isDefault = value.isDefault !== false || Boolean(value.account && getSeatLimit.get(source, seat)?.isDefault);
       if (seat) putSeatLimit.run(source, seat, isDefault ? 1 : 0, json);
       else putLimit.run(source, json);
+      // The check reads the account ~/.codex signs in with now, so an account it read before is no longer the default.
+      if (seat && reading.origin === "codex-check") otherCodexSeats.run(seat);
     }
     for (const window of limitWindows(source, value)) {
       const last = lastReading.get(source, window.name, seat);
@@ -941,11 +946,12 @@ function openLedger(filename) {
       return storedLimits(source).map(row => toIso(row.value.at)).filter(Boolean).reduce((newest, at) => (newest === null || at > newest ? at : newest), null);
     },
     // Banked resets from the newest Codex check of the source's readings, with when it ran, or null. A log reading
-    // never carries them, so a fresher one does not hide them.
+    // stored over the check's seat keeps them with the check's time, so a fresher one does not hide them.
     resetCredits(source) {
-      const checked = storedLimits(source).filter(row => row.isDefault).map(row => row.value).filter(value => value.origin === "codex-check" && value.resetCredits)
-        .reduce((newest, value) => !newest || String(value.observedAt) > String(newest.observedAt) ? value : newest, null);
-      return checked && { count: checked.resetCredits.count, credits: checked.resetCredits.credits ?? null, observedAt: toIso(checked.observedAt) };
+      const checkedAt = value => value.resetsCheckedAt ?? value.observedAt;
+      const checked = storedLimits(source).filter(row => row.isDefault).map(row => row.value).filter(value => value.resetCredits)
+        .reduce((newest, value) => !newest || String(checkedAt(value)) > String(checkedAt(newest)) ? value : newest, null);
+      return checked && { count: checked.resetCredits.count, credits: checked.resetCredits.credits ?? null, observedAt: toIso(checkedAt(checked)) };
     },
     // What the planner cards read: the default account's calls and limit readings since a time, oldest first, or with
     // every set those of every account, where mine marks the default account's readings. The desktop app's samples carry
@@ -969,9 +975,13 @@ function openLedger(filename) {
     sources() {
       return db.prepare("SELECT source, account, count(*) AS rows, max(at) AS lastAt FROM calls GROUP BY source, account").all();
     },
-    // Cost and calls per added folder or server since a time, for the overview's line about servers.
-    accountTotals(since) {
-      return db.prepare("SELECT account, sum(cost) AS cost, count(*) AS calls FROM calls WHERE account IS NOT NULL AND at >= ? GROUP BY account").all(since);
+    // Cost and calls per added folder or server in a range, counted as the report counts them, for the overview's line about servers.
+    // The report filters quarter-hour rollup slots, so the bounds widen to whole slots the same way.
+    accountTotals(since, until) {
+      const from = Math.ceil(Date.parse(since) / QUARTER) * QUARTER;
+      const to = Math.floor(Date.parse(until) / QUARTER) * QUARTER + QUARTER;
+      return db.prepare(`SELECT account, coalesce(sum(cost), 0) AS cost, sum(granularity IS NOT 'session') AS calls FROM calls
+        WHERE account IS NOT NULL AND at >= ? AND at < ? AND ${HAS_USAGE} GROUP BY account`).all(iso(from), iso(to));
     },
     recent(limit = 50) {
       return db.prepare(`SELECT at, client, key_hint AS keyHint, endpoint, model, status, milliseconds, cost FROM calls

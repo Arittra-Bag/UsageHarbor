@@ -25,6 +25,25 @@ function put(file, value) {
   writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
 }
 
+// Puts the stubs in the module cache for main.cjs, and after the test takes them and main out again, puts the
+// environment back and deletes the temp root. Gives main.cjs's path.
+function installStubs(t, stubs, { events, savedEnv, root }) {
+  const main = require.resolve("../desktop/main.cjs");
+  for (const [id, exports] of stubs) {
+    const stub = new Module(id);
+    Object.assign(stub, { filename: id, loaded: true, exports });
+    require.cache[id] = stub;
+  }
+  t.after(() => {
+    events.get("will-quit")?.();
+    for (const id of [main, ...stubs.map(([id]) => id)]) delete require.cache[id];
+    for (const name of Object.keys(process.env)) if (!(name in savedEnv)) delete process.env[name];
+    Object.assign(process.env, savedEnv);
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  return main;
+}
+
 function ledgerIn(t) {
   const folder = mkdtempSync(join(tmpdir(), "harbor-seats-"));
   const ledger = openLedger(join(folder, "ledger.sqlite"));
@@ -260,19 +279,7 @@ test("the main process wiring", async t => {
   const stubs = [[require.resolve("electron"), electron],
     [require.resolve("../desktop/importers/host.cjs"), { runImport: async () => ({ sources: [] }) }],
     [require.resolve("../desktop/codex-check.cjs"), { checkCodex: async given => { checks.push(given); return reading(); } }]];
-  const main = require.resolve("../desktop/main.cjs");
-  for (const [id, exports] of stubs) {
-    const stub = new Module(id);
-    Object.assign(stub, { filename: id, loaded: true, exports });
-    require.cache[id] = stub;
-  }
-  t.after(() => {
-    events.get("will-quit")?.();
-    for (const id of [main, ...stubs.map(([id]) => id)]) delete require.cache[id];
-    for (const name of Object.keys(process.env)) if (!(name in savedEnv)) delete process.env[name];
-    Object.assign(process.env, savedEnv);
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  });
+  const main = installStubs(t, stubs, { events, savedEnv, root });
   const { countsAsChange, readClaudeLimits, readStatusline } = require(main);
   // Everything after the relay starts runs in one turn, so the last handler means the app is up.
   while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
@@ -633,5 +640,113 @@ test("the main process wiring", async t => {
     const rows = db.prepare("SELECT is_default AS isDefault, value FROM seat_limits WHERE source = 'claude' AND seat = ?").all(hash("org-named"));
     db.close();
     assert.deepEqual(rows.map(row => [row.isDefault, JSON.parse(row.value).windows[0].usedPercent]), [[1, 41]]);
+  });
+});
+
+// main.cjs again, with the real remote.cjs except ssh: each sync waits until the test ends it, and so does each read.
+test("the server wiring", async t => {
+  const root = mkdtempSync(join(tmpdir(), "harbor-servers-"));
+  const home = join(root, "home");
+  const profile = join(root, "profile");
+  put(join(home, ".codex", "config.toml"), "");
+  put(join(home, ".codex-work", "config.toml"), "");
+  put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false });
+  const realRemote = require("../desktop/remote.cjs");
+  // A quit during the sync of a removed server left this mirror with no saved server.
+  const orphan = join(profile, "remote", realRemote.hostId("gone"));
+  put(join(orphan, ".claude", "projects", "p", "a.jsonl"), "{}\n");
+  const port = await new Promise(done => {
+    const server = net.createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => done(port)); });
+  });
+  const savedEnv = { ...process.env };
+  Object.assign(process.env, { USAGE_HARBOR_HOME: profile, USAGE_HARBOR_SCAN_HOME: home, USAGE_HARBOR_PORT: String(port), PATH: join(root, "bin") });
+  for (const name of ["CLAUDE_CONFIG_DIR", "CODEX_HOME", "GEMINI_CLI_HOME"]) delete process.env[name];
+
+  const handlers = new Map();
+  const events = new Map();
+  const paths = {};
+  const webContents = { send() {}, setWindowOpenHandler() {}, on() {}, session: { setPermissionRequestHandler() {} } };
+  const electron = {
+    app: { setPath: (name, value) => { paths[name] = value; }, getPath: name => paths[name] ?? root, isPackaged: false,
+      requestSingleInstanceLock: () => true, on: (name, fn) => events.set(name, fn), whenReady: () => Promise.resolve(), quit() {},
+      getLoginItemSettings: () => ({}), setLoginItemSettings() {}, setAppUserModelId() {}, getLocale: () => "en-US" },
+    BrowserWindow: class {
+      constructor() { this.webContents = webContents; }
+      isDestroyed() { return false; } isMinimized() { return false; } once() {} on() {} loadFile() {} show() {} focus() {} setBackgroundColor() {}
+    },
+    Menu: { setApplicationMenu() {}, buildFromTemplate: items => items },
+    Notification: class { static isSupported() { return true; } show() {} },
+    nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on() {} },
+    ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
+    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); }, showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    shell: { openExternal: async () => {} },
+  };
+  const runs = [];
+  const syncs = [];
+  const pending = list => given => new Promise((resolve, reject) => { list.push({ given, resolve, reject }); });
+  const stubs = [[require.resolve("electron"), electron],
+    [require.resolve("../desktop/importers/host.cjs"), { runImport: pending(runs) }],
+    [require.resolve("../desktop/codex-check.cjs"), { checkCodex: async () => ({ error: "codex-missing" }) }],
+    [require.resolve("../desktop/remote.cjs"), { ...realRemote, sync: pending(syncs) }]];
+  const main = installStubs(t, stubs, { events, savedEnv, root });
+  require(main);
+  while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
+  const page = pathToFileURL(join(__dirname, "..", "desktop", "index.html")).href;
+  const call = async (name, ...args) => handlers.get("harbor:" + name)({ sender: webContents, senderFrame: { url: page, parent: null } }, ...args);
+  const settle = () => new Promise(done => setTimeout(done, 30));
+  const saved = host => JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).servers.find(server => server.host === host);
+  const mirrorFile = (sync, name) => put(join(sync.given.dir, ".claude", "projects", "p", name), "{}\n");
+
+  await t.test("a mirror no saved server owns is deleted at launch", () => assert.equal(existsSync(orphan), false));
+
+  await t.test("a sync that ends during a full read gets a full read after it, over the new mirror", async () => {
+    assert.equal(runs.length, 1);
+    await call("add-server", "box");
+    mirrorFile(syncs[0], "a.jsonl");
+    syncs[0].resolve({ files: 1 });
+    await settle();
+    assert.equal(runs.length, 1);
+    runs[0].resolve({ sources: [] });
+    await settle();
+    assert.equal(runs.length, 2);
+    assert.equal(runs[1].given.only, undefined);
+    assert.ok(runs[1].given.extraRoots.some(folder => folder.label === "box" && folder.source === "claude-code"));
+    runs[1].resolve({ sources: [] });
+    await settle();
+    assert.equal(runs.length, 2);
+    assert.ok(saved("box").syncedAt);
+  });
+
+  await t.test("a failed sync keeps no sync time and says why", async () => {
+    await call("add-server", "bad");
+    syncs.at(-1).reject(new Error("The server did not answer."));
+    await settle();
+    assert.deepEqual([saved("bad").syncedAt, saved("bad").error], [null, "The server did not answer."]);
+    assert.equal((await call("state", 30)).servers.find(server => server.host === "bad").error, "The server did not answer.");
+  });
+
+  await t.test("a server removed during its sync leaves no mirror, and cannot come back until that sync ends", async () => {
+    await call("add-server", "work");
+    const sync = syncs.at(-1);
+    mirrorFile(sync, "a.jsonl");
+    await call("remove-server", realRemote.hostId("work"));
+    await assert.rejects(call("add-server", "work"), /still finishing its last sync/);
+    // The copy goes on after the removal and writes the folder again.
+    mirrorFile(sync, "b.jsonl");
+    sync.resolve({ files: 2 });
+    await settle();
+    assert.deepEqual([existsSync(sync.given.dir), saved("work")], [false, undefined]);
+    // Added again once it ended, the server is copied from the start.
+    await call("add-server", "work");
+    assert.equal(syncs.at(-1).given.since, null);
+    syncs.at(-1).resolve({ files: 0 });
+    await settle();
+  });
+
+  await t.test("a folder added from the found homes never takes a server's name", async () => {
+    const found = (await call("state", 30)).accounts.find(account => account.kind === "codex" && account.label === "work");
+    assert.equal((await call("add-home", "codex", found.id)).label, "work 2");
+    for (const run of runs.slice(2)) run.resolve({ sources: [] });
+    await settle();
   });
 });

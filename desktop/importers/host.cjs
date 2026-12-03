@@ -7,13 +7,13 @@ let running = null;
 
 // Runs the importers in a worker thread. onBatch({ rows, states, limits }) runs in this thread and must store
 // the batch before returning: the worker reads on only after the ack. A second call while one runs gets the same run.
-function runImport({ home, env, platform, state = {}, enabled = {}, only, extraRoots, onBatch, onProgress }) {
+function runImport({ home, env, platform, state = {}, enabled = {}, only, extraRoots, copied = {}, onBatch, onProgress }) {
   if (running) return running;
   running = new Promise((resolve, reject) => {
     // Packaged builds unpack the importers next to app.asar, because a worker reads its script from disk.
     const folder = __dirname.replace(/app\.asar(?=[\\/]|$)/, 'app.asar.unpacked');
     const worker = new Worker(path.join(folder, 'worker.cjs'), {
-      workerData: { home, env: { ...env }, platform, state, enabled, only, extraRoots },
+      workerData: { home, env: { ...env }, platform, state, enabled, only, extraRoots, copied },
     });
     let settled = false;
     const finish = (error, summary) => {

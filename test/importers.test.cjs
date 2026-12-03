@@ -4,6 +4,7 @@ const assert = require('node:assert/strict');
 const { test } = require('node:test');
 const fs = require('node:fs');
 const zlib = require('node:zlib');
+const { createHash } = require('node:crypto');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { DatabaseSync } = require('node:sqlite');
@@ -225,7 +226,9 @@ test('commit is awaited before reading on and offsets never run ahead of rows', 
   assert.deepEqual(batches.map((batch) => batch.rows.length), [2000, 2000, 500]);
   const offsets = batches.map((batch) => batch.states[`claude:${file}`]);
   const big = fs.statSync(file, { bigint: true });
-  assert.deepEqual(offsets[0], { size: null, mtimeMs: null, offset: Buffer.byteLength(lines.slice(0, 2000).join('')), ctx: {},
+  const first = Buffer.byteLength(lines.slice(0, 2000).join(''));
+  assert.deepEqual(offsets[0], { size: null, mtimeMs: null, offset: first, ctx: {},
+    tail: createHash('sha256').update(fs.readFileSync(file).subarray(first - 1024, first)).digest('base64'),
     identity: `${big.dev}:${big.ino}` });
   assert.equal(offsets[2].offset, fs.statSync(file).size);
   assert.equal(offsets[2].size, fs.statSync(file).size);
@@ -353,6 +356,43 @@ test('a log file replaced at the same path is read again from the start', async 
   fs.renameSync(next, file);
   const second = await run(home, first.state);
   assert.deepEqual(second.rows.map((row) => row.extId), ['msg_fixture_new_a', 'msg_fixture_new_b', 'msg_fixture_new_c']);
+});
+
+test('a log rewritten in place with the same identity and more bytes is read again from the start', async (t) => {
+  const home = tempHome(t);
+  const file = claudeFile(home);
+  write(file, [claudeLine('msg_fixture_old_a'), claudeLine('msg_fixture_old_b')]);
+  const first = await run(home);
+  const inode = fs.statSync(file).ino;
+  // A remote mirror copy keeps its inode when the tool on the server rewrites the log.
+  write(file, [claudeLine('msg_fixture_new_a'), claudeLine('msg_fixture_new_b'), claudeLine('msg_fixture_new_c')]);
+  assert.equal(fs.statSync(file).ino, inode);
+  const second = await run(home, first.state);
+  assert.deepEqual(second.rows.map((row) => row.extId), ['msg_fixture_new_a', 'msg_fixture_new_b', 'msg_fixture_new_c']);
+  assert.equal(second.summary.sources[0].skipped, 0);
+  fs.appendFileSync(file, JSON.stringify(claudeLine('msg_fixture_new_d')) + '\n');
+  const third = await run(home, second.state);
+  assert.deepEqual(third.rows.map((row) => row.extId), ['msg_fixture_new_d']);
+});
+
+test('a log rewritten while a batch is stored is read again, not resumed past the new bytes', async (t) => {
+  const home = tempHome(t);
+  const file = claudeFile(home);
+  const ids = (prefix) => Array.from({ length: 2001 }, (_, i) => `msg_fixture_${prefix}_${String(i).padStart(4, '0')}`);
+  write(file, ids('old').map((id) => claudeLine(id)));
+  const state = {};
+  let rewritten = false;
+  // The first batch is stored after the whole file was read into memory, and the server rewrites the log meanwhile.
+  await run(home, state, async (batch) => {
+    Object.assign(state, batch.states);
+    if (!rewritten) {
+      rewritten = true;
+      write(file, ids('new').map((id) => claudeLine(id)));
+    }
+  });
+  const second = await run(home, state);
+  assert.equal(second.rows.length, 2001);
+  assert.equal(second.rows[0].extId, 'msg_fixture_new_0000');
 });
 
 test('OpenCode reads a large history in pages and keeps one cursor per database file', async (t) => {

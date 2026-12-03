@@ -1,5 +1,6 @@
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
 const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, seatHash } = require('./jsonl.cjs');
 
@@ -119,7 +120,7 @@ function onLine(line, ctx, emit, limits) {
 
 const homeDirs = (root) => [path.join(root, 'sessions'), path.join(root, 'archived_sessions')];
 
-async function importCodex({ home, env, state, commit, onProgress, only, extra }) {
+async function importCodex({ home, env, state, commit, onProgress, only, extra, copied }) {
   const roots = [
     ...homeDirs(path.resolve(env.CODEX_HOME || path.join(home, '.codex'))).filter(exists).map((dir) => ({ dir, account: null })),
     ...extraRoots(extra, 'codex', homeDirs),
@@ -143,9 +144,33 @@ async function importCodex({ home, env, state, commit, onProgress, only, extra }
       return all.length ? { codex: all } : null;
     },
   };
+  // The switch card copies a rollout to the same place under another folder, and on the way back adds the newer turns to
+  // the old copy. It notes the byte ranges it wrote per file (copied: { [real path]: [[start, end]] }). Lines in those
+  // ranges came from the other account, so their readings are not this folder's. A file copied from its first byte also
+  // names the other account in its session_meta, so that id is not this folder's either.
+  const ranges = new Map();
+  const copiedOf = (file) => {
+    if (!ranges.has(file)) {
+      let real = null;
+      try { real = fs.realpathSync(file); } catch { /* A file gone since listing has nothing noted. */ }
+      const noted = real && Object.hasOwn(copied ?? {}, real) && Array.isArray(copied[real]) ? copied[real] : [];
+      ranges.set(file, noted.filter((range) => Array.isArray(range) && Number.isSafeInteger(range[0]) && Number.isSafeInteger(range[1])));
+    }
+    return ranges.get(file);
+  };
   const source = {
     id: 'codex', keyPrefix: 'codex', wants, newCtx,
-    onLine: (line, ctx, emit, file) => onLine(line, ctx, emit, accounts.get(file) === null ? own : added(accounts.get(file), ctx)),
+    onLine: (line, ctx, emit, file, end) => {
+      const noted = copiedOf(file);
+      const copy = noted.some(([start]) => start === 0);
+      if (copy) ctx.seat = null;
+      const account = accounts.get(file);
+      // The default folder's readings carry its account id too, so an added folder on the same account is one seat.
+      const tracker = account === null ? { offer: (value) => own.offer(ctx.seat ? { ...value, seat: ctx.seat } : value) } : added(account, ctx);
+      const foreign = noted.some(([start, stop]) => end > start && end <= stop);
+      onLine(line, ctx, emit, foreign ? { offer: () => {} } : tracker);
+      if (copy) ctx.seat = null;
+    },
   };
   await importFiles({ source, files: [...accounts.keys()], state, commit, summary, onProgress, limits, accounts });
   const last = limits.take();

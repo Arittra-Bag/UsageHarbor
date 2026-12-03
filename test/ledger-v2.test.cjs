@@ -9,6 +9,7 @@ const { join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { DatabaseSync } = require("node:sqlite");
 const { openLedger } = require("../desktop/ledger.cjs");
+const { alertsToSend } = require("../desktop/alerts.cjs");
 
 const HOUR = 3600000;
 const hash = id => createHash("sha256").update(id).digest("hex").slice(0, 16);
@@ -111,6 +112,36 @@ test("an added Codex folder's readings are stored per seat and never make the de
   const { codex } = ledger.limits(new Date(now + 120000));
   assert.deepEqual([codex.seat, codex.usedPercent], [hash("acct-home"), 72]);
   assert.deepEqual(codex.bySeat.map(r => [r.seat, r.windows[0].usedPercent]).sort(), [[hash("acct-home"), 72], [hash("acct-work"), 30]].sort());
+});
+
+test("a Codex check of another account leaves the account it read before to its added folder", t => {
+  const { ledger } = open(t);
+  const now = Date.parse("2026-11-30T12:00:00.000Z");
+  const iso = ms => new Date(ms).toISOString();
+  const check = (seat, ms) => ledger.setLimit("codex", { origin: "codex-check", observedAt: iso(ms), seat,
+    windows: [{ name: "5 hour", usedPercent: 20, resetsAt: iso(now + HOUR), windowMinutes: 300 }] });
+  check("acct-x", now - 60 * 60000);
+  check("acct-y", now - 30 * 60000);
+  ledger.commitImport({ limits: { codex: [{ at: iso(now - 5 * 60000), primary: { used_percent: 90, window_minutes: 300, resets_at: (now + HOUR) / 1000 },
+    seat: hash("acct-x"), isDefault: false, account: "work" }] } });
+  const { codex } = ledger.limits(new Date(now));
+  assert.equal(codex.seat, hash("acct-y"));
+  assert.deepEqual(codex.bySeat.map(r => [r.seat, r.windows[0].usedPercent]).sort(), [[hash("acct-x"), 90], [hash("acct-y"), 20]].sort());
+});
+
+test("a Codex log reading on the check's seat keeps the banked resets, and two folders on one account alert once", t => {
+  const { ledger } = open(t);
+  const now = Date.parse("2026-11-30T12:00:00.000Z");
+  const iso = ms => new Date(ms).toISOString();
+  const resetCredits = { count: 2, credits: [{ type: "codexRateLimits", expiresAt: null }] };
+  ledger.setLimit("codex", { origin: "codex-check", observedAt: iso(now - 10 * 60000), seat: "acct-x", resetCredits,
+    windows: [{ name: "5 hour", usedPercent: 70, resetsAt: iso(now + HOUR), windowMinutes: 300 }] });
+  const log = (used, ms, extra) => ({ at: iso(ms), primary: { used_percent: used, window_minutes: 300, resets_at: (now + HOUR) / 1000 }, seat: hash("acct-x"), ...extra });
+  // The default folder and an added folder signed in to the same account.
+  ledger.commitImport({ limits: { codex: [log(85, now - 6 * 60000), log(86, now - 5 * 60000, { isDefault: false, account: "copy" })] } });
+  assert.deepEqual(ledger.resetCredits("codex"), { ...resetCredits, observedAt: iso(now - 10 * 60000) });
+  const sent = alertsToSend(ledger.limits(new Date(now)), [80, 95], {}, [["codex", "Codex"]]).send;
+  assert.deepEqual(sent.map(alert => [alert.seat, alert.window.usedPercent]), [[hash("acct-x"), 86]]);
 });
 
 test("session total rows count toward cost but not toward calls", t => {

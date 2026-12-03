@@ -2,7 +2,7 @@
 // Switch helper: the command that resumes a session under another profile, and the opt-in copy of one session file.
 // It never reads or writes a login or settings file and never runs a tool. The user runs the command.
 const { closeSync, constants, copyFileSync, existsSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, readSync, realpathSync,
-  statSync, writeFileSync, writeSync } = require("node:fs");
+  statSync, ftruncateSync, writeFileSync, writeSync } = require("node:fs");
 const { basename, dirname, join, relative, resolve, sep } = require("node:path");
 
 // listed: a session file's name. idOf: its session id. folder: the folder a session file must sit in, when the root
@@ -147,11 +147,16 @@ function startsWith(file, head) {
 }
 
 // Adds what file holds past byte at to the end of target.
+// A failed append is cut back to the old size, so the target is as it was and no copied bytes go unrecorded.
 function appendFrom(file, target, at) {
   const a = openSync(file, "r"), b = openSync(target, "a");
+  const size = at;
   try {
     const chunk = Buffer.alloc(1 << 20);
     for (let got; (got = readSync(a, chunk, 0, chunk.length, at)) > 0; at += got) writeSync(b, chunk, 0, got);
+  } catch (err) {
+    ftruncateSync(b, size);
+    throw err;
   } finally {
     closeSync(a);
     closeSync(b);
@@ -166,6 +171,9 @@ const FAILED = {
   ENOENT: "That folder is gone, so nothing was copied.",
   ENOSPC: "The disk is full, so nothing was copied.",
 };
+
+// The byte range a Codex copy wrote, which the Codex reader keeps apart from the folder's own readings.
+const noted = (tool, start, target) => (tool === "codex" ? { bytes: [start, statSync(target).size] } : {});
 
 function copySession({ tool, fromDir, toDir, sessionId }) {
   try {
@@ -187,12 +195,12 @@ function copySession({ tool, fromDir, toDir, sessionId }) {
       }
       if (old.size === statSync(found[0]).size) return { copied: target, same: true };
       appendFrom(found[0], target, old.size);
-      return { copied: target, updated: true };
+      return { copied: target, updated: true, ...noted(tool, old.size, target) };
     }
     mkdirSync(dirname(target), { recursive: true });
     if (marker) writeFileSync(marker.file, marker.text, { flag: "wx" });
     copyFileSync(found[0], target, constants.COPYFILE_EXCL);
-    return { copied: target };
+    return { copied: target, ...noted(tool, 0, target) };
   } catch (err) {
     return { error: FAILED[err.code] ?? err.message };
   }
@@ -245,4 +253,12 @@ function latestSession({ tool, dir }) {
   return null;
 }
 
-module.exports = { resumeCommand, crossesBoundary, copySession, latestSession };
+// Adds a copy's byte range to { [file]: [[start, end]] } and forgets files that are gone, so the list stays small.
+function noteCopy(copied, { copied: file, bytes }) {
+  const kept = Object.entries(copied && typeof copied === "object" && !Array.isArray(copied) ? copied : {}).filter(([known]) => existsSync(known));
+  const next = Object.fromEntries(kept);
+  next[file] = [...(next[file] ?? []), bytes];
+  return next;
+}
+
+module.exports = { resumeCommand, crossesBoundary, copySession, latestSession, noteCopy };

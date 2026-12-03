@@ -57,7 +57,8 @@ const SOURCES = LIST.map(({ id, name }) => [IMPORTERS[id], id, name]);
 // enabled: { [source id]: false } skips a source the person turned off.
 // only: absolute file paths for a quick run, which reads just those files (each source still checks they are its own)
 // instead of discovering folders. extraRoots: [{ source, path, label }] more folders per source, rows carry account: label.
-function createImporter({ home = os.homedir(), env = process.env, platform = process.platform, state = {}, enabled = {}, only, extraRoots = [], commit }) {
+// copied: { [real path]: [[start, end]] } byte ranges the switch card copied into a Codex rollout from another folder.
+function createImporter({ home = os.homedir(), env = process.env, platform = process.platform, state = {}, enabled = {}, only, extraRoots = [], copied = {}, commit }) {
   async function runOnce(onProgress) {
     let commitError = null;
     const guarded = (batch) => Promise.resolve(commit(batch)).catch((error) => {
@@ -65,7 +66,7 @@ function createImporter({ home = os.homedir(), env = process.env, platform = pro
       throw error;
     });
     const quick = Array.isArray(only) ? only.filter((file) => typeof file === 'string' && file).map((file) => path.resolve(file)) : undefined;
-    const options = { home, env, platform, state, commit: guarded, onProgress, only: quick, extra: Array.isArray(extraRoots) ? extraRoots : [] };
+    const options = { home, env, platform, state, commit: guarded, onProgress, only: quick, extra: Array.isArray(extraRoots) ? extraRoots : [], copied };
     const sources = [];
     for (const [run, id, name] of SOURCES) {
       if (enabled[id] === false) {

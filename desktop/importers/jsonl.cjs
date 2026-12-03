@@ -10,6 +10,8 @@ const BATCH = 2000;
 // A wanted line longer than this is counted as bad and skipped. Usage lines are kilobytes.
 const MAX_LINE = 64 * 1024 * 1024;
 const CHUNK = 1024 * 1024;
+// Wider than the fields JSONL lines often end with alike, so a rewrite that lands on the same line end is still caught.
+const TAIL = 1024;
 
 function listFiles(root, suffixes) {
   try {
@@ -64,7 +66,9 @@ function exists(dir) {
 // Calls onLine(text, end) for each complete line whose first HEAD bytes pass wants(head), where end is the byte
 // position just past its newline. Other lines are dropped chunk by chunk without being buffered.
 // Resolves with the position just past the last newline, so a partial last line is read again next time.
-async function scanLines(chunks, start, wants, onLine) {
+// tail() there and the third onLine argument hash the TAIL bytes before that position as this scan read them, with
+// before holding the bytes ahead of start, so a file rewritten during the scan is caught by the next run.
+async function scanLines(chunks, start, wants, onLine, before = Buffer.alloc(0)) {
   const head = Buffer.alloc(HEAD);
   let headLength = 0;
   let mode = 'head';
@@ -73,39 +77,43 @@ async function scanLines(chunks, start, wants, onLine) {
   let at = start;
   let end = start;
   let tooLong = 0;
+  let back = before.subarray(Math.max(0, before.length - TAIL));
+  let endAt = [back, back.subarray(0, 0)];
+  const tailAt = ([a, b]) => () => digest(Buffer.concat([a, b]).subarray(-TAIL));
+  // Takes the line's bytes from pos to stop: its first HEAD bytes decide whether it is kept, then a kept line grows
+  // until MAX_LINE. Returns where the line's bytes in this chunk end.
+  const take = (chunk, pos, stop, complete) => {
+    if (mode === 'head') {
+      const length = Math.min(stop - pos, HEAD - headLength);
+      chunk.copy(head, headLength, pos, pos + length);
+      headLength += length;
+      pos += length;
+      if (headLength === HEAD || complete) mode = wants(head.toString('latin1', 0, headLength)) ? 'keep' : 'skip';
+      if (mode === 'keep') {
+        parts = [Buffer.from(head.subarray(0, headLength))];
+        kept = headLength;
+      }
+    }
+    if (mode !== 'keep' || pos >= stop) return;
+    parts.push(chunk.subarray(pos, stop));
+    kept += stop - pos;
+    if (kept > MAX_LINE) {
+      mode = 'skip';
+      parts = [];
+      tooLong++;
+    }
+  };
   for await (const chunk of chunks) {
     let pos = 0;
     while (pos < chunk.length) {
       const newline = chunk.indexOf(10, pos);
-      const stop = newline === -1 ? chunk.length : newline;
-      if (mode === 'head') {
-        const take = Math.min(stop - pos, HEAD - headLength);
-        chunk.copy(head, headLength, pos, pos + take);
-        headLength += take;
-        pos += take;
-        if (headLength === HEAD || newline !== -1) {
-          mode = wants(head.toString('latin1', 0, headLength)) ? 'keep' : 'skip';
-          if (mode === 'keep') {
-            parts = [Buffer.from(head.subarray(0, headLength))];
-            kept = headLength;
-          }
-        }
-      }
-      if (mode === 'keep' && pos < stop) {
-        parts.push(chunk.subarray(pos, stop));
-        kept += stop - pos;
-        if (kept > MAX_LINE) {
-          mode = 'skip';
-          parts = [];
-          tooLong++;
-        }
-      }
-      if (newline === -1) break;
+      const complete = newline !== -1;
+      take(chunk, pos, complete ? newline : chunk.length, complete);
+      if (!complete) break;
       end = at + newline + 1;
-      if (mode === 'keep') {
-        const pending = onLine(Buffer.concat(parts, kept).toString('utf8'), end);
-        if (pending) await pending;
-      }
+      endAt = [back, chunk.subarray(0, newline + 1)];
+      const pending = mode === 'keep' ? onLine(Buffer.concat(parts, kept).toString('utf8'), end, tailAt(endAt)) : null;
+      if (pending) await pending;
       mode = 'head';
       headLength = 0;
       parts = [];
@@ -113,8 +121,9 @@ async function scanLines(chunks, start, wants, onLine) {
       pos = newline + 1;
     }
     at += chunk.length;
+    back = chunk.length >= TAIL ? chunk.subarray(chunk.length - TAIL) : Buffer.concat([back, chunk]).subarray(-TAIL);
   }
-  return { end, read: at - start, tooLong };
+  return { end, read: at - start, tooLong, tail: tailAt(endAt) };
 }
 
 function openChunks(file, start, size) {
@@ -150,6 +159,23 @@ function identityOf(file, stat) {
 
 // Plan limits describe the default account, the one the window and alerts show, so a file from an added folder offers none.
 const NO_LIMITS = { offer() {} };
+
+// A hash of the bytes just before a read position, or null when the file cannot be read.
+const digest = (bytes) => createHash('sha256').update(bytes).digest('base64');
+
+// The TAIL bytes before offset, or null when they cannot all be read.
+function bytesBefore(file, offset) {
+  const buffer = Buffer.alloc(Math.min(offset, TAIL));
+  let fd = null;
+  try {
+    fd = fs.openSync(file, 'r');
+    return fs.readSync(fd, buffer, 0, buffer.length, offset - buffer.length) === buffer.length ? buffer : null;
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
 
 // Keeps the newest limit reading seen this run and hands it to the next commit once, as { [id]: value }.
 function limitTracker(id) {
@@ -204,9 +230,15 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
     if (!replaced && previous && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs) continue;
     let offset = Number.isSafeInteger(previous?.offset) ? previous.offset : 0;
     let ctx = previous?.ctx && typeof previous.ctx === 'object' ? previous.ctx : source.newCtx();
-    if (zst || replaced || offset > stat.size) {
+    // A log rewritten in place keeps its identity, so the bytes before the offset must match too. Older states have no tail.
+    // shortcut: only the TAIL bytes before the offset are compared, so an earlier line replaced by one of the same length
+    // with that tail unchanged is missed. The tools only append, and a rewritten mirror changes the tail. Hash the whole
+    // prefix if a source ever edits earlier lines in place.
+    let before = zst || replaced || offset > stat.size ? null : bytesBefore(file, offset);
+    if (!before || (previous?.tail && digest(before) !== previous.tail)) {
       offset = 0;
       ctx = source.newCtx();
+      before = Buffer.alloc(0);
     }
     let rows = [];
     const account = accounts?.get(file) ?? null;
@@ -225,21 +257,25 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
         throw error;
       });
     };
-    const onLine = (text, end) => {
+    const onLine = (text, end, tail) => {
       try {
-        source.onLine(JSON.parse(text), ctx, emit, file);
+        source.onLine(JSON.parse(text), ctx, emit, file, end);
       } catch {
         summary.skipped++;
       }
       // An unfinished file is saved with size null so the next run resumes it from this offset.
-      if (rows.length >= BATCH) return flush(zst ? null : { size: null, mtimeMs: null, offset: end, ctx: { ...ctx }, identity });
+      if (rows.length >= BATCH) {
+        return flush(zst ? null : { size: null, mtimeMs: null, offset: end, tail: tail(), ctx: { ...ctx }, identity });
+      }
       return null;
     };
     try {
-      const result = await scanLines(openChunks(file, offset, stat.size), offset, source.wants, onLine);
+      // Files are read one at a time, and each one's rows are stored before the next is read. NOSONAR marks that order as meant.
+      const result = await scanLines(openChunks(file, offset, stat.size), offset, source.wants, onLine, before); // NOSONAR
       summary.bytes += zst ? stat.size : result.read;
       summary.skipped += result.tooLong;
-      await flush({ size: stat.size, mtimeMs: stat.mtimeMs, offset: zst ? 0 : result.end, ctx: zst ? null : { ...ctx }, identity });
+      await flush({ size: stat.size, mtimeMs: stat.mtimeMs, offset: zst ? 0 : result.end, tail: zst ? null : result.tail(), // NOSONAR
+        ctx: zst ? null : { ...ctx }, identity });
     } catch (error) {
       // A failed commit stops the run. After a read error the rows read so far are stored and the offset stays.
       if (commitError) throw commitError;

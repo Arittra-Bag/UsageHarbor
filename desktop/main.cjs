@@ -2,7 +2,7 @@
 const { join, dirname, resolve, delimiter } = require("node:path");
 const { homedir, tmpdir } = require("node:os");
 const { randomUUID, createHash } = require("node:crypto");
-const { accessSync, chmodSync, constants: fsConstants, existsSync, mkdirSync, readFileSync, realpathSync, rmSync, statSync, watch, writeFileSync, renameSync } = require("node:fs");
+const { accessSync, chmodSync, constants: fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch, writeFileSync, renameSync } = require("node:fs");
 const { mkdtemp, rm } = require("node:fs/promises");
 const { pathToFileURL } = require("node:url");
 const { app, BrowserWindow, Menu, Notification, nativeTheme, ipcMain, dialog, shell, powerMonitor } = require("electron");
@@ -65,7 +65,7 @@ const loginItemSupported = (process.platform === "darwin" || process.platform ==
 const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
-  codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [] };
+  codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {} };
 const THEMES = ["system", "light", "dark"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -83,12 +83,13 @@ let settings;
 let catalog;
 let reportRequest;
 let importRun;
-let importFull = false;
 let fullAfter = null;
 let importSummary = null;
 let importProgress = null;
 let importError = null;
 let lastFullImport = 0;
+// True while the running read is a full one, so a focus does not queue a second full read behind it.
+let fullRunning = false;
 let pricesError = null;
 let lastUpdate = null;
 let ledgerIssue = null;
@@ -311,13 +312,16 @@ function watchRoots(summary) {
 
 function runImporter(only) {
   const full = !only;
-  importFull = full;
+  // Stamped at the start too, so focusing the window during a long full read does not queue another.
+  if (full) lastFullImport = Date.now();
+  fullRunning = full;
   importRun = runImport({
     home: scanHome, env: process.env, platform: process.platform, state: ledger.getStates(), enabled: settings.sources,
     // A server's mirror is read like an added folder, under the host's name. Servers are kept apart from the added
     // folders, so a mirror is never an account home, a session switch target or a place to copy a session to.
     extraRoots: [...settings.extraFolders, ...remote.extraRoots(remoteDir(), settings.servers)]
       .filter(folder => settings.sources[folder.source] !== false).map(({ source, path, label }) => ({ source, path, label })),
+    copied: settings.copiedSessions,
     ...(only && { only }),
     onBatch: given => {
       const batch = { ...given, limits: remote.localLimits(given.limits, settings.servers) };
@@ -345,6 +349,7 @@ function runImporter(only) {
     importError = "Reading logs failed: " + error.message;
   }).finally(() => {
     importRun = null;
+    fullRunning = false;
     importProgress = null;
     // Counts taken during a read are stale once it ends.
     storedSources.at = 0;
@@ -354,10 +359,9 @@ function runImporter(only) {
   return importRun;
 }
 
-// A full read asked for during a quick one runs right after it, instead of being answered by the quick one.
+// A full read asked for during any read runs once right after it, so it sees a mirror or folder added meanwhile.
 function importNow() {
   if (!importRun) return runImporter();
-  if (importFull) return importRun;
   fullAfter ??= importRun.then(() => {
     fullAfter = null;
     return importNow();
@@ -657,7 +661,7 @@ function showWindow() {
   window.on("focus", () => {
     importChanged();
     void checkForUpdate(UPDATES_SOON);
-    if (Date.now() - lastFullImport > 120000) void importNow();
+    if (!fullRunning && Date.now() - lastFullImport > 120000) void importNow();
   });
   window.loadFile(index);
   readClaudeLimits();
@@ -709,8 +713,8 @@ function sourcesView() {
 }
 
 // Each added server with its last sync and what its calls cost in the range on show. The mirror's path stays here.
-function serversView(since) {
-  const totals = settings.servers.length ? ledger.accountTotals(since) : [];
+function serversView(since, until) {
+  const totals = settings.servers.length ? ledger.accountTotals(since, until) : [];
   return settings.servers.map(server => {
     const total = totals.find(row => row.account === remote.labelOf(server));
     return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null,
@@ -740,7 +744,8 @@ function accountsView() {
 
 function state(range) {
   const days = [1, 7, 30, 90].includes(range) ? range : 30;
-  const report = ledger.report({ now: new Date(), days, timeZone });
+  const now = new Date();
+  const report = ledger.report({ now, days, timeZone });
   return {
     ...report,
     version,
@@ -748,7 +753,7 @@ function state(range) {
     range: days,
     updatedAt: lastUpdate,
     sources: sourcesView(),
-    servers: serversView(report.rangeStart),
+    servers: serversView(report.rangeStart, now.toISOString()),
     folderSources: [...FOLDER_SOURCES],
     accounts: accountsView(),
     // The last synced OpenAI bill, shown in Sources and settings.
@@ -810,6 +815,12 @@ async function initialize() {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(directory, 0o700);
   settings = readSettings();
+  // A quit during a sync of a removed server leaves its mirror behind, so mirrors no saved server owns are deleted.
+  try {
+    for (const name of readdirSync(remoteDir())) {
+      if (!settings.servers.some(server => server.id === name)) try { remote.removeMirror(remoteDir(), name); } catch { /* Kept, and never read. */ }
+    }
+  } catch { /* No server was ever added. */ }
   // Settings from 1.0.5 have no first-run time, so the week before the survey prompt starts at the upgrade.
   if (!settings.firstRunAt) saveSettings({ firstRunAt: Date.now() });
   // Set before the first window so its first frame already has the chosen theme.
@@ -943,7 +954,8 @@ async function initialize() {
     const home = knownHome(tool, id);
     const source = HOME_SOURCES[tool];
     if (home.added || settings.extraFolders.some(folder => folder.source === source && folder.path === home.dir)) return null;
-    const taken = name => settings.extraFolders.some(folder => folder.source === source && folder.label.toLowerCase() === name.toLowerCase());
+    const taken = name => settings.extraFolders.some(folder => folder.source === source && folder.label.toLowerCase() === name.toLowerCase())
+      || settings.servers.some(server => remote.labelOf(server).toLowerCase() === name.toLowerCase());
     let label = home.label.slice(0, 36);
     for (let n = 2; taken(label); n++) label = `${home.label.slice(0, 36)} ${n}`;
     const folder = { id: randomUUID(), source, path: home.dir, label };
@@ -962,9 +974,11 @@ async function initialize() {
   handler("add-server", value => {
     const host = remote.checkHost(typeof value === "string" ? value.trim() : "");
     if (settings.servers.some(server => server.host === host)) throw new Error("That server is already added.");
+    // A run from before a removal would save its sync time onto the new entry, and later syncs would skip what it deleted.
+    if (syncing.has(remote.hostId(host))) throw new Error("That server is still finishing its last sync. Try again in a minute.");
     if (settings.servers.length >= 20) throw new Error("Remove a server before you add another.");
     // The host is the name its calls are grouped under, as a folder's name is.
-    if (settings.extraFolders.some(folder => folder.label.toLowerCase() === host.toLowerCase())) throw new Error("A folder already has that name. Rename the folder or use another ssh alias.");
+    if (settings.extraFolders.some(folder => folder.label.toLowerCase() === host.toLowerCase())) throw new Error("A folder already has that name. Use another ssh alias.");
     const server = { id: remote.hostId(host), host, syncedAt: null, lastAt: null, error: null, files: 0 };
     saveSettings({ servers: [...settings.servers, server] });
     void syncServer(server.id);
@@ -1026,7 +1040,10 @@ async function initialize() {
     const from = knownHome(tool, fromId);
     const to = knownHome(tool, toId);
     if (from.dir === to.dir) throw new Error("Choose two different folders.");
-    return switcher.copySession({ tool, fromDir: from.dir, toDir: to.dir, sessionId });
+    const result = switcher.copySession({ tool, fromDir: from.dir, toDir: to.dir, sessionId });
+    // The Codex reader leaves the copied bytes' limit readings to the account they came from.
+    if (tool === "codex" && result.bytes) saveSettings({ copiedSessions: switcher.noteCopy(settings.copiedSessions, result) });
+    return result;
   });
   // Built when the window asks for one project, never on the refresh path, because it reads 30 days of calls.
   handler("project-plan", project => {

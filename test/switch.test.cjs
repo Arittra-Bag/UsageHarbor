@@ -5,7 +5,7 @@ const { execFileSync } = require("node:child_process");
 const { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } = require("node:fs");
 const { dirname, join, resolve } = require("node:path");
 const { tmpdir } = require("node:os");
-const { resumeCommand, crossesBoundary, copySession, latestSession } = require("../desktop/switch.cjs");
+const { resumeCommand, crossesBoundary, copySession, latestSession, noteCopy } = require("../desktop/switch.cjs");
 
 const posix = { skip: process.platform === "win32" && "POSIX shell" };
 const ID = "0b9f6c1e-5d2a-4c3b-9e8f-1a2b3c4d5e6f";
@@ -106,9 +106,13 @@ test("copySession copies one Codex rollout to the same dated folder", t => {
   put(join(from, "sessions", "2026", "11", "30", "rollout-2026-11-30T11-00-00-other.jsonl"), codexLines("other"));
   put(join(from, "auth.json"), "{}");
   const result = copySession({ tool: "codex", fromDir: from, toDir: to, sessionId: ID });
-  assert.deepEqual(result, { copied: join(realpathSync(to), ROLLOUT) });
+  assert.deepEqual(result, { copied: join(realpathSync(to), ROLLOUT), bytes: [0, Buffer.byteLength(codexLines())] });
   assert.deepEqual(files(to), [ROLLOUT]);
   assert.equal(readFileSync(result.copied, "utf8"), codexLines());
+  // The noted ranges add up per file, and a file that is gone, or a damaged entry list, is dropped.
+  const noted = noteCopy({ [join(to, "gone.jsonl")]: [[0, 9]] }, result);
+  assert.deepEqual(noteCopy(noted, { copied: result.copied, bytes: [130, 200] }), { [result.copied]: [result.bytes, [130, 200]] });
+  assert.deepEqual(noteCopy("bad", result), { [result.copied]: [result.bytes] });
 });
 
 test("copySession stops at the session line of a transcript too large to read whole", posix, t => {
