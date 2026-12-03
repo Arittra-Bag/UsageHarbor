@@ -4,8 +4,8 @@ const assert = require("node:assert/strict");
 const { createHash } = require("node:crypto");
 const { DatabaseSync } = require("node:sqlite");
 const { execFileSync, spawn } = require("node:child_process");
-const { mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } = require("node:fs");
-const { basename, dirname, join, resolve } = require("node:path");
+const { mkdirSync, mkdtempSync, rmSync, writeFileSync } = require("node:fs");
+const { dirname, join, resolve } = require("node:path");
 const { tmpdir } = require("node:os");
 const { setTimeout: sleep } = require("node:timers/promises");
 
@@ -105,10 +105,11 @@ async function stopGroup(pid) {
 
 async function main() {
   assert.ok(process.argv[2], "Supply the installed desktop executable.");
-  const executable = resolve(process.argv[2]);
-  // Only the installed app is ever started, under the name each installer gives it.
-  assert.ok(["Usage Harbor", "Usage Harbor.exe", "usage-harbor"].includes(basename(executable)) && statSync(executable).isFile(),
-    "Supply the installed Usage Harbor executable.");
+  // Only the app the installer jobs put in place is ever started, never a path taken as given.
+  const temp = process.env.RUNNER_TEMP ?? tmpdir();
+  const executable = ["/usr/bin/usage-harbor", join(temp, "Usage Harbor.app", "Contents", "MacOS", "Usage Harbor"), join(temp, "Usage Harbor", "Usage Harbor.exe")]
+    .find((file) => file === resolve(process.argv[2]));
+  assert.ok(executable, "Supply the installed Usage Harbor executable.");
   await assert.rejects(probe, "The loopback port should be free before the app starts.");
   const [mode, savedProfile] = process.argv.slice(3);
   assert.ok(!mode || (["previous", "upgrade"].includes(mode) && savedProfile), "Supply previous or upgrade and a test profile.");
