@@ -36,7 +36,8 @@ jobs:
           node-version: '22'
           architecture: ${{ matrix.arch }}
           cache: npm
-      - run: npm ci
+      # No dependency needs an install script here: Electron fetches its binary the first time it is used.
+      - run: npm ci --ignore-scripts
       # The upgrade test reads the last 1.x ledger from its tag, which the shallow checkout leaves out.
       - run: git fetch --no-tags --depth=1 origin refs/tags/v1.0.5:refs/tags/v1.0.5
       - run: npm test
@@ -149,7 +150,8 @@ jobs:
         with:
           node-version: '22'
           cache: npm
-      - run: npm ci
+      # No dependency needs an install script here: Electron fetches its binary the first time it is used.
+      - run: npm ci --ignore-scripts
       # Until the Partner Center identity is saved as repository variables, a placeholder identity
       # proves the package builds. Only packages built with the real identity can be submitted.
       - name: Build Store packages
