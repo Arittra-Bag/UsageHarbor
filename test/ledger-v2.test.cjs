@@ -160,9 +160,9 @@ test("a ledger written by the released version opens with its data intact and th
   assert.deepEqual(after.totals, before.totals);
   // 2.0 sessions name the app that started them, unknown for calls stored before.
   assert.deepEqual(after.sessions, before.sessions.map(session => ({ ...session, via: null })));
-  const { origin, observedAt, seat, bySeat, ...codex } = after.limits.codex;
+  const { origin, observedAt, seat, bySeat, usedSince, ...codex } = after.limits.codex;
   assert.deepEqual(codex, before.limits.codex);
-  assert.deepEqual([origin, observedAt, seat], ["log", limit.at, null]);
+  assert.deepEqual([origin, observedAt, seat, usedSince], ["log", limit.at, null, false]);
   assert.deepEqual(after.limitHistory, before.limitHistory);
   // The upgraded ledger takes rows with the new fields next to the old ones.
   assert.equal(ledger.insert([row({ extId: "d", via: "cli", seat: "org_raw_123", granularity: "session" })]), 1);

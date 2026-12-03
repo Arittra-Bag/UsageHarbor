@@ -42,9 +42,9 @@ test("two seats of one tool keep their own reading and the default account keeps
   // The work seat is fresher, but it is not the default account, so the top level still shows the home seat.
   assert.deepEqual([claude.kind, claude.seat, claude.usedPercent], ["actual", hash("org-home"), 40]);
   assert.deepEqual(claude.bySeat.map(({ windows, ...rest }) => ({ ...rest, used: windows[0].usedPercent })).sort((a, b) => a.used - b.used), [
-    { seat: hash("org-home"), origin: "statusline", observedAt: iso(now), kind: "actual", used: 40 },
-    { seat: hash("org-work"), origin: "claude-cache", observedAt: iso(now + 1000), kind: "actual", used: 90 }]);
-  assert.deepEqual(Object.keys(claude.bySeat[0]).sort(), ["kind", "observedAt", "origin", "seat", "windows"]);
+    { seat: hash("org-home"), origin: "statusline", observedAt: iso(now), kind: "actual", usedSince: false, used: 40 },
+    { seat: hash("org-work"), origin: "claude-cache", observedAt: iso(now + 1000), kind: "actual", usedSince: false, used: 90 }]);
+  assert.deepEqual(Object.keys(claude.bySeat[0]).sort(), ["kind", "observedAt", "origin", "seat", "usedSince", "windows"]);
   assert.deepEqual(ledger.report({ now: new Date(now + 2000), days: 1, timeZone: "UTC" }).limits.claude, claude);
   // An older reading never replaces a fresher one for its seat, and never touches the other seat.
   ledger.setLimit("claude", { at: iso(now - 5000), seat: "org-work", isDefault: false, windows: window(10) });

@@ -386,19 +386,22 @@ function limitWindow(w, toolName, id, note) {
   const tone = used >= 90 ? "clay" : used >= 75 ? "amber" : "";
   const row = el("div", "limit-row");
   const label = el("span", null, windowName(w));
-  const amount = w.unlimited ? "Unlimited" : used == null ? "Not known" : `${Math.round(used)}% used`;
+  // A reading with calls logged after it names its time, because more was used since.
+  const shown = v => w.asOf ? `${Math.round(v)}% at ${when(w.asOf)}` : `${Math.round(v)}% used`;
+  const amount = w.unlimited ? "Unlimited" : used == null ? "Not known" : shown(used);
   const name = `limit-${id}-${w.name}`.replace(/[^\w-]/g, "_");
   const figure = el("b", tone ? "c-" + tone : null, amount);
-  if (!w.unlimited && used != null) roll(figure, name, used, v => `${Math.round(v)}% used`);
+  if (!w.unlimited && used != null) roll(figure, name, used, shown);
   row.append(label, figure);
-  const track = fillMeter(el("div", "track"), w.unlimited ? 0 : used ?? 0, amount, tone);
+  const track = fillMeter(el("div", w.asOf ? "track behind" : "track"), w.unlimited ? 0 : used ?? 0, amount, tone);
   track.style.viewTransitionName = name;
   track.setAttribute("aria-label", `${toolName} ${windowName(w).toLowerCase()}`);
   const parts = [];
   if (w.used != null && w.entitlement) parts.push(`${count(w.used)} of ${count(w.entitlement)} used.`);
   if (w.resetsAt) parts.push(`Resets ${when(w.resetsAt)}.`);
+  if (w.asOf) parts.push("More was used since, so it is higher now.");
   if (note) parts.push(note);
-  else if (w.runOutAt && w.resetsAt) parts.push(`At this pace you reach 100% at ${when(w.runOutAt)}, ${span(new Date(w.resetsAt) - new Date(w.runOutAt))} before it resets.`);
+  else if (!w.asOf && w.runOutAt && w.resetsAt) parts.push(`At this pace you reach 100% at ${when(w.runOutAt)}, ${span(new Date(w.resetsAt) - new Date(w.runOutAt))} before it resets.`);
   box.append(row, track, el("p", "note", parts.join(" ")));
   return box;
 }
@@ -483,6 +486,8 @@ function seatName(kind, seat) {
   return (state.accounts ?? []).some(a => a.kind === kind) ? "Another account" : "This computer";
 }
 
+const behind = (reading, w) => reading.usedSince ? { ...w, asOf: reading.observedAt ?? reading.at } : w;
+
 // prefix keeps another view's copy of a bar apart for view transitions. notes holds a note per window name.
 function seatRow(kind, reading, toolName, prefix = "", notes = null) {
   const row = el("div", "seat");
@@ -491,7 +496,7 @@ function seatRow(kind, reading, toolName, prefix = "", notes = null) {
   tag.append(name, sourceChip(reading));
   const grid = el("div", "windows");
   grid.append(...reading.windows.filter(w => w.usedPercent != null || w.unlimited)
-    .map(w => limitWindow(w, `${toolName} ${name}`, `${prefix}${kind}-${reading.seat ?? "default"}`, notes?.[w.name])));
+    .map(w => limitWindow(behind(reading, w), `${toolName} ${name}`, `${prefix}${kind}-${reading.seat ?? "default"}`, notes?.[w.name])));
   row.append(tag, grid);
   return row;
 }
@@ -518,7 +523,7 @@ function renderLimits() {
     if (!perSeat || limit.kind === "estimate") {
       const windows = (limit.windows ?? []).filter(w => w.usedPercent != null || w.unlimited);
       const grid = el("div", "windows");
-      if (windows.length) grid.append(...windows.map(w => limitWindow(w, toolName, key)));
+      if (windows.length) grid.append(...windows.map(w => limitWindow(behind(limit, w), toolName, key)));
       else if (limit.start && limit.end) grid.append(estimateWindow(limit));
       item.append(grid);
     }
@@ -730,7 +735,7 @@ function renderWindowUse() {
   // A weekly window starts and ends on the same weekday, so a window of a day or more names its dates.
   const long = Date.parse(use.end) - Date.parse(use.start) >= 86400000;
   const at = value => (long ? started.format(new Date(value)) : when(value));
-  text("window-use-note", `${windowPick === "claude" ? "Claude Code" : "Codex"} ${name ? name + " window" : "window"}, ${at(use.start)} to ${at(use.end)}`);
+  text("window-use-note", `${windowPick === "claude" ? "Claude Code" : "Codex"} ${name ? name + " window" : "window"}, ${at(use.start)} to ${at(use.end)}${use.estimated ? ", estimated from your activity" : ""}`);
   roll(get("window-cost"), "window-cost", use.cost ?? 0, v => `${money(v)} across ${plural(use.calls ?? 0, "call", "calls")}`);
 
   const ranked = (rows, id, name, sub, mark = () => null, chip = () => null) => {

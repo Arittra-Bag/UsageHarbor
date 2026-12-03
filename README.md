@@ -214,6 +214,8 @@ Each limit says where its reading came from and how long ago it was taken:
 
 When several readings exist, the one the tool saw last wins. When there is none for Claude, Usage Harbor estimates the 5 hour window from your activity and marks it **Estimate**. An estimate has no percent, so it cannot set off an alert.
 
+The Claude app saves a new reading only every few hours. When a reading is more than 15 minutes old and the tool has logged calls since, the limit shows the time it was taken, such as "3% at 12:06 PM", with a muted bar, because more has been used since.
+
 <details>
 <summary><a name="show-real-claude-limits-opt-in"></a><b>Show real Claude limits (opt-in)</b></summary>
 
@@ -250,7 +252,7 @@ Gemini CLI has no limit reading in Usage Harbor, so its card starts from the def
 <summary><b>Limits, forecasts, project plans and suggestions</b></summary>
 
 - **Plan limits** show each window's percent used, when it resets and, at the current pace, when it would reach 100%. Notifications come at the levels you pick, 80% and 95% by default, once per window and level.
-- **What used this window** splits the current Claude or Codex window by session, project, model and subagent, and lists the costly cache misses, which resend the whole conversation at full input price.
+- **What used this window** splits the current Claude or Codex window by session, project, model and subagent, and lists the costly cache misses, which resend the whole conversation at full input price. A Claude app reading has no reset time, so then the window is the 5 hour block estimated from your activity, and the card says so.
 - **Next 7 days** estimates spend from the previous 56 full days. The range is a distribution-free bound (Cantelli's inequality), so actual spend can still fall outside it. When the range is too wide to help, the card says it is a rough guess instead.
 - **By model** marks the models that together make up 80% of cost. **Prompt cache** shows the share of input served from cache and what that saved.
 - **Project plans** read the project's last 30 days of calls and limit readings. They are plain arithmetic on your own history and call no model.

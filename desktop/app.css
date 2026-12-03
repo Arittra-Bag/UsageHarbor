@@ -201,6 +201,8 @@ h3 { margin: 0 0 10px; font: 600 13px/1.4 var(--sans); color: var(--muted); }
 .track { height: 8px; border-radius: 99px; background: var(--track); overflow: hidden; }
 .track i { display: block; width: 0; height: 100%; border-radius: 99px; background: var(--harbor); }
 /* Hatching says "time, not usage" without leaning on colour. */
+/* An old reading with use logged since: a floor, so its bar is muted. */
+.track.behind i { opacity: .5; }
 .track.time i { background: repeating-linear-gradient(45deg, transparent 0 3px, color-mix(in srgb, var(--track) 35%, transparent) 3px 5px), color-mix(in srgb, var(--muted) 80%, var(--track)); }
 .fill-amber { background: var(--amber) !important; }
 .fill-clay { background: var(--clay) !important; }

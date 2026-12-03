@@ -22,6 +22,8 @@ const LIMIT_SOURCES = { claude: "claude-code", codex: "codex", copilot: "copilot
 const LIMIT_ORIGINS = ["log", "statusline", "claude-cache", "claude-app", "codex-check"];
 const MINUTE = 60000;
 const HISTORY_EVERY = 10 * MINUTE;
+// A reading this old with calls logged after it is a floor: more was used since.
+const BEHIND_AFTER = 15 * MINUTE;
 const HISTORY_KEEP = 30 * DAY;
 const HISTORY_DAYS = 14;
 
@@ -474,15 +476,26 @@ function openLedger(filename) {
     return { kind: "estimate", at: null, plan: null, ...window, windows: [window], ...block };
   }
 
+  // The default account's calls have no account. Another seat's calls carry the folder label its seat was stored with.
+  const callAfter = db.prepare(`SELECT 1 FROM calls WHERE source = ? AND at > ? AND at <= ? AND ${HAS_USAGE}
+    AND (CASE WHEN ? THEN account IS NULL ELSE account = (SELECT account FROM seats WHERE seat = ?) END) LIMIT 1`);
+  // The Claude app saves its numbers only every few hours, so an old reading after more calls is marked, not shown as now.
+  function usedSince(source, row, nowMs) {
+    const at = Date.parse(row.limit.observedAt);
+    if (!(nowMs - at > BEHIND_AFTER)) return false;
+    return Boolean(callAfter.get(LIMIT_SOURCES[source], iso(at), iso(nowMs), row.isDefault ? 1 : 0, row.limit.seat ?? null));
+  }
+
   // One source's limit in its 1.x shape for the default account, plus bySeat with one live reading per account.
   function sourceLimit(source, nowMs) {
-    const live = storedLimits(source).map(row => ({ ...row, limit: liveLimit(source, nowMs, row.value) })).filter(row => row.limit);
+    const live = storedLimits(source).map(row => ({ ...row, limit: liveLimit(source, nowMs, row.value) })).filter(row => row.limit)
+      .map(row => ({ ...row, limit: { ...row.limit, usedSince: usedSince(source, row, nowMs) } }));
     // The desktop app's samples carry no reset times, so a reading that has them comes first. Then the freshest wins.
     const rank = limit => (limit.windows.some(window => window.resetsAt) ? "1" : "0") + (limit.at ?? "");
     const top = live.filter(row => row.isDefault).map(row => row.limit).reduce((best, limit) => !best || rank(limit) > rank(best) ? limit : best, null);
     // The default account can hold a reading with a seat and one without: a log beside a live check, or a reading
     // stored by 1.x. Only the winner stands for it, so one account never shows or alerts twice.
-    const bySeat = live.filter(row => !row.isDefault || row.limit === top).map(({ limit }) => ({ seat: limit.seat, windows: limit.windows, origin: limit.origin, observedAt: limit.observedAt, kind: limit.kind }));
+    const bySeat = live.filter(row => !row.isDefault || row.limit === top).map(({ limit }) => ({ seat: limit.seat, windows: limit.windows, origin: limit.origin, observedAt: limit.observedAt, kind: limit.kind, usedSince: limit.usedSince }));
     // Only other seats have readings: the default account's part is empty and kind says so.
     const limit = top ?? (source === "claude" ? claudeEstimate(nowMs) : null)
       ?? (bySeat.length ? { kind: "none", at: null, plan: null, name: null, usedPercent: null, windows: [] } : null);
@@ -513,7 +526,7 @@ function openLedger(filename) {
     if (!limit?.start) return null;
     const range = [source, iso(Math.max(Date.parse(limit.start), nowMs - 7 * DAY)), iso(nowMs)];
     const from = `FROM calls WHERE source = ? AND account IS NULL AND at >= ? AND at <= ? AND ${HAS_USAGE}`;
-    const use = { name: limit.name, start: limit.start, end: limit.resetsAt ?? limit.end, cost: 0, calls: 0, bySession: [],
+    const use = { name: limit.name, start: limit.start, end: limit.resetsAt ?? limit.end, estimated: limit.kind === "estimate", cost: 0, calls: 0, bySession: [],
       byProject: [], byModel: [], byAgent: { main: 0, subagent: 0 }, cacheMisses: [] };
     const sessions = new Map();
     const projects = new Map();
@@ -748,7 +761,9 @@ function openLedger(filename) {
       plans,
       limits,
       limitHistory: limitHistory(midnight(addDays(today, 1 - HISTORY_DAYS)), nowMs, localDay, midnight),
-      windowUse: { claude: windowUse("claude-code", limits.claude, nowMs), codex: windowUse("codex", limits.codex, nowMs) },
+      // The Claude app's numbers carry no reset time, so its window falls back to the 5 hour block of your activity.
+      windowUse: { claude: windowUse("claude-code", limits.claude?.start ? limits.claude : claudeEstimate(nowMs), nowMs),
+        codex: windowUse("codex", limits.codex, nowMs) },
       budgets: budgetRows,
       prices: {
         overrides: db.prepare("SELECT model, input, cached, output FROM prices ORDER BY model").all(),
