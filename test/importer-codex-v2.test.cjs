@@ -107,3 +107,65 @@ test('Codex archived, .jsonl.zst and CODEX_HOME rollouts carry the same fields',
   for (const row of first.rows) assert.deepEqual([row.branch, row.agent, row.via, row.seat], ['fixture-branch', 'main', 'desktop', seat('fixture-workspace')]);
   assert.equal((await run(home, first.state, { CODEX_HOME: other })).rows.length, 0);
 });
+
+// The switch card's copy of a session: the default folder's rollout at 97%, an added folder on another account at 5%.
+const { copySession } = require('../desktop/switch.cjs');
+async function switched(t) {
+  const home = tempHome(t);
+  const T = Date.now() - 3600000;
+  const iso = (ms) => new Date(ms).toISOString();
+  const sid = '11111111-2222-4333-8444-555555555555';
+  const count = (ms, pct) => ({ timestamp: iso(ms), type: 'event_msg', payload: { type: 'token_count',
+    rate_limits: { primary: { used_percent: pct, window_minutes: 300, resets_at: Math.floor((T + 3 * 3600000) / 1000) } } } });
+  const rel = join('sessions', '2026', '12', '01', `rollout-2026-12-01T09-00-00-${sid}.jsonl`);
+  const work = join(home, 'work');
+  const file = { home: join(home, '.codex', rel), work: join(work, rel) };
+  // Each write is dated like the lines it adds, as Codex writes them.
+  const add = (which, lines, ms) => {
+    fs.mkdirSync(join(file[which], '..'), { recursive: true });
+    fs.appendFileSync(file[which], text(lines));
+    fs.utimesSync(file[which], new Date(ms), new Date(ms));
+  };
+  add('home', [meta(sid, { creator_account_id: 'acct-home' }), count(T - 600000, 97)], T - 600000);
+  write(join(work, 'sessions', '2026', '12', '01', 'rollout-2026-12-01T08-00-00-aaaaaaaa-2222-4333-8444-555555555555.jsonl'),
+    [meta('aaaaaaaa-2222-4333-8444-555555555555', { creator_account_id: 'acct-work' }), count(T - 1200000, 5)]);
+  const state = {};
+  const read = async (from = state) => {
+    const limits = [];
+    await importCodex({ home, env: {}, state: from, extra: [{ source: 'codex', path: work, label: 'work' }],
+      commit: async (batch) => {
+        Object.assign(from, batch.states);
+        limits.push(...(batch.limits?.codex ?? []));
+      } });
+    return limits.map((limit) => [limit.account ?? null, limit.seat, limit.primary.used_percent]);
+  };
+  const move = (from, to, ms) => {
+    assert.ok(copySession({ tool: 'codex', fromDir: from === 'home' ? join(home, '.codex') : work, toDir: to === 'home' ? join(home, '.codex') : work, sessionId: sid }).copied);
+    fs.utimesSync(file[to], new Date(ms), new Date(ms));
+  };
+  return { T, count, add, read, move };
+}
+
+test('A Codex session copied to another folder does not bring its account\'s limit along', async (t) => {
+  const { T, read, move } = await switched(t);
+  // The default folder's reading carries its account id, so an added folder on that account is the same seat.
+  assert.deepEqual((await read()).sort(), [[null, seat('acct-home'), 97], ['work', seat('acct-work'), 5]]);
+  move('home', 'work', T);
+  assert.deepEqual(await read(), []);
+  // Read again from the start, as a new ledger does: the original keeps its own reading and the copy brings none.
+  assert.deepEqual((await read({})).sort(), [[null, seat('acct-home'), 97], ['work', seat('acct-work'), 5]]);
+});
+
+test('After a Codex round trip each folder counts only the turns written in it', async (t) => {
+  const { T, count, add, read, move } = await switched(t);
+  await read();
+  move('home', 'work', T);
+  await read();
+  // The account that uses the work folder now adds a turn there. The rollout names the other account, so the folder's own id is used.
+  add('work', [count(T + 300000, 40)], T + 300000);
+  assert.deepEqual(await read(), [['work', seat('codex-folder:work'), 40]]);
+  move('work', 'home', T + 600000);
+  assert.deepEqual(await read(), []);
+  add('home', [count(T + 900000, 60)], T + 900000);
+  assert.deepEqual(await read(), [[null, undefined, 60]]);
+});

@@ -1,7 +1,8 @@
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
-const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, seatHash } = require('./jsonl.cjs');
+const { exists, inside, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, seatHash } = require('./jsonl.cjs');
 
 const LINE_TYPE = /"type":"([a-z_]+)"/;
 const WANTED = new Set(['session_meta', 'turn_context', 'token_usage_record']);
@@ -143,9 +144,33 @@ async function importCodex({ home, env, state, commit, onProgress, only, extra }
       return all.length ? { codex: all } : null;
     },
   };
+  // The switch card copies a rollout to the same place under another folder, and on the way back adds the newer turns to
+  // the old copy. Lines up to the other copy's last write came from that account, so their readings and the file's
+  // account id are not this folder's. Only a copy older than this file counts, so the original keeps its own readings.
+  // Gives that time for a file that has such a copy, else null.
+  const copies = new Map();
+  const copiedUntil = (file) => {
+    if (!copies.has(file)) {
+      const root = roots.find((one) => inside(one.dir, file));
+      const rel = root ? path.relative(root.dir, file) : null;
+      const own = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
+      const times = (rel ? roots.filter((one) => one.dir !== root.dir) : []).map((one) => fs.statSync(path.join(one.dir, rel), { throwIfNoEntry: false })?.mtimeMs)
+        .filter((time) => time && time < own);
+      copies.set(file, times.length ? new Date(Math.max(...times)).toISOString() : null);
+    }
+    return copies.get(file);
+  };
   const source = {
     id: 'codex', keyPrefix: 'codex', wants, newCtx,
-    onLine: (line, ctx, emit, file) => onLine(line, ctx, emit, accounts.get(file) === null ? own : added(accounts.get(file), ctx)),
+    onLine: (line, ctx, emit, file) => {
+      const until = copiedUntil(file);
+      if (until) ctx.seat = null;
+      const account = accounts.get(file);
+      // The default folder's readings carry its account id too, so an added folder on the same account is one seat.
+      const tracker = account === null ? { offer: (value) => own.offer(ctx.seat ? { ...value, seat: ctx.seat } : value) } : added(account, ctx);
+      onLine(line, ctx, emit, until ? { offer: (value) => value.at > until && tracker.offer(value) } : tracker);
+      if (until) ctx.seat = null;
+    },
   };
   await importFiles({ source, files: [...accounts.keys()], state, commit, summary, onProgress, limits, accounts });
   const last = limits.take();

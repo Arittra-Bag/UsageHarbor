@@ -687,3 +687,18 @@ test("calls from another folder never mark the default account's reading as behi
   const { bySeat } = ledger.report({ now: new Date("2026-11-30T13:00:00.000Z"), days: 1, timeZone: "UTC" }).limits.claude;
   assert.deepEqual(bySeat.map(entry => [entry.seat === seat ? "work" : "default", entry.usedSince]).sort(), [["default", false], ["work", true]]);
 });
+
+test("a server's line counts calls and cost as the report does for the same range", t => {
+  const ledger = priced(t);
+  const now = new Date("2026-12-01T12:00:00.000Z");
+  ledger.insert([row({ extId: "s1", source: "codex", account: "box", at: "2026-12-01T10:00:00.000Z" }),
+    row({ extId: "s2", source: "codex", account: "box", at: "2026-12-01T10:05:00.000Z" }),
+    // Droid session totals carry cost but are not calls, and a row dated after now is outside the range.
+    row({ extId: "d1", source: "droid", account: "box", granularity: "session", at: "2026-12-01T10:10:00.000Z" }),
+    row({ extId: "d2", source: "droid", account: "box", granularity: "session", at: "2026-12-01T10:15:00.000Z" }),
+    row({ extId: "f1", source: "codex", account: "box", at: "2026-12-05T10:00:00.000Z" })]);
+  const report = ledger.report({ now, days: 7, timeZone: "UTC" });
+  const [box] = ledger.accountTotals(report.rangeStart, now.toISOString());
+  assert.deepEqual([box.calls, box.cost], [report.totals.calls, report.totals.cost]);
+  assert.deepEqual([box.calls, box.cost], [2, 4]);
+});

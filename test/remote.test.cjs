@@ -8,6 +8,7 @@ const fs = require('node:fs');
 const os = require('node:os');
 const path = require('node:path');
 const { Readable } = require('node:stream');
+const { execFileSync } = require('node:child_process');
 const remote = require('../desktop/remote.cjs');
 const { SOURCES } = require('../desktop/sources.cjs');
 const { createImporter } = require('../desktop/importers/index.cjs');
@@ -32,10 +33,12 @@ function tree(dir) {
 }
 
 test('a host is an ssh alias or user@host and nothing else', () => {
-  for (const good of ['myserver', 'build-box_2', 'me@10.0.0.5', 'dev@gpu.example.com', 'fe80::1', 'A.b-c']) assert.equal(remote.checkHost(good), good);
+  for (const good of ['myserver', 'build-box_2', 'me@10.0.0.5', 'dev@gpu.example.com', 'fe80::1', '::1', 'A.b-c']) assert.equal(remote.checkHost(good), good);
   const bad = ['', ' ', 'my server', '-oProxyCommand=x', 'me@-oProxyCommand=x', 'a;b', '$(id)', '`id`', 'a|b', 'a&b', "a'b", 'a"b', 'a\nb', 'a/b', 'a\\b',
-    'a@b@c', '@', 'me@', 'a b@c', 'host>x', 'a*', 'a=b', 'a'.repeat(254), null, undefined, 42, ['myserver']];
-  for (const value of bad) assert.throws(() => remote.checkHost(value), /server|Type the/, String(value));
+    'a@b@c', '@', 'me@', 'a b@c', 'host>x', 'a*', 'a=b', 'a'.repeat(254), null, undefined, 42, ['myserver'], 'me@box:2222', 'box:22'];
+  for (const value of bad) assert.throws(() => remote.checkHost(value), /server|Type the|port/i, String(value));
+  // A port typed after the host would otherwise reach ssh as part of the name.
+  for (const value of ['me@box:2222', 'box:22']) assert.throws(() => remote.checkHost(value), /A port needs a Host entry with Port/, value);
   assert.equal(remote.checkHost('a'.repeat(253)).length, 253);
 });
 
@@ -188,8 +191,8 @@ test('output that is not an archive is refused and an empty one is fine', async 
   const dir = tmp(t);
   await assert.rejects(remote.extract(pieces(Buffer.from('Welcome to the server!\n'.repeat(40))), dir), /not a file archive/);
   await assert.rejects(remote.extract(pieces(entry('.claude/projects/a/cut.jsonl', 'x'.repeat(2000)).subarray(0, 900)), dir), /not a file archive/);
-  assert.deepEqual(await remote.extract(pieces(Buffer.alloc(0)), dir), { files: 0, bytes: 0, skipped: 0 });
-  assert.deepEqual(await remote.extract(pieces(Buffer.alloc(10240)), dir), { files: 0, bytes: 0, skipped: 0 });
+  assert.deepEqual(await remote.extract(pieces(Buffer.alloc(0)), dir), { files: 0, bytes: 0, skipped: 0, ended: false });
+  assert.deepEqual(await remote.extract(pieces(Buffer.alloc(10240)), dir), { files: 0, bytes: 0, skipped: 0, ended: true });
 });
 
 test('a link already inside the mirror never carries a write out of it', { skip: !posix }, async (t) => {
@@ -242,7 +245,7 @@ test('a mirror folder name is safe and differs for hosts that look alike', () =>
 test('ssh failures are told in plain words', () => {
   assert.match(remote.explain('Host key verification failed.\r\n', 255), /Connect once in a terminal first/);
   assert.match(remote.explain('@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @', 255), /Connect once in a terminal first/);
-  assert.match(remote.explain('me@box: Permission denied (publickey,password).', 255), /refused the login.*never asks for a password/);
+  assert.match(remote.explain('me@box: Permission denied (publickey,password).', 255), /refused the login.*never asks for a password.*IdentityAgent/);
   assert.match(remote.explain('ssh: connect to host box port 22: Operation timed out', 255), /did not answer in time/);
   assert.match(remote.explain('ssh: connect to host box port 22: Connection timed out', 255), /did not answer in time/);
   assert.match(remote.explain('ssh: Could not resolve hostname box: nodename nor servname provided', 255), /No server with that name/);
@@ -350,6 +353,64 @@ test('a sync through a stand-in ssh copies only logs, and the import labels them
   await assert.rejects(remote.sync({ host: server.host, dir, ssh }), /refused the login/);
   await assert.rejects(remote.sync({ host: server.host, dir, ssh: path.join(base, 'no-such-ssh') }), /ssh was not found/);
   await assert.rejects(async () => remote.sync({ host: '-box', dir, ssh }), /dash/);
+});
+
+// A stand-in ssh that runs body, a short sh script, in place of the server.
+function standIn(dir, body) {
+  const file = path.join(dir, 'ssh-stand-in');
+  fs.writeFileSync(file, `#!/bin/sh\n${body}\n`, { mode: 0o755 });
+  return file;
+}
+
+test('a Droid session from a server keeps the server\'s file time and its transcript', { skip: !posix }, async (t) => {
+  const base = tmp(t);
+  const home = path.join(base, 'server-home');
+  const settings = path.join(home, '.factory', 'sessions', '-srv-droid-project', 'drd-1.settings.json');
+  write(settings, JSON.stringify({ model: 'claude-sonnet-5', tokenUsage: { inputTokens: 100, outputTokens: 20 } }));
+  write(settings.replace('.settings.json', '.jsonl'), JSON.stringify({ type: 'session_start', cwd: '/srv/droid-project' }) + '\n');
+  const then = new Date('2026-11-20T10:00:00Z');
+  for (const file of [settings, settings.replace('.settings.json', '.jsonl')]) fs.utimesSync(file, then, then);
+  process.env.FAKE_REMOTE_HOME = home;
+  process.env.FAKE_SSH_ARGS = path.join(base, 'args.txt');
+  t.after(() => { delete process.env.FAKE_REMOTE_HOME; delete process.env.FAKE_SSH_ARGS; });
+  const remoteDir = path.join(base, 'remote');
+  const server = { id: remote.hostId('droid-box'), host: 'droid-box' };
+  const dir = path.join(remoteDir, server.id);
+  await remote.sync({ host: server.host, dir, ssh: fakeSsh(base) });
+  assert.deepEqual(tree(dir), ['.factory/sessions/-srv-droid-project/drd-1.jsonl', '.factory/sessions/-srv-droid-project/drd-1.settings.json']);
+  // The mirror keeps the time the tar header carries, not the time of the sync.
+  assert.equal(fs.statSync(path.join(dir, '.factory', 'sessions', '-srv-droid-project', 'drd-1.settings.json')).mtimeMs, then.getTime());
+  const rows = [];
+  await createImporter({ home: path.join(base, 'local-home'), env: {}, platform: process.platform, extraRoots: remote.extraRoots(remoteDir, [server]),
+    commit: ({ rows: batch = [] }) => { rows.push(...batch); } }).runOnce();
+  assert.deepEqual(rows.filter((row) => row.source === 'droid').map((row) => [row.at, row.project, row.account]), [[then.toISOString(), 'droid-project', 'droid-box']]);
+});
+
+test('an archive cut between entries is not a good sync', { skip: !posix }, async (t) => {
+  const base = tmp(t);
+  const cut = path.join(base, 'cut.tar');
+  fs.writeFileSync(cut, entry('.claude/projects/a/s.jsonl', 'one\n'));
+  const ssh = standIn(base, `cat '${cut}'\nexit 137`);
+  await assert.rejects(remote.sync({ host: 'box', dir: path.join(base, 'mirror'), ssh }), /code 137/);
+  // A full archive with a late non-zero exit, like tar's "file changed as we read it", still counts.
+  fs.appendFileSync(cut, END);
+  const kept = await remote.sync({ host: 'box', dir: path.join(base, 'mirror'), ssh: standIn(base, `cat '${cut}'\nexit 1`) });
+  assert.equal(kept.files, 1);
+});
+
+test('a slow sync that keeps sending is not cut by the time limit', { skip: !posix }, async (t) => {
+  const base = tmp(t);
+  // About two seconds in all, with a pause under the limit between parts.
+  const ssh = standIn(base, `for part in '${base}'/part-*; do [ -f "$part" ] || exit 0; cat "$part"; sleep 0.4; done`);
+  // A script just written can take seconds to start the first time on a busy Mac, so it runs once before it is timed.
+  execFileSync(ssh);
+  const parts = [entry('.claude/projects/a/1.jsonl', 'one\n'), entry('.claude/projects/a/2.jsonl', 'two\n'), entry('.claude/projects/a/3.jsonl', 'three\n'),
+    entry('.claude/projects/a/4.jsonl', 'four\n'), END];
+  parts.forEach((part, index) => fs.writeFileSync(path.join(base, `part-${index}`), part));
+  const result = await remote.sync({ host: 'box', dir: path.join(base, 'mirror'), ssh, limit: 1500 });
+  assert.equal(result.files, 4);
+  // Silence longer than the limit still ends the sync.
+  await assert.rejects(remote.sync({ host: 'box', dir: path.join(base, 'mirror'), ssh: standIn(base, 'exec sleep 3'), limit: 1000 }), /did not answer in time/);
 });
 
 test('a server\'s plan limit readings are dropped before they are stored, and a local folder\'s stay', () => {

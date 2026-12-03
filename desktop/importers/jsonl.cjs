@@ -10,6 +10,8 @@ const BATCH = 2000;
 // A wanted line longer than this is counted as bad and skipped. Usage lines are kilobytes.
 const MAX_LINE = 64 * 1024 * 1024;
 const CHUNK = 1024 * 1024;
+// Wider than the fields JSONL lines often end with alike, so a rewrite that lands on the same line end is still caught.
+const TAIL = 1024;
 
 function listFiles(root, suffixes) {
   try {
@@ -151,6 +153,20 @@ function identityOf(file, stat) {
 // Plan limits describe the default account, the one the window and alerts show, so a file from an added folder offers none.
 const NO_LIMITS = { offer() {} };
 
+// A hash of the bytes just before a read position, or null when the file cannot be read.
+function tailOf(file, offset) {
+  const buffer = Buffer.alloc(Math.min(offset, TAIL));
+  let fd = null;
+  try {
+    fd = fs.openSync(file, 'r');
+    return createHash('sha256').update(buffer.subarray(0, fs.readSync(fd, buffer, 0, buffer.length, offset - buffer.length))).digest('base64');
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+}
+
 // Keeps the newest limit reading seen this run and hands it to the next commit once, as { [id]: value }.
 function limitTracker(id) {
   let newest = null;
@@ -204,7 +220,8 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
     if (!replaced && previous && previous.size === stat.size && previous.mtimeMs === stat.mtimeMs) continue;
     let offset = Number.isSafeInteger(previous?.offset) ? previous.offset : 0;
     let ctx = previous?.ctx && typeof previous.ctx === 'object' ? previous.ctx : source.newCtx();
-    if (zst || replaced || offset > stat.size) {
+    // A log rewritten in place keeps its identity, so the bytes before the offset must match too. Older states have no tail.
+    if (zst || replaced || offset > stat.size || (previous?.tail && tailOf(file, offset) !== previous.tail)) {
       offset = 0;
       ctx = source.newCtx();
     }
@@ -232,14 +249,17 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
         summary.skipped++;
       }
       // An unfinished file is saved with size null so the next run resumes it from this offset.
-      if (rows.length >= BATCH) return flush(zst ? null : { size: null, mtimeMs: null, offset: end, ctx: { ...ctx }, identity });
+      if (rows.length >= BATCH) {
+        return flush(zst ? null : { size: null, mtimeMs: null, offset: end, tail: tailOf(file, end), ctx: { ...ctx }, identity });
+      }
       return null;
     };
     try {
       const result = await scanLines(openChunks(file, offset, stat.size), offset, source.wants, onLine);
       summary.bytes += zst ? stat.size : result.read;
       summary.skipped += result.tooLong;
-      await flush({ size: stat.size, mtimeMs: stat.mtimeMs, offset: zst ? 0 : result.end, ctx: zst ? null : { ...ctx }, identity });
+      await flush({ size: stat.size, mtimeMs: stat.mtimeMs, offset: zst ? 0 : result.end, tail: zst ? null : tailOf(file, result.end),
+        ctx: zst ? null : { ...ctx }, identity });
     } catch (error) {
       // A failed commit stops the run. After a read error the rows read so far are stored and the offset stays.
       if (commitError) throw commitError;
