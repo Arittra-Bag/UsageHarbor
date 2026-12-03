@@ -80,40 +80,40 @@ async function scanLines(chunks, start, wants, onLine, before = Buffer.alloc(0))
   let back = before.subarray(Math.max(0, before.length - TAIL));
   let endAt = [back, back.subarray(0, 0)];
   const tailAt = ([a, b]) => () => digest(Buffer.concat([a, b]).subarray(-TAIL));
+  // Takes the line's bytes from pos to stop: its first HEAD bytes decide whether it is kept, then a kept line grows
+  // until MAX_LINE. Returns where the line's bytes in this chunk end.
+  const take = (chunk, pos, stop, complete) => {
+    if (mode === 'head') {
+      const length = Math.min(stop - pos, HEAD - headLength);
+      chunk.copy(head, headLength, pos, pos + length);
+      headLength += length;
+      pos += length;
+      if (headLength === HEAD || complete) mode = wants(head.toString('latin1', 0, headLength)) ? 'keep' : 'skip';
+      if (mode === 'keep') {
+        parts = [Buffer.from(head.subarray(0, headLength))];
+        kept = headLength;
+      }
+    }
+    if (mode !== 'keep' || pos >= stop) return;
+    parts.push(chunk.subarray(pos, stop));
+    kept += stop - pos;
+    if (kept > MAX_LINE) {
+      mode = 'skip';
+      parts = [];
+      tooLong++;
+    }
+  };
   for await (const chunk of chunks) {
     let pos = 0;
     while (pos < chunk.length) {
       const newline = chunk.indexOf(10, pos);
-      const stop = newline === -1 ? chunk.length : newline;
-      if (mode === 'head') {
-        const take = Math.min(stop - pos, HEAD - headLength);
-        chunk.copy(head, headLength, pos, pos + take);
-        headLength += take;
-        pos += take;
-        if (headLength === HEAD || newline !== -1) {
-          mode = wants(head.toString('latin1', 0, headLength)) ? 'keep' : 'skip';
-          if (mode === 'keep') {
-            parts = [Buffer.from(head.subarray(0, headLength))];
-            kept = headLength;
-          }
-        }
-      }
-      if (mode === 'keep' && pos < stop) {
-        parts.push(chunk.subarray(pos, stop));
-        kept += stop - pos;
-        if (kept > MAX_LINE) {
-          mode = 'skip';
-          parts = [];
-          tooLong++;
-        }
-      }
-      if (newline === -1) break;
+      const complete = newline !== -1;
+      take(chunk, pos, complete ? newline : chunk.length, complete);
+      if (!complete) break;
       end = at + newline + 1;
       endAt = [back, chunk.subarray(0, newline + 1)];
-      if (mode === 'keep') {
-        const pending = onLine(Buffer.concat(parts, kept).toString('utf8'), end, tailAt(endAt));
-        if (pending) await pending;
-      }
+      const pending = mode === 'keep' ? onLine(Buffer.concat(parts, kept).toString('utf8'), end, tailAt(endAt)) : null;
+      if (pending) await pending;
       mode = 'head';
       headLength = 0;
       parts = [];

@@ -147,7 +147,7 @@ async function switched(t) {
     copied = noteCopy(copied, result);
     fs.utimesSync(file[to], new Date(ms), new Date(ms));
   };
-  return { T, count, add, read, move };
+  return { T, count, add, read, move, home, work, copied: () => copied };
 }
 
 test('A Codex session copied to another folder does not bring its account\'s limit along', async (t) => {
@@ -174,6 +174,17 @@ test('After a Codex round trip each folder counts only the turns written in it',
   // The default folder's own rollout keeps its account id. Read again from the start, every folder gives only its own turns.
   assert.deepEqual(await read(), [[null, seat('acct-home'), 60]]);
   assert.deepEqual((await read({})).sort(), [[null, seat('acct-home'), 60], ['work', seat('codex-folder:work'), 40], ['work', seat('acct-work'), 5]]);
+});
+
+test('The worker gets the noted Codex copy ranges', async (t) => {
+  const { T, move, home, work, copied } = await switched(t);
+  move('home', 'work', T);
+  const { runImport } = require('../desktop/importers/host.cjs');
+  const limits = [];
+  await runImport({ home, env: {}, platform: process.platform, state: {}, copied: copied(),
+    extraRoots: [{ source: 'codex', path: work, label: 'work' }], onBatch: (batch) => limits.push(...[batch.limits?.codex ?? []].flat()) });
+  assert.deepEqual(limits.map((limit) => [limit.account ?? null, limit.seat, limit.primary.used_percent]).sort(),
+    [[null, seat('acct-home'), 97], ['work', seat('acct-work'), 5]]);
 });
 
 test('A Codex copy stays a copy whichever file was written last', async (t) => {
