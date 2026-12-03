@@ -133,7 +133,8 @@ The installers are not yet signed by Apple or Microsoft, so each system asks onc
 
 Then the first screen lists the tools it found, and the overview fills in while it reads.
 
-### Microsoft Store package
+<details>
+<summary><a name="microsoft-store-package"></a><b>Microsoft Store package</b></summary>
 
 CI also builds Store packages (`UsageHarbor-<version>-Windows-Store-<arch>.appx`, x64 and Arm64). The Store re-signs packages it accepts, so Store installs show no SmartScreen warning and need no certificate. To submit:
 
@@ -144,11 +145,18 @@ CI also builds Store packages (`UsageHarbor-<version>-Windows-Store-<arch>.appx`
 
 Without those variables the packages use a placeholder identity. They prove the build works but the Store rejects them.
 
+</details>
+
 ## What it reads
 
-35 sources cover 45 tools. The count comes from the display names in `desktop/sources.cjs`. 32 sources name one tool each. The Cline source names five (Cline, Cline CLI, Roo Code, Kilo Code and Zoo Code). The Kimi source names two (Kimi Code and Kimi CLI). The Pi source names Pi and OMP, and it also reads four forks it does not name (Prime Agent, Senpi, Kimchi and gajae-code). That makes 32 + 5 + 2 + 6 = 45. Antigravity's IDE and CLI are counted with Antigravity.
+35 sources cover 45 tools. Each source reads model and token counts, and the folder, branch and session where the tool records them. [docs/privacy.md](docs/privacy.md) lists every path on every system.
 
-Each source reads model and token counts, and the folder, branch and session where the tool records them. The table shows the main folder on macOS and Linux. [docs/privacy.md](docs/privacy.md) lists every path on every system.
+<details>
+<summary><b>Every source, where it reads and how often</b></summary>
+
+The count comes from the display names in `desktop/sources.cjs`. 32 sources name one tool each. The Cline source names five (Cline, Cline CLI, Roo Code, Kilo Code and Zoo Code). The Kimi source names two (Kimi Code and Kimi CLI). The Pi source names Pi and OMP, and it also reads four forks it does not name (Prime Agent, Senpi, Kimchi and gajae-code). That makes 32 + 5 + 2 + 6 = 45. Antigravity's IDE and CLI are counted with Antigravity.
+
+The table shows the main folder on macOS and Linux.
 
 | Source | Tools | Where it reads |
 | --- | --- | --- |
@@ -192,6 +200,8 @@ On macOS and Windows, Usage Harbor watches these folders and reads changed files
 
 A call seen twice, for example by the relay and in a Claude Code log, is counted once by its message or response id.
 
+</details>
+
 ## Plan limits and accounts
 
 Each limit says where its reading came from and how long ago it was taken:
@@ -204,17 +214,24 @@ Each limit says where its reading came from and how long ago it was taken:
 
 When several readings exist, the one the tool saw last wins. When there is none for Claude, Usage Harbor estimates the 5 hour window from your activity and marks it **Estimate**. An estimate has no percent, so it cannot set off an alert.
 
-### Show real Claude limits (opt-in)
+<details>
+<summary><a name="show-real-claude-limits-opt-in"></a><b>Show real Claude limits (opt-in)</b></summary>
 
 Claude Code reports your real 5 hour and weekly limit use to its statusline command. **Show real Claude limits** in **Sources and settings** adds a small script to that statusline, with one click and your OK. Each Claude Code folder Usage Harbor reads has its own button, so every account can share fresh limits, and each button changes only that folder's `settings.json`. First launch offers it for the default folder, unticked until you choose.
 
 The script saves the numbers for Usage Harbor and prints one line with today's spend and your limits. In a folder signed in to another account it prints that account's own limits. Your own statusline keeps running and prints first. Before the first change Usage Harbor backs up `settings.json` to `settings.json.usage-harbor-backup`, and **Undo** puts back the exact statusline you had. The script needs nothing installed, makes no network calls, and keeps working when the app is closed.
 
-### Codex check (opt-in)
+</details>
+
+<details>
+<summary><a name="codex-check-opt-in"></a><b>Codex check (opt-in)</b></summary>
 
 **Codex check** in **Sources and settings** is off by default. When you turn it on, Usage Harbor starts your own `codex app-server` about every 15 minutes while the window is open, asks it for your plan limits, banked resets, account and workspace, and stops it. Codex uses its own login to answer. Usage Harbor never reads that login and never passes Codex the OpenAI Admin key.
 
-### Accounts and switching
+</details>
+
+<details>
+<summary><a name="accounts-and-switching"></a><b>Accounts and switching</b></summary>
 
 Usage Harbor looks in your home folder for other Claude Code, Codex and Gemini CLI folders, such as `~/.claude-work`, `~/.codex-personal` or `~/.gemini-work`, and offers each one. A Gemini CLI folder is the one you set `GEMINI_CLI_HOME` to, so `~/.gemini-work` holds its own `.gemini` folder. For each Claude Code folder it keeps the account fields from that folder's `.claude.json`: organization, seat tier, role and email. That file can also hold an API key, so it is parsed in memory and every other key is dropped. It never opens a login file. The email shows only in **Sources and settings**.
 
@@ -222,16 +239,24 @@ When you have two or more folders for Claude Code, Codex or Gemini CLI, the over
 
 Gemini CLI has no limit reading in Usage Harbor, so its card starts from the default folder and does not open by itself. Run its command from the project's folder, as for Claude Code. Gemini CLI files a project's chats under a short name that each folder picks for itself, so the copy goes under the name the other folder already uses for that project, or under a new one with the `.project_root` file Gemini CLI looks for. If you set `GEMINI_FORCE_ENCRYPTED_FILE_STORAGE=true`, Gemini CLI keeps one login in the system keychain for every folder, so switching folders does not switch accounts. Copilot CLI is not offered: its source is not published, so it could not be checked that each `COPILOT_HOME` keeps its own login.
 
+</details>
+
 ## Understand the numbers
 
 - **Cost** is what the tokens cost at public API prices. Prices come from the [LiteLLM price list](https://github.com/BerriAI/litellm) (MIT), bundled with the app and refreshed daily from GitHub. **Update daily** turns that download off. The math covers uncached input, cache reads, 5 minute and 1 hour cache writes, output including reasoning, long prompt tiers, fast mode and US-only inference. Your own prices in **Sources and settings** win over the list. Models without a price are listed there.
 - On a **subscription**, cost is the value you got, not a bill. **Plan value** divides the last 30 days of Claude Code and Codex cost by what you pay per month, which you enter in **Budgets**.
+
+<details>
+<summary><b>Limits, forecasts, project plans and suggestions</b></summary>
+
 - **Plan limits** show each window's percent used, when it resets and, at the current pace, when it would reach 100%. Notifications come at the levels you pick, 80% and 95% by default, once per window and level.
 - **What used this window** splits the current Claude or Codex window by session, project, model and subagent, and lists the costly cache misses, which resend the whole conversation at full input price.
 - **Next 7 days** estimates spend from the previous 56 full days. The range is a distribution-free bound (Cantelli's inequality), so actual spend can still fall outside it. When the range is too wide to help, the card says it is a rough guess instead.
 - **By model** marks the models that together make up 80% of cost. **Prompt cache** shows the share of input served from cache and what that saved.
 - **Project plans** read the project's last 30 days of calls and limit readings. They are plain arithmetic on your own history and call no model.
 - **Suggestions** read the last 30 days of calls and the limit readings of each account. When a tool has more than one account, the card plans for the one with the most room, and **Plan for** picks another. Once a limit reaches your first alert mark, the card leads with that limit and when it resets, then points to another folder with room, the cheapest model in the table or the reset. A usual session is the middle one by cost from the last 14 days, and its share of each limit comes from the pace you have shown. Model advice comes from a small table in `desktop/roles.cjs` that links each vendor page and the day it was checked. Model lines name a full model id, and a line for another folder starts the tool there with `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. The Claude Code prompt names subagent models by alias, because its Agent tool takes only an alias, and the version pins beside it hold each alias on the version shown. Each row's price is that exact version's list price. Copilot CLI bills those same per-token prices in AI credits, which a test checks against GitHub's own table.
+
+</details>
 
 ## Privacy and security
 
@@ -247,6 +272,9 @@ Gemini CLI has no limit reading in Usage Harbor, so its card starts from the def
 ## Optional: hard daily limits with the relay
 
 Logs show spend after the fact. To stop an app that uses an API key, route it through the local relay. It forwards the app's own key to OpenAI or Anthropic, records the call, and answers 429 once the app's daily limit is spent.
+
+<details>
+<summary><b>Set up the relay</b></summary>
 
 ```sh
 export OPENAI_BASE_URL=http://127.0.0.1:8766/v1
@@ -272,9 +300,9 @@ Codex signed in with ChatGPT and Claude Code signed in with a Claude plan need n
 
 The relay meters Responses, Chat Completions, Embeddings and Anthropic Messages, streaming included. Other calls under `/v1` and `/anthropic/v1` pass through unmetered. Streaming Chat Completions needs `stream_options.include_usage` for token counts. A limit refuses calls with HTTP 429 in the provider's own error format and `x-should-retry: false`, so the SDKs do not retry. The relay switch in the menu bar stops all relay traffic at once. A call already running can finish past the limit, and only priced calls count toward it.
 
-### Upgrading from 1.0.3
+<a name="upgrading-from-103"></a>**Upgrading from 1.0.3.** Local `uh_` tokens are retired. The relay no longer stores an API key, so a tool that still sends a `uh_` token gets a 401 that says what to change: set its API key back to your own key and keep the base URL. Your history, prices and daily limits are kept. Daily limits set in 1.0.3 belong to the old token names. To keep one, send the header `x-usage-harbor-client` with the old client name.
 
-Local `uh_` tokens are retired. The relay no longer stores an API key, so a tool that still sends a `uh_` token gets a 401 that says what to change: set its API key back to your own key and keep the base URL. Your history, prices and daily limits are kept. Daily limits set in 1.0.3 belong to the old token names. To keep one, send the header `x-usage-harbor-client` with the old client name.
+</details>
 
 ## Optional: match your OpenAI bill
 
@@ -316,6 +344,9 @@ Only if you want a hard daily cap for an app that uses an API key. Everything el
 
 Development requires Node 22.12 or newer. Users of packaged installers do not need a development runtime.
 
+<details>
+<summary><b>Commands and CI</b></summary>
+
 ```sh
 npm ci
 npm test
@@ -326,12 +357,17 @@ npm run package -- --publish never
 
 The installer workflow runs on native runners for each platform and architecture. The **Linux installs** workflow installs the Debian package on Ubuntu 24.04 and Debian 12 and opens the installed app. The **Window checks** workflow walks every view of the app window on Linux and Windows and keeps screenshots of first launch and of each view at full and narrow width as run artifacts. On a Mac, run the same walk with `node test/desktop-smoke.cjs <absolute path to a playwright module>`. For the landing page, use the `site` directory as the Vercel project root with framework preset **Other**. The static site does not process credentials or metered requests.
 
-### Release
+</details>
+
+<details>
+<summary><a name="release"></a><b>Release</b></summary>
 
 1. In a pull request, bump `version` in `package.json` and `package-lock.json` and add `docs/releases/<version>.md`.
 2. Merge it. Wait for the **Installer builds** push run on `main` to pass. It builds and smoke-tests all six installers, including upgrades from an earlier release.
 3. Run **Publish release** from `main` with that run's id: `gh workflow run release.yml -f run_id=<id>`. It checks that the run is a passing push build of the exact `main` commit, renames the installers, writes `SHA256SUMS.txt` and creates a draft release.
 4. Check the draft and publish it. The site links to `releases/latest/download`, so its download buttons serve the new version on their own.
+
+</details>
 
 ## Contributing
 
@@ -339,7 +375,12 @@ Bug reports and ideas are welcome in [GitHub Issues](https://github.com/Arittra-
 
 ## Why not just /usage?
 
-If you use one account, the tools' own commands may be all you need. This is what their docs and community posts said on 2 December 2026.
+If you use one account, the tools' own commands may be all you need.
+
+<details>
+<summary><b>What /usage and /status show, and what Usage Harbor adds</b></summary>
+
+This is what their docs and community posts said on 2 December 2026.
 
 - Claude Code's `/usage` shows plan usage bars for the signed-in account and what counts against its limits. Its statusline input carries the 5 hour and weekly percent and reset time.
 - Codex's `/status` shows the 5 hour and weekly limits, and Codex warns in the terminal as a limit nears.
@@ -352,9 +393,14 @@ Each of them shows the account that is signed in, inside a running session. Usag
 - The time each window would reach 100% at your pace, and a line of daily peaks for the last 14 days.
 - The current window split by session, project and model.
 
+</details>
+
 ## How it compares
 
 Usage Harbor is not the only app that does this. CodeBurn and T3 Code overlap with it a lot. What follows comes from their own repos and docs as of 2 December 2026. We have not run either app, so read "not found" as not found in their docs, not as proven missing.
+
+<details>
+<summary><b>CodeBurn</b></summary>
 
 **[CodeBurn](https://github.com/getagentseal/codeburn)** is a free MIT app that reads local logs from 42 tools and shows today's spend in the menu bar or tray. It is ahead of Usage Harbor in four ways.
 
@@ -365,6 +411,11 @@ Usage Harbor is not the only app that does this. CodeBurn and T3 Code overlap wi
 
 Usage Harbor is ahead in other places. CodeBurn reads live limits by signing requests with each tool's stored login. Usage Harbor never reads a login. CodeBurn's README says it does not predict when you run out. Usage Harbor shows when each window would reach 100% at your pace. CodeBurn's desktop app asks about telemetry on first launch, with the switch on by default outside Europe. Usage Harbor has no telemetry. A split of the current window by session and project, limits per account and a ready command to continue on another account were not found in its docs.
 
+</details>
+
+<details>
+<summary><b>T3 Code</b></summary>
+
 **[T3 Code](https://github.com/pingdotgg/t3code)** is a free MIT app that runs your coding agents for you. Its Usage page reads local history for Codex, Claude Code, Grok Build, OpenCode, Antigravity, Pi and Muse Code. It is ahead of Usage Harbor in three ways.
 
 - It shows live limits with no extra setup, Claude included.
@@ -372,6 +423,8 @@ Usage Harbor is ahead in other places. CodeBurn reads live limits by signing req
 - It is a full agent app with a large community and a fast release pace, not only a tracker.
 
 Usage Harbor runs no agents. It only reads the logs your tools already write, so it works whichever app or terminal started the session, and it labels each session with that app. It also reads tools T3 Code's Usage page does not list, such as Gemini CLI, Copilot CLI, Cline, Roo Code, Kilo Code and Qwen Code. A run-out time, limit alerts, a tray item and a split of the current window were not found in T3 Code's docs. T3 Code sends usage events by default. Usage Harbor sends none.
+
+</details>
 
 Others: [ccusage](https://github.com/ccusage/ccusage) reports usage from the same logs in the terminal. [CodexBar](https://github.com/steipete/CodexBar) shows plan limits in the macOS menu bar. [LiteLLM](https://github.com/BerriAI/litellm) and [Helicone](https://github.com/Helicone/helicone) are gateways with budgets that run as a server or in the cloud.
 
