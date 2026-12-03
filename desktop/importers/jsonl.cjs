@@ -231,6 +231,9 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
     let offset = Number.isSafeInteger(previous?.offset) ? previous.offset : 0;
     let ctx = previous?.ctx && typeof previous.ctx === 'object' ? previous.ctx : source.newCtx();
     // A log rewritten in place keeps its identity, so the bytes before the offset must match too. Older states have no tail.
+    // shortcut: only the TAIL bytes before the offset are compared, so an earlier line replaced by one of the same length
+    // with that tail unchanged is missed. The tools only append, and a rewritten mirror changes the tail. Hash the whole
+    // prefix if a source ever edits earlier lines in place.
     let before = zst || replaced || offset > stat.size ? null : bytesBefore(file, offset);
     if (!before || (previous?.tail && digest(before) !== previous.tail)) {
       offset = 0;
