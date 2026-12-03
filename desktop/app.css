@@ -359,7 +359,8 @@ pre { margin: 0; padding: 12px 84px 12px 14px; border-radius: 10px; background: 
 #switch-copied { min-width: 0; overflow-wrap: anywhere; }
 .notes { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .notes:empty { display: none; }
-#switch-to { min-width: 200px; }
+#switch-to, #switch-from { min-width: 200px; }
+#switch-pickers { display: flex; flex-direction: column; gap: 12px; }
 #switch-open { align-self: flex-start; }
 #switch-more { display: contents; }
 #account-list > li > .swatch, #statusline-list > li > .swatch { align-self: flex-start; margin-top: 5px; }

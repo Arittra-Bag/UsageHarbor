@@ -572,6 +572,8 @@ function renderLimits() {
 const SWITCH_TOOLS = [["claude", "claude-code", "Claude Code"], ["codex", "codex", "Codex"], ["gemini", "gemini", "Gemini CLI"]];
 const SESSION_SOURCES = Object.fromEntries(SWITCH_TOOLS.map(([kind, source]) => [kind, source]));
 let switchTo = null;
+// The folder the person leaves, picked only when a tool has three or more. Until then it is the busiest one.
+let switchFrom = null;
 let switchAsk = null;
 let switchNow = null;
 let switchCopied = "";
@@ -588,25 +590,26 @@ function homeUse(kind, home) {
 }
 
 // One offer per tool with two or more found folders, busiest first, so switching is always within reach. Each starts
-// from its seat with the highest usage and is urgent once that seat is at or above the first alert mark. Targets come
-// with their own use, the most room first: below the mark from the lowest, then no reading, then at or above the mark.
+// from its seat with the highest usage, or from the folder the person picked when the tool has three or more, and is
+// urgent once that seat is at or above the first alert mark. Targets come with their own use, the most room first:
+// below the mark from the lowest, then no reading, then at or above the mark.
 function switchOffers() {
   const first = Math.min(...thresholdsOf());
   const offers = [];
   for (const [kind, , toolName] of SWITCH_TOOLS) {
     // A folder added by hand outside the usual names is read, but main refuses it as a switch target.
-    const homes = (state.accounts ?? []).filter(a => a.kind === kind && a.found);
+    const homes = (state.accounts ?? []).filter(a => a.kind === kind && a.found).map(home => ({ ...home, used: homeUse(kind, home) }));
     if (homes.length < 2) continue;
     const top = (state.limits?.[kind]?.bySeat ?? []).reduce((best, r) => !best || seatUse(r) > seatUse(best) ? r : best, null);
     // With no reading yet the default folder stands in, so the card still opens. Without a default folder, as when
     // every folder has a name of its own, the first one found does.
     const reading = top ?? { seat: null, windows: [] };
     const used = top ? seatUse(top) : null;
-    const from = seatHome(kind, reading.seat) ?? (top ? undefined : homes[0]);
+    const from = (homes.length > 2 ? homes.find(home => home.id === switchFrom) : null)
+      ?? seatHome(kind, reading.seat) ?? (top ? undefined : homes[0]);
     const rank = home => home.used === null ? 1 : home.used < first ? 0 : 2;
-    const targets = homes.filter(home => home !== from).map(home => ({ ...home, used: homeUse(kind, home) }))
-      .sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
-    offers.push({ kind, toolName, reading, used, from, targets, urgent: used !== null && used >= first, full: targets.every(home => rank(home) === 2), first,
+    const targets = homes.filter(home => home.id !== from?.id).sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
+    offers.push({ kind, toolName, reading, used, from, homes, targets, urgent: used !== null && used >= first, full: targets.every(home => rank(home) === 2), first,
       limited: LIMIT_TOOLS.some(([key]) => key === kind) });
   }
   return offers.sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
@@ -644,19 +647,24 @@ function renderSwitch() {
   get("switch").hidden = !offers.length;
   if (!offers.length) return;
   // The folder picked decides the tool, so every tool with two folders stays reachable from one card.
-  const offer = offers.find(o => o.targets.some(home => home.id === switchTo)) ?? offers[0];
+  // A target picked as the folder to leave keeps its tool's offer.
+  const offer = offers.find(o => [o.from, ...o.targets].some(home => home?.id === switchTo)) ?? offers[0];
   const { kind, toolName, reading, used, from, targets } = offer;
   // Until the person picks one, the folder with the most room is picked.
   const to = targets.find(home => home.id === switchTo) ?? targets[0];
   const urgent = offers[0].urgent;
   // The steps never fold away under the person's focus, as when a limit resets while they read the command.
-  if (!urgent && [get("switch-pick"), get("switch-more")].some(node => node.contains(document.activeElement))) switchOpen = true;
+  if (!urgent && [get("switch-leave"), get("switch-pick"), get("switch-more")].some(node => node.contains(document.activeElement))) switchOpen = true;
   const open = urgent || switchOpen;
   const toggle = get("switch-open");
   toggle.hidden = urgent;
   toggle.setAttribute("aria-expanded", String(open));
   toggle.textContent = open ? "Hide the steps" : "Show the steps";
   get("switch-pick").hidden = get("switch-more").hidden = !open;
+  // Only a tool with three or more folders asks which one to leave. With two the other one is the only target.
+  const many = offer.homes.length > 2;
+  get("switch-leave").hidden = !open || !many;
+  text("switch-to-name", many ? "To" : "Folder");
   const seat = seatName(kind, reading.seat);
   const carry = offer.full ? `Every other ${toolName} folder is at or above ${offer.first}% too, so none has much room left.`
     : "You can carry on in another folder signed in to another of your accounts.";
@@ -666,16 +674,21 @@ function renderSwitch() {
     : !offer.limited ? `Usage Harbor reads no plan limit for ${toolName}. ${carry}`
     : used === null ? `No ${toolName} folder has a plan limit reading yet. ${carry}`
     : `${toolName} is busiest on ${seat}, at ${Math.round(used)}% of a plan limit. ${carry}`);
+  const option = (home, o) => {
+    const room = home.used !== null ? `${Math.round(home.used)}% used` : o.limited ? "no reading yet" : "no limit reading";
+    const item = el("option", null, `${homeTitle(home)} · ${room}`);
+    item.value = home.id;
+    return item;
+  };
+  const leave = get("switch-from");
+  if (many && (document.activeElement !== leave || leave.value !== from?.id)) {
+    leave.replaceChildren(...offer.homes.map(home => option(home, offer)));
+    leave.value = from?.id ?? "";
+  }
   const select = get("switch-to");
   // The options stay as they are under the person's focus, unless the folder they show is no longer the one the
   // command below goes to.
   if (document.activeElement !== select || select.value !== to.id) {
-    const option = (home, o) => {
-      const room = home.used !== null ? `${Math.round(home.used)}% used` : o.limited ? "no reading yet" : "no limit reading";
-      const item = el("option", null, `${homeTitle(home)} · ${room}`);
-      item.value = home.id;
-      return item;
-    };
     // With more than one tool the folders are grouped under the tool's name.
     select.replaceChildren(...offers.length < 2 ? targets.map(home => option(home, offer)) : offers.map(o => {
       const group = el("optgroup");
@@ -2035,6 +2048,10 @@ get("switch-to").addEventListener("change", event => {
   get("switch-flow").className = "flow phase-open";
   void get("switch-flow").offsetWidth;
   switchFlow = "picked";
+  renderSwitch();
+});
+get("switch-from").addEventListener("change", event => {
+  switchFrom = event.target.value;
   renderSwitch();
 });
 for (const radio of document.querySelectorAll("[name=switch-shell]")) radio.addEventListener("change", () => { shell = radio.value; renderSwitch(); renderBudgets(); });
