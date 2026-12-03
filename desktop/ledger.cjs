@@ -697,8 +697,13 @@ function openLedger(filename) {
       const key = row.source + "\n" + row.session;
       if (row.session !== null && !vias.has(key)) vias.set(key, row.via);
     }
+    // The added folder or server a session's calls came from, which the rollup does not keep either.
+    const accounts = new Map(db.prepare(`SELECT source, session, max(account) AS account FROM calls
+      WHERE at >= ? AND at <= ? AND account IS NOT NULL GROUP BY source, session`).all(...range).map(row => [row.source + "\n" + row.session, row.account]));
     const sessions = [...sessionMap.values()].sort((a, b) => b.cost - a.cost).slice(0, 100)
-      .map(({ top: _, ...row }) => ({ ...row, via: vias.get(row.source + "\n" + row.id) ?? null }));
+      .map(({ top: _, ...row }) => ({ ...row, via: vias.get(row.source + "\n" + row.id) ?? null,
+        // Only a session from an added folder or a server carries the key.
+        ...(accounts.has(row.source + "\n" + row.id) && { account: accounts.get(row.source + "\n" + row.id) }) }));
 
     // Forecast from the complete local days before today, from the calendar sums.
     // History starts at the first call, priced or not, so calls with no price yet still count as days of use.
@@ -743,6 +748,7 @@ function openLedger(filename) {
 
     return {
       range: days,
+      rangeStart: iso(rangeStart),
       updatedAt: nowISO,
       firstRun: !db.prepare("SELECT 1 FROM calls LIMIT 1").get(),
       totals,
@@ -962,6 +968,10 @@ function openLedger(filename) {
     // (source, account, at) index answers it without reading rows.
     sources() {
       return db.prepare("SELECT source, account, count(*) AS rows, max(at) AS lastAt FROM calls GROUP BY source, account").all();
+    },
+    // Cost and calls per added folder or server since a time, for the overview's line about servers.
+    accountTotals(since) {
+      return db.prepare("SELECT account, sum(cost) AS cost, count(*) AS calls FROM calls WHERE account IS NOT NULL AND at >= ? GROUP BY account").all(since);
     },
     recent(limit = 50) {
       return db.prepare(`SELECT at, client, key_hint AS keyHint, endpoint, model, status, milliseconds, cost FROM calls

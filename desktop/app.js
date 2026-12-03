@@ -833,6 +833,10 @@ function renderChart() {
     return item;
   }));
   text("daily-title", hourly ? "Today, hour by hour" : "Every day, by tool");
+  // Usage copied from servers is part of every number here, so one line says how much came from each.
+  const remote = (state.servers ?? []).filter(server => server.calls > 0);
+  get("remote-note").hidden = !remote.length;
+  text("remote-note", remote.length ? "From servers: " + remote.map(server => `${server.label} ${money(server.cost)} (${plural(server.calls, "call", "calls")})`).join(", ") : "");
   const max = Math.max(0, ...buckets.map(b => b.total || 0));
   const empty = !max;
   get("chart").hidden = empty;
@@ -1524,6 +1528,7 @@ function renderSettings() {
   renderThresholds();
   renderAccounts();
   renderFolderTools();
+  renderServers();
   get("check-updates").checked = settings.checkUpdates !== false;
   for (const radio of document.querySelectorAll("[name=theme]")) radio.checked = radio.value === (settings.theme ?? "system");
   const sources = state.sources ?? [];
@@ -1707,7 +1712,57 @@ function folderParts(source, sources, settings) {
     }));
     parts.push(list);
   }
+  // What each server holds of this tool. A server is removed as a whole, in Remote servers.
+  const remote = sources.filter(s => s.id === source.id && s.server);
+  if (remote.length) {
+    const list = el("ul", "folders");
+    list.append(...remote.map(read => {
+      const item = el("li");
+      const what = el("span");
+      what.append(el("b", null, read.account), " · server", el("span", "muted", ` · ${plural(read.rows ?? 0, "call", "calls")}${read.lastAt ? " · latest " + ago(read.lastAt) : ""}`));
+      item.append(what);
+      return item;
+    }));
+    parts.push(list);
+  }
   return parts;
+}
+
+// One row per server with its last sync in plain words. Redrawn only when a row's words change, so a refresh never
+// takes keyboard focus off its buttons.
+let serversKey = null;
+function renderServers() {
+  const rows = (state.servers ?? []).map(server => ({ ...server,
+    chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.lastAt ? "Synced" : "Waiting",
+    line: server.lastAt ? `Last sync ${ago(server.lastAt)} · ${plural(server.files, "file", "files")} copied · ${plural(server.calls, "call", "calls")} in this range` : "Not synced yet" }));
+  const key = JSON.stringify(rows);
+  if (key === serversKey) return;
+  serversKey = key;
+  get("servers").replaceChildren(...rows.map(server => {
+    const item = el("li");
+    const body = el("div", "body");
+    const title = el("p", null, server.host);
+    title.append(el("span", server.chip === "Problem" ? "chip stop" : server.chip === "Synced" ? "chip" : "chip off", server.chip));
+    body.append(title, el("p", null, server.line));
+    if (server.error) body.append(el("p", "error", server.error));
+    const actions = el("span", "actions");
+    const sync = el("button", "btn small", "Sync now");
+    sync.type = "button";
+    sync.disabled = server.syncing;
+    sync.setAttribute("aria-label", `Sync ${server.host} now`);
+    sync.dataset.key = "server-sync:" + server.id;
+    sync.addEventListener("click", () => void act(sync, () => harbor.syncServer(server.id), `The sync with ${server.host} ended. Its row shows the result.`)
+      .then(() => refocus(sync.dataset.key, "server-host")));
+    const remove = el("button", "btn small", "Remove");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Remove the server ${server.host}`);
+    remove.dataset.key = "server-remove:" + server.id;
+    remove.addEventListener("click", () => void act(remove, () => harbor.removeServer(server.id),
+      `Removed ${server.host} and deleted its copied logs. Numbers already counted stay.`).then(() => refocus(remove.dataset.key, "server-host")));
+    actions.append(sync, remove);
+    item.append(body, actions);
+    return item;
+  }));
 }
 
 // The bridge control's name says which folder it changes, as several folders each have one.
@@ -2037,6 +2092,23 @@ get("folder-form").addEventListener("submit", async event => {
   } finally {
     button.disabled = false;
   }
+});
+get("server-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = event.submitter;
+  const host = get("server-host").value.trim();
+  text("server-error", "");
+  button.disabled = true;
+  try {
+    await harbor.addServer(host);
+    get("server-form").reset();
+    say(`Added ${host}. The first sync is running.`);
+  } catch (error) {
+    text("server-error", errorText(error));
+  } finally {
+    button.disabled = false;
+  }
+  await refresh();
 });
 get("switch-open").addEventListener("click", () => {
   switchOpen = !switchOpen;

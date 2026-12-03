@@ -149,6 +149,7 @@
 
           <section class="card" aria-labelledby="daily-title">
             <div class="card-head"><h2 id="daily-title">Every day, by tool</h2><ul class="legend" id="legend"></ul></div>
+            <p class="note" id="remote-note" hidden></p>
             <p class="readout" id="chart-readout"></p>
             <div class="chart" id="chart" role="img" tabindex="0">
               <div class="avg" id="avg-line" aria-hidden="true"></div>
@@ -305,6 +306,17 @@
               <button type="button" class="btn" id="add-folder">Add folder</button>
             </div>
             <ul class="list" id="sources"></ul>
+          </section>
+
+          <section class="card" aria-labelledby="servers-title">
+            <div><h2 id="servers-title">Remote servers <span class="optional">Optional</span></h2>
+              <p class="note">Tools you run on a server over SSH. Usage Harbor runs your own ssh, copies only the tools' usage logs to this computer and reads them here. It needs key based SSH that already works in a terminal, and never asks for a password or copies a login file. The copied logs stay in Usage Harbor's folder until you remove the server.</p></div>
+            <form id="server-form" class="row-form" autocomplete="off">
+              <label class="field">SSH host<input id="server-host" required maxlength="253" placeholder="myserver or user@host" spellcheck="false" autocapitalize="off"></label>
+              <button type="submit" class="btn" id="server-add">Add a server</button>
+            </form>
+            <p class="toast error" id="server-error" role="alert"></p>
+            <ul class="list" id="servers"></ul>
           </section>
 
           <section class="card" id="accounts" aria-labelledby="accounts-title">
