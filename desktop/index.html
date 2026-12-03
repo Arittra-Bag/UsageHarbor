@@ -78,8 +78,11 @@
           <section class="card" id="switch" aria-labelledby="switch-title" hidden>
             <div class="card-head top">
               <div class="prose"><h2 id="switch-title">Continue in another folder</h2><p class="note" id="switch-why"></p>
-                <button type="button" class="btn small" id="switch-open" aria-expanded="false" aria-controls="switch-pick switch-more" hidden>Show the steps</button></div>
-              <label class="field" id="switch-pick">Folder<span class="select"><select id="switch-to"></select></span></label>
+                <button type="button" class="btn small" id="switch-open" aria-expanded="false" aria-controls="switch-leave switch-pick switch-more" hidden>Show the steps</button></div>
+              <div id="switch-pickers">
+                <label class="field" id="switch-leave" hidden>From<span class="select"><select id="switch-from"></select></span></label>
+                <label class="field" id="switch-pick"><span id="switch-to-name">Folder</span><span class="select"><select id="switch-to"></select></span></label>
+              </div>
             </div>
             <!-- Laid out as the card's own children, so the card keeps its spacing. -->
             <div id="switch-more">

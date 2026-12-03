@@ -95,6 +95,24 @@ test("limit readings carry their origin, the time they were seen and the hashed 
   assert.equal(ledger.limits(new Date(now)).claude.origin, "statusline");
 });
 
+test("an added Codex folder's readings are stored per seat and never make the default seat another account's", t => {
+  const { ledger, db } = open(t);
+  const now = Date.parse("2026-11-30T12:00:00.000Z");
+  const at = new Date(now).toISOString();
+  const reading = (used, extra) => ({ at, primary: { used_percent: used, window_minutes: 300, resets_at: (now + HOUR) / 1000 }, ...extra });
+  // The Codex check stores the default folder's account under its seat.
+  ledger.setLimit("codex", { at, origin: "codex-check", seat: "acct-home", windows: [{ name: "5 hour", usedPercent: 70, resetsAt: new Date(now + HOUR).toISOString(), windowMinutes: 300 }] });
+  // One import batch: the default folder's seatless reading, an added folder on another account and one on the default account.
+  ledger.commitImport({ limits: { codex: [reading(70), reading(30, { seat: hash("acct-work"), isDefault: false, account: "Work" }),
+    reading(72, { at: new Date(now + 60000).toISOString(), seat: hash("acct-home"), isDefault: false, account: "Home copy" })] } });
+  const stored = Object.fromEntries(db.prepare("SELECT seat, is_default FROM seat_limits WHERE source = 'codex'").all().map(row => [row.seat, row.is_default]));
+  assert.deepEqual(stored, { [hash("acct-home")]: 1, [hash("acct-work")]: 0 });
+  // The newer reading on the default seat stands for the default account, so it is not shown as a second account.
+  const { codex } = ledger.limits(new Date(now + 120000));
+  assert.deepEqual([codex.seat, codex.usedPercent], [hash("acct-home"), 72]);
+  assert.deepEqual(codex.bySeat.map(r => [r.seat, r.windows[0].usedPercent]).sort(), [[hash("acct-home"), 72], [hash("acct-work"), 30]].sort());
+});
+
 test("session total rows count toward cost but not toward calls", t => {
   const { ledger, db } = open(t);
   const now = Date.parse("2026-11-30T12:30:00.000Z");
