@@ -29,7 +29,7 @@ function run(settingsFile, input) {
   return execFileSync("sh", ["-c", readJson(settingsFile).statusLine.command], { input, encoding: "utf8", timeout: 5000 });
 }
 
-test("install creates a missing settings file and uninstall removes only the key", t => {
+test("install creates a missing settings file and uninstall removes it again", t => {
   const f = folders(t);
   const result = statusline.install({ ...f, platform: "darwin" });
   assert.deepEqual(result, { installed: true, previous: null, settingsFile: f.settingsFile, error: null });
@@ -40,7 +40,24 @@ test("install creates a missing settings file and uninstall removes only the key
   assert.equal(existsSync(f.settingsFile + ".usage-harbor-backup"), false);
 
   assert.deepEqual(statusline.uninstall(f), { installed: false, previous: null, settingsFile: f.settingsFile, error: null });
-  assert.deepEqual(readJson(f.settingsFile), {});
+  assert.equal(existsSync(f.settingsFile), false);
+  // A key added since the install keeps the file, and only our key goes.
+  statusline.install({ ...f, platform: "darwin" });
+  writeFileSync(f.settingsFile, JSON.stringify({ ...readJson(f.settingsFile), theme: "dark" }));
+  statusline.uninstall(f);
+  assert.deepEqual(readJson(f.settingsFile), { theme: "dark" });
+});
+
+test("uninstall puts an untouched settings file back byte for byte and leaves no backup", t => {
+  const f = folders(t);
+  mkdirSync(f.claudeDir, { recursive: true });
+  for (const original of ['{"model":"opus","n":1.0,"s":"\\u00e9"}', '\ufeff{\r\n  "env": {"A": "b"}\r\n}\r\n']) {
+    writeFileSync(f.settingsFile, original);
+    statusline.install({ ...f, platform: "darwin" });
+    statusline.uninstall(f);
+    assert.equal(readFileSync(f.settingsFile, "utf8"), original);
+    assert.equal(existsSync(f.settingsFile + ".usage-harbor-backup"), false);
+  }
 });
 
 test("install keeps other keys, indentation and the previous status line, uninstall restores it exactly", t => {

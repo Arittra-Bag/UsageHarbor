@@ -195,13 +195,19 @@ function readSettings(settingsFile) {
   return { settings, text };
 }
 
-function saveSettings(settingsFile, settings, text) {
+function settingsText(settings, text) {
   const indent = text?.match(/\n([ \t]+)"/)?.[1] ?? 2;
   const ending = text === null || /\n$/.test(text) ? "\n" : "";
-  // Follow a symlinked settings.json (dotfile managers) so the link itself survives.
+  return JSON.stringify(settings, null, indent) + ending;
+}
+
+const digest = text => createHash("sha256").update(text).digest("hex");
+
+// Follow a symlinked settings.json (dotfile managers) so the link itself survives.
+function saveSettings(settingsFile, settings, text, data = settingsText(settings, text)) {
   const target = text === null ? settingsFile : realpathSync(settingsFile);
   const mode = text === null ? undefined : statSync(target).mode & 0o777;
-  writeAtomic(target, JSON.stringify(settings, null, indent) + ending, mode);
+  writeAtomic(target, data, mode);
 }
 
 const isOurs = statusLine => typeof statusLine?.command === "string" && statusLine.command.includes(MARKER);
@@ -264,17 +270,19 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
 
   const had = Object.hasOwn(settings, "statusLine");
   const previous = settings.statusLine;
-  writeAtomic(p.state, JSON.stringify({ settingsFile: p.settingsFile, had, previous: had ? previous : null }));
+  const kept = previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {};
+  settings.statusLine = { ...kept, type: "command", command: ours };
+  const data = settingsText(settings, text);
+  // wrote lets undo put the original bytes back while the file is as this install left it. created: there was none.
+  writeAtomic(p.state, JSON.stringify({ settingsFile: p.settingsFile, had, previous: had ? previous : null, wrote: digest(data), created: text === null }));
   if (typeof previous?.command === "string" && previous.command.trim()) writeAtomic(p.previous, previous.command);
   else rmSync(p.previous, { force: true });
 
   const backup = p.settingsFile + ".usage-harbor-backup";
   // A fresh backup on every fresh install, so undo never falls back to a statusline from an older install.
   if (text !== null) copyFileSync(p.settingsFile, backup);
-  else if (text === null) mkdirSync(claudeDir, { recursive: true });
-  const kept = previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {};
-  settings.statusLine = { ...kept, type: "command", command: ours };
-  saveSettings(p.settingsFile, settings, text);
+  else mkdirSync(claudeDir, { recursive: true });
+  saveSettings(p.settingsFile, settings, text, data);
   return status({ claudeDir, dataDir });
 }
 
@@ -283,18 +291,25 @@ function uninstall({ claudeDir, dataDir }) {
   const { settings, text, error } = readSettings(p.settingsFile);
   if (error) return { installed: false, previous: null, settingsFile: p.settingsFile, error };
   // Only our own value is replaced; a status line the user set since then stays as it is.
+  const backupFile = p.settingsFile + ".usage-harbor-backup";
   if (text !== null && isOurs(settings.statusLine)) {
     let state = readState(p.state);
+    const untouched = state?.wrote === digest(text);
     if (!state) {
-      const backup = readState(p.settingsFile + ".usage-harbor-backup");
+      const backup = readState(backupFile);
       state = backup && Object.hasOwn(backup, "statusLine") && !isOurs(backup.statusLine) ? { had: true, previous: backup.statusLine } : { had: false };
     }
     if (state.had) settings.statusLine = state.previous;
     else delete settings.statusLine;
-    saveSettings(p.settingsFile, settings, text);
+    // Nothing else changed since the install: the file it made goes, and an older file comes back byte for byte.
+    if (untouched && state.created) rmSync(realpathSync(p.settingsFile));
+    else if (untouched && existsSync(backupFile) && !state.created) saveSettings(p.settingsFile, settings, text, readFileSync(backupFile));
+    else saveSettings(p.settingsFile, settings, text);
   }
   rmSync(p.state, { force: true });
   rmSync(p.previous, { force: true });
+  // The backup is a full copy of the settings, env block included, so it does not stay behind.
+  rmSync(backupFile, { force: true });
   return status({ claudeDir, dataDir });
 }
 

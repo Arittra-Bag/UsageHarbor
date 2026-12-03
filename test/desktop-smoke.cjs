@@ -232,11 +232,18 @@ async function main() {
     // Prose starts paths at ~, never the full home path. Windows writes the same short path with its own separator.
     assert.equal(await page.locator("#switch-copied").textContent(),
       `Copied the session file to ${path.join("~", ".claude-side", "projects", "-work-smoke-project", "smoke-work.jsonl")}.`);
-    // A second copy finds the file there and never overwrites it: the route turns clay and nothing travels.
+    // A second copy finds the same file there and writes nothing.
+    const sideCopy = path.join(home, ".claude-side", "projects", "-work-smoke-project", "smoke-work.jsonl");
     await page.locator("#switch-copy").click();
     await page.waitForFunction(text => document.getElementById("switch-copied").textContent === text,
-      "The target already has a file there, so nothing was copied.").catch(showCard);
+      `The session file at ${path.join("~", ".claude-side", "projects", "-work-smoke-project", "smoke-work.jsonl")} is already up to date.`).catch(showCard);
+    // A copy in the target that moved on its own is never overwritten: the route turns clay and nothing travels.
+    writeFileSync(sideCopy, "turns made only here\n");
+    await page.locator("#switch-copy").click();
+    await page.waitForFunction(text => document.getElementById("switch-copied").textContent === text,
+      "The target already has a different copy of this session, so nothing was copied. Resume it in the folder you used last.").catch(showCard);
     assert.match(await flow.getAttribute("class"), /phase-fail/);
+    assert.equal(readFileSync(sideCopy, "utf8"), "turns made only here\n");
     await page.waitForFunction(() => getComputedStyle(document.querySelector("#switch-flow .ok")).opacity === "0");
     assert.match(await switchCard.textContent(), /Usage Harbor runs nothing/);
     // With no session in the folder being left there is no command, and the card says so.
@@ -412,7 +419,8 @@ async function main() {
       await page.locator('a[href="#settings"]').first().click();
       await undo.click();
       await bridge.getByRole("button", { name: "Show real limits from the default Claude Code folder" }).waitFor();
-      assert.equal(JSON.parse(readFileSync(settingsFile, "utf8")).statusLine, undefined);
+      // The folder had no settings.json before, so Undo leaves none.
+      assert.ok(!existsSync(settingsFile));
       await page.locator('a[href="#overview"]').first().click();
     }
 

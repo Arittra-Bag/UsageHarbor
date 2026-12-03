@@ -15,10 +15,10 @@ function tempHome(t) {
   return home;
 }
 
-async function run(home, state = {}, env = {}) {
+async function run(home, state = {}, env = {}, platform = 'darwin') {
   const rows = [];
   const states = { ...state };
-  const summary = await importDevin({ home, env, platform: 'darwin', state, commit: async (batch) => {
+  const summary = await importDevin({ home, env, platform, state, commit: async (batch) => {
     rows.push(...batch.rows);
     Object.assign(states, batch.states);
   } });
@@ -108,6 +108,19 @@ test('devin-cli honours XDG_DATA_HOME and tolerates a store without message_node
   assert.equal(empty.summary.found, true);
   assert.equal(empty.summary.error, null);
   assert.equal(empty.rows.length, 0);
+});
+
+test('devin-cli reads %APPDATA%\\devin\\cli on Windows and still reads ~/.local/share there', async (t) => {
+  const home = tempHome(t);
+  const db = store(join(home, 'Roaming', 'devin', 'cli'));
+  add(db, 1, assistant('r1', r1));
+  db.close();
+  const old = store(join(home, '.local', 'share', 'devin', 'cli'));
+  add(old, 1, assistant('r2', r1));
+  old.close();
+  const { rows, summary } = await run(home, {}, { APPDATA: join(home, 'Roaming') }, 'win32');
+  assert.equal(summary.found, true);
+  assert.deepEqual(rows.map((row) => row.extId).sort(), ['devin-cli:alpha:r1', 'devin-cli:alpha:r2']);
 });
 
 test('devin-cli does not take a Fusion profile on the session for a model', async (t) => {

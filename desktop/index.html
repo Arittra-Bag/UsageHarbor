@@ -180,17 +180,7 @@
         <section id="view-activity" class="view" aria-labelledby="activity-title" hidden>
           <header class="head">
             <div><p class="kicker" id="activity-kicker"></p><h1 id="activity-title">Activity</h1></div>
-            <div class="chips" role="group" aria-label="Tool" id="tool-chips">
-              <button type="button" data-tool="">All tools</button>
-              <button type="button" data-tool="claude-code">Claude Code</button>
-              <button type="button" data-tool="codex">Codex</button>
-              <button type="button" data-tool="opencode">OpenCode</button>
-              <button type="button" data-tool="gemini">Gemini CLI</button>
-              <button type="button" data-tool="copilot">Copilot CLI</button>
-              <button type="button" data-tool="cline">Cline, Roo, Kilo</button>
-              <button type="button" data-tool="qwen">Qwen Code</button>
-              <button type="button" data-tool="relay">API</button>
-            </div>
+            <div class="chips" role="group" aria-label="Tool" id="tool-chips"></div>
           </header>
 
           <section class="card" aria-labelledby="calendar-title">
@@ -263,11 +253,11 @@
               <label class="switch">Relay on<input type="checkbox" role="switch" id="relay-on"></label>
             </div>
             <p id="relay-state" class="note"></p>
-            <div class="urls">
+            <div class="urls" id="relay-urls">
               <div class="url"><label for="url-openai">OpenAI base URL</label><input id="url-openai" class="mono" readonly><button type="button" class="btn" data-copy="url-openai" aria-label="Copy OpenAI base URL">Copy</button></div>
               <div class="url"><label for="url-anthropic">Anthropic base URL</label><input id="url-anthropic" class="mono" readonly><button type="button" class="btn" data-copy="url-anthropic" aria-label="Copy Anthropic base URL">Copy</button></div>
             </div>
-            <div class="snippet">
+            <div class="snippet" id="relay-snippet">
               <div class="card-head center">
                 <h3 id="connect-title">Connect a script or a terminal tool</h3>
                 <div class="segmented" role="radiogroup" aria-label="System">
@@ -432,7 +422,7 @@
       <ul class="list" id="found"></ul>
     </section>
     <div class="checks">
-      <label>Open Usage Harbor when I log in<input type="checkbox" role="switch" id="ob-login"></label>
+      <label><span>Open Usage Harbor when I log in<span class="note block" id="ob-login-note" hidden>Not available on this system.</span></span><input type="checkbox" role="switch" id="ob-login"></label>
       <label>Show today's spend in the menu bar<input type="checkbox" role="switch" id="ob-tray"></label>
       <label id="ob-statusline-row" hidden>Show real Claude limits and alerts. Adds a line to Claude Code's statusline, undo any time in Settings<input type="checkbox" role="switch" id="ob-statusline"></label>
     </div>

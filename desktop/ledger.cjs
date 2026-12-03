@@ -22,6 +22,8 @@ const LIMIT_SOURCES = { claude: "claude-code", codex: "codex", copilot: "copilot
 const LIMIT_ORIGINS = ["log", "statusline", "claude-cache", "claude-app", "codex-check"];
 const MINUTE = 60000;
 const HISTORY_EVERY = 10 * MINUTE;
+// A reading this old with calls logged after it is a floor: more was used since.
+const BEHIND_AFTER = 15 * MINUTE;
 const HISTORY_KEEP = 30 * DAY;
 const HISTORY_DAYS = 14;
 
@@ -128,12 +130,13 @@ function limitWindows(source, value) {
   });
 }
 
-// When usedPercent reaches 100 at the pace from start to the reading, if that is before the reset.
-function runOut(window, start, measuredMs) {
+// When usedPercent reaches 100 at the pace from start to the reading, if that is before the reset. A time already past
+// never came true, since the limit would read 100 by now, so it is not said.
+function runOut(window, start, measuredMs, nowMs) {
   const elapsed = measuredMs - Date.parse(start);
   if (!start || !window.resetsAt || !(window.usedPercent > 0) || !(elapsed > 0)) return null;
   const at = Date.parse(start) + elapsed * 100 / window.usedPercent;
-  return at < Date.parse(window.resetsAt) ? iso(at) : null;
+  return at > nowMs && at < Date.parse(window.resetsAt) ? iso(at) : null;
 }
 
 const COLUMNS = `id INTEGER PRIMARY KEY, source TEXT NOT NULL, ext_id TEXT, at TEXT NOT NULL, provider TEXT, model TEXT,
@@ -453,7 +456,7 @@ function openLedger(filename) {
     const windows = limitWindows(source, value).filter(window => !(window.resetsAt && Date.parse(window.resetsAt) <= nowMs)
       && !(window.windowMinutes !== null && nowMs - measured > window.windowMinutes * MINUTE)).map(window => {
       const start = window.resetsAt && window.windowMinutes !== null ? iso(Date.parse(window.resetsAt) - window.windowMinutes * MINUTE) : null;
-      return { ...window, start, runOutAt: runOut(window, start, measured) };
+      return { ...window, start, runOutAt: runOut(window, start, measured, nowMs) };
     });
     if (!windows.length) return null;
     // Either window can stop the tool first, so the fullest one binds.
@@ -474,15 +477,26 @@ function openLedger(filename) {
     return { kind: "estimate", at: null, plan: null, ...window, windows: [window], ...block };
   }
 
+  // The default account's calls have no account. Another seat's calls carry the folder label its seat was stored with.
+  const callAfter = db.prepare(`SELECT 1 FROM calls WHERE source = ? AND at > ? AND at <= ? AND ${HAS_USAGE}
+    AND (CASE WHEN ? THEN account IS NULL ELSE account = (SELECT account FROM seats WHERE seat = ?) END) LIMIT 1`);
+  // The Claude app saves its numbers only every few hours, so an old reading after more calls is marked, not shown as now.
+  function usedSince(source, row, nowMs) {
+    const at = Date.parse(row.limit.observedAt);
+    if (!(nowMs - at > BEHIND_AFTER)) return false;
+    return Boolean(callAfter.get(LIMIT_SOURCES[source], iso(at), iso(nowMs), row.isDefault ? 1 : 0, row.limit.seat ?? null));
+  }
+
   // One source's limit in its 1.x shape for the default account, plus bySeat with one live reading per account.
   function sourceLimit(source, nowMs) {
-    const live = storedLimits(source).map(row => ({ ...row, limit: liveLimit(source, nowMs, row.value) })).filter(row => row.limit);
+    const live = storedLimits(source).map(row => ({ ...row, limit: liveLimit(source, nowMs, row.value) })).filter(row => row.limit)
+      .map(row => ({ ...row, limit: { ...row.limit, usedSince: usedSince(source, row, nowMs) } }));
     // The desktop app's samples carry no reset times, so a reading that has them comes first. Then the freshest wins.
     const rank = limit => (limit.windows.some(window => window.resetsAt) ? "1" : "0") + (limit.at ?? "");
     const top = live.filter(row => row.isDefault).map(row => row.limit).reduce((best, limit) => !best || rank(limit) > rank(best) ? limit : best, null);
     // The default account can hold a reading with a seat and one without: a log beside a live check, or a reading
     // stored by 1.x. Only the winner stands for it, so one account never shows or alerts twice.
-    const bySeat = live.filter(row => !row.isDefault || row.limit === top).map(({ limit }) => ({ seat: limit.seat, windows: limit.windows, origin: limit.origin, observedAt: limit.observedAt, kind: limit.kind }));
+    const bySeat = live.filter(row => !row.isDefault || row.limit === top).map(({ limit }) => ({ seat: limit.seat, windows: limit.windows, origin: limit.origin, observedAt: limit.observedAt, kind: limit.kind, usedSince: limit.usedSince }));
     // Only other seats have readings: the default account's part is empty and kind says so.
     const limit = top ?? (source === "claude" ? claudeEstimate(nowMs) : null)
       ?? (bySeat.length ? { kind: "none", at: null, plan: null, name: null, usedPercent: null, windows: [] } : null);
@@ -513,13 +527,14 @@ function openLedger(filename) {
     if (!limit?.start) return null;
     const range = [source, iso(Math.max(Date.parse(limit.start), nowMs - 7 * DAY)), iso(nowMs)];
     const from = `FROM calls WHERE source = ? AND account IS NULL AND at >= ? AND at <= ? AND ${HAS_USAGE}`;
-    const use = { name: limit.name, start: limit.start, end: limit.resetsAt ?? limit.end, cost: 0, calls: 0, bySession: [],
+    const use = { name: limit.name, start: limit.start, end: limit.resetsAt ?? limit.end, estimated: limit.kind === "estimate", cost: 0, calls: 0, bySession: [],
       byProject: [], byModel: [], byAgent: { main: 0, subagent: 0 }, cacheMisses: [] };
     const sessions = new Map();
     const projects = new Map();
     const models = new Map();
     const add = (map, key, cost) => map.set(key, (map.get(key) ?? 0) + cost);
-    for (const row of db.prepare(`SELECT session, project, model, agent, via, coalesce(sum(cost), 0) AS cost, count(*) AS calls ${from}
+    for (const row of db.prepare(`SELECT session, project, model, agent, via, coalesce(sum(cost), 0) AS cost, count(*) AS calls,
+      count(input) - count(CASE WHEN input IS NOT NULL THEN cost END) AS unpriced ${from}
       GROUP BY session, project, model, agent, via`).all(...range)) {
       use.cost += row.cost;
       use.calls += row.calls;
@@ -527,11 +542,12 @@ function openLedger(filename) {
       if (row.project !== null) add(projects, row.project, row.cost);
       if (row.model !== null) add(models, row.model, row.cost);
       if (row.session === null) continue;
-      const session = sessions.get(row.session) ?? { session: row.session, folder: null, via: null, cost: 0, calls: 0 };
+      const session = sessions.get(row.session) ?? { session: row.session, folder: null, via: null, cost: 0, calls: 0, unpriced: 0 };
       session.via ??= row.via;
       if (row.project !== null && (session.folder === null || row.project > session.folder)) session.folder = row.project;
       session.cost += row.cost;
       session.calls += row.calls;
+      session.unpriced += row.unpriced;
       sessions.set(row.session, session);
     }
     // A session total costs money but is not a call, so it leaves the call counts.
@@ -623,9 +639,10 @@ function openLedger(filename) {
       coalesce(sum(output), 0) AS output, coalesce(sum(saved), 0) AS saved, coalesce(sum(unpriced), 0) AS unpriced
       FROM rollup WHERE at >= ? AND at <= ?`).get(...range);
     totals.previousCost = previousCost;
-    const tools = db.prepare(`SELECT source, client, sum(cost) AS cost, sum(calls) AS calls FROM rollup
+    const tools = db.prepare(`SELECT source, client, sum(cost) AS cost, sum(calls) AS calls, sum(unpriced) AS unpriced FROM rollup
       WHERE at >= ? AND at <= ? GROUP BY source, client ORDER BY cost DESC`).all(...range)
-      .map(row => ({ id: row.source === "relay" ? "relay:" + row.client : row.source, name: row.client, cost: row.cost, calls: row.calls }));
+      .map(row => ({ id: row.source === "relay" ? "relay:" + row.client : row.source, name: row.client, cost: row.cost, calls: row.calls,
+        unpriced: row.unpriced }));
     const models = new Map();
     for (const row of db.prepare(`SELECT model, client, sum(cost) AS cost, sum(unpriced) AS unpriced FROM rollup WHERE at >= ? AND at <= ?
       AND model != '' GROUP BY model, client`).all(...range)) {
@@ -646,14 +663,14 @@ function openLedger(filename) {
     }
     // A session shows the model it spent most on.
     const sessionMap = new Map();
-    for (const row of db.prepare(`SELECT session, source, client, project, branch, model, sum(cost) AS cost,
+    for (const row of db.prepare(`SELECT session, source, client, project, branch, model, sum(cost) AS cost, sum(unpriced) AS unpriced,
       min(first_at) AS startedAt, max(last_at) AS endedAt, sum(input) AS input, sum(cached) AS cached, sum(output) AS output
       FROM rollup WHERE at >= ? AND at <= ? AND session != '' GROUP BY session, source, client, project, branch, model`).all(...range)) {
       const key = row.source + "\n" + row.session;
       let session = sessionMap.get(key);
       if (!session) {
         session = { id: row.session, source: row.source, tool: row.client, folder: null, branch: null, model: null,
-          startedAt: row.startedAt, endedAt: row.endedAt, input: 0, cached: 0, output: 0, cost: 0, top: -1 };
+          startedAt: row.startedAt, endedAt: row.endedAt, input: 0, cached: 0, output: 0, cost: 0, unpriced: 0, top: -1 };
         sessionMap.set(key, session);
       }
       session.folder ||= row.project || null;
@@ -665,6 +682,7 @@ function openLedger(filename) {
       session.cached += row.cached;
       session.output += row.output;
       session.cost += row.cost;
+      session.unpriced += row.unpriced;
     }
     // The rollup keeps no front end, so the app that started each session and the spend per app come from the calls.
     const vias = new Map();
@@ -714,9 +732,11 @@ function openLedger(filename) {
         .get(source, ...thirty).value,
     }]));
     const limits = allLimits(nowMs);
-    const budgetRows = db.prepare("SELECT client FROM caps ORDER BY client").all().map(({ client }) => {
-      const value = budget(client, now);
-      return { client, cap: value.cap, spent: value.spent, unpriced: value.unpriced, stopped: value.spent >= value.cap };
+    // Every app that used the relay gets a row, so it can be given its first limit.
+    const budgetRows = db.prepare(`SELECT client FROM caps UNION SELECT DISTINCT client FROM calls WHERE source = 'relay' AND client IS NOT NULL
+      ORDER BY client`).all().map(({ client }) => {
+      const value = budget(client, now) ?? { cap: null, ...spendFor.get(client, iso(nowMs - DAY)) };
+      return { client, cap: value.cap, spent: value.spent, unpriced: value.unpriced, stopped: value.cap !== null && value.spent >= value.cap };
     });
 
     return {
@@ -748,7 +768,9 @@ function openLedger(filename) {
       plans,
       limits,
       limitHistory: limitHistory(midnight(addDays(today, 1 - HISTORY_DAYS)), nowMs, localDay, midnight),
-      windowUse: { claude: windowUse("claude-code", limits.claude, nowMs), codex: windowUse("codex", limits.codex, nowMs) },
+      // The Claude app's numbers carry no reset time, so its window falls back to the 5 hour block of your activity.
+      windowUse: { claude: windowUse("claude-code", limits.claude?.start ? limits.claude : claudeEstimate(nowMs), nowMs),
+        codex: windowUse("codex", limits.codex, nowMs) },
       budgets: budgetRows,
       prices: {
         overrides: db.prepare("SELECT model, input, cached, output FROM prices ORDER BY model").all(),

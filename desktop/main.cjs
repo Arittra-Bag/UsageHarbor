@@ -637,8 +637,9 @@ function sourcesView() {
   const count = (id, account) => storedSources.rows.find(row => row.source === id && (row.account ?? null) === account);
   const found = new Map((importSummary?.sources ?? []).map(source => [source.id, source]));
   const defaults = SOURCES.map(([id, name]) => ({
-    id, name, enabled: settings.sources[id] !== false, reading: !importSummary, ...found.get(id),
-    rows: count(id, null)?.rows ?? 0, lastAt: count(id, null)?.lastAt ?? null,
+    id, enabled: settings.sources[id] !== false, reading: !importSummary, ...found.get(id),
+    // The list's own name, which says which forks and editors a reader covers, wins over the importer's short one.
+    name, rows: count(id, null)?.rows ?? 0, lastAt: count(id, null)?.lastAt ?? null,
   }));
   // One entry per extra folder, so the window can show what each second account holds.
   const extras = settings.extraFolders.map(folder => ({
@@ -681,6 +682,8 @@ function state(range) {
     sources: sourcesView(),
     folderSources: [...FOLDER_SOURCES],
     accounts: accountsView(),
+    // The last synced OpenAI bill, shown in Sources and settings.
+    official: ledger.official(),
     codexCheck: { enabled: settings.codexCheck, ...codexCheck },
     importing: importProgress,
     relay: {
@@ -751,7 +754,8 @@ async function initialize() {
   // An upgraded 1.0.3 ledger has calls without a stored cost, so price them all once.
   usePrices(ledger.needsReprice() ? null : []);
   Menu.setApplicationMenu(Menu.buildFromTemplate([
-    ...(process.platform === "darwin" ? [{ role: "appMenu" }] : []),
+    // The Mac File menu holds Close Window, so Cmd+W closes the window as in every other Mac app.
+    ...(process.platform === "darwin" ? [{ role: "appMenu" }, { role: "fileMenu" }] : []),
     { role: "editMenu" }, { role: "windowMenu" },
   ]));
   try {

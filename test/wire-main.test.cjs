@@ -42,9 +42,9 @@ test("two seats of one tool keep their own reading and the default account keeps
   // The work seat is fresher, but it is not the default account, so the top level still shows the home seat.
   assert.deepEqual([claude.kind, claude.seat, claude.usedPercent], ["actual", hash("org-home"), 40]);
   assert.deepEqual(claude.bySeat.map(({ windows, ...rest }) => ({ ...rest, used: windows[0].usedPercent })).sort((a, b) => a.used - b.used), [
-    { seat: hash("org-home"), origin: "statusline", observedAt: iso(now), kind: "actual", used: 40 },
-    { seat: hash("org-work"), origin: "claude-cache", observedAt: iso(now + 1000), kind: "actual", used: 90 }]);
-  assert.deepEqual(Object.keys(claude.bySeat[0]).sort(), ["kind", "observedAt", "origin", "seat", "windows"]);
+    { seat: hash("org-home"), origin: "statusline", observedAt: iso(now), kind: "actual", usedSince: false, used: 40 },
+    { seat: hash("org-work"), origin: "claude-cache", observedAt: iso(now + 1000), kind: "actual", usedSince: false, used: 90 }]);
+  assert.deepEqual(Object.keys(claude.bySeat[0]).sort(), ["kind", "observedAt", "origin", "seat", "usedSince", "windows"]);
   assert.deepEqual(ledger.report({ now: new Date(now + 2000), days: 1, timeZone: "UTC" }).limits.claude, claude);
   // An older reading never replaces a fresher one for its seat, and never touches the other seat.
   ledger.setLimit("claude", { at: iso(now - 5000), seat: "org-work", isDefault: false, windows: window(10) });
@@ -217,6 +217,8 @@ test("the main process wiring", async t => {
   // A 2.0.1 ledger filed every statusline reading under the default seat, whichever folder's session sent it.
   const seeded = openLedger(join(profile, "usage.sqlite"));
   seeded.setLimit("claude", { at: iso(now - 10000), seat: "org-home", windows: [{ name: "5 hour", usedPercent: 62, resetsAt: iso(now + HOUR), windowMinutes: 300 }] });
+  const bill = { checkedAt: iso(now), end: iso(now), project: null, costs: [{ micros: 1500000 }], usage: { requests: 3, input: 10, output: 5 } };
+  seeded.saveReport(bill);
   seeded.close();
   const port = await new Promise(done => {
     const server = net.createServer().listen(0, "127.0.0.1", () => { const { port } = server.address(); server.close(() => done(port)); });
@@ -289,6 +291,7 @@ test("the main process wiring", async t => {
   });
 
   let state = await call("state", 30);
+  await t.test("the window gets the last synced OpenAI bill", () => assert.deepEqual(state.official, bill));
   await t.test("accounts list every home with its seat, and offer the ones not added", () => {
     assert.deepEqual(state.accounts.map(({ label, kind, isDefault, added, seats }) => [kind, label, isDefault, added, seats.map(seat => seat.orgName)]), [
       ["claude", "default", true, true, ["Personal"]], ["claude", "alt", false, false, ["Personal"]], ["claude", "work", false, false, ["Acme"]],
@@ -408,12 +411,13 @@ test("the main process wiring", async t => {
     // Undo puts each folder back as it was and leaves the others on.
     await call("set-statusline", false, folder("work").id);
     assert.deepEqual(read(work), { statusLine: own, theme: "dark" });
+    // A folder that had no settings.json gets none back.
     await call("set-statusline", false, folder("side").id);
-    assert.deepEqual(read(side), {});
+    assert.equal(read(side), null);
     line = (await call("state", 30)).statusline;
     assert.deepEqual(line.folders.map(found => found.installed), [true, false, false, false]);
     await call("set-statusline", false, folder("default").id);
-    assert.deepEqual([read(base), (await call("state", 30)).statusline.installed], [{}, false]);
+    assert.deepEqual([read(base), (await call("state", 30)).statusline.installed], [null, false]);
   });
 
   await t.test("a folder already read is refused when added by hand, by its real path", async () => {
@@ -517,7 +521,7 @@ test("the main process wiring", async t => {
     const { copied } = await call("copy-session", input);
     assert.ok(copied.endsWith(join(".claude-work", "projects", "-work-app", `${SESSION}.jsonl`)));
     assert.ok(existsSync(copied));
-    assert.match((await call("copy-session", input)).error, /already has a file/);
+    assert.equal((await call("copy-session", input)).same, true);
   });
 
   await t.test("Gemini CLI switching sets GEMINI_CLI_HOME and copies into a marked project folder", async () => {
