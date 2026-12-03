@@ -65,7 +65,7 @@ const loginItemSupported = (process.platform === "darwin" || process.platform ==
 const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
-  codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [] };
+  codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {} };
 const THEMES = ["system", "light", "dark"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -88,6 +88,8 @@ let importSummary = null;
 let importProgress = null;
 let importError = null;
 let lastFullImport = 0;
+// True while the running read is a full one, so a focus does not queue a second full read behind it.
+let fullRunning = false;
 let pricesError = null;
 let lastUpdate = null;
 let ledgerIssue = null;
@@ -312,12 +314,14 @@ function runImporter(only) {
   const full = !only;
   // Stamped at the start too, so focusing the window during a long full read does not queue another.
   if (full) lastFullImport = Date.now();
+  fullRunning = full;
   importRun = runImport({
     home: scanHome, env: process.env, platform: process.platform, state: ledger.getStates(), enabled: settings.sources,
     // A server's mirror is read like an added folder, under the host's name. Servers are kept apart from the added
     // folders, so a mirror is never an account home, a session switch target or a place to copy a session to.
     extraRoots: [...settings.extraFolders, ...remote.extraRoots(remoteDir(), settings.servers)]
       .filter(folder => settings.sources[folder.source] !== false).map(({ source, path, label }) => ({ source, path, label })),
+    copied: settings.copiedSessions,
     ...(only && { only }),
     onBatch: given => {
       const batch = { ...given, limits: remote.localLimits(given.limits, settings.servers) };
@@ -345,6 +349,7 @@ function runImporter(only) {
     importError = "Reading logs failed: " + error.message;
   }).finally(() => {
     importRun = null;
+    fullRunning = false;
     importProgress = null;
     // Counts taken during a read are stale once it ends.
     storedSources.at = 0;
@@ -656,7 +661,7 @@ function showWindow() {
   window.on("focus", () => {
     importChanged();
     void checkForUpdate(UPDATES_SOON);
-    if (Date.now() - lastFullImport > 120000) void importNow();
+    if (!fullRunning && Date.now() - lastFullImport > 120000) void importNow();
   });
   window.loadFile(index);
   readClaudeLimits();
@@ -1035,7 +1040,10 @@ async function initialize() {
     const from = knownHome(tool, fromId);
     const to = knownHome(tool, toId);
     if (from.dir === to.dir) throw new Error("Choose two different folders.");
-    return switcher.copySession({ tool, fromDir: from.dir, toDir: to.dir, sessionId });
+    const result = switcher.copySession({ tool, fromDir: from.dir, toDir: to.dir, sessionId });
+    // The Codex reader leaves the copied bytes' limit readings to the account they came from.
+    if (tool === "codex" && result.bytes) saveSettings({ copiedSessions: switcher.noteCopy(settings.copiedSessions, result) });
+    return result;
   });
   // Built when the window asks for one project, never on the refresh path, because it reads 30 days of calls.
   handler("project-plan", project => {

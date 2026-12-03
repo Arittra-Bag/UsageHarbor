@@ -375,6 +375,26 @@ test('a log rewritten in place with the same identity and more bytes is read aga
   assert.deepEqual(third.rows.map((row) => row.extId), ['msg_fixture_new_d']);
 });
 
+test('a log rewritten while a batch is stored is read again, not resumed past the new bytes', async (t) => {
+  const home = tempHome(t);
+  const file = claudeFile(home);
+  const ids = (prefix) => Array.from({ length: 2001 }, (_, i) => `msg_fixture_${prefix}_${String(i).padStart(4, '0')}`);
+  write(file, ids('old').map((id) => claudeLine(id)));
+  const state = {};
+  let rewritten = false;
+  // The first batch is stored after the whole file was read into memory, and the server rewrites the log meanwhile.
+  await run(home, state, async (batch) => {
+    Object.assign(state, batch.states);
+    if (!rewritten) {
+      rewritten = true;
+      write(file, ids('new').map((id) => claudeLine(id)));
+    }
+  });
+  const second = await run(home, state);
+  assert.equal(second.rows.length, 2001);
+  assert.equal(second.rows[0].extId, 'msg_fixture_new_0000');
+});
+
 test('OpenCode reads a large history in pages and keeps one cursor per database file', async (t) => {
   const home = tempHome(t);
   const db = openCodeDb(home);

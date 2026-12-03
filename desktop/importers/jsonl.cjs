@@ -66,7 +66,9 @@ function exists(dir) {
 // Calls onLine(text, end) for each complete line whose first HEAD bytes pass wants(head), where end is the byte
 // position just past its newline. Other lines are dropped chunk by chunk without being buffered.
 // Resolves with the position just past the last newline, so a partial last line is read again next time.
-async function scanLines(chunks, start, wants, onLine) {
+// tail() there and the third onLine argument hash the TAIL bytes before that position as this scan read them, with
+// before holding the bytes ahead of start, so a file rewritten during the scan is caught by the next run.
+async function scanLines(chunks, start, wants, onLine, before = Buffer.alloc(0)) {
   const head = Buffer.alloc(HEAD);
   let headLength = 0;
   let mode = 'head';
@@ -75,6 +77,9 @@ async function scanLines(chunks, start, wants, onLine) {
   let at = start;
   let end = start;
   let tooLong = 0;
+  let back = before.subarray(Math.max(0, before.length - TAIL));
+  let endAt = [back, back.subarray(0, 0)];
+  const tailAt = ([a, b]) => () => digest(Buffer.concat([a, b]).subarray(-TAIL));
   for await (const chunk of chunks) {
     let pos = 0;
     while (pos < chunk.length) {
@@ -104,8 +109,9 @@ async function scanLines(chunks, start, wants, onLine) {
       }
       if (newline === -1) break;
       end = at + newline + 1;
+      endAt = [back, chunk.subarray(0, newline + 1)];
       if (mode === 'keep') {
-        const pending = onLine(Buffer.concat(parts, kept).toString('utf8'), end);
+        const pending = onLine(Buffer.concat(parts, kept).toString('utf8'), end, tailAt(endAt));
         if (pending) await pending;
       }
       mode = 'head';
@@ -115,8 +121,9 @@ async function scanLines(chunks, start, wants, onLine) {
       pos = newline + 1;
     }
     at += chunk.length;
+    back = chunk.length >= TAIL ? chunk.subarray(chunk.length - TAIL) : Buffer.concat([back, chunk]).subarray(-TAIL);
   }
-  return { end, read: at - start, tooLong };
+  return { end, read: at - start, tooLong, tail: tailAt(endAt) };
 }
 
 function openChunks(file, start, size) {
@@ -154,12 +161,15 @@ function identityOf(file, stat) {
 const NO_LIMITS = { offer() {} };
 
 // A hash of the bytes just before a read position, or null when the file cannot be read.
-function tailOf(file, offset) {
+const digest = (bytes) => createHash('sha256').update(bytes).digest('base64');
+
+// The TAIL bytes before offset, or null when they cannot all be read.
+function bytesBefore(file, offset) {
   const buffer = Buffer.alloc(Math.min(offset, TAIL));
   let fd = null;
   try {
     fd = fs.openSync(file, 'r');
-    return createHash('sha256').update(buffer.subarray(0, fs.readSync(fd, buffer, 0, buffer.length, offset - buffer.length))).digest('base64');
+    return fs.readSync(fd, buffer, 0, buffer.length, offset - buffer.length) === buffer.length ? buffer : null;
   } catch {
     return null;
   } finally {
@@ -221,9 +231,11 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
     let offset = Number.isSafeInteger(previous?.offset) ? previous.offset : 0;
     let ctx = previous?.ctx && typeof previous.ctx === 'object' ? previous.ctx : source.newCtx();
     // A log rewritten in place keeps its identity, so the bytes before the offset must match too. Older states have no tail.
-    if (zst || replaced || offset > stat.size || (previous?.tail && tailOf(file, offset) !== previous.tail)) {
+    let before = zst || replaced || offset > stat.size ? null : bytesBefore(file, offset);
+    if (!before || (previous?.tail && digest(before) !== previous.tail)) {
       offset = 0;
       ctx = source.newCtx();
+      before = Buffer.alloc(0);
     }
     let rows = [];
     const account = accounts?.get(file) ?? null;
@@ -242,23 +254,24 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
         throw error;
       });
     };
-    const onLine = (text, end) => {
+    const onLine = (text, end, tail) => {
       try {
-        source.onLine(JSON.parse(text), ctx, emit, file);
+        source.onLine(JSON.parse(text), ctx, emit, file, end);
       } catch {
         summary.skipped++;
       }
       // An unfinished file is saved with size null so the next run resumes it from this offset.
       if (rows.length >= BATCH) {
-        return flush(zst ? null : { size: null, mtimeMs: null, offset: end, tail: tailOf(file, end), ctx: { ...ctx }, identity });
+        return flush(zst ? null : { size: null, mtimeMs: null, offset: end, tail: tail(), ctx: { ...ctx }, identity });
       }
       return null;
     };
     try {
-      const result = await scanLines(openChunks(file, offset, stat.size), offset, source.wants, onLine);
+      // Files are read one at a time, and each one's rows are stored before the next is read. NOSONAR marks that order as meant.
+      const result = await scanLines(openChunks(file, offset, stat.size), offset, source.wants, onLine, before); // NOSONAR
       summary.bytes += zst ? stat.size : result.read;
       summary.skipped += result.tooLong;
-      await flush({ size: stat.size, mtimeMs: stat.mtimeMs, offset: zst ? 0 : result.end, tail: zst ? null : tailOf(file, result.end),
+      await flush({ size: stat.size, mtimeMs: stat.mtimeMs, offset: zst ? 0 : result.end, tail: zst ? null : result.tail(), // NOSONAR
         ctx: zst ? null : { ...ctx }, identity });
     } catch (error) {
       // A failed commit stops the run. After a read error the rows read so far are stored and the offset stays.

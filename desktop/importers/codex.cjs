@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { exists, inside, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, seatHash } = require('./jsonl.cjs');
+const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, seatHash } = require('./jsonl.cjs');
 
 const LINE_TYPE = /"type":"([a-z_]+)"/;
 const WANTED = new Set(['session_meta', 'turn_context', 'token_usage_record']);
@@ -120,7 +120,7 @@ function onLine(line, ctx, emit, limits) {
 
 const homeDirs = (root) => [path.join(root, 'sessions'), path.join(root, 'archived_sessions')];
 
-async function importCodex({ home, env, state, commit, onProgress, only, extra }) {
+async function importCodex({ home, env, state, commit, onProgress, only, extra, copied }) {
   const roots = [
     ...homeDirs(path.resolve(env.CODEX_HOME || path.join(home, '.codex'))).filter(exists).map((dir) => ({ dir, account: null })),
     ...extraRoots(extra, 'codex', homeDirs),
@@ -145,32 +145,31 @@ async function importCodex({ home, env, state, commit, onProgress, only, extra }
     },
   };
   // The switch card copies a rollout to the same place under another folder, and on the way back adds the newer turns to
-  // the old copy. Lines up to the other copy's last write came from that account, so their readings and the file's
-  // account id are not this folder's. Only a copy older than this file counts, so the original keeps its own readings.
-  // Gives that time for a file that has such a copy, else null.
-  const copies = new Map();
-  const copiedUntil = (file) => {
-    if (!copies.has(file)) {
-      const root = roots.find((one) => inside(one.dir, file));
-      const rel = root ? path.relative(root.dir, file) : null;
-      const own = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
-      const times = (rel ? roots.filter((one) => one.dir !== root.dir) : []).map((one) => fs.statSync(path.join(one.dir, rel), { throwIfNoEntry: false })?.mtimeMs)
-        .filter((time) => time && time < own);
-      // Two spare seconds cover file times kept to the second, or read back a hair early.
-      copies.set(file, times.length ? new Date(Math.max(...times) + 2000).toISOString() : null);
+  // the old copy. It notes the byte ranges it wrote per file (copied: { [real path]: [[start, end]] }). Lines in those
+  // ranges came from the other account, so their readings are not this folder's. A file copied from its first byte also
+  // names the other account in its session_meta, so that id is not this folder's either.
+  const ranges = new Map();
+  const copiedOf = (file) => {
+    if (!ranges.has(file)) {
+      let real = null;
+      try { real = fs.realpathSync(file); } catch { /* A file gone since listing has nothing noted. */ }
+      const noted = real && Object.hasOwn(copied ?? {}, real) && Array.isArray(copied[real]) ? copied[real] : [];
+      ranges.set(file, noted.filter((range) => Array.isArray(range) && Number.isSafeInteger(range[0]) && Number.isSafeInteger(range[1])));
     }
-    return copies.get(file);
+    return ranges.get(file);
   };
   const source = {
     id: 'codex', keyPrefix: 'codex', wants, newCtx,
-    onLine: (line, ctx, emit, file) => {
-      const until = copiedUntil(file);
-      if (until) ctx.seat = null;
+    onLine: (line, ctx, emit, file, end) => {
+      const noted = copiedOf(file);
+      const copy = noted.some(([start]) => start === 0);
+      if (copy) ctx.seat = null;
       const account = accounts.get(file);
       // The default folder's readings carry its account id too, so an added folder on the same account is one seat.
       const tracker = account === null ? { offer: (value) => own.offer(ctx.seat ? { ...value, seat: ctx.seat } : value) } : added(account, ctx);
-      onLine(line, ctx, emit, until ? { offer: (value) => value.at > until && tracker.offer(value) } : tracker);
-      if (until) ctx.seat = null;
+      const foreign = noted.some(([start, stop]) => end > start && end <= stop);
+      onLine(line, ctx, emit, foreign ? { offer: () => {} } : tracker);
+      if (copy) ctx.seat = null;
     },
   };
   await importFiles({ source, files: [...accounts.keys()], state, commit, summary, onProgress, limits, accounts });

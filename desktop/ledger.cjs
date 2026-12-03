@@ -976,9 +976,12 @@ function openLedger(filename) {
       return db.prepare("SELECT source, account, count(*) AS rows, max(at) AS lastAt FROM calls GROUP BY source, account").all();
     },
     // Cost and calls per added folder or server in a range, counted as the report counts them, for the overview's line about servers.
+    // The report filters quarter-hour rollup slots, so the bounds widen to whole slots the same way.
     accountTotals(since, until) {
+      const from = Math.ceil(Date.parse(since) / QUARTER) * QUARTER;
+      const to = Math.floor(Date.parse(until) / QUARTER) * QUARTER + QUARTER;
       return db.prepare(`SELECT account, coalesce(sum(cost), 0) AS cost, sum(granularity IS NOT 'session') AS calls FROM calls
-        WHERE account IS NOT NULL AND at >= ? AND at <= ? AND ${HAS_USAGE} GROUP BY account`).all(since, until);
+        WHERE account IS NOT NULL AND at >= ? AND at < ? AND ${HAS_USAGE} GROUP BY account`).all(iso(from), iso(to));
     },
     recent(limit = 50) {
       return db.prepare(`SELECT at, client, key_hint AS keyHint, endpoint, model, status, milliseconds, cost FROM calls

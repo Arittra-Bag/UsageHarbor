@@ -176,7 +176,7 @@ async function extract(stream, dir) {
     let sum = 0;
     for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : head[i];
     const size = parseInt(head.toString('latin1', 124, 136).split('\0')[0].trim() || '0', 8);
-    const mtime = parseInt(head.toString('latin1', 136, 148).split('\0')[0].trim() || '0', 8);
+    const mtime = Number.parseInt(head.toString('latin1', 136, 148).split('\0')[0].trim() || '0', 8);
     if (sum !== parseInt(head.toString('latin1', 148, 156).split('\0')[0].trim(), 8) || !Number.isSafeInteger(size) || size < 0) throw new Error(BAD_ARCHIVE);
     const type = String.fromCharCode(head[156]);
     if (type === 'L' || type === 'x') {
@@ -204,8 +204,9 @@ async function extract(stream, dir) {
       let at = 0;
       await body(size, async (part) => { await handle.write(part, 0, part.length, at); at += part.length; });
       await handle.truncate(size);
-      // The server's file time, as an importer such as Droid's dates usage by it.
-      if (mtime > 0) await handle.utimes(mtime, mtime);
+      // The server's file time, as an importer such as Droid's dates usage by it. Entries arrive in stream order and are
+      // written one at a time, so NOSONAR marks this wait inside the loop as meant.
+      if (mtime > 0) await handle.utimes(mtime, mtime); // NOSONAR
     } finally {
       await handle.close();
     }

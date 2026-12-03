@@ -109,7 +109,7 @@ test('Codex archived, .jsonl.zst and CODEX_HOME rollouts carry the same fields',
 });
 
 // The switch card's copy of a session: the default folder's rollout at 97%, an added folder on another account at 5%.
-const { copySession } = require('../desktop/switch.cjs');
+const { copySession, noteCopy } = require('../desktop/switch.cjs');
 async function switched(t) {
   const home = tempHome(t);
   const T = Date.now() - 3600000;
@@ -130,17 +130,21 @@ async function switched(t) {
   write(join(work, 'sessions', '2026', '12', '01', 'rollout-2026-12-01T08-00-00-aaaaaaaa-2222-4333-8444-555555555555.jsonl'),
     [meta('aaaaaaaa-2222-4333-8444-555555555555', { creator_account_id: 'acct-work' }), count(T - 1200000, 5)]);
   const state = {};
+  let copied = {};
   const read = async (from = state) => {
     const limits = [];
-    await importCodex({ home, env: {}, state: from, extra: [{ source: 'codex', path: work, label: 'work' }],
+    await importCodex({ home, env: {}, state: from, copied, extra: [{ source: 'codex', path: work, label: 'work' }],
       commit: async (batch) => {
         Object.assign(from, batch.states);
         limits.push(...(batch.limits?.codex ?? []));
       } });
     return limits.map((limit) => [limit.account ?? null, limit.seat, limit.primary.used_percent]);
   };
+  // The app notes each copy's byte range, as main.cjs does after the switch card copies a Codex session.
   const move = (from, to, ms) => {
-    assert.ok(copySession({ tool: 'codex', fromDir: from === 'home' ? join(home, '.codex') : work, toDir: to === 'home' ? join(home, '.codex') : work, sessionId: sid }).copied);
+    const result = copySession({ tool: 'codex', fromDir: from === 'home' ? join(home, '.codex') : work, toDir: to === 'home' ? join(home, '.codex') : work, sessionId: sid });
+    assert.ok(result.bytes);
+    copied = noteCopy(copied, result);
     fs.utimesSync(file[to], new Date(ms), new Date(ms));
   };
   return { T, count, add, read, move };
@@ -167,5 +171,18 @@ test('After a Codex round trip each folder counts only the turns written in it',
   move('work', 'home', T + 600000);
   assert.deepEqual(await read(), []);
   add('home', [count(T + 900000, 60)], T + 900000);
-  assert.deepEqual(await read(), [[null, undefined, 60]]);
+  // The default folder's own rollout keeps its account id. Read again from the start, every folder gives only its own turns.
+  assert.deepEqual(await read(), [[null, seat('acct-home'), 60]]);
+  assert.deepEqual((await read({})).sort(), [[null, seat('acct-home'), 60], ['work', seat('codex-folder:work'), 40], ['work', seat('acct-work'), 5]]);
+});
+
+test('A Codex copy stays a copy whichever file was written last', async (t) => {
+  const { T, count, add, read, move } = await switched(t);
+  await read();
+  move('home', 'work', T);
+  // The original gets a newer turn after the copy, so the copy now has the older file time.
+  add('home', [count(T + 300000, 98)], T + 300000);
+  assert.deepEqual(await read(), [[null, seat('acct-home'), 98]]);
+  // A fresh read keeps the original's id and drops the inherited reading from the copy.
+  assert.deepEqual((await read({})).sort(), [[null, seat('acct-home'), 98], ['work', seat('acct-work'), 5]]);
 });

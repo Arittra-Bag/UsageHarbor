@@ -696,9 +696,12 @@ test("a server's line counts calls and cost as the report does for the same rang
     // Droid session totals carry cost but are not calls, and a row dated after now is outside the range.
     row({ extId: "d1", source: "droid", account: "box", granularity: "session", at: "2026-12-01T10:10:00.000Z" }),
     row({ extId: "d2", source: "droid", account: "box", granularity: "session", at: "2026-12-01T10:15:00.000Z" }),
-    row({ extId: "f1", source: "codex", account: "box", at: "2026-12-05T10:00:00.000Z" })]);
+    row({ extId: "f1", source: "codex", account: "box", at: "2026-12-05T10:00:00.000Z" }),
+    // The report keeps a call dated later in now's quarter hour, as its rollup slot starts at or before now.
+    row({ extId: "q1", source: "codex", account: "box", at: "2026-12-01T12:10:00.000Z" }),
+    row({ extId: "q2", source: "codex", account: "box", at: "2026-12-01T12:15:00.000Z" })]);
   const report = ledger.report({ now, days: 7, timeZone: "UTC" });
   const [box] = ledger.accountTotals(report.rangeStart, now.toISOString());
   assert.deepEqual([box.calls, box.cost], [report.totals.calls, report.totals.cost]);
-  assert.deepEqual([box.calls, box.cost], [2, 4]);
+  assert.deepEqual([box.calls, box.cost], [3, 5]);
 });
