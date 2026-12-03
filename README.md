@@ -1,3 +1,7 @@
+<p align="center">
+  <img src="docs/assets/hero.jpg" width="100%" alt="Usage Harbor. See which account has room left.">
+</p>
+
 <h1 align="center">Usage Harbor</h1>
 
 <p align="center">
@@ -370,6 +374,24 @@ Usage Harbor is ahead in other places. CodeBurn reads live limits by signing req
 Usage Harbor runs no agents. It only reads the logs your tools already write, so it works whichever app or terminal started the session, and it labels each session with that app. It also reads tools T3 Code's Usage page does not list, such as Gemini CLI, Copilot CLI, Cline, Roo Code, Kilo Code and Qwen Code. A run-out time, limit alerts, a tray item and a split of the current window were not found in T3 Code's docs. T3 Code sends usage events by default. Usage Harbor sends none.
 
 Others: [ccusage](https://github.com/ccusage/ccusage) reports usage from the same logs in the terminal. [CodexBar](https://github.com/steipete/CodexBar) shows plan limits in the macOS menu bar. [LiteLLM](https://github.com/BerriAI/litellm) and [Helicone](https://github.com/Helicone/helicone) are gateways with budgets that run as a server or in the cloud.
+
+## In numbers
+
+Real figures from GitHub, drawn by hand on 2 December 2026. Visitors come from the repository's traffic page, which keeps the last 14 days. Downloads count the .dmg, .exe and .deb installers of each release, with and without the version in the name.
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/insights-traffic-dark.png">
+    <img src="docs/images/insights-traffic-light.png" width="100%" alt="Hand-drawn bar chart of repository visitors from 18 November to 1 December 2026: no views until 29 November, then 104, 20 and 84 views a day, 208 in all from 6 unique visitors">
+  </picture>
+</p>
+
+<p align="center">
+  <picture>
+    <source media="(prefers-color-scheme: dark)" srcset="docs/images/insights-downloads-dark.png">
+    <img src="docs/images/insights-downloads-light.png" width="100%" alt="Hand-drawn bar chart of installer downloads per release: v0.1.0-preview.1 55, v1.0.0 50, v1.0.1 446, v1.0.2 14, v1.0.3 20, v1.0.4 13, v1.0.5 15, v2.0.0 13 and v2.0.1 9, 635 in all">
+  </picture>
+</p>
 
 ## License
 
