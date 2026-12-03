@@ -178,7 +178,7 @@ document.addEventListener("click", event => {
   const transition = document.activeViewTransition;
   if (!transition || event.target !== document.documentElement) return;
   transition.skipTransition();
-  transition.finished.then(() => document.elementFromPoint(event.clientX, event.clientY)?.click());
+  transition.finished.then(() => document.elementFromPoint(event.clientX, event.clientY)?.click()).catch(() => {});
 });
 
 // cubic-bezier(0.2, 0, 0, 1), the --ease curve. Its x climbs steadily with t, so halving finds t for a given x.
