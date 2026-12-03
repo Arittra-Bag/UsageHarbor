@@ -25,6 +25,25 @@ function put(file, value) {
   writeFileSync(file, typeof value === "string" ? value : JSON.stringify(value));
 }
 
+// Puts the stubs in the module cache for main.cjs, and after the test takes them and main out again, puts the
+// environment back and deletes the temp root. Gives main.cjs's path.
+function installStubs(t, stubs, { events, savedEnv, root }) {
+  const main = require.resolve("../desktop/main.cjs");
+  for (const [id, exports] of stubs) {
+    const stub = new Module(id);
+    Object.assign(stub, { filename: id, loaded: true, exports });
+    require.cache[id] = stub;
+  }
+  t.after(() => {
+    events.get("will-quit")?.();
+    for (const id of [main, ...stubs.map(([id]) => id)]) delete require.cache[id];
+    for (const name of Object.keys(process.env)) if (!(name in savedEnv)) delete process.env[name];
+    Object.assign(process.env, savedEnv);
+    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
+  });
+  return main;
+}
+
 function ledgerIn(t) {
   const folder = mkdtempSync(join(tmpdir(), "harbor-seats-"));
   const ledger = openLedger(join(folder, "ledger.sqlite"));
@@ -260,19 +279,7 @@ test("the main process wiring", async t => {
   const stubs = [[require.resolve("electron"), electron],
     [require.resolve("../desktop/importers/host.cjs"), { runImport: async () => ({ sources: [] }) }],
     [require.resolve("../desktop/codex-check.cjs"), { checkCodex: async given => { checks.push(given); return reading(); } }]];
-  const main = require.resolve("../desktop/main.cjs");
-  for (const [id, exports] of stubs) {
-    const stub = new Module(id);
-    Object.assign(stub, { filename: id, loaded: true, exports });
-    require.cache[id] = stub;
-  }
-  t.after(() => {
-    events.get("will-quit")?.();
-    for (const id of [main, ...stubs.map(([id]) => id)]) delete require.cache[id];
-    for (const name of Object.keys(process.env)) if (!(name in savedEnv)) delete process.env[name];
-    Object.assign(process.env, savedEnv);
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  });
+  const main = installStubs(t, stubs, { events, savedEnv, root });
   const { countsAsChange, readClaudeLimits, readStatusline } = require(main);
   // Everything after the relay starts runs in one turn, so the last handler means the app is up.
   while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
@@ -681,19 +688,7 @@ test("the server wiring", async t => {
     [require.resolve("../desktop/importers/host.cjs"), { runImport: pending(runs) }],
     [require.resolve("../desktop/codex-check.cjs"), { checkCodex: async () => ({ error: "codex-missing" }) }],
     [require.resolve("../desktop/remote.cjs"), { ...realRemote, sync: pending(syncs) }]];
-  const main = require.resolve("../desktop/main.cjs");
-  for (const [id, exports] of stubs) {
-    const stub = new Module(id);
-    Object.assign(stub, { filename: id, loaded: true, exports });
-    require.cache[id] = stub;
-  }
-  t.after(() => {
-    events.get("will-quit")?.();
-    for (const id of [main, ...stubs.map(([id]) => id)]) delete require.cache[id];
-    for (const name of Object.keys(process.env)) if (!(name in savedEnv)) delete process.env[name];
-    Object.assign(process.env, savedEnv);
-    rmSync(root, { recursive: true, force: true, maxRetries: 10, retryDelay: 100 });
-  });
+  const main = installStubs(t, stubs, { events, savedEnv, root });
   require(main);
   while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
   const page = pathToFileURL(join(__dirname, "..", "desktop", "index.html")).href;

@@ -156,7 +156,8 @@ async function importCodex({ home, env, state, commit, onProgress, only, extra }
       const own = fs.statSync(file, { throwIfNoEntry: false })?.mtimeMs ?? 0;
       const times = (rel ? roots.filter((one) => one.dir !== root.dir) : []).map((one) => fs.statSync(path.join(one.dir, rel), { throwIfNoEntry: false })?.mtimeMs)
         .filter((time) => time && time < own);
-      copies.set(file, times.length ? new Date(Math.max(...times)).toISOString() : null);
+      // Two spare seconds cover file times kept to the second, or read back a hair early.
+      copies.set(file, times.length ? new Date(Math.max(...times) + 2000).toISOString() : null);
     }
     return copies.get(file);
   };
