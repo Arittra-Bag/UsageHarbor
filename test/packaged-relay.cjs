@@ -69,10 +69,10 @@ function importedSources(profile) {
 }
 
 function hasLinuxWindowIcon() {
-  const windows = execFileSync("xwininfo", ["-root", "-tree"], { encoding: "utf8" });
+  const windows = execFileSync("/usr/bin/xwininfo", ["-root", "-tree"], { encoding: "utf8" });
   const id = windows.match(/(0x[0-9a-f]+) "Usage Harbor":/i)?.[1];
   if (!id) return false;
-  const property = execFileSync("xprop", ["-id", id, "-notype", "-f", "_NET_WM_ICON", "32c", "_NET_WM_ICON"], { encoding: "utf8" });
+  const property = execFileSync("/usr/bin/xprop", ["-id", id, "-notype", "-f", "_NET_WM_ICON", "32c", "_NET_WM_ICON"], { encoding: "utf8" });
   const pixels = property.split("=")[1]?.match(/\d+/g)?.map(Number) ?? [];
   for (let offset = 0; offset + 2 < pixels.length;) {
     const width = pixels[offset++];
@@ -105,7 +105,11 @@ async function stopGroup(pid) {
 
 async function main() {
   assert.ok(process.argv[2], "Supply the installed desktop executable.");
-  const executable = resolve(process.argv[2]);
+  // Only the app the installer jobs put in place is ever started, never a path taken as given.
+  const temp = process.env.RUNNER_TEMP ?? tmpdir();
+  const executable = ["/usr/bin/usage-harbor", join(temp, "Usage Harbor.app", "Contents", "MacOS", "Usage Harbor"), join(temp, "Usage Harbor", "Usage Harbor.exe")]
+    .find((file) => file === resolve(process.argv[2]));
+  assert.ok(executable, "Supply the installed Usage Harbor executable.");
   await assert.rejects(probe, "The loopback port should be free before the app starts.");
   const [mode, savedProfile] = process.argv.slice(3);
   assert.ok(!mode || (["previous", "upgrade"].includes(mode) && savedProfile), "Supply previous or upgrade and a test profile.");
@@ -129,7 +133,7 @@ async function main() {
   if (process.platform === "linux") args.push("--password-store=basic");
   const verifyWindowIcon = process.platform === "linux" && process.env.HARBOR_VERIFY_WINDOW_ICON === "1";
   const needsDisplay = process.platform === "linux" && !verifyWindowIcon;
-  const cmd = needsDisplay ? "xvfb-run" : executable;
+  const cmd = needsDisplay ? "/usr/bin/xvfb-run" : executable;
   const child = spawn(cmd, needsDisplay ? ["-a", executable, ...args] : args,
     { env, stdio: "ignore", windowsHide: true, detached: process.platform === "linux" });
   let launchError;
