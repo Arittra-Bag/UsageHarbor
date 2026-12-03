@@ -1,0 +1,288 @@
+'use strict';
+
+// Remote servers over SSH. A sync runs the person's own ssh, asks the server for a tar stream of the usage logs named
+// in ALLOW, and writes them into <userData>/remote/<id>/, laid out like a home folder. The importers then read that
+// folder as extra folders labelled with the host. Nothing is ever written on the server.
+const fs = require('node:fs');
+const fsp = require('node:fs/promises');
+const path = require('node:path');
+const { spawn } = require('node:child_process');
+const { createHash } = require('node:crypto');
+
+// The only folders asked for, relative to the server's home, taken from each importer's default location on Linux.
+// root is the folder handed to that importer as an extra folder, from which it finds dir itself.
+// Tools that keep a live SQLite database are left out: a database copied while its tool writes it can arrive torn.
+const ALLOW = [
+  { source: 'claude-code', dir: '.claude/projects', root: '.claude', suffixes: ['.jsonl'] },
+  { source: 'claude-code', dir: '.config/claude/projects', root: '.config/claude', suffixes: ['.jsonl'] },
+  { source: 'codex', dir: '.codex/sessions', root: '.codex', suffixes: ['.jsonl', '.jsonl.zst'] },
+  { source: 'codex', dir: '.codex/archived_sessions', root: '.codex', suffixes: ['.jsonl', '.jsonl.zst'] },
+  { source: 'gemini', dir: '.gemini/tmp', root: '.gemini', suffixes: ['.json', '.jsonl'] },
+  { source: 'qwen', dir: '.qwen/projects', root: '.qwen', suffixes: ['.jsonl'] },
+  { source: 'openclaude', dir: '.openclaude/projects', root: '.openclaude', suffixes: ['.jsonl'] },
+  { source: 'command-code', dir: '.commandcode/projects', root: '.commandcode', suffixes: ['.jsonl'] },
+  { source: 'pi', dir: '.pi/agent/sessions', root: '', suffixes: ['.jsonl'] },
+  { source: 'pi', dir: '.omp/agent/sessions', root: '', suffixes: ['.jsonl'] },
+  { source: 'deepseek-harness', dir: '.dsh/sessions', root: '.dsh', suffixes: ['.jsonl', '.jsonl.zstd'] },
+  { source: 'grok-build', dir: '.grok/sessions', root: '.grok', suffixes: ['.jsonl'] },
+  { source: 'kimi', dir: '.kimi-code/sessions', root: '.kimi-code', suffixes: ['.jsonl', '.json'] },
+  { source: 'kimi', dir: '.kimi/sessions', root: '.kimi', suffixes: ['.jsonl', '.json'] },
+  { source: 'mux', dir: '.mux/sessions', root: '.mux', suffixes: ['.jsonl'] },
+  { source: 'mux', dir: '.xum/sessions', root: '.xum', suffixes: ['.jsonl'] },
+  { source: 'droid', dir: '.factory/sessions', root: '.factory', suffixes: ['.settings.json'] },
+  { source: 'augment', dir: '.augment/sessions', root: '.augment', suffixes: ['.json'] },
+  { source: 'amp', dir: '.local/share/amp/threads', root: '.local/share/amp', suffixes: ['.json'] },
+];
+const SUFFIXES = [...new Set(ALLOW.flatMap((entry) => entry.suffixes))];
+
+// Never copied, wherever they sit: login files by name, and any name that looks like a key or a token.
+const DENY_NAMES = ['.credentials.json', 'auth.json', 'oauth_creds.json', 'google_accounts.json', 'secrets.json', 'session.json', '.claude.json'];
+const DENY_PARTS = ['oauth', 'token', 'secret', 'credential', 'keychain', '.env', '.pem', '.key', 'id_rsa', 'id_ed25519'];
+function denied(name) {
+  const lower = String(name).toLowerCase();
+  // A Mac's tar adds a "._name" file for a file's extended attributes, which is not a log.
+  if (lower.startsWith('._')) return true;
+  return DENY_NAMES.includes(lower) || DENY_PARTS.some((part) => lower.includes(part));
+}
+
+// The relative path a file is saved under, or null when it must not be saved. Every archive entry and nothing else
+// goes through here: no absolute path, no "..", only allowlisted folders and log file types, never a login file.
+function allowed(name) {
+  // A backslash or a colon would mean a different path on Windows than the one checked here.
+  if (typeof name !== 'string' || name.length > 1024 || /[\0\\:]/.test(name)) return null;
+  const rel = name.replace(/^(\.\/)+/, '');
+  const parts = rel.split('/');
+  if (parts.some((part) => part === '' || part === '.' || part === '..')) return null;
+  const entry = ALLOW.find((found) => rel.startsWith(found.dir + '/'));
+  if (!entry || !entry.suffixes.some((suffix) => rel.endsWith(suffix)) || denied(parts.at(-1))) return null;
+  return rel;
+}
+
+// Letters and digits, "." for domain names, "-" and "_" for aliases, "@" between user and host, ":" for IPv6
+// addresses. Nothing a shell or ssh's own option parser gives a meaning to.
+const HOST = /^[A-Za-z0-9._:-]+$/;
+function checkHost(value) {
+  const host = typeof value === 'string' ? value : '';
+  const bad = (why) => { throw new Error(why); };
+  if (!host) bad('Type the server as you use it with ssh, like myserver or user@host.');
+  if (host.length > 253) bad('That server name is too long.');
+  const parts = host.split('@');
+  if (parts.length > 2 || !parts.every((part) => HOST.test(part))) bad('A server name can only hold letters, digits and . _ - : with one @ after the user name.');
+  if (parts.some((part) => part.startsWith('-'))) bad('A server name cannot start with a dash.');
+  return host;
+}
+
+// The mirror folder's name: readable, safe on every file system, and different for hosts that differ only in case or
+// in a character that had to be replaced.
+function hostId(host) {
+  return `${host.replace(/[^A-Za-z0-9.-]/g, '_').slice(0, 60)}-${createHash('sha256').update(host).digest('hex').slice(0, 8)}`;
+}
+
+// The ledger keeps 128 characters of a label, so a longer host goes by its folder name.
+const labelOf = (server) => (server.host.length > 128 ? server.id : server.host);
+
+// What the server's shell runs. It is built only from the lists above and one number, never from anything typed.
+// sh -c keeps it the same under any login shell. find names plain files only, so a link is never followed.
+// shortcut: needs find and tar with --null on the server (GNU, BSD), a BusyBox tar fails with a plain error, add a
+// newline separated list when someone needs it.
+function remoteCommand(minutes) {
+  const names = SUFFIXES.map((suffix) => `-name \\*${suffix}`).join(' -o ');
+  const skip = [...DENY_NAMES.map((name) => `! -iname ${name}`), ...DENY_PARTS.map((part) => `! -iname \\*${part}\\*`)].join(' ');
+  const newer = Number.isInteger(minutes) && minutes > 0 ? ` -mmin -${minutes}` : '';
+  return `sh -c 'find ${ALLOW.map((entry) => entry.dir).join(' ')} -type f \\( ${names} \\) ${skip}${newer} -print0 2>/dev/null | tar -cf - --null -T -'`;
+}
+
+// BatchMode means ssh never asks for a password, a passphrase or a host key. "--" ends the options, so the host can
+// never be read as one. Forwardings from the person's ssh config are left out, as a sync needs none.
+function sshArgs(host, minutes) {
+  return ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
+    '-o', 'ClearAllForwardings=yes', '--', checkHost(host), remoteCommand(minutes)];
+}
+
+const BAD_ARCHIVE = 'The server sent something that is not a file archive. A message printed by its shell profile can cause this.';
+
+function headerName(head) {
+  const field = (from, to) => { const end = head.indexOf(0, from); return head.toString('utf8', from, end === -1 || end > to ? to : end); };
+  // Only the POSIX format has a prefix field. GNU tar keeps times there and sends long names in an L entry.
+  const prefix = head.toString('latin1', 257, 263) === 'ustar\0' ? field(345, 500) : '';
+  return prefix ? `${prefix}/${field(0, 100)}` : field(0, 100);
+}
+
+function paxPath(data) {
+  let found = null;
+  for (let at = 0; at < data.length;) {
+    const space = data.indexOf(0x20, at);
+    const length = Number(data.toString('latin1', at, space));
+    if (space === -1 || !Number.isInteger(length) || length <= space - at) break;
+    const record = data.toString('utf8', space + 1, at + length - 1);
+    if (record.startsWith('path=')) found = record.slice(5);
+    at += length;
+  }
+  return found;
+}
+
+// True when dir, with every link resolved, still sits inside root.
+function within(root, dir) {
+  try {
+    const rel = path.relative(fs.realpathSync(root), fs.realpathSync(dir));
+    return !rel.startsWith('..') && !path.isAbsolute(rel);
+  } catch {
+    return false;
+  }
+}
+
+// Reads a tar stream and saves only plain files that allowed() names, under dir. Links, folders and devices in the
+// archive are never created, so nothing in it can point outside dir.
+// A file is written over the old copy in place and cut to its new size at the end. A log only grows, so the importer's
+// saved position stays right and it reads just the new lines.
+// shortcut: a changed file is sent whole and there is no size cap, move to rsync when logs reach gigabytes.
+async function extract(stream, dir) {
+  const source = stream[Symbol.asyncIterator]();
+  let buf = Buffer.alloc(0);
+  const more = async () => {
+    const { value, done } = await source.next();
+    if (done) return false;
+    buf = buf.length ? Buffer.concat([buf, value]) : value;
+    return true;
+  };
+  // Passes size bytes to sink, then skips the padding up to the next 512 byte block.
+  const body = async (size, sink) => {
+    let data = size;
+    let left = size + ((512 - (size % 512)) % 512);
+    while (left > 0) {
+      if (!buf.length && !(await more())) throw new Error(BAD_ARCHIVE);
+      const part = buf.subarray(0, Math.min(left, buf.length));
+      buf = buf.subarray(part.length);
+      if (sink && data > 0) await sink(part.subarray(0, Math.min(data, part.length)));
+      data -= part.length;
+      left -= part.length;
+    }
+  };
+  const result = { files: 0, bytes: 0, skipped: 0 };
+  let longName = null;
+  for (;;) {
+    while (buf.length < 512 && await more());
+    if (!buf.length) break;
+    if (buf.length < 512) throw new Error(BAD_ARCHIVE);
+    const head = buf.subarray(0, 512);
+    buf = buf.subarray(512);
+    if (head.every((byte) => byte === 0)) break;
+    let sum = 0;
+    for (let i = 0; i < 512; i++) sum += i >= 148 && i < 156 ? 32 : head[i];
+    const size = parseInt(head.toString('latin1', 124, 136).replace(/\0.*$/, '').trim() || '0', 8);
+    if (sum !== parseInt(head.toString('latin1', 148, 156).replace(/\0.*$/, '').trim(), 8) || !Number.isSafeInteger(size) || size < 0) throw new Error(BAD_ARCHIVE);
+    const type = String.fromCharCode(head[156]);
+    if (type === 'L' || type === 'x') {
+      // The next entry's name when it is longer than the header holds: GNU sends L, POSIX sends x.
+      if (size > 65536) throw new Error(BAD_ARCHIVE);
+      const chunks = [];
+      await body(size, (part) => { chunks.push(Buffer.from(part)); });
+      const data = Buffer.concat(chunks);
+      longName = type === 'L' ? data.toString('utf8').replace(/\0.*$/, '') : paxPath(data) ?? longName;
+      continue;
+    }
+    const rel = type === '0' || type === '\0' ? allowed(longName ?? headerName(head)) : null;
+    longName = null;
+    if (!rel) {
+      result.skipped += 1;
+      await body(size);
+      continue;
+    }
+    const file = path.join(dir, ...rel.split('/'));
+    await fsp.mkdir(path.dirname(file), { recursive: true });
+    // A link already inside the mirror must not lead a write out of it.
+    if (!within(dir, path.dirname(file))) throw new Error('The folder for this server holds a link that leads outside it. Remove the server and add it again.');
+    const handle = await fsp.open(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
+    try {
+      let at = 0;
+      await body(size, async (part) => { await handle.write(part, 0, part.length, at); at += part.length; });
+      await handle.truncate(size);
+    } finally {
+      await handle.close();
+    }
+    result.files += 1;
+    result.bytes += size;
+  }
+  // The rest of the stream is read to its end so ssh can finish.
+  while (await more()) buf = Buffer.alloc(0);
+  return result;
+}
+
+// ssh's own words for why it could not connect, as a plain sentence for the server's row.
+function explain(stderr, code) {
+  const said = String(stderr);
+  if (/host key verification failed|host identification has changed|no matching host key/i.test(said)) {
+    return 'This computer does not trust the server\'s host key yet. Connect once in a terminal first, then sync again.';
+  }
+  if (/permission denied|too many authentication failures/i.test(said)) {
+    return 'The server refused the login. Usage Harbor needs key based SSH that already works in a terminal, and never asks for a password.';
+  }
+  if (/timed out|timeout/i.test(said)) return 'The server did not answer in time.';
+  if (/could not resolve hostname|name or service not known/i.test(said)) return 'No server with that name was found.';
+  if (/connection refused/i.test(said)) return 'The server refused the connection.';
+  const last = said.trim().split(/\r?\n/).filter(Boolean).at(-1);
+  return `The sync failed${last ? `: ${last.slice(0, 200)}` : ` (ssh ended with code ${code}).`}`;
+}
+
+const SYNC_LIMIT = 15 * 60000;
+
+// Copies what changed since the last good sync (a time in ms, or nothing for everything) into dir.
+// ssh is the program to run: tests pass a stand-in, the app always uses the ssh on PATH.
+function sync({ host, dir, since, ssh = 'ssh', signal, now = Date.now() }) {
+  // Two spare minutes cover a file written while the last sync was reading.
+  const minutes = since ? Math.ceil((now - since) / 60000) + 2 : null;
+  return new Promise((resolve, reject) => {
+    const child = spawn(ssh, sshArgs(host, minutes), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal });
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill(); }, SYNC_LIMIT);
+    let stderr = '';
+    let failed = null;
+    child.stderr.on('data', (chunk) => { if (stderr.length < 8192) stderr += chunk; });
+    const exit = new Promise((done) => {
+      child.on('error', (error) => { failed = error; done(null); });
+      child.on('close', (code) => done(code));
+    });
+    const saved = extract(child.stdout, dir).catch((error) => { child.kill(); return error; });
+    Promise.all([exit, saved]).then(([code, result]) => {
+      clearTimeout(timer);
+      if (failed?.code === 'ENOENT') return reject(new Error('ssh was not found on this computer. Install OpenSSH, then sync again.'));
+      if (failed) return reject(new Error(failed.name === 'AbortError' ? 'The sync was stopped.' : `ssh could not start: ${failed.message}`));
+      if (timedOut) return reject(new Error('The server did not answer in time.'));
+      // 255 is ssh's own failure. tar ends with 1 when a log grew while it was read, which still leaves a good copy.
+      if (code === 255) return reject(new Error(explain(stderr, code)));
+      if (result instanceof Error) return reject(result);
+      if (code !== 0 && !result.files) return reject(new Error(explain(stderr, code)));
+      return resolve(result);
+    });
+  });
+}
+
+// One extra folder per tool found in a server's mirror, labelled with the host. A tool is listed only when its folder
+// is there, because an importer handed a folder without it would read the whole mirror.
+function extraRoots(remoteDir, servers) {
+  const roots = new Map();
+  for (const server of servers ?? []) {
+    for (const entry of ALLOW) {
+      const base = path.join(remoteDir, server.id);
+      if (!fs.existsSync(path.join(base, ...entry.dir.split('/')))) continue;
+      const root = { source: entry.source, path: path.join(base, ...entry.root.split('/').filter(Boolean)), label: labelOf(server) };
+      roots.set(`${root.source}\n${root.path}`, root);
+    }
+  }
+  return [...roots.values()];
+}
+
+// Deletes one server's mirror, and only a folder that sits directly inside remoteDir.
+function removeMirror(remoteDir, id) {
+  if (typeof id !== 'string' || !/^[A-Za-z0-9._-]+$/.test(id) || id === '.' || id === '..') throw new Error('Unknown server.');
+  const target = path.resolve(remoteDir, id);
+  if (path.dirname(target) !== path.resolve(remoteDir)) throw new Error('Unknown server.');
+  let stat;
+  try { stat = fs.lstatSync(target); } catch { return; }
+  // A link is taken away itself, never the folder it points to.
+  if (stat.isSymbolicLink()) return fs.unlinkSync(target);
+  if (path.dirname(fs.realpathSync(target)) !== fs.realpathSync(remoteDir)) throw new Error('Unknown server.');
+  fs.rmSync(target, { recursive: true, force: true });
+}
+
+module.exports = { ALLOW, DENY_NAMES, DENY_PARTS, allowed, denied, checkHost, hostId, labelOf, remoteCommand, sshArgs, extract, explain, sync, extraRoots, removeMirror };

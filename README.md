@@ -243,6 +243,21 @@ Gemini CLI has no limit reading in Usage Harbor, so its card starts from the def
 
 </details>
 
+<details>
+<summary><a name="remote-servers-over-ssh"></a><b>Remote servers over SSH</b></summary>
+
+When you run your tools on a server, **Remote servers** in **Sources and settings** brings that usage into the app on this computer. Type the host the way you use it in a terminal, like `myserver` from `~/.ssh/config` or `user@host`, and click **Add a server**. You can add several. Each row shows the last sync and its result, with **Sync now** and **Remove**.
+
+It needs key based SSH that already works in a terminal. Usage Harbor runs your own `ssh` in batch mode, so it never asks for a password, a passphrase or a host key. If the server is new to this computer, connect once in a terminal first. A key with a passphrase needs your ssh agent. The server needs `find` and `tar`, which Linux and macOS have. Nothing is installed or written on the server.
+
+**What is copied.** Only log files (`.jsonl`, `.json` and compressed `.jsonl`) from these folders in the server's home folder: `.claude/projects`, `.config/claude/projects`, `.codex/sessions`, `.codex/archived_sessions`, `.gemini/tmp`, `.qwen/projects`, `.openclaude/projects`, `.commandcode/projects`, `.pi/agent/sessions`, `.omp/agent/sessions`, `.dsh/sessions`, `.grok/sessions`, `.kimi-code/sessions`, `.kimi/sessions`, `.mux/sessions`, `.xum/sessions`, `.factory/sessions`, `.augment/sessions` and `.local/share/amp/threads`. A sync runs when you add the server, when you click **Sync now** and every 10 minutes, and brings only files changed since the last one. The copies go to `remote/<host>` in Usage Harbor's own folder and are read like an added folder, so the overview, **Activity** and **Sources** name the server the usage came from. These copies are whole log files, so they can hold the prompts and answers the tool saved. They stay on this computer and **Remove** deletes them.
+
+**What is never copied.** Login files and keys: `.credentials.json`, `auth.json`, `oauth_creds.json`, `.claude.json`, `.env`, anything named like a token, a secret or a key, your `~/.ssh` folder and every folder not in the list. Links on the server are not followed.
+
+Tools that keep a database instead of log files, such as OpenCode, are not synced yet. A server's plan limits are not read, and a server is never offered in **Continue in another folder**. A self hosted web dashboard is not part of this release.
+
+</details>
+
 ## Understand the numbers
 
 - **Cost** is what the tokens cost at public API prices. Prices come from the [LiteLLM price list](https://github.com/BerriAI/litellm) (MIT), bundled with the app and refreshed daily from GitHub. **Update daily** turns that download off. The math covers uncached input, cache reads, 5 minute and 1 hour cache writes, output including reasoning, long prompt tiers, fast mode and US-only inference. Your own prices in **Sources and settings** win over the list. Models without a price are listed there.
@@ -269,6 +284,7 @@ Gemini CLI has no limit reading in Usage Harbor, so its card starts from the def
 - The relay listens on 127.0.0.1 only, refuses other host names and any browser origin, and blocks OpenAI organization endpoints. Do not expose its port on a network or through a tunnel.
 - The window loads only local files under a strict content policy, with the spellchecker off so it never downloads dictionaries.
 - Two requests go out on their own: the daily price list from GitHub, and a check of the latest release through the GitHub API when the app starts, every hour and when the computer wakes. The check only shows a notice. The new installer and its `SHA256SUMS.txt` are downloaded from the GitHub release only when you click **Update and restart**. **Update daily** and **Check for updates** turn the two checks off.
+- **Remote servers** is off until you add a server. Then Usage Harbor runs your own `ssh` to that server only, copies usage logs from it to this computer and sends your usage to no one. See [Remote servers over SSH](#remote-servers-over-ssh).
 - App data lives in the operating system's app data folder. **Show folder** in **Sources and settings** opens it, and **Export CSV** saves every call.
 
 ## Optional: hard daily limits with the relay
@@ -333,7 +349,7 @@ macOS builds are ad hoc signed without notarization, and Windows builds are unsi
 <details>
 <summary><b>Does it send my data anywhere?</b></summary>
 <br>
-No. Your usage stays on your computer, and prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and an hourly release check, and you can turn both off. The relay, the OpenAI Admin key and the Codex check only talk to the providers you already use, and only when you set them up. <a href="docs/privacy.md">docs/privacy.md</a> has the full list.
+No. Your usage stays on your computer, and prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and an hourly release check, and you can turn both off. The relay, the OpenAI Admin key and the Codex check only talk to the providers you already use, and only when you set them up. A server you add under Remote servers is reached with your own ssh, and only to copy its usage logs to this computer. <a href="docs/privacy.md">docs/privacy.md</a> has the full list.
 </details>
 
 <details>
