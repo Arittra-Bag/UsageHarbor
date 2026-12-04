@@ -154,8 +154,61 @@ function count(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+function trimEndSlashes(value) {
+  let end = value.length;
+  while (end > 0 && (value[end - 1] === '/' || value[end - 1] === '\\')) end--;
+  return value.slice(0, end);
+}
+
+// Conservative check for user home roots (/Users/name, /home/name, /root, C:\Users\name, or drive roots)
+// so home-scoped containers like ~/.t3/worktrees/<repo>/<wt> resolve to <repo> instead of the user folder.
+function isHomeDir(parts, prefixLen) {
+  if (prefixLen <= 0) return false;
+  if (/^[a-z]:$/i.test(parts[0])) {
+    if (prefixLen === 1) return true;
+    return prefixLen === 3 && parts[1].toLowerCase() === 'users';
+  }
+  return (prefixLen === 2 && (parts[0] === 'Users' || parts[0] === 'home')) || (prefixLen === 1 && parts[0] === 'root');
+}
+
 function project(cwd) {
-  return typeof cwd === 'string' && cwd ? path.basename(cwd.replace(/[\\/]+$/, '')) || null : null;
+  if (typeof cwd !== 'string' || !cwd) return null;
+  const clean = trimEndSlashes(cwd);
+  if (!clean) return null;
+  const parts = clean.split(/[\\/]+/).filter(Boolean);
+  if (!parts.length) return null;
+  const lower = parts.map((part) => part.toLowerCase());
+
+  for (let i = 0; i < parts.length; i++) {
+    const seg = lower[i];
+    const after = parts.slice(i + 1);
+    if (seg === 'worktrees' && after.length >= 1) {
+      const prev = i > 0 ? lower[i - 1] : null;
+      // Central Codex worktrees: .../.codex/worktrees/<hex-hash>/<repo>[/...]
+      if (prev === '.codex' && after.length >= 2 && /^[a-f0-9]{4,16}$/i.test(after[0])) {
+        return after[1] || null;
+      }
+      // Hidden tool worktree directories (.claude/worktrees, .codex/worktrees, .t3/worktrees, .cursor/worktrees, .git/worktrees)
+      if (['.claude', '.codex', '.t3', '.cursor', '.git'].includes(prev)) {
+        if (i - 1 > 0 && !isHomeDir(parts, i - 1) && parts[i - 2]) return parts[i - 2];
+        if (after[0]) return after[0];
+      }
+      // In-repo <repo>/worktrees/<branch> vs home ~/worktrees/<repo>/<branch>
+      if (i > 0 && !isHomeDir(parts, i) && parts[i - 1]) return parts[i - 1];
+      if (i > 0 && isHomeDir(parts, i) && after[0]) return after[0];
+    }
+    if (seg === '.worktrees' && after.length >= 1) {
+      if (i > 0 && !isHomeDir(parts, i) && parts[i - 1]) return parts[i - 1];
+      if (i > 0 && isHomeDir(parts, i) && after[0]) return after[0];
+    }
+    if ((seg === '.claude-worktrees' || seg === 'claude-worktrees') && after[0]) {
+      return after[0];
+    }
+    if (seg === 'workspaces' && i > 0 && lower[i - 1] === 'conductor' && after[0]) {
+      return after[0];
+    }
+  }
+  return parts[parts.length - 1] || null;
 }
 
 // Device and inode as BigInt strings tell a replaced file from an appended one without losing precision.

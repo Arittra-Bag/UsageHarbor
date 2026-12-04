@@ -253,6 +253,18 @@ function openLedger(filename) {
       db.exec(`CREATE TABLE rollup (${ROLLUP}); CREATE UNIQUE INDEX rollup_key ON rollup(${KEYS})`);
       rebuildRollup();
     }
+    // One-time migration: re-read previously imported worktree files so their calls roll up to the parent repository.
+    if (!db.prepare("SELECT value FROM saved WHERE name = 'worktree-project-v1'").get()) {
+      const worktreeMatch = `lower(key) LIKE '%worktree%' OR lower(value) LIKE '%worktree%'
+        OR lower(key) LIKE '%conductor%workspaces%' OR lower(value) LIKE '%conductor%workspaces%'`;
+      const hasWorktreeStates = db.prepare(`SELECT count(*) AS n FROM states WHERE ${worktreeMatch}`).get().n > 0;
+      if (hasWorktreeStates) {
+        db.prepare(`DELETE FROM states WHERE ${worktreeMatch}`).run();
+        db.prepare("INSERT INTO saved (name, value) VALUES ('worktree-project-v1', 'pending')").run();
+      } else {
+        db.prepare("INSERT INTO saved (name, value) VALUES ('worktree-project-v1', 'done')").run();
+      }
+    }
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -278,8 +290,8 @@ function openLedger(filename) {
   const takeRelay = db.prepare(`UPDATE calls SET source = ?, client = ?, endpoint = ?, status = ?, milliseconds = ?, key_hint = ?,
     input = ?, cached = ?, cache_write = ?, cache_write_1h = ?, output = ?, reasoning = ?, speed = ?, geo = ?, known_cost = ?,
     cost = ?, saved = ?, project = coalesce(?, project), branch = coalesce(?, branch), session = coalesce(?, session) WHERE id = ?`);
-  const fillCall = db.prepare(`UPDATE calls SET project = coalesce(project, ?), branch = coalesce(branch, ?),
-    session = coalesce(session, ?) WHERE id = ?`);
+  const updateMeta = db.prepare("UPDATE calls SET project = ?, branch = ?, session = ? WHERE id = ?");
+  let repairingProjects = db.prepare("SELECT value FROM saved WHERE name = 'worktree-project-v1'").get()?.value === "pending";
   const addRollup = db.prepare(`INSERT INTO rollup VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT (${KEYS}) DO UPDATE SET calls = calls + excluded.calls, input = input + excluded.input,
     cached = cached + excluded.cached, cache_write = cache_write + excluded.cache_write, output = output + excluded.output,
@@ -358,10 +370,13 @@ function openLedger(filename) {
       budgets.clear();
       return 0;
     }
-    if ((old.project === null && row.project) || (old.branch === null && row.branch) || (old.session === null && row.session)) {
-      fillCall.run(row.project, row.branch, row.session, old.id);
+    const nextProject = repairingProjects && old.source === row.source && row.project ? row.project : old.project ?? row.project;
+    const nextBranch = old.branch ?? row.branch;
+    const nextSession = old.session ?? row.session;
+    if (nextProject !== old.project || nextBranch !== old.branch || nextSession !== old.session) {
+      updateMeta.run(nextProject, nextBranch, nextSession, old.id);
       rollup(old, -1);
-      rollup({ ...old, project: old.project ?? row.project, branch: old.branch ?? row.branch, session: old.session ?? row.session });
+      rollup({ ...old, project: nextProject, branch: nextBranch, session: nextSession });
     }
     return 0;
   }
@@ -931,6 +946,10 @@ function openLedger(filename) {
           if (prefixes.some(prefix => key.startsWith(prefix)) && !seen.has(key)) remove.run(key);
         }
       });
+    },
+    finishProjectRepair() {
+      repairingProjects = false;
+      db.prepare("INSERT OR REPLACE INTO saved (name, value) VALUES ('worktree-project-v1', 'done')").run();
     },
     // A limit reading as section 2 of the contract describes, from the statusline bridge or an importer.
     setLimit(source, value) {

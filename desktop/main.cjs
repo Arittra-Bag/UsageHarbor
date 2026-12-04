@@ -367,6 +367,7 @@ function runImporter(only) {
       const prefix = STATE_PREFIXES[source.id];
       if (prefix && !source.disabled && source.found && !source.error && Array.isArray(source.keys)) ledger.pruneStates([prefix], source.keys);
     }
+    ledger.finishProjectRepair();
     // The key lists can hold thousands of paths, so they stay out of what the window is sent.
     importSummary = { ...summary, sources: summary.sources.map(({ keys, ...source }) => source) };
     importError = null;

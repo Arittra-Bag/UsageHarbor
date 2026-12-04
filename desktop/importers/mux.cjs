@@ -3,7 +3,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { exists, collect, extraRoots, importFiles, iso, count, newSummary } = require('./jsonl.cjs');
+const { exists, collect, extraRoots, importFiles, iso, count, newSummary, project } = require('./jsonl.cjs');
 
 // Mux 0.32 renamed itself Xum: the root is XUM_ROOT, else ~/.xum, with MUX_ROOT and ~/.mux still read
 // (src/common/constants/paths.ts). It writes <root>/sessions/<workspace>/chat.jsonl and each sub-agent's own
@@ -21,10 +21,7 @@ function projectNames(sessionsDir) {
     const { projects } = JSON.parse(fs.readFileSync(path.join(path.dirname(sessionsDir), 'config.json'), 'utf8'));
     for (const [dir, entry] of Array.isArray(projects) ? projects : []) {
       if (typeof dir !== 'string') continue;
-      // Trailing slashes trimmed in a loop, since /[\\/]+$/ backtracks on a long run of them.
-      let end = dir.length;
-      while (end > 0 && '\\/'.includes(dir[end - 1])) end--;
-      const name = path.basename(dir.slice(0, end)) || null;
+      const name = project(dir);
       for (const ws of Array.isArray(entry?.workspaces) ? entry.workspaces : []) {
         if (typeof ws?.id === 'string') names.set(ws.id, name);
       }

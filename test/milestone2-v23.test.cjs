@@ -473,3 +473,73 @@ test("toast checkmark svg exists and dark mode buttons + white checkmark styles 
   assert.match(css, /\.btn:not\(\.primary\)\s*\{/);
   assert.match(css, /#status\.toast:not\(\.error\)::before\s*\{\s*background:\s*#FFFFFF;/);
 });
+
+test("project(cwd) rolls up in-repo and central git worktrees to parent repo name", () => {
+  const { project } = require("../desktop/importers/jsonl.cjs");
+  assert.equal(project("/Users/alice/Desktop/UsageHarbor/.claude/worktrees/release-prep"), "UsageHarbor");
+  assert.equal(project("/Users/alice/Desktop/UsageHarbor/.worktrees/suggestions-tab/desktop"), "UsageHarbor");
+  assert.equal(project("/Users/alice/Desktop/UsageHarbor/worktrees/qa-fixes"), "UsageHarbor");
+  assert.equal(project("/Users/alice/Desktop/UsageHarbor/.t3/worktrees/feat-1"), "UsageHarbor");
+  assert.equal(project("/Users/alice/Desktop/UsageHarbor/.git/worktrees/sonar-gate"), "UsageHarbor");
+  assert.equal(project("/Users/alice/Desktop/UsageHarbor/.codex/worktrees/branch-a"), "UsageHarbor");
+  assert.equal(project("C:\\Users\\alice\\repo\\.claude\\worktrees\\feat-win\\sub"), "repo");
+  assert.equal(project("/Users/alice/.codex/worktrees/8a1f2b3c/UsageHarbor"), "UsageHarbor");
+  assert.equal(project("/Users/alice/.t3/worktrees/UsageHarbor/release-prep"), "UsageHarbor");
+  assert.equal(project("/Users/alice/.cursor/worktrees/easydash/qa-fixes"), "easydash");
+  assert.equal(project("/Users/alice/conductor/workspaces/easydash/sonar-gate"), "easydash");
+  assert.equal(project("/Users/alice/.claude-worktrees/easydash/new-chat"), "easydash");
+  assert.equal(project("/Users/alice/worktrees/easydash/feat-1"), "easydash");
+  assert.equal(project("/Users/alice/Desktop/UsageHarbor/"), "UsageHarbor");
+  assert.equal(project("/"), null);
+  assert.equal(project(""), null);
+});
+
+test("worktree-project-v1 migration clears worktree states, repairs duplicate project rows, and locks afterwards", t => {
+  const { mkdtempSync, rmSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { openLedger } = require("../desktop/ledger.cjs");
+  const dir = mkdtempSync(join(tmpdir(), "harbor-wt-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const dbPath = join(dir, "ledger.sqlite");
+
+  const first = openLedger(dbPath);
+  const sampleRow = {
+    source: "claude-code", extId: "msg_wt_1", at: "2026-12-04T10:00:00.000Z", provider: "anthropic",
+    model: "claude-sonnet-5-5", client: "Claude Code", project: "release-prep", branch: "release-prep",
+    session: "s-wt-1", endpoint: "claude-code", status: 200, input: 1000, cached: 0, cacheWrite: 0,
+    cacheWrite1h: 0, output: 100, knownCost: 5,
+  };
+  first.commitImport({
+    rows: [sampleRow],
+    states: {
+      "claude:/Users/alice/.claude/projects/foo--claude-worktrees-release-prep/s.jsonl": { offset: 42 },
+      "claude:/Users/alice/.claude/projects/foo/other.jsonl": { offset: 99 },
+    },
+  });
+  // Simulate pre-migration ledger without worktree-project-v1 flag.
+  first.close();
+  const { DatabaseSync } = require("node:sqlite");
+  const raw = new DatabaseSync(dbPath);
+  raw.prepare("DELETE FROM saved WHERE name = 'worktree-project-v1'").run();
+  raw.close();
+
+  const migrated = openLedger(dbPath);
+  const states = migrated.getStates();
+  assert.equal("claude:/Users/alice/.claude/projects/foo--claude-worktrees-release-prep/s.jsonl" in states, false);
+  assert.equal(states["claude:/Users/alice/.claude/projects/foo/other.jsonl"].offset, 99);
+
+  // Re-importing with normalized project updates calls + rollup cleanly.
+  migrated.commitImport({ rows: [{ ...sampleRow, project: "UsageHarbor" }] });
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  const until = new Date(now).toISOString();
+  const since = new Date(now - 7 * 86400000).toISOString();
+  const projects = migrated.report({ since, until }).projects.map(p => p.name);
+  assert.deepEqual(projects, ["UsageHarbor"]);
+
+  // After finishing repair, normal duplicate insertion must not overwrite existing project.
+  migrated.finishProjectRepair();
+  migrated.commitImport({ rows: [{ ...sampleRow, project: "other-proj" }] });
+  const afterFinish = migrated.report({ since, until }).projects.map(p => p.name);
+  assert.deepEqual(afterFinish, ["UsageHarbor"]);
+  migrated.close();
+});
