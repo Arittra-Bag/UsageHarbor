@@ -992,14 +992,17 @@ function rankItem(name, sub, cost, meterParts, mark) {
   title.title = name;
   label.append(title);
   if (sub) label.append(el("span", "sub", sub));
-  const bar = el("span", "meter");
-  bar.setAttribute("aria-hidden", "true");
-  for (const [className, width] of meterParts) {
-    const part = el("i", className);
-    part.style.width = Math.max(0, width).toFixed(1) + "%";
-    bar.append(part);
+  item.append(label, el("span", "cost", money(cost)));
+  if (meterParts?.length) {
+    const bar = el("span", "meter");
+    bar.setAttribute("aria-hidden", "true");
+    for (const [className, width] of meterParts) {
+      const part = el("i", className);
+      part.style.width = Math.max(0, width).toFixed(1) + "%";
+      bar.append(part);
+    }
+    item.append(bar);
   }
-  item.append(label, el("span", "cost", money(cost)), bar);
   return item;
 }
 
@@ -1280,20 +1283,35 @@ function showSession(s) {
   text("sheet-kicker", s.tool ?? TOOL_NAMES[s.source] ?? s.source);
   text("sheet-title", s.folder ?? "No folder");
   const facts = el("dl", "facts");
-  for (const [term, value] of [["Cost", costText(s)], ["Branch", s.branch ?? "No branch"], ["Model", s.model ?? "Unknown model"],
-    ["Started", started.format(new Date(s.startedAt))], ["Length", s.endedAt ? duration(new Date(s.endedAt) - new Date(s.startedAt)) : "Not known"],
-    ["Input", `${compact(s.input)} tokens`], ["From cache", s.input > 0 ? percent((s.cached ?? 0) / s.input) : "None"],
-    ["Output", `${compact(s.output)} tokens`], ...(s.account ? [["Account", s.account]] : [])]) {
-    facts.append(el("dt", null, term), el("dd", null, value));
-  }
+  const buildFacts = data => {
+    const start = data.firstAt ?? data.startedAt;
+    const end = data.lastAt ?? data.endedAt;
+    const modelName = data.models?.[0]?.model ?? data.model ?? "Unknown model";
+    const roleLabel = data.subagentCost > 0 && !(data.mainCost > 0) ? "Subagent" : null;
+    const rows = [
+      ["Cost", costText(data)],
+      ["Branch", data.branch ?? "No branch"],
+      ["Model", modelName],
+      ["Started", start ? started.format(new Date(start)) : "Not known"],
+      ["Length", start && end ? duration(new Date(end) - new Date(start)) : "Not known"],
+      ["Input", `${compact(data.input)} tokens`],
+      ["From cache", data.input > 0 ? percent((data.cached ?? 0) / data.input) : "None"],
+      ["Output", `${compact(data.output)} tokens`],
+      ...(roleLabel ? [["Role", roleLabel]] : []),
+      ...(data.account ? [["Account", data.account]] : []),
+    ];
+    facts.replaceChildren(...rows.flatMap(([term, value]) => [el("dt", null, term), el("dd", null, value)]));
+  };
+  buildFacts(s);
   const body = get("sheet-body");
   body.replaceChildren(facts);
   openSheet(get("sheet"), get("sheet-title"));
   if (!s.id || typeof harbor.sessionDetail !== "function") return;
   void harbor.sessionDetail(s.id, s.source).then(detail => {
     if (!detail || !facts.isConnected) return;
-    if (detail.subagentCost > 0 && detail.cost > 0) {
-      const sec = el("div", "sheet-section");
+    buildFacts({ ...s, ...detail, folder: detail.project ?? s.folder, model: detail.models?.[0]?.model ?? s.model });
+    if (detail.mainCost > 0 && detail.subagentCost > 0 && detail.cost > 0) {
+      const sec = el("div", "sheet-section agent-share");
       sec.append(el("h3", null, "Main agent and subagents"));
       const bar = el("div", "split");
       const mainBar = el("i", "main");
@@ -1301,7 +1319,11 @@ function showSession(s) {
       mainBar.style.width = ((detail.mainCost / detail.cost) * 100).toFixed(1) + "%";
       subBar.style.width = ((detail.subagentCost / detail.cost) * 100).toFixed(1) + "%";
       bar.append(mainBar, subBar);
-      sec.append(bar, el("p", "note", `Main ${money(detail.mainCost)} · Subagents ${money(detail.subagentCost)}`));
+      const legend = el("p", "note");
+      const k = cls => { const key = el("span", "key " + cls); key.setAttribute("aria-hidden", "true"); return key; };
+      const part = (cls, name, val) => { const item = el("span"); item.append(k(cls), `${name} ${money(val)} (${percent(val / detail.cost)})`); return item; };
+      legend.append(part("main", "Main agent", detail.mainCost), part("sub", "Subagents", detail.subagentCost));
+      sec.append(bar, legend);
       body.append(sec);
     }
     if (detail.models?.length) {
@@ -1309,9 +1331,10 @@ function showSession(s) {
       sec.append(el("h3", null, "Models in this session"));
       const list = el("ol", "rank");
       const top = Math.max(0, ...detail.models.map(m => m.cost)) || 1;
+      const multi = detail.models.length > 1;
       for (const m of detail.models) {
         const sub = `${plural(m.calls, "call", "calls")}${m.input > 0 ? " · " + percent((m.cached ?? 0) / m.input) + " cached" : ""}`;
-        list.append(rankItem(m.model, sub, m.cost, [["vital", Math.max(2, (m.cost / top) * 100)]], makerLogo(m.model)));
+        list.append(rankItem(m.model, sub, m.cost, multi ? [["vital", Math.max(2, (m.cost / top) * 100)]] : [], makerLogo(m.model)));
       }
       sec.append(list);
       body.append(sec);

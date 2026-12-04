@@ -37,7 +37,7 @@ const load = (extra = {}) => {
   stub.document.getElementById = id => wrap(origGet(id));
   stub.document.createElement = tag => wrap(origCreate(tag));
   vm.runInNewContext(
-    APP + "\n;globalThis.app.showProject = showProject; globalThis.app.renderWindowUse = renderWindowUse;",
+    APP + "\n;globalThis.app.showProject = showProject; globalThis.app.showSession = showSession; globalThis.app.renderWindowUse = renderWindowUse;",
     stub.window,
     { filename: "app.js" },
   );
@@ -376,4 +376,49 @@ test("floating top-right toast styles exist, codex-check hides when Codex is abs
   assert.equal(rep.planAccounts.length, 1);
   assert.equal(rep.planAccounts[0].orgName, "Personal");
   assert.equal(rep.planAccounts[0].value, 10);
+});
+
+test("showSession hydrates facts from detail, skips redundant bars for pure subagent or 1-model sessions, and shows swatches when mixed", async () => {
+  let detail;
+  const { app, get } = load({ sessionDetail: async () => detail });
+  const textOf = node => (typeof node === "string" ? node : [node.textContent || "", ...(node.children ?? []).map(textOf)].join(" ")).trim();
+  const hasClass = (node, cls) => String(node?.className ?? "").split(/\s+/).includes(cls)
+    || (node?.children ?? []).some(ch => typeof ch === "object" && hasClass(ch, cls));
+
+  // Case 1: Opened from Active now pill (partial cost + 0 tokens) for a 100%-subagent single-model session.
+  detail = {
+    session: "sub-1", source: "codex", project: "codex-ship", branch: "codex/skill",
+    firstAt: "2026-12-04T16:40:00.000Z", lastAt: "2026-12-04T16:53:00.000Z",
+    cost: 2.73, mainCost: 0, subagentCost: 2.73, calls: 293, input: 1000000, cached: 990000, output: 12000,
+    models: [{ model: "gpt-6.1-terra", calls: 293, cost: 2.73, input: 1000000, cached: 990000, output: 12000 }],
+    recentCalls: [{ at: "2026-12-04T16:53:00.000Z", model: "gpt-6.1-terra", input: 246800, output: 0, cost: 0.01 }],
+  };
+  app.showSession({ id: "sub-1", source: "codex", folder: "codex-ship", cost: 0.75, startedAt: "2026-12-04T16:53:00.000Z", input: 0, cached: 0, output: 0 });
+  await tick();
+  const factsText = textOf(get("sheet-body").children[0]);
+  assert.match(factsText, /\$2\.73/);
+  assert.doesNotMatch(factsText, /\$0\.75/);
+  assert.match(factsText, /13 min/);
+  assert.match(factsText, /99%/);
+  assert.match(factsText, /Role Subagent/);
+  assert.equal(hasClass(get("sheet-body"), "split"), false, "No split bar when mainCost is 0");
+  assert.equal(hasClass(get("sheet-body"), "meter"), false, "No redundant 100% meter bar for 1-model session");
+
+  // Case 2: Mixed main + subagent session with 2 models shows legend swatches, percentages, and model meters.
+  detail = {
+    session: "mix-1", source: "claude-code", project: "harbor", branch: "main",
+    firstAt: "2026-12-04T16:00:00.000Z", lastAt: "2026-12-04T16:10:00.000Z",
+    cost: 10, mainCost: 7, subagentCost: 3, calls: 12, input: 50000, cached: 25000, output: 2000,
+    models: [
+      { model: "claude-opus-5-5", calls: 4, cost: 7, input: 30000, cached: 15000, output: 1000 },
+      { model: "claude-haiku-5-5", calls: 8, cost: 3, input: 20000, cached: 10000, output: 1000 },
+    ],
+    recentCalls: [],
+  };
+  app.showSession({ id: "mix-1", source: "claude-code", folder: "harbor", cost: 10, startedAt: "2026-12-04T16:00:00.000Z", input: 50000, cached: 25000, output: 2000 });
+  await tick();
+  assert.equal(hasClass(get("sheet-body"), "split"), true);
+  assert.equal(hasClass(get("sheet-body"), "key"), true);
+  assert.equal(hasClass(get("sheet-body"), "meter"), true);
+  assert.match(textOf(get("sheet-body")), /Main agent \$7\.00 \(70%\).*Subagents \$3\.00 \(30%\)/);
 });
