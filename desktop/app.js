@@ -586,7 +586,7 @@ function renderLimits() {
     const tag = el("span", "tag");
     const actual = limit.kind !== "estimate";
     const statusLabel = !actual ? "Estimated" : limit.usedSince ? "Snapshot" : "Live";
-    tag.append(swatch(sourceId), toolName, el("span", actual ? "chip" : "chip off", statusLabel));
+    tag.append(swatch(sourceId), logo(sourceId, toolName), toolName, el("span", actual ? "chip" : "chip off", statusLabel));
     if (limit.kind === "actual" && !perSeat) tag.append(sourceChip(limit));
     head.append(tag, el("span", "note", planLabel(key, limit)));
     item.append(head);

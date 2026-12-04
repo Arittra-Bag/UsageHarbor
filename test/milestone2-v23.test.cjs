@@ -124,6 +124,9 @@ test("plan limits label Live, Snapshot, and Estimated cleanly without repeated p
   app.render();
 
   const textOf = node => (typeof node === "string" ? node : [node.textContent || "", ...(node.children ?? []).map(textOf)].join(" ")).trim();
+  const firstTag = get("limit-list").children[0].children[0].children[0];
+  assert.match(firstTag.children[0].className, /\bswatch\b/);
+  assert.match(firstTag.children[1].className, /\blogo\b/);
   const limitText = textOf(get("limit-list"));
   assert.match(limitText, /\bSnapshot\b/);
   assert.match(limitText, /\bLive\b/);
