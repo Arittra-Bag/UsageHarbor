@@ -38,6 +38,33 @@ function pareto(rows) {
   });
 }
 
+// Concentration stats for a breakdown: 80/20 vital count, cumulative share, top driver names and Gini coefficient.
+function paretoSummary(items) {
+  const positive = items.filter(item => item && Number.isFinite(item.cost) && item.cost > 0)
+    .sort((a, b) => b.cost - a.cost || String(a.name ?? a.id ?? "").localeCompare(String(b.name ?? b.id ?? "")));
+  const totalCount = positive.length;
+  const total = positive.reduce((sum, item) => sum + item.cost, 0);
+  if (!totalCount || total <= 0) return { topCount: 0, totalCount: 0, topShare: 0, topNames: [], gini: 0 };
+  let acc = 0;
+  let topCount = 0;
+  for (const item of positive) {
+    acc += item.cost;
+    topCount++;
+    if (acc >= 0.8 * total - 1e-12) break;
+  }
+  const asc = [...positive].reverse();
+  let weighted = 0;
+  for (let i = 0; i < totalCount; i++) weighted += (2 * (i + 1) - totalCount - 1) * asc[i].cost;
+  const gini = totalCount > 1 ? Math.max(0, Math.min(1, weighted / (totalCount * total))) : 0;
+  return {
+    topCount,
+    totalCount,
+    topShare: acc / total,
+    topNames: positive.slice(0, Math.min(3, topCount)).map(item => item.name ?? item.folder ?? item.id ?? "Unknown"),
+    gini,
+  };
+}
+
 // Next-7-day spend from 56 full days. With 56 days, simulated coverage of the range stayed at or above 95%
 // for steady, heavy-tailed, idle-heavy and multi-week bursty usage.
 function forecast(daily) {
@@ -580,11 +607,12 @@ function openLedger(filename) {
     const nowMs = now.getTime();
     const offset = zoneOffset(timeZone);
     const localDay = ms => dayString(ms + offset(ms));
-    // UTC instant of a local day's midnight. Two passes settle the offset around a change.
+    // UTC instant of a local day's midnight. Two passes settle the offset around a change, and a third handles DST at 00:00.
     const midnight = day => {
       const wall = Date.parse(day);
       const guess = wall - offset(wall);
-      return wall - offset(guess);
+      const t = wall - offset(guess);
+      return localDay(t) === day ? t : wall - offset(t);
     };
     const today = localDay(nowMs);
     const calendarStart = addDays(today, 1 - CALENDAR_DAYS);
@@ -743,6 +771,47 @@ function openLedger(filename) {
       value: db.prepare("SELECT coalesce(sum(cost), 0) AS value FROM rollup WHERE source = ? AND at >= ? AND at <= ?")
         .get(source, ...thirty).value,
     }]));
+    // Per-account subscription plan prices and 30-day API values, keyed by "<provider>:<seat|default>".
+    const providerOfSource = { "claude-code": "anthropic", codex: "openai" };
+    const sourceToLimit = { "claude-code": "claude", codex: "codex" };
+    const seatMeta = new Map(db.prepare("SELECT seat, source, account, label, org_name AS orgName, seat_tier AS seatTier FROM seats").all()
+      .map(row => [row.source + "\n" + row.seat, row]));
+    const seatSpend = new Map();
+    for (const row of db.prepare(`SELECT source, coalesce(seat, '') AS seat, max(account) AS account, coalesce(sum(cost), 0) AS value
+      FROM calls WHERE source IN ('claude-code', 'codex') AND at >= ? AND at <= ? AND ${HAS_USAGE}
+      GROUP BY source, coalesce(seat, '')`).all(...thirty)) {
+      const provider = providerOfSource[row.source];
+      const key = `${provider}:${row.seat || "default"}`;
+      const meta = seatMeta.get(`${sourceToLimit[row.source]}\n${row.seat}`);
+      seatSpend.set(key, {
+        key, provider, source: row.source, seat: row.seat || null,
+        label: meta?.label ?? (row.account || "Default"), orgName: meta?.orgName ?? null,
+        seatTier: meta?.seatTier ?? null, monthly: planRows.get(key) ?? null, value: row.value,
+      });
+    }
+    for (const [key, monthly] of planRows) {
+      const match = /^(anthropic|openai):([0-9a-f]{16}|default)$/.exec(key);
+      if (!match || seatSpend.has(key)) continue;
+      const provider = match[1];
+      const seat = match[2] === "default" ? null : match[2];
+      const source = SUBSCRIPTION[provider];
+      const meta = seat ? seatMeta.get(`${sourceToLimit[source]}\n${seat}`) : null;
+      seatSpend.set(key, {
+        key, provider, source, seat, label: meta?.label ?? (seat ? seat.slice(0, 8) : "Default"),
+        orgName: meta?.orgName ?? null, seatTier: meta?.seatTier ?? null, monthly, value: 0,
+      });
+    }
+    const planAccounts = [...seatSpend.values()].sort((a, b) => a.provider.localeCompare(b.provider) || b.value - a.value);
+
+    // Active sessions: any session with logged calls in the last 15 minutes.
+    const activeSessions = db.prepare(`SELECT session, source, max(client) AS tool, max(account) AS account,
+      max(project) AS project, max(branch) AS branch, max(model) AS model, max(via) AS via,
+      sum(granularity IS NOT 'session') AS calls, coalesce(sum(cost), 0) AS cost, max(at) AS lastAt
+      FROM calls WHERE at >= ? AND at <= ? AND session IS NOT NULL AND session != '' AND ${HAS_USAGE}
+      GROUP BY session, source ORDER BY lastAt DESC LIMIT 10`).all(iso(nowMs - 15 * MINUTE), nowISO);
+
+    const modelList = pareto([...models.values()].sort((a, b) => b.cost - a.cost));
+    const projectList = [...projects.values()].sort((a, b) => b.cost - a.cost);
     const limits = allLimits(nowMs);
     // Every app that used the relay gets a row, so it can be given its first limit.
     const budgetRows = db.prepare(`SELECT client FROM caps UNION SELECT DISTINCT client FROM calls WHERE source = 'relay' AND client IS NOT NULL
@@ -759,9 +828,10 @@ function openLedger(filename) {
       totals,
       series: { unit: hourly ? "hour" : "day", buckets },
       tools,
-      models: pareto([...models.values()].sort((a, b) => b.cost - a.cost)),
-      projects: [...projects.values()].sort((a, b) => b.cost - a.cost),
+      models: modelList,
+      projects: projectList,
       sessions,
+      activeSessions,
       byVia: [...byVia.values()].sort((a, b) => b.cost - a.cost),
       calendar: calendarDays,
       rhythm: rhythm.map(day => day.map(value => rhythmTotal > 0 ? value / rhythmTotal : 0)),
@@ -777,8 +847,14 @@ function openLedger(filename) {
         historyDays: firstCall ? Math.min(historyDays + 1, FORECAST_DAYS) : 0,
         longestStreak,
         biggestDay,
+        pareto: {
+          projects: paretoSummary(projectList),
+          models: paretoSummary(modelList),
+          sessions: paretoSummary(sessions),
+        },
       },
       plans,
+      planAccounts,
       limits,
       limitHistory: limitHistory(midnight(addDays(today, 1 - HISTORY_DAYS)), nowMs, localDay, midnight),
       // The Claude app's numbers carry no reset time, so its window falls back to the 5 hour block of your activity.
@@ -912,11 +988,57 @@ function openLedger(filename) {
       budgets.clear();
     },
     setPlan(provider, monthly) {
-      if (!(provider in SUBSCRIPTION)) throw new Error("Unknown provider.");
+      const validKey = provider in SUBSCRIPTION || /^(anthropic|openai):([0-9a-f]{16}|default)$/.test(String(provider ?? ""));
+      if (!validKey) throw new Error("Unknown provider.");
       if (monthly === null) db.prepare("DELETE FROM plans WHERE provider = ?").run(provider);
       else if (typeof monthly === "number" && Number.isFinite(monthly) && monthly >= 0 && monthly <= 100000) {
         db.prepare("INSERT OR REPLACE INTO plans (provider, monthly) VALUES (?, ?)").run(provider, monthly);
       } else throw new Error("Enter a monthly plan price between $0 and $100,000, or leave it blank.");
+    },
+    sessionDetail(sessionId, source = null) {
+      const id = text(sessionId, 256);
+      if (!id) throw new Error("Unknown session.");
+      const src = source == null ? null : text(source, 64);
+      const rows = db.prepare(`SELECT at, source, client, account, via, project, branch, model, agent, input, cached,
+        cache_write AS cacheWrite, cache_write_1h AS cacheWrite1h, output, reasoning, cost, granularity
+        FROM calls WHERE session = ? AND (? IS NULL OR source = ?) AND ${HAS_USAGE} ORDER BY at ASC, id ASC`).all(id, src, src);
+      if (!rows.length) return null;
+      const summary = {
+        session: id, source: rows[0].source, tool: rows[0].client, account: null, via: null, project: null, branch: null,
+        firstAt: rows[0].at, lastAt: rows.at(-1).at, calls: 0, cost: 0, input: 0, cached: 0, cacheWrite: 0,
+        cacheWrite1h: 0, output: 0, reasoning: 0, mainCost: 0, subagentCost: 0,
+      };
+      const models = new Map();
+      for (const row of rows) {
+        summary.account ||= row.account;
+        summary.via ||= row.via;
+        summary.project ||= row.project;
+        summary.branch ||= row.branch;
+        if (row.granularity !== "session") summary.calls++;
+        summary.cost += row.cost ?? 0;
+        summary.input += row.input ?? 0;
+        summary.cached += row.cached ?? 0;
+        summary.cacheWrite += row.cacheWrite ?? 0;
+        summary.cacheWrite1h += row.cacheWrite1h ?? 0;
+        summary.output += row.output ?? 0;
+        summary.reasoning += row.reasoning ?? 0;
+        if (row.agent === "subagent") summary.subagentCost += row.cost ?? 0;
+        else summary.mainCost += row.cost ?? 0;
+        const name = row.model || "Unknown";
+        const m = models.get(name) ?? models.set(name, { model: name, calls: 0, cost: 0, input: 0, cached: 0, output: 0 }).get(name);
+        if (row.granularity !== "session") m.calls++;
+        m.cost += row.cost ?? 0;
+        m.input += row.input ?? 0;
+        m.cached += row.cached ?? 0;
+        m.output += row.output ?? 0;
+      }
+      return {
+        ...summary,
+        cacheRate: summary.input > 0 ? summary.cached / summary.input : 0,
+        models: [...models.values()].sort((a, b) => b.cost - a.cost),
+        recentCalls: rows.slice(-25).reverse().map(r => ({ at: r.at, model: r.model, agent: r.agent,
+          input: r.input, cached: r.cached, output: r.output, cost: r.cost })),
+      };
     },
     prices() {
       return db.prepare("SELECT model, input, cached, output FROM prices ORDER BY model").all();
@@ -1022,4 +1144,4 @@ function openLedger(filename) {
   };
 }
 
-module.exports = { openLedger, forecast, pareto, windowName };
+module.exports = { openLedger, forecast, pareto, paretoSummary, windowName };

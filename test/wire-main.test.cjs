@@ -265,7 +265,7 @@ test("the main process wiring", async t => {
       isDestroyed() { return false; } isMinimized() { return false; } once() {} on() {} loadFile() {} show() {} focus() {} setBackgroundColor() {}
     },
     Menu: { setApplicationMenu() {}, buildFromTemplate: items => items },
-    Notification: class { static isSupported() { return true; } constructor(given) { this.given = given; } show() { notices.push(this.given.title); } },
+    Notification: class { static isSupported() { return true; } constructor(given) { this.given = given; } on() {} show() { notices.push(this.given.title); } },
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on() {} },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); },
@@ -599,7 +599,7 @@ test("the main process wiring", async t => {
     delete require.cache[main];
     handlers.clear();
     require(main);
-    while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
+    while (!handlers.has("harbor:sync-folder-now")) await new Promise(done => setTimeout(done, 10));
   };
 
   await t.test("the survey prompt stays off until onboarding is done, even a week after the first run", { timeout: 10000 }, async () => {
@@ -640,6 +640,33 @@ test("the main process wiring", async t => {
     const rows = db.prepare("SELECT is_default AS isDefault, value FROM seat_limits WHERE source = 'claude' AND seat = ?").all(hash("org-named"));
     db.close();
     assert.deepEqual(rows.map(row => [row.isDefault, JSON.parse(row.value).windows[0].usedPercent]), [[1, 41]]);
+  });
+
+  await t.test("v2.3 wiring: pricedBy reprice, check-updates-now, trayTitleMode and export-summary", { timeout: 10000 }, async () => {
+    const realFetch = globalThis.fetch;
+    globalThis.fetch = async () => ({
+      ok: true,
+      json: async () => ({ tag_name: "v99.1.0", html_url: `${releases}tag/v99.1.0`, assets: [] }),
+    });
+    try {
+      await relaunch("v23", { onboarded: true, autoPrices: false, checkUpdates: false, pricedBy: "0.0.1" });
+      const savedAfter = JSON.parse(readFileSync(join(root, "v23", "settings.json"), "utf8"));
+      assert.equal(savedAfter.pricedBy, require("../package.json").version);
+      assert.ok(savedAfter.deviceId);
+
+      const upd = await call("check-updates-now");
+      assert.equal(upd.checked, true);
+      assert.equal(upd.update.version, "99.1.0");
+
+      await call("set-setting", "trayTitleMode", "both");
+      assert.equal((await call("state", 30)).settings.trayTitleMode, "both");
+      await assert.rejects(call("set-setting", "trayTitleMode", "invalid"), /menu bar mode/);
+
+      const exported = await call("export-summary", "markdown", 30, false);
+      assert.match(exported.text, /^# Usage Harbor Summary/);
+    } finally {
+      globalThis.fetch = realFetch;
+    }
   });
 });
 

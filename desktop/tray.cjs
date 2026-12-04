@@ -22,7 +22,29 @@ function templateImage() {
   return image;
 }
 
-function createTray({ open, openUpdate, toggleRelay, importNow, quit }) {
+function peakLimit(limits) {
+  let peak = null;
+  for (const source of ["claude", "codex", "copilot"]) {
+    const limit = limits?.[source];
+    if (!limit || limit.kind === "estimate") continue;
+    const unlimited = limit.windows?.some(window => window.name === limit.name && window.unlimited);
+    if (!unlimited && typeof limit.usedPercent === "number" && Number.isFinite(limit.usedPercent)) {
+      if (peak === null || limit.usedPercent > peak) peak = limit.usedPercent;
+    }
+  }
+  return peak;
+}
+
+function menuBarTitle({ today, limits, showTitle, titleMode }) {
+  const mode = titleMode ?? (showTitle ? "cost" : "off");
+  if (mode === "off") return "";
+  const peak = peakLimit(limits);
+  if (mode === "limit") return peak != null ? `${Math.round(peak)}%` : "";
+  if (mode === "both") return peak != null ? `${money(today)} · ${Math.round(peak)}%` : money(today);
+  return money(today);
+}
+
+function createTray({ open, openUpdate, toggleRelay, importNow, checkUpdates, quit }) {
   const mac = process.platform === "darwin";
   const tray = new Tray(mac ? templateImage()
     : nativeImage.createFromPath(join(__dirname, "usage-harbor.png")).resize({ width: 16, height: 16 }));
@@ -30,7 +52,7 @@ function createTray({ open, openUpdate, toggleRelay, importNow, quit }) {
   // macOS opens the menu on click. Elsewhere a click opens the window and a right click shows the menu.
   if (!mac) tray.on("click", open);
   return {
-    update({ today, tools, limits, update, restart, relay, showTitle }) {
+    update({ today, tools, limits, update, restart, relay, showTitle, titleMode }) {
       const items = [
         // A newer release leads the menu until it is installed. The click opens its installer in the browser.
         ...(update ? [{ label: restart ? `Update to ${update} and restart` : `Download Usage Harbor ${update}`, click: openUpdate }, { type: "separator" }] : []),
@@ -64,15 +86,16 @@ function createTray({ open, openUpdate, toggleRelay, importNow, quit }) {
       items.push(
         { label: "Open Usage Harbor", accelerator: "CommandOrControl+O", click: open },
         { label: "Read logs now", click: importNow },
+        ...(checkUpdates ? [{ label: "Check for updates...", click: checkUpdates }] : []),
         { type: "separator" },
         { label: "Quit Usage Harbor", accelerator: "CommandOrControl+Q", click: quit },
       );
       tray.setContextMenu(Menu.buildFromTemplate(items));
       tray.setToolTip(`Usage Harbor · today ${money(today)}`);
-      if (mac) tray.setTitle(showTitle ? money(today) : "", { fontType: "monospacedDigit" });
+      if (mac) tray.setTitle(menuBarTitle({ today, limits, showTitle, titleMode }), { fontType: "monospacedDigit" });
     },
     destroy() { tray.destroy(); },
   };
 }
 
-module.exports = { createTray };
+module.exports = { createTray, menuBarTitle };
