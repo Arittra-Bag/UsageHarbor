@@ -704,7 +704,7 @@ function renderSwitch() {
     : "Continue in another account folder — Usage Harbor only copies on your click.";
   const folder = home => home.isDefault ? "the default folder" : home.label;
   text("switch-title", urgent ? `Switch to ${folder(to)}` : "Continue in another folder");
-  text("switch-copy", to ? `Copy session to ${folder(to)}` : "Copy session file");
+  text("switch-copy", to ? `Copy to ${folder(to)}` : "Copy session");
   text("switch-why", offer.urgent ? `${toolName} on ${seat} is at ${Math.round(used)}% of its limit. ${carry}`
     : !offer.limited ? `No limit data for ${toolName}. ${carry}`
     : used === null ? `No limit reading yet for ${toolName}. ${carry}`
@@ -738,7 +738,9 @@ function renderSwitch() {
   const node = (id, home, info) => {
     const [mark, label] = get(id).children;
     mark.replaceWith(logo(SESSION_SOURCES[kind], toolName));
-    label.replaceChildren(el("b", null, home ? homeName(home) : "Another account"), el("span", null, home ? seatInfo(home, info) : ""));
+    const head = home ? (home.isDefault && info?.orgName ? info.orgName : homeName(home)) : "Another account";
+    const sub = home ? (home.isDefault && info?.orgName ? tierName(info) ?? "" : seatInfo(home, info)) : "";
+    label.replaceChildren(el("b", null, head), el("span", null, sub));
   };
   node("flow-from", from, from?.seats.find(s => s.seat === reading.seat));
   node("flow-to", to);
@@ -778,7 +780,8 @@ function renderSwitch() {
   switchNow = { tool: kind, toolName, fromId: from.id, toId: to.id, sessionId: session.id };
   text("switch-command", shell === "windows" ? result.powershell : shortCommand(result.posix));
   get("switch-cross").hidden = !result.crosses;
-  get("switch-notes").replaceChildren(...(result.notes ?? []).map(note => el("li", null, switchProse(note, toolName))));
+  const filteredNotes = (result.notes ?? []).filter(note => !/own copy of the session before the command can resume it/i.test(note));
+  get("switch-notes").replaceChildren(...filteredNotes.map(note => el("li", null, switchProse(note, toolName))));
   text("switch-copied", switchCopied);
 }
 
@@ -788,27 +791,55 @@ function sessionFolder(kind, id) {
   return folder ? `: ${tilde(folder)}` : "";
 }
 
+function windowToolInfo(key) {
+  if (key === "claude") return ["claude-code", "Claude", "Claude Code"];
+  if (key === "codex") return ["codex", "Codex", "Codex"];
+  if (key === "copilot") return ["copilot", "Copilot", "Copilot CLI"];
+  const label = TOOL_NAMES[key] ?? capital(key) ?? key;
+  return [key, label, label];
+}
+
 function renderWindowUse() {
   const wToggle = get("window-use-toggle");
   wToggle.setAttribute("aria-expanded", String(windowUseOpen));
   wToggle.textContent = windowUseOpen ? "Hide" : "Show";
   get("window-use-content").hidden = !windowUseOpen;
   const all = state.windowUse ?? {};
-  if (!all[windowPick]) windowPick = all.claude ? "claude" : all.codex ? "codex" : windowPick;
-  for (const radio of document.querySelectorAll("[name=window]")) {
+  const extraKeys = Object.keys(all).filter(k => k !== "claude" && k !== "codex" && k !== "copilot" && all[k])
+    .sort((a, b) => (all[b].cost ?? 0) - (all[a].cost ?? 0));
+  const keys = ["claude", "codex", ...(all.copilot ? ["copilot"] : []), ...extraKeys];
+  if (!all[windowPick]) windowPick = keys.find(k => all[k]) ?? windowPick;
+  const switcher = get("window-switch");
+  const keySig = keys.join("\n");
+  if (switcher.dataset.keys !== keySig) {
+    switcher.dataset.keys = keySig;
+    switcher.replaceChildren(...keys.map(key => {
+      const [sourceId, shortLabel] = windowToolInfo(key);
+      const label = el("label");
+      const input = el("input");
+      Object.assign(input, { type: "radio", name: "window", value: key });
+      label.append(input, logo(sourceId, shortLabel), shortLabel);
+      return label;
+    }));
+  }
+  for (const label of switcher.children) {
+    const radio = label.children?.[0];
+    if (!radio) continue;
     radio.checked = radio.value === windowPick;
     radio.disabled = !all[radio.value];
   }
   const use = all[windowPick];
   get("window-use-empty").hidden = !!use;
   get("window-use-body").hidden = !use;
-  get("window-switch").hidden = !all.claude && !all.codex;
+  const activeCount = keys.filter(k => all[k]).length;
+  switcher.hidden = activeCount < 1 && !all.claude && !all.codex;
   if (!use) return text("window-use-note", "The current plan window, call by call");
   const name = String(use.name ?? "").toLowerCase();
   // A weekly window starts and ends on the same weekday, so a window of a day or more names its dates.
   const long = Date.parse(use.end) - Date.parse(use.start) >= 86400000;
   const at = value => (long ? started.format(new Date(value)) : when(value));
-  text("window-use-note", `${windowPick === "claude" ? "Claude Code" : "Codex"} ${name ? name + " window" : "window"}, ${at(use.start)} to ${at(use.end)}${use.estimated ? ", estimated from your activity" : ""}`);
+  const [, , fullName] = windowToolInfo(windowPick);
+  text("window-use-note", `${fullName} ${name ? name + " window" : "window"}, ${at(use.start)} to ${at(use.end)}${use.estimated ? ", estimated from your activity" : ""}`);
   roll(get("window-cost"), "window-cost", use.cost ?? 0, v => `${money(v)} across ${plural(use.calls ?? 0, "call", "calls")}`);
 
   const ranked = (rows, id, name, sub, mark = () => null, chip = () => null) => {
@@ -1028,9 +1059,25 @@ async function showProject(name) {
     if (!wait.isConnected) return;
     const cards = new Map((plan.cards ?? []).map(card => [card.id, card]));
     const pick = plan.pick;
+    const renderCard = ([id, title]) => {
+      if (cards.has(id)) return planCard(cards.get(id).title ?? title, cards.get(id).lines, cards.get(id).tone);
+      if (id === "model-mix" && plan.models?.length) {
+        const lines = plan.models.map(m => `${m.model}: ${money(m.cost)} (${percent(m.share)} across ${plural(m.calls, "call", "calls")})`);
+        lines.push("Savings comparisons appear once a tool runs two or more models with enough volume here.");
+        return planCard(title, lines);
+      }
+      if (id === "handoff" && plan.subagentSummary?.subagentCost > 0) {
+        const { mainCost = 0, subagentCost = 0 } = plan.subagentSummary;
+        return planCard(title, [
+          `Main agent ${money(mainCost)} · Subagents ${money(subagentCost)} over the last 30 days.`,
+          "Full handoff timing guidance needs at least 5 sessions with 30+ main calls.",
+        ]);
+      }
+      return planCard(title, []);
+    };
     get("sheet-body").replaceChildren(
       ...(pick ? [planCard("", pick.lines, pick.tone, el("span", pick.tone === "quiet" ? "chip off" : "chip", pick.title ?? "Suggested"))] : []),
-      ...PLAN_CARDS.map(([id, title]) => cards.has(id) ? planCard(cards.get(id).title ?? title, cards.get(id).lines, cards.get(id).tone) : planCard(title, [])));
+      ...PLAN_CARDS.map(renderCard));
   } catch (error) {
     if (wait.isConnected) get("sheet-body").replaceChildren(el("p", "error", errorText(error)));
   }
@@ -2218,11 +2265,9 @@ for (const chip of document.querySelectorAll("[data-threshold]")) {
     void act(chip, () => harbor.setThresholds(next), next.length ? `Alerts at ${next.map(n => n + "%").join(", ")}.` : "Alerts are off.");
   });
 }
-for (const radio of document.querySelectorAll("[name=window]")) {
-  radio.addEventListener("change", () => { windowPick = radio.value; morph(renderWindowUse); });
-  const tool = radio.value === "claude" ? "claude-code" : "codex";
-  radio.after(logo(tool, TOOL_NAMES[tool]));
-}
+get("window-switch").addEventListener("change", event => {
+  if (event.target?.name === "window") { windowPick = event.target.value; morph(renderWindowUse); }
+});
 get("add-folder").addEventListener("click", () => {
   text("folder-error", "");
   openSheet(get("folder-sheet"), get("folder-tool"));

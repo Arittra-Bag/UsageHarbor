@@ -166,7 +166,7 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 #project-id { width: 260px; max-width: 100%; }
 .actions { display: flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; }
 
-.segmented { display: flex; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 11px; background: var(--well); }
+.segmented { display: flex; flex-wrap: wrap; gap: 2px; padding: 3px; border: 1px solid var(--line); border-radius: 11px; background: var(--well); }
 .segmented label:has(:checked) { background: var(--raised); color: var(--ink); font-weight: 650; box-shadow: 0 0 0 1px var(--line-strong), 0 1px 2px var(--shadow); }
 /* Radio segments: the input stays focusable for arrow keys, the label draws the segment. */
 .segmented label { position: relative; display: flex; align-items: center; min-height: 40px; padding: 0 14px; border-radius: 8px; color: var(--muted); font-size: 13px; font-weight: 560; cursor: pointer; }
@@ -404,10 +404,11 @@ pre { margin: 0; padding: 12px 84px 12px 14px; border-radius: 10px; background: 
 .roles td { white-space: normal; }
 
 #switch-copied { min-width: 0; overflow-wrap: anywhere; }
+#switch-copied:empty { display: none; }
 .notes { margin: 0; padding-left: 18px; color: var(--muted); font-size: 13px; display: flex; flex-direction: column; gap: 4px; }
 .notes:empty { display: none; }
-#switch-to, #switch-from { min-width: 200px; }
-#switch-pickers { display: flex; flex-direction: column; gap: 12px; }
+#switch-to, #switch-from { min-width: 200px; width: 100%; }
+#switch-pickers { display: grid; grid-template-columns: repeat(auto-fit, minmax(220px, 1fr)); gap: 12px; flex: 1 1 100%; }
 #switch-open { align-self: flex-start; }
 #switch-more { display: contents; }
 #account-list > li > .swatch, #statusline-list > li > .swatch { align-self: flex-start; margin-top: 5px; }

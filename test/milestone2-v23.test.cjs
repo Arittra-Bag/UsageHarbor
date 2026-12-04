@@ -36,7 +36,11 @@ const load = (extra = {}) => {
   const origCreate = stub.document.createElement;
   stub.document.getElementById = id => wrap(origGet(id));
   stub.document.createElement = tag => wrap(origCreate(tag));
-  vm.runInNewContext(APP, stub.window, { filename: "app.js" });
+  vm.runInNewContext(
+    APP + "\n;globalThis.app.showProject = showProject; globalThis.app.renderWindowUse = renderWindowUse;",
+    stub.window,
+    { filename: "app.js" },
+  );
   return { ...stub, get: stub.document.getElementById, app: stub.window.app };
 };
 
@@ -231,4 +235,97 @@ test("Settings wires check-updates-now, export-summary modal, and local sync fol
     "syncFolderNow",
     ["setSyncFolder", null],
   ]);
+});
+
+test("Overview layout puts KPI cards first, Switch Step 1 copy button in step-head, and filters redundant note", () => {
+  assert.ok(html.indexOf('aria-label="Summary"') < html.indexOf('id="limits"'), "KPI cards lead Overview above Plan limits");
+  assert.ok(html.indexOf('id="switch"') < html.indexOf('id="window-use"'), "What used this window follows Switch card");
+  const step1 = html.slice(html.indexOf('<div class="switch-step">'), html.indexOf('</div>', html.indexOf('id="switch-copy"')) + 6);
+  assert.match(step1, /class="step-head"[\s\S]*id="switch-copy"/, "Step 1 copy button sits inside .step-head on the right");
+  assert.match(js, /text\("switch-copy",\s*to \? `Copy to \$\{folder\(to\)\}` : "Copy session"\)/);
+});
+
+test("autoPick falls back to 30-day project or tool model when 7-day project has no calls for picked tool", () => {
+  const { autoPick } = require("../desktop/planner.cjs");
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  const minute = 60000;
+  const hour = 3600000;
+  const day = 86400000;
+  const calls = [];
+  const readings = [];
+  // Two-hour blocks on days 1..4 in another project for codex headroom calibration,
+  // while target project "harbor" only had codex calls 12 days ago (outside 7d window, inside 30d).
+  for (const ago of [1, 2, 3, 4]) {
+    const start = now - ago * day;
+    for (let i = 0; i < 8; i++) {
+      calls.push({ source: "codex", at: new Date(start + 5 * minute + i * 15 * minute).toISOString(), project: "other", model: "gpt-6.2-sol", cost: 1 });
+    }
+    const reset = new Date(start + 10 * day).toISOString();
+    readings.push(
+      { source: "codex", name: "weekly", at: new Date(start).toISOString(), usedPercent: 10, resetsAt: reset },
+      { source: "codex", name: "weekly", at: new Date(start + 2 * hour).toISOString(), usedPercent: 14, resetsAt: reset },
+    );
+  }
+  calls.push({ source: "codex", at: new Date(now - 12 * day).toISOString(), project: "harbor", model: "gpt-6.1-mini", cost: 5 });
+  readings.push({ source: "codex", name: "weekly", at: new Date(now - 5 * minute).toISOString(), usedPercent: 20, resetsAt: new Date(now + 4 * day).toISOString() });
+  const pick = autoPick({ calls, readings, project: "harbor", now, timeZone: "UTC", locale: "en-US", prices: {} });
+  assert.equal(pick.lines[0], "Codex with gpt-6.1-mini.");
+});
+
+test("ledger.report().windowUse includes copilot and recent non-plan tools while keeping codex null without limits", t => {
+  const fs = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { openLedger } = require("../desktop/ledger.cjs");
+  const folder = fs.mkdtempSync(join(tmpdir(), "uh-win-all-"));
+  const ledger = openLedger(join(folder, "ledger.sqlite"));
+  t.after(() => { ledger.close(); fs.rmSync(folder, { recursive: true, force: true }); });
+  ledger.setPricer(r => ({ cost: (r.input + (r.output ?? 0)) / 1e6, saved: null }));
+  const now = new Date("2026-12-04T12:00:00.000Z");
+  ledger.setLimit("copilot", {
+    at: now.toISOString(),
+    windows: [{ name: "premium requests", usedPercent: 25, resetsAt: "2027-01-01T00:00:00.000Z" }],
+  });
+  ledger.insert([
+    { source: "copilot", extId: "c1", at: "2026-12-04T11:30:00.000Z", provider: "github", model: "claude-sonnet-5.5", client: "Copilot CLI", endpoint: "copilot", status: 200, session: "s-cp", project: "web", input: 1_000_000, cached: 0, output: 0 },
+    { source: "gemini", extId: "g1", at: "2026-12-04T11:45:00.000Z", provider: "google", model: "gemini-3-pro", client: "Gemini CLI", endpoint: "gemini", status: 200, session: "s-gm", project: "cli", input: 2_000_000, cached: 0, output: 0 },
+  ]);
+  const report = ledger.report({ now, days: 1, timeZone: "UTC" });
+  assert.equal(report.windowUse.codex, null);
+  assert.equal(report.windowUse.copilot.cost, 1);
+  assert.equal(report.windowUse.gemini.cost, 2);
+  assert.equal(report.windowUse.gemini.byModel[0].name, "gemini-3-pro");
+});
+
+test("renderWindowUse renders dynamic tool tabs and showProject populates observed Model mix fallback", async () => {
+  const { app, get } = load({
+    projectPlan: async () => ({
+      cards: [{ id: "headroom", title: "Plan headroom", lines: ["Codex has room."], tone: "ok" }],
+      pick: { id: "pick", title: "Suggested", lines: ["Codex with gpt-6.2-sol."], tone: "ok" },
+      models: [{ model: "claude-opus-5-5", source: "claude-code", calls: 12, cost: 14.2, share: 1 }],
+      subagentSummary: { mainCost: 10, subagentCost: 4.2 },
+    }),
+  });
+  const now = new Date();
+  const win = cost => ({
+    name: "5 hour", start: new Date(now - 3600000).toISOString(), end: now.toISOString(), estimated: true,
+    cost, calls: 3, bySession: [], byProject: [], byModel: [], byAgent: { main: cost, subagent: 0 }, cacheMisses: [],
+  });
+  app.state = baseState({
+    windowUse: {
+      claude: win(5),
+      codex: null,
+      copilot: win(2.5),
+      gemini: win(4.0),
+    },
+  });
+  app.render();
+
+  const tabValues = get("window-switch").children.map(label => label.children[0].value);
+  assert.deepEqual(tabValues, ["claude", "codex", "copilot", "gemini"]);
+
+  await app.showProject("harbor");
+  const textOf = node => (typeof node === "string" ? node : [node.textContent || "", ...(node.children ?? []).map(textOf)].join(" ")).trim();
+  const sheetText = textOf(get("sheet-body"));
+  assert.match(sheetText, /claude-opus-5-5: \$14\.20 \(100% across 12 calls\)/);
+  assert.match(sheetText, /Main agent \$10\.00 · Subagents \$4\.20/);
 });

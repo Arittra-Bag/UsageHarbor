@@ -1092,8 +1092,29 @@ async function initialize() {
     const now = Date.now();
     const opts = { ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString()), project, prices: catalog.models, now, timeZone,
       locale: app.getLocale() || undefined };
+    const byModel = new Map();
+    let totalCost = 0;
+    let mainCost = 0;
+    let subagentCost = 0;
+    for (const call of opts.calls) {
+      if (call.project !== project) continue;
+      const cost = call.cost ?? 0;
+      totalCost += cost;
+      if (call.agent === "subagent") subagentCost += cost;
+      else if (call.agent != null) mainCost += cost;
+      if (!call.model) continue;
+      const key = `${call.source ?? ""}\n${call.model}`;
+      const entry = byModel.get(key) ?? byModel.set(key, { model: call.model, source: call.source, calls: 0, cost: 0 }).get(key);
+      if (call.granularity !== "session") entry.calls++;
+      entry.cost += cost;
+    }
+    const models = [...byModel.values()]
+      .sort((a, b) => b.cost - a.cost || b.calls - a.calls)
+      .slice(0, 6)
+      .map(m => ({ ...m, share: totalCost > 0 ? m.cost / totalCost : 0 }));
     return { cards: [planner.planHeadroom, planner.runway, planner.modelMix, planner.handoff, planner.cacheWaste]
-      .map(card => card(opts)).filter(Boolean), pick: planner.autoPick(opts) };
+      .map(card => card(opts)).filter(Boolean), pick: planner.autoPick(opts), models,
+      subagentSummary: { mainCost, subagentCost } };
   });
   // The Suggestions tab asks when it opens and again while it stays open, never on the refresh path. Local rows only.
   // Working them out reads 30 days of calls, so the answer is kept until the ledger, the prices, the alert marks, the

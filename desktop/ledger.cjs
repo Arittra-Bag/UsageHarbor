@@ -557,10 +557,10 @@ function openLedger(filename) {
 
   // What the calls inside a limit's binding window cost, from its start (at most 7 days back) to now. One grouped
   // scan feeds every split, so a heavy week stays one pass over its rows.
-  function windowUse(source, limit, nowMs) {
+  function windowUse(source, limit, nowMs, allAccounts = false) {
     if (!limit?.start) return null;
     const range = [source, iso(Math.max(Date.parse(limit.start), nowMs - 7 * DAY)), iso(nowMs)];
-    const from = `FROM calls WHERE source = ? AND account IS NULL AND at >= ? AND at <= ? AND ${HAS_USAGE}`;
+    const from = `FROM calls WHERE source = ? ${allAccounts ? "" : "AND account IS NULL"} AND at >= ? AND at <= ? AND ${HAS_USAGE}`;
     const use = { name: limit.name, start: limit.start, end: limit.resetsAt ?? limit.end, estimated: limit.kind === "estimate", cost: 0, calls: 0, bySession: [],
       byProject: [], byModel: [], byAgent: { main: 0, subagent: 0 }, cacheMisses: [] };
     const sessions = new Map();
@@ -586,7 +586,7 @@ function openLedger(filename) {
     }
     // A session total costs money but is not a call, so it leaves the call counts.
     for (const row of db.prepare(`SELECT session, count(*) AS n FROM calls INDEXED BY calls_session_totals WHERE source = ?
-      AND account IS NULL AND at >= ? AND at <= ? AND ${HAS_USAGE} AND granularity = 'session' GROUP BY session`).all(...range)) {
+      ${allAccounts ? "" : "AND account IS NULL"} AND at >= ? AND at <= ? AND ${HAS_USAGE} AND granularity = 'session' GROUP BY session`).all(...range)) {
       use.calls -= row.n;
       if (sessions.has(row.session)) sessions.get(row.session).calls -= row.n;
     }
@@ -820,6 +820,21 @@ function openLedger(filename) {
       return { client, cap: value.cap, spent: value.spent, unpriced: value.unpriced, stopped: value.cap !== null && value.spent >= value.cap };
     });
 
+    const activeWindow = {
+      claude: windowUse("claude-code", limits.claude?.start ? limits.claude : claudeEstimate(nowMs), nowMs),
+      codex: windowUse("codex", limits.codex, nowMs),
+    };
+    if (limits.copilot?.start) {
+      activeWindow.copilot = windowUse("copilot", limits.copilot, nowMs, true);
+    }
+    const fiveHour = { name: "5 hour", start: iso(nowMs - 5 * HOUR), resetsAt: iso(nowMs), kind: "estimate" };
+    for (const { source: src } of db.prepare(`SELECT DISTINCT source FROM calls WHERE at >= ? AND at <= ?
+      AND source NOT IN ('claude-code', 'codex') AND ${HAS_USAGE}`).all(fiveHour.start, fiveHour.resetsAt)) {
+      if (src in activeWindow) continue;
+      const use = windowUse(src, fiveHour, nowMs, true);
+      if (use && (use.calls > 0 || use.cost > 0)) activeWindow[src] = use;
+    }
+
     return {
       range: days,
       rangeStart: iso(rangeStart),
@@ -858,8 +873,7 @@ function openLedger(filename) {
       limits,
       limitHistory: limitHistory(midnight(addDays(today, 1 - HISTORY_DAYS)), nowMs, localDay, midnight),
       // The Claude app's numbers carry no reset time, so its window falls back to the 5 hour block of your activity.
-      windowUse: { claude: windowUse("claude-code", limits.claude?.start ? limits.claude : claudeEstimate(nowMs), nowMs),
-        codex: windowUse("codex", limits.codex, nowMs) },
+      windowUse: activeWindow,
       budgets: budgetRows,
       prices: {
         overrides: db.prepare("SELECT model, input, cached, output FROM prices ORDER BY model").all(),

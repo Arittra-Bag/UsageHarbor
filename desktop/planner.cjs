@@ -225,11 +225,14 @@ function autoPick(opts) {
   const card = planHeadroom({ ...opts, project });
   if (!card?.pick) return { id: "pick", title: "Suggested", lines: ["No pick yet.", card ? card.lines[0] : NEEDS], tone: "quiet" };
   const tool = LIMIT_SOURCES[card.pick];
-  const spend = new Map();
-  for (const { row } of timed(calls, now - 7 * DAY, now, call => call.source === tool && call.project === project && call.model)) {
-    spend.set(row.model, (spend.get(row.model) ?? 0) + (row.cost ?? 0));
-  }
-  const model = [...spend].sort((a, b) => b[1] - a[1])[0]?.[0];
+  const topModel = (windowMs, sameProject) => {
+    const spend = new Map();
+    for (const { row } of timed(calls, now - windowMs, now, call => call.source === tool && call.model && (!sameProject || call.project === project))) {
+      spend.set(row.model, (spend.get(row.model) ?? 0) + (row.cost ?? 0));
+    }
+    return [...spend].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  };
+  const model = topModel(7 * DAY, true) ?? topModel(30 * DAY, true) ?? topModel(30 * DAY, false);
   const mix = project === null ? null : mixes({ ...opts, project }).find(found => found.tool === tool);
   return { id: "pick", title: "Suggested", lines: [
     `${TOOL_NAMES[tool]}${model ? ` with ${model}` : ""}${mix ? `, or ${mix.cheap} for subagents` : ""}.`, "Based on your last 14 days."], tone: "ok" };
