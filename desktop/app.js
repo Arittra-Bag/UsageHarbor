@@ -113,6 +113,8 @@ let shown = 50;
 let projectEdited = false;
 let windowPick = "claude";
 let shell = /Win/.test(navigator.platform) ? "windows" : "posix";
+let windowUseOpen = true;
+let relayDetailsOpen = null;
 const expanded = new Set();
 const pendingPrices = new Set();
 
@@ -349,11 +351,34 @@ function renderOverview() {
       : `Likely between ${money(forecast.low)} and ${money(forecast.high)}, from your last ${weeks} weeks.`}${insights.forecastUnpriced ? " Calls without a price are left out." : ""}`
     : `A forecast needs ${weeks} weeks of history. You have ${plural(insights.historyDays ?? 0, "day", "days")} so far.`);
 
+  renderActiveSessions();
   renderLimits();
   renderChart();
   renderModels();
   renderProjects();
   renderInsights();
+}
+
+function renderActiveSessions() {
+  const active = state.activeSessions ?? [];
+  const card = get("active-sessions");
+  card.hidden = !active.length;
+  if (!active.length) return;
+  get("active-list").replaceChildren(...active.map(s => {
+    const pill = el("button", "active-pill");
+    pill.type = "button";
+    pill.dataset.key = `active:${s.source}:${s.session}`;
+    const dot = el("span", "dot");
+    dot.setAttribute("aria-hidden", "true");
+    const name = el("b", null, s.project ?? s.tool ?? TOOL_NAMES[s.source] ?? s.source);
+    const meta = el("span", "muted", [s.model, s.calls ? plural(s.calls, "call", "calls") : null, costText(s)].filter(Boolean).join(" · "));
+    pill.append(dot, name, meta);
+    pill.addEventListener("click", () => showSession({
+      id: s.session, source: s.source, tool: s.tool, account: s.account, folder: s.project, branch: s.branch,
+      model: s.model, via: s.via, cost: s.cost, startedAt: s.lastAt, input: 0, cached: 0, output: 0,
+    }));
+    return pill;
+  }));
 }
 
 // One decimal would read 0.0× under 0.1×, so small values keep two significant digits.
@@ -419,7 +444,6 @@ function limitWindow(w, toolName, id, note) {
   const parts = [];
   if (w.used != null && w.entitlement) parts.push(`${count(w.used)} of ${count(w.entitlement)} used.`);
   if (w.resetsAt) parts.push(`Resets ${when(w.resetsAt)}.`);
-  if (w.asOf) parts.push("More was used since, so it is higher now.");
   if (note) parts.push(note);
   else if (!w.asOf && w.runOutAt && w.resetsAt) parts.push(`At this pace you reach 100% at ${when(w.runOutAt)}, ${span(new Date(w.resetsAt) - new Date(w.runOutAt))} before it resets.`);
   box.append(row, track, el("p", "note", parts.join(" ")));
@@ -492,13 +516,18 @@ const seatHome = (kind, seat) => (state.accounts ?? []).find(a => a.kind === kin
 const homeName = home => home.isDefault ? "Default folder" : home.label;
 // Codex reports its plan with each reading. Claude's is the tier of the seat the reading belongs to.
 function planLabel(key, limit) {
-  const plan = limit?.plan ?? (key === "claude" ? tierName(seatHome("claude", limit?.seat)?.seats[0]) : null);
-  return plan ? `${capital(plan)} plan` : "";
+  const raw = limit?.plan ?? (key === "claude" ? tierName(seatHome("claude", limit?.seat)?.seats[0]) : null);
+  if (!raw) return "";
+  const clean = { prolite: "Pro Lite" }[String(raw).toLowerCase()] ?? capital(raw);
+  return `${clean} plan`;
 }
 
 // Folder label, organization and seat tier. Never the email, which only Sources and settings shows.
 const seatInfo = (home, info = home.seats[0]) => [info?.orgName, tierName(info)].filter(Boolean).join(" · ");
-const homeTitle = (home, info) => [homeName(home), seatInfo(home, info)].filter(Boolean).join(" · ");
+const homeTitle = (home, info) => {
+  const seat = seatInfo(home, info);
+  return home.isDefault && seat ? seat : [homeName(home), seat].filter(Boolean).join(" · ");
+};
 // A tool with no account folders, as Copilot CLI, has one reading for this computer, so it is never another account.
 function seatName(kind, seat) {
   const home = seatHome(kind, seat);
@@ -518,6 +547,7 @@ function seatRow(kind, reading, toolName, prefix = "", notes = null) {
   grid.append(...reading.windows.filter(w => w.usedPercent != null || w.unlimited)
     .map(w => limitWindow(behind(reading, w), `${toolName} ${name}`, `${prefix}${kind}-${reading.seat ?? "default"}`, notes?.[w.name])));
   row.append(tag, grid);
+  if (reading.usedSince) row.append(el("p", "note", "Snapshot reading — more was used since, so current usage is higher."));
   return row;
 }
 
@@ -534,7 +564,8 @@ function renderLimits() {
     const head = el("div", "limit-head");
     const tag = el("span", "tag");
     const actual = limit.kind !== "estimate";
-    tag.append(swatch(sourceId), toolName, el("span", actual ? "chip" : "chip off", actual ? "Actual" : "Estimate"));
+    const statusLabel = !actual ? "Estimated" : limit.usedSince ? "Snapshot" : "Live";
+    tag.append(swatch(sourceId), toolName, el("span", actual ? "chip" : "chip off", statusLabel));
     if (limit.kind === "actual" && !perSeat) tag.append(sourceChip(limit));
     head.append(tag, el("span", "note", planLabel(key, limit)));
     item.append(head);
@@ -546,6 +577,7 @@ function renderLimits() {
       if (windows.length) grid.append(...windows.map(w => limitWindow(behind(limit, w), toolName, key)));
       else if (limit.start && limit.end) grid.append(estimateWindow(limit));
       item.append(grid);
+      if (actual && limit.usedSince) item.append(el("p", "note", "Snapshot reading — more was used since, so current usage is higher."));
     }
     if (!actual) {
       const why = el("p", "note", `${toolName} does not write its limits to its logs, so this is estimated from your activity. `);
@@ -668,14 +700,15 @@ function renderSwitch() {
   get("switch-leave").hidden = !open || !many;
   text("switch-to-name", many ? "To" : "Folder");
   const seat = seatName(kind, reading.seat);
-  const carry = offer.full ? `Every other ${toolName} folder is at or above ${offer.first}% too, so none has much room left.`
-    : "You can carry on in another folder signed in to another of your accounts.";
+  const carry = offer.full ? `All other ${toolName} folders are at or above ${offer.first}% too.`
+    : "Continue in another account folder — Usage Harbor only copies on your click.";
   const folder = home => home.isDefault ? "the default folder" : home.label;
-  text("switch-title", urgent ? `Continue on ${folder(to)}` : "Continue in another folder");
-  text("switch-why", offer.urgent ? `${toolName} on ${seat} is at ${Math.round(used)}% of a plan limit. ${carry} Usage Harbor runs nothing: you copy the command and run it yourself.`
-    : !offer.limited ? `Usage Harbor reads no plan limit for ${toolName}. ${carry}`
-    : used === null ? `No ${toolName} folder has a plan limit reading yet. ${carry}`
-    : `${toolName} is busiest on ${seat}, at ${Math.round(used)}% of a plan limit. ${carry}`);
+  text("switch-title", urgent ? `Switch to ${folder(to)}` : "Continue in another folder");
+  text("switch-copy", to ? `Copy session to ${folder(to)}` : "Copy session file");
+  text("switch-why", offer.urgent ? `${toolName} on ${seat} is at ${Math.round(used)}% of its limit. ${carry}`
+    : !offer.limited ? `No limit data for ${toolName}. ${carry}`
+    : used === null ? `No limit reading yet for ${toolName}. ${carry}`
+    : `${toolName} on ${seat} is at ${Math.round(used)}% of its limit. ${carry}`);
   const option = (home, o) => {
     const room = home.used !== null ? `${Math.round(home.used)}% used` : o.limited ? "no reading yet" : "no limit reading";
     const item = el("option", null, `${homeTitle(home)} · ${room}`);
@@ -756,6 +789,10 @@ function sessionFolder(kind, id) {
 }
 
 function renderWindowUse() {
+  const wToggle = get("window-use-toggle");
+  wToggle.setAttribute("aria-expanded", String(windowUseOpen));
+  wToggle.textContent = windowUseOpen ? "Hide" : "Show";
+  get("window-use-content").hidden = !windowUseOpen;
   const all = state.windowUse ?? {};
   if (!all[windowPick]) windowPick = all.claude ? "claude" : all.codex ? "codex" : windowPick;
   for (const radio of document.querySelectorAll("[name=window]")) {
@@ -944,6 +981,10 @@ function renderModels() {
 }
 
 function renderProjects() {
+  const pareto = state.insights?.pareto?.projects;
+  text("projects-note", pareto && pareto.totalCount > 1
+    ? `${count(pareto.topCount)} of ${count(pareto.totalCount)} projects drive ${percent(pareto.topShare)} of spend · Gini ${pareto.gini.toFixed(2)}`
+    : "The folder each session ran in");
   const projects = (state.projects ?? []).filter(p => p.cost > 0);
   const top = Math.max(...projects.map(p => p.cost), 0) || 1;
   get("projects").replaceChildren(...shownRows("projects", projects, 5, "folders").map(p => {
@@ -1177,8 +1218,62 @@ function showSession(s) {
     ["Output", `${compact(s.output)} tokens`], ...(s.account ? [["Account", s.account]] : [])]) {
     facts.append(el("dt", null, term), el("dd", null, value));
   }
-  get("sheet-body").replaceChildren(facts);
+  const body = get("sheet-body");
+  body.replaceChildren(facts);
   openSheet(get("sheet"), get("sheet-title"));
+  if (!s.id || typeof harbor.sessionDetail !== "function") return;
+  void harbor.sessionDetail(s.id, s.source).then(detail => {
+    if (!detail || !facts.isConnected) return;
+    if (detail.subagentCost > 0 && detail.cost > 0) {
+      const sec = el("div", "sheet-section");
+      sec.append(el("h3", null, "Main agent and subagents"));
+      const bar = el("div", "split");
+      const mainBar = el("i", "main");
+      const subBar = el("i", "sub");
+      mainBar.style.width = ((detail.mainCost / detail.cost) * 100).toFixed(1) + "%";
+      subBar.style.width = ((detail.subagentCost / detail.cost) * 100).toFixed(1) + "%";
+      bar.append(mainBar, subBar);
+      sec.append(bar, el("p", "note", `Main ${money(detail.mainCost)} · Subagents ${money(detail.subagentCost)}`));
+      body.append(sec);
+    }
+    if (detail.models?.length) {
+      const sec = el("div", "sheet-section");
+      sec.append(el("h3", null, "Models in this session"));
+      const list = el("ol", "rank");
+      const top = Math.max(0, ...detail.models.map(m => m.cost)) || 1;
+      for (const m of detail.models) {
+        const sub = `${plural(m.calls, "call", "calls")}${m.input > 0 ? " · " + percent((m.cached ?? 0) / m.input) + " cached" : ""}`;
+        list.append(rankItem(m.model, sub, m.cost, [["vital", Math.max(2, (m.cost / top) * 100)]], makerLogo(m.model)));
+      }
+      sec.append(list);
+      body.append(sec);
+    }
+    if (detail.recentCalls?.length) {
+      const sec = el("div", "sheet-section");
+      sec.append(el("h3", null, `Recent calls (${Math.min(12, detail.recentCalls.length)})`));
+      const scroll = el("div", "scroll");
+      const table = el("table");
+      const thead = el("thead");
+      const hrow = el("tr");
+      for (const [label, cls] of [["Time", null], ["Model", null], ["Tokens", "num"], ["Cost", "num"]]) hrow.append(el("th", cls, label));
+      thead.append(hrow);
+      const tbody = el("tbody");
+      for (const c of detail.recentCalls.slice(0, 12)) {
+        const tr = el("tr");
+        tr.append(
+          el("td", "muted", clock.format(new Date(c.at))),
+          el("td", null, c.model ?? "Unknown"),
+          el("td", "num", compact((c.input ?? 0) + (c.output ?? 0))),
+          el("td", "num strong", money(c.cost)),
+        );
+        tbody.append(tr);
+      }
+      table.append(thead, tbody);
+      scroll.append(table);
+      sec.append(scroll);
+      body.append(sec);
+    }
+  }).catch(() => {});
 }
 
 // Sheets are native modal dialogs, so the page behind is inert and Escape or the backdrop closes them.
@@ -1427,6 +1522,13 @@ function renderBudgets() {
   const down = !relay.running;
   get("relay-on").checked = !paused && !down;
   get("relay-on").disabled = down;
+  const hasRelayUse = (state.budgets ?? []).length > 0 || (relay.recent ?? []).length > 0;
+  const isRelayOpen = !down && (relayDetailsOpen ?? (!paused && hasRelayUse));
+  const rToggle = get("relay-details-toggle");
+  rToggle.hidden = down;
+  rToggle.setAttribute("aria-expanded", String(isRelayOpen));
+  rToggle.textContent = isRelayOpen ? "Hide setup" : "Show setup";
+  get("relay-details").hidden = !isRelayOpen;
   get("relay-urls").hidden = get("relay-snippet").hidden = down;
   const line = get("relay-state");
   line.className = "note" + (relay.error ? " c-clay" : "");
@@ -1448,6 +1550,7 @@ function renderBudgets() {
     get("plan-anthropic").value = state.plans?.anthropic?.monthly ?? "";
     get("plan-openai").value = state.plans?.openai?.monthly ?? "";
   }
+  if (!get("plan-accounts").contains(document.activeElement)) renderPlanAccounts();
 
   const recent = relay.recent ?? [];
   get("relay-calls-empty").hidden = recent.length > 0;
@@ -1464,6 +1567,42 @@ function renderBudgets() {
       el("td", "num strong", money(call.cost)));
     return row;
   }));
+}
+
+function renderPlanAccounts() {
+  const accounts = state.planAccounts ?? [];
+  const box = get("plan-accounts");
+  box.hidden = accounts.length < 2;
+  if (accounts.length < 2) return;
+  box.replaceChildren(
+    el("p", "note", "Per-account plan pricing overrides the provider default above."),
+    ...accounts.map((acc, i) => {
+      const row = el("div", "plan-account-row");
+      const meta = el("div", "meta");
+      const providerLabel = acc.provider === "anthropic" ? "Claude" : "ChatGPT";
+      const tier = acc.seatTier ? acc.seatTier.split("_").map(capital).join(" ") : "";
+      const title = [providerLabel, acc.orgName || acc.label, tier].filter(Boolean).join(" · ");
+      meta.append(el("b", null, title), el("span", "note", `30-day API value ${money(acc.value)}`));
+      const form = el("form");
+      form.autocomplete = "off";
+      const wrap = el("label", "dollar", "$");
+      const input = el("input");
+      Object.assign(input, { id: "plan-acc-" + i, type: "number", min: "0", max: "100000", step: "1", placeholder: "Default", value: acc.monthly ?? "" });
+      input.setAttribute("aria-label", `Monthly price for ${title}`);
+      wrap.append(input);
+      const save = el("button", "btn small", "Save");
+      save.type = "submit";
+      form.append(wrap, save);
+      form.addEventListener("submit", event => {
+        event.preventDefault();
+        const val = input.value === "" ? null : Number(input.value);
+        void act(save, async () => { await harbor.setPlan(acc.key, val); document.activeElement?.blur(); },
+          val == null ? `Cleared custom plan price for ${title}.` : `Saved ${money(val)}/mo for ${title}.`);
+      });
+      row.append(meta, form);
+      return row;
+    }),
+  );
 }
 
 function renderCaps() {
@@ -1628,6 +1767,17 @@ function renderGeneral(settings) {
   login.disabled = settings.loginItemSupported === false;
   get("login-note").hidden = settings.loginItemSupported !== false;
   get("tray-title").checked = !!settings.trayTitle;
+  const trayMode = settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off");
+  for (const radio of document.querySelectorAll("[name=tray-title-mode]")) radio.checked = radio.value === trayMode;
+  const syncDir = settings.syncFolder;
+  text("sync-folder-path", syncDir ? tilde(syncDir) : "Not configured.");
+  get("sync-now").hidden = get("sync-clear").hidden = !syncDir;
+  const sync = state.sync;
+  text("sync-peers-note", !syncDir ? ""
+    : sync?.error ? sync.error
+    : sync ? (sync.peerCount > 0 ? `${plural(sync.peerCount, "peer device", "peer devices")} · ${money(sync.combined30dCost)} combined 30-day spend`
+      : "Snapshot saved. Waiting for snapshots from other devices in this folder.")
+    : "Ready to write device snapshot.");
   text("version", `Usage Harbor ${state.version ?? ""} · no account, no telemetry, MIT license`);
 }
 
@@ -2165,6 +2315,58 @@ get("codex-check-now").addEventListener("click", event => void act(event.current
 }));
 get("tray-title").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked),
   event.target.checked ? "Today's spend shows in the menu bar." : "Today's spend no longer shows in the menu bar."));
+for (const radio of document.querySelectorAll("[name=tray-title-mode]")) {
+  radio.addEventListener("change", () => void act(null, () => harbor.setSetting("trayTitleMode", radio.value),
+    radio.value === "off" ? "Menu bar readout is off." : `Menu bar shows ${radio.value === "both" ? "cost and limit %" : radio.value}.`));
+}
+get("check-updates-now").addEventListener("click", event => void act(event.currentTarget, async () => {
+  const res = await harbor.checkUpdatesNow();
+  if (res?.error) throw new Error(res.error);
+  say(res?.update ? `Usage Harbor ${res.update.version} is out.` : "You are running the latest version.");
+}));
+get("window-use-toggle").addEventListener("click", () => { windowUseOpen = !windowUseOpen; renderWindowUse(); });
+get("relay-details-toggle").addEventListener("click", () => {
+  const relay = state.relay ?? {};
+  const paused = !!state.settings?.relayPaused;
+  const hasRelayUse = (state.budgets ?? []).length > 0 || (relay.recent ?? []).length > 0;
+  const current = relayDetailsOpen ?? (!paused && hasRelayUse);
+  relayDetailsOpen = !current;
+  renderBudgets();
+});
+async function openExportSheet() {
+  text("export-preview", "Preparing anonymized summary…");
+  openSheet(get("export-sheet"), get("export-title"));
+  try {
+    const res = await harbor.exportSummary("markdown", range, false);
+    text("export-preview", res?.text ?? "");
+  } catch (error) {
+    text("export-preview", errorText(error));
+  }
+}
+get("export-summary-btn").addEventListener("click", () => void openExportSheet());
+get("settings-export-summary").addEventListener("click", () => void openExportSheet());
+get("export-copy-md").addEventListener("click", event => {
+  const button = event.currentTarget;
+  const source = get("export-preview");
+  getSelection().selectAllChildren(source);
+  const ok = !!source.textContent && document.execCommand("copy");
+  getSelection().removeAllRanges();
+  if (ok) say("Copied anonymized summary.");
+  else say(copyFailed(), true);
+  button.focus();
+});
+for (const [id, format] of [["export-save-md", "markdown"], ["export-save-json", "json"]]) {
+  get(id).addEventListener("click", event => void act(event.currentTarget, async () => {
+    const res = await harbor.exportSummary(format, range, true);
+    if (res?.filePath) say(`Saved summary to ${tilde(res.filePath)}.`);
+  }));
+}
+get("sync-choose").addEventListener("click", event => void act(event.currentTarget, async () => {
+  const res = await harbor.setSyncFolder("__pick__");
+  if (res?.syncFolder) say(`Syncing device snapshots in ${tilde(res.syncFolder)}.`);
+}));
+get("sync-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.syncFolderNow(), "Synced device snapshots."));
+get("sync-clear").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSyncFolder(null), "Stopped local folder sync."));
 for (const radio of document.querySelectorAll("[name=theme]")) radio.addEventListener("change", () => void act(null, () => harbor.setSetting("theme", radio.value),
   radio.value === "system" ? "Appearance follows the system." : `Appearance is ${radio.value}.`));
 // A closed save dialog writes nothing, so it clears the line instead of naming a file.

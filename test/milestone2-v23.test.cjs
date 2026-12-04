@@ -1,0 +1,234 @@
+"use strict";
+
+const assert = require("node:assert/strict");
+const { test } = require("node:test");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
+const vm = require("node:vm");
+const { page, APP } = require("./page.cjs");
+
+const html = readFileSync(join(__dirname, "..", "desktop", "index.html"), "utf8").replace(/\r\n/g, "\n");
+const css = readFileSync(join(__dirname, "..", "desktop", "app.css"), "utf8").replace(/\r\n/g, "\n");
+const js = readFileSync(join(__dirname, "..", "desktop", "app.js"), "utf8").replace(/\r\n/g, "\n");
+
+const load = (extra = {}) => {
+  const stub = page();
+  Object.assign(stub.harbor, extra);
+  const wrap = node => {
+    node.attrs ??= {};
+    node.childNodes = node.children;
+    node.setAttribute = (k, v) => { node.attrs[k] = String(v); };
+    node.getAttribute = k => node.attrs[k] ?? null;
+    node.querySelector = sel => {
+      const cls = sel.startsWith(".") ? sel.slice(1) : null;
+      const walk = cur => {
+        if (cls && String(cur?.className ?? "").split(/\s+/).includes(cls)) return cur;
+        for (const ch of cur?.children ?? []) {
+          if (typeof ch === "object") { const hit = walk(ch); if (hit) return hit; }
+        }
+        return null;
+      };
+      return walk(node);
+    };
+    return node;
+  };
+  const origGet = stub.document.getElementById;
+  const origCreate = stub.document.createElement;
+  stub.document.getElementById = id => wrap(origGet(id));
+  stub.document.createElement = tag => wrap(origCreate(tag));
+  vm.runInNewContext(APP, stub.window, { filename: "app.js" });
+  return { ...stub, get: stub.document.getElementById, app: stub.window.app };
+};
+
+const tick = () => new Promise(resolve => setTimeout(resolve, 10));
+
+const baseState = overrides => ({
+  firstRun: false,
+  range: 30,
+  updatedAt: new Date().toISOString(),
+  totals: { cost: 12.5, previousCost: 10, calls: 20, input: 10000, cached: 5000, output: 1000, saved: 2, unpriced: 0 },
+  sources: [{ id: "claude-code", name: "Claude Code", found: true, files: 1, rows: 5 }],
+  accounts: [
+    { id: "claude-default", kind: "claude", label: "default", isDefault: true, found: true, seats: [{ seat: "s1", orgName: "Personal", seatTier: "max" }] },
+  ],
+  plans: { anthropic: { monthly: 100, value: 120 }, openai: { monthly: null, value: 0 } },
+  planAccounts: [],
+  activeSessions: [],
+  limits: {},
+  limitHistory: {},
+  windowUse: {},
+  series: { unit: "day", buckets: [] },
+  tools: [],
+  models: [],
+  projects: [],
+  sessions: [],
+  calendar: [],
+  rhythm: [],
+  insights: { pareto: {} },
+  relay: { running: true, port: 8766, baseUrls: { openai: "http://127.0.0.1:8766/v1", anthropic: "http://127.0.0.1:8766/anthropic" }, recent: [] },
+  budgets: [],
+  prices: { overrides: [], unpriced: [], models: 100 },
+  settings: { sources: { "claude-code": true }, theme: "system", trayTitle: true, trayTitleMode: "cost", checkUpdates: true },
+  ...overrides,
+});
+
+test("ambient background flow exists in HTML and CSS without tripping reduced motion", () => {
+  assert.match(html, /<div class="ambient-flow" aria-hidden="true"><\/div>/);
+  assert.match(css, /\.ambient-flow::before/);
+  assert.match(css, /@keyframes harbor-flow-a/);
+  assert.match(css, /prefers-reduced-motion: reduce[\s\S]*animation: none !important/);
+});
+
+test("planLabel humanizes Pro Lite and homeTitle skips Default folder prefix when org and tier exist", () => {
+  const cut = (from, to) => js.slice(js.indexOf(from), js.indexOf(to, js.indexOf(from)));
+  const code = [
+    cut("const capital", "\n// Short age"),
+    cut("const seatHome", "\nfunction seatRow"),
+  ].join("\n");
+  const state = {
+    accounts: [
+      { id: "c-def", kind: "claude", label: "default", isDefault: true, seats: [{ seat: "s1", orgName: "Personal", seatTier: "max" }] },
+      { id: "g-def", kind: "gemini", label: "default", isDefault: true, seats: [] },
+    ],
+  };
+  const out = vm.runInNewContext(`${code}\nJSON.stringify([
+    planLabel("codex", { plan: "prolite" }),
+    homeTitle(state.accounts[0]),
+    homeTitle(state.accounts[1])
+  ])`, { state });
+  assert.deepEqual(JSON.parse(out), ["Pro Lite plan", "Personal · Max", "Default folder"]);
+});
+
+test("plan limits label Live, Snapshot, and Estimated cleanly without repeated per-window disclaimers", () => {
+  const { app, get } = load();
+  const now = new Date();
+  app.state = baseState({
+    limits: {
+      claude: {
+        kind: "actual", origin: "claude-app", usedSince: true, at: new Date(now - 300000).toISOString(),
+        windows: [
+          { name: "5 hour", usedPercent: 10, windowMinutes: 300, resetsAt: new Date(now.getTime() + 3600000).toISOString() },
+          { name: "weekly", usedPercent: 86, windowMinutes: 10080, resetsAt: new Date(now.getTime() + 86400000).toISOString() },
+        ],
+      },
+      codex: {
+        kind: "actual", origin: "log", usedSince: false, plan: "prolite", at: now.toISOString(),
+        windows: [{ name: "weekly", usedPercent: 13, windowMinutes: 10080, resetsAt: new Date(now.getTime() + 86400000).toISOString() }],
+      },
+    },
+  });
+  app.render();
+
+  const textOf = node => (typeof node === "string" ? node : [node.textContent || "", ...(node.children ?? []).map(textOf)].join(" ")).trim();
+  const limitText = textOf(get("limit-list"));
+  assert.match(limitText, /\bSnapshot\b/);
+  assert.match(limitText, /\bLive\b/);
+  assert.match(limitText, /\bPro Lite plan\b/);
+  const matches = limitText.match(/Snapshot reading/g) ?? [];
+  assert.equal(matches.length, 1, "Snapshot note appears once per limit reading, not repeated per window bar");
+});
+
+test("active sessions strip and Pareto project driver copy render when present", async () => {
+  let detailCalls = [];
+  const { app, get } = load({
+    sessionDetail: async (id, source) => {
+      detailCalls.push([id, source]);
+      return {
+        session: id, source, cost: 4.5, mainCost: 3.0, subagentCost: 1.5, calls: 6, input: 1000, cached: 500, output: 200,
+        models: [{ model: "claude-sonnet-5-5", calls: 6, cost: 4.5, input: 1000, cached: 500, output: 200 }],
+        recentCalls: [{ at: new Date().toISOString(), model: "claude-sonnet-5-5", input: 1000, output: 200, cost: 4.5 }],
+      };
+    },
+  });
+  app.state = baseState({
+    activeSessions: [{
+      session: "sess-1", source: "claude-code", tool: "Claude Code", project: "easydash", model: "claude-sonnet-5-5",
+      calls: 4, cost: 2.34, lastAt: new Date().toISOString(),
+    }],
+    projects: [{ name: "easydash", sessions: 2, cost: 8.0 }, { name: "docs", sessions: 1, cost: 2.0 }],
+    insights: { pareto: { projects: { topCount: 1, totalCount: 2, topShare: 0.8, gini: 0.5 } } },
+  });
+  app.render();
+
+  assert.equal(get("active-sessions").hidden, false);
+  assert.equal(get("active-list").children.length, 1);
+  assert.match(get("projects-note").textContent, /1 of 2 projects drive 80% of spend · Gini 0\.50/);
+
+  get("active-list").children[0].listeners.click[0]();
+  await tick();
+  assert.deepEqual(detailCalls, [["sess-1", "claude-code"]]);
+  assert.ok(get("sheet-body").children.length >= 2, "Drill-down appends breakdown sections under summary facts");
+});
+
+test("Budgets collapses unused relay setup cleanly and renders per-account plan rows", async () => {
+  const planCalls = [];
+  const { app, get } = load({
+    setPlan: async (key, value) => { planCalls.push([key, value]); },
+  });
+  app.state = baseState({
+    planAccounts: [
+      { key: "anthropic:default", provider: "anthropic", label: "default", orgName: "Personal", seatTier: "max", monthly: 100, value: 180 },
+      { key: "anthropic:1234567890abcdef", provider: "anthropic", label: "work", orgName: "Acme", seatTier: "team_standard", monthly: 30, value: 45 },
+    ],
+  });
+  app.render();
+
+  assert.equal(get("relay-details").hidden, true, "Unused relay setup collapses by default");
+  assert.equal(get("relay-details-toggle").getAttribute("aria-expanded"), "false");
+  get("relay-details-toggle").listeners.click[0]();
+  assert.equal(get("relay-details").hidden, false);
+
+  assert.equal(get("plan-accounts").hidden, false);
+  assert.equal(get("plan-accounts").children.length, 3);
+  const secondRowForm = get("plan-accounts").children[2].children[1];
+  const secondInput = secondRowForm.children[0].children[0];
+  secondInput.value = "40";
+  secondRowForm.listeners.submit[0]({ preventDefault() {} });
+  await tick();
+  assert.deepEqual(planCalls, [["anthropic:1234567890abcdef", 40]]);
+});
+
+test("Settings wires check-updates-now, export-summary modal, and local sync folder", async () => {
+  const calls = [];
+  const { app, get } = load({
+    checkUpdatesNow: async () => { calls.push("checkUpdatesNow"); return { checked: true, update: null, upToDate: true }; },
+    exportSummary: async (format, span, save) => {
+      calls.push(["exportSummary", format, span, save]);
+      return { text: "# Usage Harbor Summary\n\n- Total: $12.50", filePath: save ? "/tmp/summary.md" : null };
+    },
+    setSyncFolder: async val => { calls.push(["setSyncFolder", val]); return { syncFolder: "/tmp/sync-box" }; },
+    syncFolderNow: async () => { calls.push("syncFolderNow"); return { peerCount: 1, combined30dCost: 50 }; },
+  });
+  app.state = baseState({
+    settings: { sources: { "claude-code": true }, theme: "system", trayTitle: true, trayTitleMode: "both", syncFolder: "/tmp/sync-box" },
+    sync: { peerCount: 1, combined30dCost: 42.5, error: null },
+  });
+  app.render();
+
+  assert.equal(get("sync-now").hidden, false);
+  assert.match(get("sync-peers-note").textContent, /1 peer device · \$42\.50 combined 30-day spend/);
+
+  get("check-updates-now").listeners.click[0]({ currentTarget: get("check-updates-now") });
+  await tick();
+  assert.equal(get("status").textContent, "You are running the latest version.");
+
+  get("export-summary-btn").listeners.click[0]();
+  await tick();
+  assert.match(get("export-preview").textContent, /^# Usage Harbor Summary/);
+
+  get("export-save-json").listeners.click[0]({ currentTarget: get("export-save-json") });
+  await tick();
+
+  get("sync-now").listeners.click[0]({ currentTarget: get("sync-now") });
+  await tick();
+  get("sync-clear").listeners.click[0]({ currentTarget: get("sync-clear") });
+  await tick();
+
+  assert.deepEqual(calls, [
+    "checkUpdatesNow",
+    ["exportSummary", "markdown", 30, false],
+    ["exportSummary", "json", 30, true],
+    "syncFolderNow",
+    ["setSyncFolder", null],
+  ]);
+});
