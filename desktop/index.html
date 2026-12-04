@@ -262,7 +262,13 @@
           <header class="head"><div><p class="kicker">Plans and daily limits</p><h1 id="budgets-title">Budgets</h1></div></header>
 
           <section class="card" aria-labelledby="plans-title">
-            <div><h2 id="plans-title">What your plans cost</h2><p class="note">Used only for the plan value on the overview. Leave blank if you pay per token.</p></div>
+            <div class="card-head top">
+              <div class="prose">
+                <h2 id="plans-title">What your plans cost</h2>
+                <p class="note">Monthly subscription prices used only to calculate Plan value on Overview — not spending caps. Leave blank if you pay per token.</p>
+              </div>
+              <button type="button" class="btn small collapse-btn" id="plan-accounts-toggle" aria-expanded="false" aria-controls="plan-accounts" hidden>Per-account pricing</button>
+            </div>
             <form id="plans-form" class="row-form" autocomplete="off">
               <label class="field">Claude, per month<span class="dollar">$<input type="number" id="plan-anthropic" min="0" max="100000" step="1" placeholder="None"></span></label>
               <label class="field">ChatGPT, per month<span class="dollar">$<input type="number" id="plan-openai" min="0" max="100000" step="1" placeholder="None"></span></label>
@@ -350,7 +356,7 @@
           <section class="card" id="accounts" aria-labelledby="accounts-title">
             <div><h2 id="accounts-title">Accounts</h2><p class="note">Each Claude Code and Codex folder on this computer and the account it is signed in to. The email shows only here.</p></div>
             <ul class="list" id="account-list"></ul>
-            <div class="rows">
+            <div class="rows" id="codex-check-rows">
               <label class="line"><span>Codex check<span class="note block">Opt-in. Runs your own Codex about every 15 minutes while this window is open and asks it for your plan limits.</span></span><input type="checkbox" role="switch" id="codex-check"></label>
               <div class="line"><span class="note" id="codex-check-state" role="status"></span><button type="button" class="btn" id="codex-check-now">Check now</button></div>
             </div>

@@ -801,6 +801,19 @@ function openLedger(filename) {
         orgName: meta?.orgName ?? null, seatTier: meta?.seatTier ?? null, monthly, value: 0,
       });
     }
+    // Merge seatless "<provider>:default" calls into the provider's default seat (account IS NULL) when present and no override is set on :default.
+    for (const provider of ["anthropic", "openai"]) {
+      const defKey = `${provider}:default`;
+      const defEntry = seatSpend.get(defKey);
+      if (!defEntry || planRows.has(defKey)) continue;
+      const limitSrc = provider === "anthropic" ? "claude" : "codex";
+      const target = [...seatSpend.values()].find(entry => entry.provider === provider && entry.seat
+        && seatMeta.get(`${limitSrc}\n${entry.seat}`)?.account == null);
+      if (target) {
+        target.value += defEntry.value;
+        seatSpend.delete(defKey);
+      }
+    }
     const planAccounts = [...seatSpend.values()].sort((a, b) => a.provider.localeCompare(b.provider) || b.value - a.value);
 
     // Active sessions: any session with logged calls in the last 15 minutes.

@@ -458,6 +458,8 @@ async function main() {
     assert.ok(await page.locator("#sessions .logo.mask[style*='claude-code.svg']").count() > 0);
     if (shots) await page.screenshot({ path: path.join(shots, "activity.png"), fullPage: true });
     await page.locator('a[href="#budgets"]').first().click();
+    await page.locator("#caps-empty").waitFor();
+    await page.locator("#relay-calls-empty").waitFor();
     await page.locator("#plan-anthropic").fill("100");
     await page.locator("#plans-form button[type=submit]").click();
     // Relay setup collapses cleanly when unused; clicking Show setup reveals the base URLs and connect snippet.

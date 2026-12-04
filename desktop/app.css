@@ -117,6 +117,15 @@ main { flex: 1; min-width: 0; }
 .toast { min-height: 0; color: var(--muted); font-size: 13px; }
 .toast:empty { display: none; }
 .toast.error { color: var(--clay); font-weight: 600; }
+#status.toast {
+  position: fixed; top: 18px; right: 22px; z-index: 50;
+  max-width: min(360px, calc(100vw - 32px));
+  padding: 10px 14px; border: 1px solid var(--line); border-left: 3px solid var(--harbor);
+  border-radius: 12px; background: var(--raised); color: var(--ink);
+  font-size: 13px; font-weight: 560; box-shadow: 0 8px 24px var(--shadow);
+  pointer-events: none;
+}
+#status.toast.error { border-color: var(--clay); border-left-color: var(--clay); background: var(--clay-pale); color: var(--clay); font-weight: 600; }
 
 /* Controls */
 button, input, select { font: inherit; color: inherit; }
@@ -489,8 +498,10 @@ label.line { cursor: pointer; }
 
 @keyframes fade-in { from { opacity: 0; } }
 @keyframes sheet-in { from { opacity: 0; translate: 24px 0; } }
+@keyframes toast-in { from { opacity: 0; translate: 0 -8px; } }
 @media (prefers-reduced-motion: no-preference) {
   .track i, .bar i, .split i, .rank .meter i { transition: width var(--t-morph) var(--ease), height var(--t-morph) var(--ease); }
+  #status.toast:not(:empty) { animation: toast-in var(--t-quick) var(--ease); }
   dialog[open] { animation: sheet-in var(--sheet) var(--ease); }
   dialog[open]::backdrop { animation: fade-in var(--sheet) var(--ease); }
 }

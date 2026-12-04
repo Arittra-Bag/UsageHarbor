@@ -115,13 +115,25 @@ let windowPick = "claude";
 let shell = /Win/.test(navigator.platform) ? "windows" : "posix";
 let windowUseOpen = true;
 let relayDetailsOpen = null;
+let planAccountsOpen = null;
+let toastTimer = null;
 const expanded = new Set();
 const pendingPrices = new Set();
 
 function say(message, isError = false) {
   const status = get("status");
+  clearTimeout(toastTimer);
   status.textContent = message;
   status.classList.toggle("error", isError);
+  if (message) {
+    toastTimer = setTimeout(() => {
+      if (status.textContent === message) {
+        status.textContent = "";
+        status.classList.remove("error");
+      }
+    }, isError ? 5000 : 3200);
+    toastTimer?.unref?.();
+  }
 }
 
 // Runs a window API call with the button disabled and reports the outcome in plain words.
@@ -330,12 +342,21 @@ function renderOverview() {
     : `${plural(missing, "call has", "calls have")} no price yet, so the total leaves ${missing === 1 ? "it" : "them"} out.`);
 
   const plans = state.plans ?? {};
-  const paid = ["anthropic", "openai"].filter(p => plans[p]?.monthly > 0);
+  const planAccounts = state.planAccounts ?? [];
+  const providerMonthly = p => {
+    const mine = planAccounts.filter(a => a.provider === p);
+    if (mine.some(a => a.monthly != null)) {
+      const def = plans[p]?.monthly ?? 0;
+      return mine.reduce((sum, a) => sum + (a.monthly != null ? a.monthly : def), 0);
+    }
+    return plans[p]?.monthly ?? 0;
+  };
+  const paid = ["anthropic", "openai"].filter(p => providerMonthly(p) > 0);
   get("plan-empty").hidden = paid.length > 0;
   get("plan-note").hidden = !paid.length;
   if (paid.length) {
-    const monthly = paid.reduce((sum, p) => sum + plans[p].monthly, 0);
-    const value = paid.reduce((sum, p) => sum + (plans[p].value ?? 0), 0);
+    const monthly = paid.reduce((sum, p) => sum + providerMonthly(p), 0);
+    const value = paid.reduce((sum, p) => sum + (plans[p]?.value ?? 0), 0);
     text("plan-ratio", `${planRatio(value / monthly)}×`);
     const tools = paid.map(p => p === "anthropic" ? "Claude Code" : "Codex").join(" and ");
     text("plan-note", `Your plans cost ${money(monthly)} a month. ${tools} used ${money(value)} at API prices in the last 30 days.`);
@@ -1619,16 +1640,30 @@ function renderBudgets() {
 function renderPlanAccounts() {
   const accounts = state.planAccounts ?? [];
   const box = get("plan-accounts");
-  box.hidden = accounts.length < 2;
-  if (accounts.length < 2) return;
+  const toggle = get("plan-accounts-toggle");
+  const hasMultiple = accounts.length >= 2;
+  toggle.hidden = !hasMultiple;
+  const open = hasMultiple && (planAccountsOpen ?? accounts.some(a => a.monthly != null));
+  toggle.setAttribute("aria-expanded", String(open));
+  toggle.textContent = open ? "Hide per-account pricing" : `Per-account pricing (${accounts.length})`;
+  box.hidden = !open;
+  if (!open) return;
+  const cleanTier = raw => {
+    if (!raw) return "";
+    const slug = String(raw).toLowerCase();
+    if (slug === "prolite") return "Pro Lite";
+    return raw.split("_").map(capital).join(" ");
+  };
   box.replaceChildren(
-    el("p", "note", "Per-account plan pricing overrides the provider default above."),
+    el("p", "note", "Per-account subscription prices override the provider default above."),
     ...accounts.map((acc, i) => {
       const row = el("div", "plan-account-row");
       const meta = el("div", "meta");
       const providerLabel = acc.provider === "anthropic" ? "Claude" : "ChatGPT";
-      const tier = acc.seatTier ? acc.seatTier.split("_").map(capital).join(" ") : "";
-      const title = [providerLabel, acc.orgName || acc.label, tier].filter(Boolean).join(" · ");
+      const tier = cleanTier(acc.seatTier);
+      const org = acc.orgName && acc.orgName.toLowerCase() !== "default" ? acc.orgName
+        : (!tier && acc.label ? acc.label : null);
+      const title = [providerLabel, org, tier].filter(Boolean).join(" · ");
       meta.append(el("b", null, title), el("span", "note", `30-day API value ${money(acc.value)}`));
       const form = el("form");
       form.autocomplete = "off";
@@ -1837,12 +1872,15 @@ const CODEX_ERRORS = { "codex-missing": `Codex was not found on this ${/Mac/.tes
 let accountsKey = null;
 function renderAccounts() {
   const check = state.codexCheck ?? {};
+  const accounts = state.accounts ?? [];
+  const hasCodex = accounts.some(a => a.kind === "codex" && a.found)
+    || (state.sources ?? []).some(s => s.id === "codex" && s.found);
+  get("codex-check-rows").hidden = !hasCodex && !check.enabled;
   get("codex-check").checked = !!check.enabled;
   get("codex-check-now").disabled = !check.enabled;
   text("codex-check-state", !check.enabled ? "Off. Codex limits come from its logs."
     : check.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"]
     : check.lastAt ? `Codex answered ${ago(check.lastAt)}.` : "Checking soon.");
-  const accounts = state.accounts ?? [];
   const key = JSON.stringify(accounts);
   if (key === accountsKey) return;
   accountsKey = key;
@@ -2227,13 +2265,13 @@ get("plans-form").addEventListener("submit", event => {
   }, "Saved what your plans cost.");
 });
 
-get("import-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.importNow(), "Read the latest logs."));
+get("import-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.importNow(), "Logs updated just now."));
 get("auto-prices").addEventListener("change", event => void act(null, () => harbor.setSetting("autoPrices", event.target.checked),
   event.target.checked ? "Prices update once a day." : "Prices stay as they are until you update them."));
-get("update-prices").addEventListener("click", event => void act(event.currentTarget, () => harbor.updatePrices(), "Prices are up to date."));
+get("update-prices").addEventListener("click", event => void act(event.currentTarget, () => harbor.updatePrices(), "Prices updated."));
 // New prices change each row's price and the plan's cost, so the next draw works the suggestions out again.
 get("suggest-update-prices").addEventListener("click", event => void act(event.currentTarget, async () => { await harbor.updatePrices(); suggestedAt = 0; },
-  "Prices are up to date."));
+  "Prices updated."));
 get("project-id").addEventListener("input", () => { projectEdited = true; });
 get("bill-form").addEventListener("submit", event => {
   event.preventDefault();
@@ -2356,8 +2394,14 @@ get("codex-check").addEventListener("change", event => void act(null, () => harb
   event.target.checked ? "The Codex check is on." : "The Codex check is off."));
 get("codex-check-now").addEventListener("click", event => void act(event.currentTarget, async () => {
   const check = await harbor.checkCodexNow();
-  say(check?.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"] : "Codex answered.", !!check?.error);
+  say(check?.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"] : "Codex limits updated.", !!check?.error);
 }));
+get("plan-accounts-toggle").addEventListener("click", () => {
+  const accounts = state.planAccounts ?? [];
+  const current = planAccountsOpen ?? accounts.some(a => a.monthly != null);
+  planAccountsOpen = !current;
+  renderPlanAccounts();
+});
 get("tray-title").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked),
   event.target.checked ? "Today's spend shows in the menu bar." : "Today's spend no longer shows in the menu bar."));
 for (const radio of document.querySelectorAll("[name=tray-title-mode]")) {

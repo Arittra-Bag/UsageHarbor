@@ -164,15 +164,15 @@ test("active sessions strip and Pareto project driver copy render when present",
   assert.ok(get("sheet-body").children.length >= 2, "Drill-down appends breakdown sections under summary facts");
 });
 
-test("Budgets collapses unused relay setup cleanly and renders per-account plan rows", async () => {
+test("Budgets collapses unused relay setup cleanly, collapses uncustomized per-account rows behind toggle, and drives Plan value", async () => {
   const planCalls = [];
   const { app, get } = load({
     setPlan: async (key, value) => { planCalls.push([key, value]); },
   });
   app.state = baseState({
     planAccounts: [
-      { key: "anthropic:default", provider: "anthropic", label: "default", orgName: "Personal", seatTier: "max", monthly: 100, value: 180 },
-      { key: "anthropic:1234567890abcdef", provider: "anthropic", label: "work", orgName: "Acme", seatTier: "team_standard", monthly: 30, value: 45 },
+      { key: "anthropic:default", provider: "anthropic", label: "default", orgName: "Personal", seatTier: "max", monthly: null, value: 180 },
+      { key: "anthropic:1234567890abcdef", provider: "anthropic", label: "work", orgName: "Acme", seatTier: "team_standard", monthly: null, value: 45 },
     ],
   });
   app.render();
@@ -182,6 +182,9 @@ test("Budgets collapses unused relay setup cleanly and renders per-account plan 
   get("relay-details-toggle").listeners.click[0]();
   assert.equal(get("relay-details").hidden, false);
 
+  assert.equal(get("plan-accounts").hidden, true, "Per-account pricing collapses when no overrides are saved");
+  assert.equal(get("plan-accounts-toggle").hidden, false);
+  get("plan-accounts-toggle").listeners.click[0]();
   assert.equal(get("plan-accounts").hidden, false);
   assert.equal(get("plan-accounts").children.length, 3);
   const secondRowForm = get("plan-accounts").children[2].children[1];
@@ -190,6 +193,17 @@ test("Budgets collapses unused relay setup cleanly and renders per-account plan 
   secondRowForm.listeners.submit[0]({ preventDefault() {} });
   await tick();
   assert.deepEqual(planCalls, [["anthropic:1234567890abcdef", 40]]);
+
+  // Custom per-account prices drive Overview's Plan value ratio directly.
+  app.state = baseState({
+    plans: { anthropic: { monthly: null, value: 300 }, openai: { monthly: null, value: 0 } },
+    planAccounts: [
+      { key: "anthropic:default", provider: "anthropic", label: "default", orgName: "Personal", seatTier: "max", monthly: 100, value: 200 },
+      { key: "anthropic:1234567890abcdef", provider: "anthropic", label: "work", orgName: "Acme", seatTier: "team_standard", monthly: 50, value: 100 },
+    ],
+  });
+  app.render();
+  assert.equal(get("plan-ratio").textContent, "2.0×");
 });
 
 test("Settings wires check-updates-now, export-summary modal, and local sync folder", async () => {
@@ -328,4 +342,38 @@ test("renderWindowUse renders dynamic tool tabs and showProject populates observ
   const sheetText = textOf(get("sheet-body"));
   assert.match(sheetText, /claude-opus-5-5: \$14\.20 \(100% across 12 calls\)/);
   assert.match(sheetText, /Main agent \$10\.00 · Subagents \$4\.20/);
+});
+
+test("floating top-right toast styles exist, codex-check hides when Codex is absent, and planAccounts merges seatless default spend", t => {
+  assert.match(css, /#status\.toast\s*\{[\s\S]*position:\s*fixed;\s*top:\s*18px;\s*right:\s*22px;/);
+  assert.match(css, /@keyframes toast-in/);
+
+  const { app, get } = load();
+  app.state = baseState({ accounts: [{ id: "claude-default", kind: "claude", label: "default", isDefault: true, found: true, seats: [] }], codexCheck: { enabled: false } });
+  app.render();
+  assert.equal(get("codex-check-rows").hidden, true);
+  app.state = baseState({
+    accounts: [{ id: "codex-default", kind: "codex", label: "default", isDefault: true, found: true, seats: [] }],
+    codexCheck: { enabled: false },
+  });
+  app.render();
+  assert.equal(get("codex-check-rows").hidden, false);
+
+  const fs = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { openLedger } = require("../desktop/ledger.cjs");
+  const dir = fs.mkdtempSync(join(tmpdir(), "uh-merge-seat-"));
+  const ledger = openLedger(join(dir, "ledger.sqlite"));
+  t.after(() => { ledger.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  ledger.setPricer(() => ({ cost: 5, saved: 0 }));
+  const defSeat = ledger.upsertSeat({ seat: "org-personal-1", source: "claude", account: null, label: "default", orgName: "Personal", seatTier: "max" });
+  const now = new Date("2026-12-04T12:00:00.000Z");
+  ledger.insert([
+    { source: "claude-code", extId: "a1", at: now.toISOString(), provider: "anthropic", model: "claude-opus-5-5", client: "Claude Code", endpoint: "claude-code", status: 200, session: "s1", project: "p", input: 1000, cached: 0, output: 100 },
+    { source: "claude-code", extId: "a2", at: now.toISOString(), provider: "anthropic", model: "claude-opus-5-5", client: "Claude Code", endpoint: "claude-code", status: 200, session: "s2", project: "p", seat: defSeat, input: 1000, cached: 0, output: 100 },
+  ]);
+  const rep = ledger.report({ now, days: 30, timeZone: "UTC" });
+  assert.equal(rep.planAccounts.length, 1);
+  assert.equal(rep.planAccounts[0].orgName, "Personal");
+  assert.equal(rep.planAccounts[0].value, 10);
 });
