@@ -27,6 +27,7 @@
     </nav>
 
     <main>
+      <div class="ambient-flow" aria-hidden="true"></div>
       <div class="page">
         <p id="issue" class="banner warn" role="alert" hidden></p>
         <p id="status" class="toast" role="status" aria-live="polite"></p>
@@ -37,12 +38,15 @@
         <!-- Overview -->
         <section id="view-overview" class="view" aria-labelledby="overview-title">
           <header class="head">
-            <div><p class="kicker" id="today"></p><h1 id="overview-title">Where your AI money went</h1></div>
-            <div class="segmented" role="radiogroup" aria-label="Date range" id="range">
-              <label><input type="radio" name="range" value="1">Today</label>
-              <label><input type="radio" name="range" value="7">7 days</label>
-              <label><input type="radio" name="range" value="30">30 days</label>
-              <label><input type="radio" name="range" value="90">90 days</label>
+            <div><p class="kicker" id="today"></p><h1 id="overview-title">Overview</h1></div>
+            <div class="head-actions">
+              <div class="segmented" role="radiogroup" aria-label="Date range" id="range">
+                <label><input type="radio" name="range" value="1">Today</label>
+                <label><input type="radio" name="range" value="7">7 days</label>
+                <label><input type="radio" name="range" value="30">30 days</label>
+                <label><input type="radio" name="range" value="90">90 days</label>
+              </div>
+              <button type="button" class="btn btn-icon" id="export-summary-btn" aria-label="Share or export summary" title="Share or export summary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg></button>
             </div>
           </header>
           <div id="no-sources" class="banner" hidden>
@@ -70,8 +74,13 @@
             </article>
           </section>
 
+          <section class="card active-strip" id="active-sessions" aria-labelledby="active-title" hidden>
+            <div class="card-head center"><h2 id="active-title">Active now</h2><span class="note">Last 15 minutes</span></div>
+            <div class="active-pills" id="active-list"></div>
+          </section>
+
           <section class="card" id="limits" aria-labelledby="limits-title">
-            <div class="card-head"><h2 id="limits-title">Plan limits</h2><span class="note">Actual where a tool shares its limits, an estimate where it does not</span></div>
+            <div class="card-head"><h2 id="limits-title">Plan limits</h2><span class="note">Live readings where shared, estimates elsewhere</span></div>
             <div class="limit-list" id="limit-list"></div>
           </section>
 
@@ -97,17 +106,25 @@
               </div>
               <p class="note" id="switch-session"></p>
               <div class="snippet" id="switch-body">
-                <div class="card-head center">
-                  <h3>Run this in your own terminal</h3>
-                  <div class="segmented" role="radiogroup" aria-label="System for the command">
-                    <label><input type="radio" name="switch-shell" value="posix">macOS and Linux</label>
-                    <label><input type="radio" name="switch-shell" value="windows">Windows</label>
+                <div class="switch-step">
+                  <div class="step-head">
+                    <div class="step-title"><span class="step-badge" aria-hidden="true">1</span><h3>Copy session file</h3></div>
+                    <button type="button" class="btn primary small" id="switch-copy">Copy to target</button>
                   </div>
+                  <p class="note" id="switch-copied"></p>
                 </div>
-                <div class="code"><pre class="mono" id="switch-command"></pre><button type="button" class="btn small" data-copy="switch-command" aria-label="Copy the command">Copy</button></div>
-                <p class="banner warn" id="switch-cross" hidden>The whole conversation moves into the other account's organization. Its retention, training and admin rules apply from then on, earlier thinking may be dropped, and the first reply may cost more.</p>
-                <ul class="notes" id="switch-notes"></ul>
-                <div class="actions"><button type="button" class="btn" id="switch-copy">Copy the session file first</button><span class="note" id="switch-copied"></span></div>
+                <div class="switch-step">
+                  <div class="step-head">
+                    <div class="step-title"><span class="step-badge" aria-hidden="true">2</span><h3>Resume in your terminal</h3></div>
+                    <div class="segmented" role="radiogroup" aria-label="System for the command">
+                      <label><input type="radio" name="switch-shell" value="posix">macOS and Linux</label>
+                      <label><input type="radio" name="switch-shell" value="windows">Windows</label>
+                    </div>
+                  </div>
+                  <div class="code"><pre class="mono" id="switch-command"></pre><button type="button" class="btn small" data-copy="switch-command" aria-label="Copy the command">Copy</button></div>
+                  <p class="banner warn" id="switch-cross" hidden>Moves this conversation into the other account's organization. Their admin and retention rules apply from then on.</p>
+                  <ul class="notes" id="switch-notes"></ul>
+                </div>
               </div>
             </div>
           </section>
@@ -115,34 +132,39 @@
           <section class="card" id="window-use" aria-labelledby="window-use-title">
             <div class="card-head center">
               <div><h2 id="window-use-title">What used this window</h2><p class="note" id="window-use-note"></p></div>
-              <div class="segmented" role="radiogroup" aria-label="Plan window" id="window-switch">
-                <label><input type="radio" name="window" value="claude">Claude</label>
-                <label><input type="radio" name="window" value="codex">Codex</label>
+              <div class="actions">
+                <div class="segmented" role="radiogroup" aria-label="Plan window" id="window-switch">
+                  <label><input type="radio" name="window" value="claude">Claude</label>
+                  <label><input type="radio" name="window" value="codex">Codex</label>
+                </div>
+                <button type="button" class="btn small collapse-btn" id="window-use-toggle" aria-expanded="true" aria-controls="window-use-content">Hide</button>
               </div>
             </div>
-            <p class="empty" id="window-use-empty" hidden>Nothing has used a plan window yet. After your next Claude Code or Codex session, the sessions, projects and models that used it show up here.</p>
-            <div id="window-use-body" class="window-use">
-              <p class="mid" id="window-cost"></p>
-              <div class="trio">
-                <div><h3>Top sessions</h3><ol class="rank" id="window-sessions"></ol></div>
-                <div><h3>Projects</h3><ol class="rank" id="window-projects"></ol></div>
-                <div><h3>Models</h3><ol class="rank" id="window-models"></ol></div>
-              </div>
-              <div id="agent-share" class="agent-share">
-                <h3 id="agent-title">Main agent and subagents</h3>
-                <div class="split" id="agent-bar" role="img" aria-labelledby="agent-title agent-legend"><i class="main"></i><i class="sub"></i></div>
-                <p class="note" id="agent-legend"></p>
-              </div>
-              <div>
-                <h3>Costly cache misses</h3>
-                <p class="note">A cache miss sends the whole conversation again at the full input price, up to ten times what the cached copy costs, which usually happens after a pause of more than a few minutes or a change of model.</p>
-                <div class="scroll" id="misses-wrap">
-                  <table>
-                    <thead><tr><th scope="col">Time</th><th scope="col">Session</th><th scope="col">Model</th><th scope="col" class="num">Input</th><th scope="col" class="num">From cache</th><th scope="col" class="num">Cost</th></tr></thead>
-                    <tbody id="misses"></tbody>
-                  </table>
+            <div id="window-use-content">
+              <p class="empty" id="window-use-empty" hidden>Nothing has used a plan window yet. After your next session, the sessions, projects and models that used it show up here.</p>
+              <div id="window-use-body" class="window-use">
+                <p class="mid" id="window-cost"></p>
+                <div class="trio">
+                  <div><h3>Top sessions</h3><ol class="rank" id="window-sessions"></ol></div>
+                  <div><h3>Projects</h3><ol class="rank" id="window-projects"></ol></div>
+                  <div><h3>Models</h3><ol class="rank" id="window-models"></ol></div>
                 </div>
-                <p class="empty" id="misses-empty" hidden>No costly cache misses in this window.</p>
+                <div id="agent-share" class="agent-share">
+                  <h3 id="agent-title">Main agent and subagents</h3>
+                  <div class="split" id="agent-bar" role="img" aria-labelledby="agent-title agent-legend"><i class="main"></i><i class="sub"></i></div>
+                  <p class="note" id="agent-legend"></p>
+                </div>
+                <div>
+                  <h3>Costly cache misses</h3>
+                  <p class="note">A cache miss sends the whole conversation again at the full input price, up to ten times what the cached copy costs, which usually happens after a pause of more than a few minutes or a change of model.</p>
+                  <div class="scroll" id="misses-wrap">
+                    <table>
+                      <thead><tr><th scope="col">Time</th><th scope="col">Session</th><th scope="col">Model</th><th scope="col" class="num">Input</th><th scope="col" class="num">From cache</th><th scope="col" class="num">Cost</th></tr></thead>
+                      <tbody id="misses"></tbody>
+                    </table>
+                  </div>
+                  <p class="empty" id="misses-empty" hidden>No costly cache misses in this window.</p>
+                </div>
               </div>
             </div>
           </section>
@@ -167,7 +189,7 @@
               <button type="button" class="show-all" id="models-more" aria-controls="models" hidden></button>
             </section>
             <section class="card" aria-labelledby="projects-title">
-              <div><h2 id="projects-title">By project</h2><p class="note">The folder each session ran in</p></div>
+              <div><h2 id="projects-title">By project</h2><p class="note" id="projects-note">The folder each session ran in</p></div>
               <ol class="rank" id="projects"></ol>
               <button type="button" class="show-all" id="projects-more" aria-controls="projects" hidden></button>
             </section>
@@ -240,37 +262,49 @@
           <header class="head"><div><p class="kicker">Plans and daily limits</p><h1 id="budgets-title">Budgets</h1></div></header>
 
           <section class="card" aria-labelledby="plans-title">
-            <div><h2 id="plans-title">What your plans cost</h2><p class="note">Used only for the plan value on the overview. Leave blank if you pay per token.</p></div>
+            <div class="card-head top">
+              <div class="prose">
+                <h2 id="plans-title">What your plans cost</h2>
+                <p class="note">Monthly subscription prices used only to calculate Plan value on Overview — not spending caps. Leave blank if you pay per token.</p>
+              </div>
+              <button type="button" class="btn small collapse-btn" id="plan-accounts-toggle" aria-expanded="false" aria-controls="plan-accounts" hidden>Per-account pricing</button>
+            </div>
             <form id="plans-form" class="row-form" autocomplete="off">
               <label class="field">Claude, per month<span class="dollar">$<input type="number" id="plan-anthropic" min="0" max="100000" step="1" placeholder="None"></span></label>
               <label class="field">ChatGPT, per month<span class="dollar">$<input type="number" id="plan-openai" min="0" max="100000" step="1" placeholder="None"></span></label>
               <button type="submit" class="btn">Save</button>
             </form>
+            <div id="plan-accounts" class="plan-accounts-list" hidden></div>
           </section>
 
           <section class="card" aria-labelledby="relay-title">
             <div class="card-head top">
               <div class="prose">
                 <h2 id="relay-title">Local relay</h2>
-                <p class="note">Point an app at this address and it keeps using its own key. Usage Harbor counts every call and stops an app once it reaches its daily limit. Subscription sign-ins need nothing here: they are read from logs.</p>
+                <p class="note">Optional HTTP proxy for apps using your own API keys. Enforces daily spend caps. Subscription sign-ins need nothing here.</p>
               </div>
-              <label class="switch">Relay on<input type="checkbox" role="switch" id="relay-on"></label>
+              <div class="actions">
+                <button type="button" class="btn small collapse-btn" id="relay-details-toggle" aria-expanded="true" aria-controls="relay-details">Hide setup</button>
+                <label class="switch">Relay on<input type="checkbox" role="switch" id="relay-on"></label>
+              </div>
             </div>
             <p id="relay-state" class="note"></p>
-            <div class="urls" id="relay-urls">
-              <div class="url"><label for="url-openai">OpenAI base URL</label><input id="url-openai" class="mono" readonly><button type="button" class="btn" data-copy="url-openai" aria-label="Copy OpenAI base URL">Copy</button></div>
-              <div class="url"><label for="url-anthropic">Anthropic base URL</label><input id="url-anthropic" class="mono" readonly><button type="button" class="btn" data-copy="url-anthropic" aria-label="Copy Anthropic base URL">Copy</button></div>
-            </div>
-            <div class="snippet" id="relay-snippet">
-              <div class="card-head center">
-                <h3 id="connect-title">Connect a script or a terminal tool</h3>
-                <div class="segmented" role="radiogroup" aria-label="System">
-                  <label><input type="radio" name="shell" value="posix">macOS and Linux</label>
-                  <label><input type="radio" name="shell" value="windows">Windows</label>
-                </div>
+            <div id="relay-details">
+              <div class="urls" id="relay-urls">
+                <div class="url"><label for="url-openai">OpenAI base URL</label><input id="url-openai" class="mono" readonly><button type="button" class="btn" data-copy="url-openai" aria-label="Copy OpenAI base URL">Copy</button></div>
+                <div class="url"><label for="url-anthropic">Anthropic base URL</label><input id="url-anthropic" class="mono" readonly><button type="button" class="btn" data-copy="url-anthropic" aria-label="Copy Anthropic base URL">Copy</button></div>
               </div>
-              <div class="code"><pre class="mono" id="connect-snippet"></pre><button type="button" class="btn small" data-copy="connect-snippet" aria-label="Copy the lines to connect a script">Copy</button></div>
-              <p class="note">Your existing API key stays where it is. Name an app by sending the header x-usage-harbor-client.</p>
+              <div class="snippet" id="relay-snippet">
+                <div class="card-head center">
+                  <h3 id="connect-title">Connect a script or a terminal tool</h3>
+                  <div class="segmented" role="radiogroup" aria-label="System">
+                    <label><input type="radio" name="shell" value="posix">macOS and Linux</label>
+                    <label><input type="radio" name="shell" value="windows">Windows</label>
+                  </div>
+                </div>
+                <div class="code"><pre class="mono" id="connect-snippet"></pre><button type="button" class="btn small" data-copy="connect-snippet" aria-label="Copy the lines to connect a script">Copy</button></div>
+                <p class="note">Your existing API key stays where it is. Name an app by sending the header x-usage-harbor-client.</p>
+              </div>
             </div>
           </section>
 
@@ -322,7 +356,7 @@
           <section class="card" id="accounts" aria-labelledby="accounts-title">
             <div><h2 id="accounts-title">Accounts</h2><p class="note">Each Claude Code and Codex folder on this computer and the account it is signed in to. The email shows only here.</p></div>
             <ul class="list" id="account-list"></ul>
-            <div class="rows">
+            <div class="rows" id="codex-check-rows">
               <label class="line"><span>Codex check<span class="note block">Opt-in. Runs your own Codex about every 15 minutes while this window is open and asks it for your plan limits.</span></span><input type="checkbox" role="switch" id="codex-check"></label>
               <div class="line"><span class="note" id="codex-check-state" role="status"></span><button type="button" class="btn" id="codex-check-now">Check now</button></div>
             </div>
@@ -384,6 +418,16 @@
             <p class="note" id="bill-report"></p>
           </section>
 
+          <section class="card" id="sync-card" aria-labelledby="sync-title">
+            <div><h2 id="sync-title">Local folder sync <span class="optional">Optional</span></h2>
+              <p class="note">Write an anonymized 30-day device snapshot to a folder you sync yourself (such as iCloud Drive, Dropbox, or Syncthing). Peer totals appear here with no cloud account.</p></div>
+            <div class="rows">
+              <div class="line"><span class="note" id="sync-folder-path">Not configured.</span>
+                <span class="actions"><button type="button" class="btn small" id="sync-choose">Choose folder</button><button type="button" class="btn small" id="sync-now" hidden>Sync now</button><button type="button" class="btn small" id="sync-clear" hidden>Stop</button></span></div>
+              <p class="note" id="sync-peers-note"></p>
+            </div>
+          </section>
+
           <section class="card" aria-labelledby="general-title">
             <h2 id="general-title">General</h2>
             <div class="rows">
@@ -394,8 +438,15 @@
               </div></div>
               <label class="line"><span>Open Usage Harbor when I log in<span class="note block" id="login-note" hidden>Not available on this system.</span></span><input type="checkbox" role="switch" id="open-at-login"></label>
               <label class="line"><span>Show today's spend in the menu bar</span><input type="checkbox" role="switch" id="tray-title"></label>
-              <label class="line"><span>Check for updates<span class="note block">Looks for a newer release when the app starts, every hour and when the computer wakes. Nothing about your usage is sent.</span></span><input type="checkbox" role="switch" id="check-updates"></label>
-              <div class="line"><span>Your data</span><span class="actions"><button type="button" class="btn" id="export-csv">Export CSV</button><button type="button" class="btn" id="show-folder">Show folder</button></span></div>
+              <div class="line"><span id="tray-mode-label">Menu bar readout</span><div class="segmented" role="radiogroup" aria-labelledby="tray-mode-label" id="tray-mode">
+                <label><input type="radio" name="tray-title-mode" value="cost">Cost</label>
+                <label><input type="radio" name="tray-title-mode" value="limit">Limit %</label>
+                <label><input type="radio" name="tray-title-mode" value="both">Both</label>
+                <label><input type="radio" name="tray-title-mode" value="off">Off</label>
+              </div></div>
+              <div class="line"><label for="check-updates"><span>Check for updates<span class="note block">Looks for a newer release when the app starts, every hour and when the computer wakes. Nothing about your usage is sent.</span></span></label>
+                <span class="actions"><button type="button" class="btn small" id="check-updates-now">Check now</button><input type="checkbox" role="switch" id="check-updates"></span></div>
+              <div class="line"><span>Your data</span><span class="actions"><button type="button" class="btn" id="settings-export-summary">Export summary</button><button type="button" class="btn" id="export-csv">Export CSV</button><button type="button" class="btn" id="show-folder">Show folder</button></span></div>
               <div class="line"><span>Would you miss Usage Harbor?<span class="note block">A few quick questions on GitHub help decide what comes next.</span></span><button type="button" class="btn" id="settings-survey">Answer on GitHub</button></div>
               <p class="line note" id="trademarks">Tool names and logos belong to their owners and only name each tool. Usage Harbor is not affiliated with or endorsed by any of them.</p>
               <p class="line note" id="version"></p>
@@ -414,6 +465,19 @@
         <p class="toast error" id="folder-error" role="alert"></p>
         <div class="actions"><button type="button" class="btn" commandfor="folder-sheet" command="close">Cancel</button><button type="submit" class="btn primary">Choose folder</button></div>
       </form>
+    </dialog>
+
+    <dialog id="export-sheet" class="sheet" closedby="any" aria-labelledby="export-title">
+      <div class="sheet-body">
+        <div><h2 id="export-title" tabindex="-1">Export summary</h2><p class="note">Anonymized totals, models, and limits only. Never includes emails, folders, or prompts.</p></div>
+        <pre class="mono export-preview" id="export-preview"></pre>
+        <div class="actions">
+          <button type="button" class="btn small" id="export-copy-md">Copy Markdown</button>
+          <button type="button" class="btn small" id="export-save-md">Save .md</button>
+          <button type="button" class="btn small" id="export-save-json">Save .json</button>
+          <button type="button" class="btn small" commandfor="export-sheet" command="close">Close</button>
+        </div>
+      </div>
     </dialog>
 
     <dialog id="sheet" class="sheet slide-over" closedby="any" aria-labelledby="sheet-title">

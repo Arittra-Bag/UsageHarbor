@@ -13,15 +13,25 @@ const CHUNK = 1024 * 1024;
 // Wider than the fields JSONL lines often end with alike, so a rewrite that lands on the same line end is still caught.
 const TAIL = 1024;
 
-function listFiles(root, suffixes) {
-  try {
-    return fs.readdirSync(root, { recursive: true })
-      .filter((name) => suffixes.some((suffix) => name.endsWith(suffix)))
-      .map((name) => path.join(root, name))
-      .sort();
-  } catch {
-    return [];
+function listFiles(root, suffixes, onError) {
+  const found = [];
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (error) {
+      onError?.(error, dir);
+      continue;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) stack.push(full);
+      else if (suffixes.some((suffix) => full.endsWith(suffix))) found.push(full);
+    }
   }
+  return found.sort();
 }
 
 // True when file sits somewhere below dir.
@@ -36,7 +46,8 @@ function inside(dir, file) {
 function collect(roots, suffixes, only) {
   const accounts = new Map();
   for (const { dir, account } of roots) {
-    const files = only ? only.filter((file) => inside(dir, file) && suffixes.some((suffix) => file.endsWith(suffix))) : listFiles(dir, suffixes);
+    const files = only ? only.filter((file) => inside(dir, file) && suffixes.some((suffix) => file.endsWith(suffix)))
+      : listFiles(dir, suffixes, () => { accounts.partialError = true; });
     for (const file of files) if (!accounts.has(file)) accounts.set(file, account ?? null);
   }
   return accounts;
@@ -143,8 +154,96 @@ function count(value) {
   return Number.isSafeInteger(value) && value >= 0 ? value : null;
 }
 
+function trimEndSlashes(value) {
+  let end = value.length;
+  while (end > 0 && (value[end - 1] === '/' || value[end - 1] === '\\')) end--;
+  return value.slice(0, end);
+}
+
+// Conservative check for user home roots (/Users/name, /home/name, /root, C:\Users\name, or drive roots)
+// so home-scoped containers like ~/.t3/worktrees/<repo>/<wt> resolve to <repo> instead of the user folder.
+function isHomeDir(parts, prefixLen) {
+  if (prefixLen <= 0) return false;
+  if (/^[a-z]:$/i.test(parts[0])) {
+    if (prefixLen === 1) return true;
+    return prefixLen === 3 && parts[1].toLowerCase() === 'users';
+  }
+  return (prefixLen === 2 && (parts[0] === 'Users' || parts[0] === 'home')) || (prefixLen === 1 && parts[0] === 'root');
+}
+
+const GENERIC_ROOT_DIRS = new Set(['desktop', 'documents', 'downloads', 'projects', 'repos', 'workspace', 'workspaces', 'code', 'dev', 'tmp']);
+
+function isGenericRoot(parts) {
+  if (parts.length <= 1) return true;
+  if (isHomeDir(parts, parts.length)) return true;
+  return isHomeDir(parts, parts.length - 1) && GENERIC_ROOT_DIRS.has(parts[parts.length - 1].toLowerCase());
+}
+
+function normalizedParts(cwd) {
+  if (typeof cwd !== 'string' || !cwd) return [];
+  const clean = trimEndSlashes(cwd);
+  return clean ? clean.split(/[\\/]+/).filter(Boolean) : [];
+}
+
+function isSubpath(rootParts, childParts) {
+  if (!rootParts.length || childParts.length < rootParts.length) return false;
+  for (let i = 0; i < rootParts.length; i++) {
+    if (rootParts[i] !== childParts[i]) return false;
+  }
+  return true;
+}
+
 function project(cwd) {
-  return typeof cwd === 'string' && cwd ? path.basename(cwd.replace(/[\\/]+$/, '')) || null : null;
+  const parts = normalizedParts(cwd);
+  if (!parts.length) return null;
+  const lower = parts.map((part) => part.toLowerCase());
+
+  for (let i = 0; i < parts.length; i++) {
+    const seg = lower[i];
+    const after = parts.slice(i + 1);
+    if (seg === 'worktrees' && after.length >= 1) {
+      const prev = i > 0 ? lower[i - 1] : null;
+      // Central Codex worktrees under home: ~/.codex/worktrees/<hash-or-slug>/<repo>[/...] -> <repo>
+      if (prev === '.codex' && i - 1 > 0 && isHomeDir(parts, i - 1) && after.length >= 2) {
+        return after[1] || null;
+      }
+      // Central Codex worktrees on custom roots: .../.codex/worktrees/<hex-hash>/<repo>[/...] -> <repo>
+      if (prev === '.codex' && after.length >= 2 && /^[a-f0-9]{4,16}$/i.test(after[0])) {
+        return after[1] || null;
+      }
+      // Hidden tool worktree directories (.claude/worktrees, .codex/worktrees, .t3/worktrees, .cursor/worktrees, .git/worktrees)
+      if (['.claude', '.codex', '.t3', '.cursor', '.git'].includes(prev)) {
+        if (i - 1 > 0 && !isHomeDir(parts, i - 1) && parts[i - 2]) return parts[i - 2];
+        if (after[0]) return after[0];
+      }
+      // In-repo <repo>/worktrees/<branch> vs home ~/worktrees/<repo>/<branch>
+      if (i > 0 && !isHomeDir(parts, i) && parts[i - 1]) return parts[i - 1];
+      if (i > 0 && isHomeDir(parts, i) && after[0]) return after[0];
+    }
+    if ((seg === '.worktrees' || seg === 'wt' || seg === '.wt') && after.length >= 1) {
+      if (i > 0 && !isHomeDir(parts, i) && parts[i - 1]) return parts[i - 1];
+      if (i > 0 && isHomeDir(parts, i) && after[0]) return after[0];
+    }
+    if ((seg === '.claude-worktrees' || seg === 'claude-worktrees') && after[0]) {
+      return after[0];
+    }
+    if (seg === 'workspaces' && i > 0 && lower[i - 1] === 'conductor' && after[0]) {
+      return after[0];
+    }
+  }
+  return parts[parts.length - 1] || null;
+}
+
+// Anchors mid-session directory switches into subdirectories (like wt/<branch> or research_notes/<dir>)
+// back to the session's initial project folder when that root is a real repository directory.
+function sessionProject(cwd, rootCwd) {
+  if (!rootCwd || !cwd) return project(cwd);
+  const rootParts = normalizedParts(rootCwd);
+  const childParts = normalizedParts(cwd);
+  if (rootParts.length && childParts.length && !isGenericRoot(rootParts) && isSubpath(rootParts, childParts)) {
+    return project(rootCwd);
+  }
+  return project(cwd);
 }
 
 // Device and inode as BigInt strings tell a replaced file from an appended one without losing precision.
@@ -205,6 +304,7 @@ function newSummary(id, name, roots) {
 // .jsonl.zst files cannot be resumed mid-stream, so they are read whole whenever their size or mtime changes.
 // accounts: optional Map of file to the label of the extra folder it came from.
 async function importFiles({ source, files, state, commit, summary, onProgress, limits, accounts }) {
+  if (accounts?.partialError) summary.error ||= 'Some log folders could not be read.';
   if (!files.length) return;
   const canUnzip = typeof zlib.createZstdDecompress === 'function';
   let done = 0;
@@ -291,6 +391,7 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
 // keeps its old state and is tried again next run; the source skips bad entries one by one through skip(). stamp names
 // the state of another file the source reads with this one, so a change there reads this file again.
 async function importJsonFiles({ source, files, state, commit, summary, onProgress, accounts }) {
+  if (accounts?.partialError) summary.error ||= 'Some log folders could not be read.';
   let done = 0;
   for (const file of files) {
     done++;
@@ -378,6 +479,6 @@ async function importSessionTotals({ file, account }, { state, commit, summary }
 }
 
 module.exports = {
-  HEAD, BATCH, MAX_LINE, listFiles, exists, inside, collect, extraRoots, scanLines, importFiles, importJsonFiles, iso, count, project,
+  HEAD, BATCH, MAX_LINE, listFiles, exists, inside, collect, extraRoots, scanLines, importFiles, importJsonFiles, iso, count, project, sessionProject,
   newSummary, limitTracker, NO_LIMITS, identityOf, seatHash, importSessionTotals,
 };

@@ -1,6 +1,6 @@
 "use strict";
 const { join, dirname, resolve, delimiter } = require("node:path");
-const { homedir, tmpdir } = require("node:os");
+const { homedir, hostname, tmpdir } = require("node:os");
 const { randomUUID, createHash } = require("node:crypto");
 const { accessSync, chmodSync, constants: fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch, writeFileSync, renameSync } = require("node:fs");
 const { mkdtemp, rm } = require("node:fs/promises");
@@ -23,6 +23,8 @@ const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
+const exporter = require("./export.cjs");
+const sync = require("./sync.cjs");
 
 // Tests point these at a temporary profile, a free port and a fixture home folder.
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
@@ -62,11 +64,13 @@ const keepsRunning = process.platform !== "linux";
 const canWatch = process.platform !== "linux";
 // Only installed builds register a login item, so a development run never adds Electron itself.
 const loginItemSupported = (process.platform === "darwin" || process.platform === "win32") && app.isPackaged;
-const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, autoPrices: true, relayPaused: false,
+const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, trayTitleMode: null, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
-  codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {} };
+  codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {},
+  pricedBy: null, syncFolder: null, deviceId: null };
 const THEMES = ["system", "light", "dark"];
+const TRAY_MODES = ["cost", "limit", "both", "off"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const money = value => dollars.format(value || 0);
@@ -112,6 +116,7 @@ let codexCheck = { lastAt: null, error: null };
 const homeSeats = new Map();
 // The last Suggestions answer and what it was worked out from.
 let suggestionsKept = null;
+let syncStatus = null;
 const capped = new Set();
 // Server id to its running sync.
 const syncing = new Map();
@@ -248,17 +253,17 @@ async function installUpdate() {
 }
 
 // Tells the person about a newer release. Downloading and installing it waits for their click.
-async function checkForUpdate(every = UPDATES_EVERY) {
-  if (!settings.checkUpdates || Date.now() - settings.updatesCheckedAt < every) return;
+async function checkForUpdate(every = UPDATES_EVERY, { force = false } = {}) {
+  if (!force && (!settings.checkUpdates || Date.now() - settings.updatesCheckedAt < every)) return { checked: false, skipped: true };
   saveSettings({ updatesCheckedAt: Date.now() });
   try {
     const response = await fetch("https://api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest", {
       headers: { accept: "application/vnd.github+json", "user-agent": "UsageHarbor" }, signal: AbortSignal.timeout(15000),
     });
-    if (!response.ok) return;
+    if (!response.ok) return { checked: false, update: null, upToDate: false, error: `GitHub answered ${response.status}.` };
     const release = await response.json();
     // Turning checks off while this waited clears the notice, which this answer must not bring back.
-    if (!settings.checkUpdates) return;
+    if (!force && !settings.checkUpdates) return { checked: false, skipped: true };
     const latest = String(release.tag_name || "").replace(/^v/, "");
     const url = String(release.html_url || "");
     const newer = isNewer(latest, version) && url.startsWith(RELEASES);
@@ -266,7 +271,8 @@ async function checkForUpdate(every = UPDATES_EVERY) {
     // A Store install updates through the Store, so it is never offered the NSIS installer.
     const download = newer && !process.windowsStore ? installerFor(release.assets, process.platform, app.runningUnderARM64Translation ? "arm64" : process.arch) : null;
     const sums = download ? sumsFor(release.assets) : null;
-    saveSettings({ latestRelease: newer ? { version: latest, url, download, sums } : null });
+    const nextRelease = newer ? { version: latest, url, download, sums } : null;
+    saveSettings({ latestRelease: nextRelease });
     // One system notification per new version, so a person who lives in the menu bar still hears of it.
     if (newer && settings.notifiedRelease !== latest) {
       saveSettings({ notifiedRelease: latest });
@@ -275,13 +281,34 @@ async function checkForUpdate(every = UPDATES_EVERY) {
         const restart = Boolean(sums && canRestart());
         updateNote = new Notification({ title: `Usage Harbor ${latest} is out`,
           body: restart ? "Open Usage Harbor to update and restart." : download ? "Click to download the installer for this computer." : "Click to see what is new." });
-        updateNote.on("click", () => (restart ? showWindow() : void openUpdate().catch(() => {})));
+        updateNote.on?.("click", () => (restart ? showWindow() : void openUpdate().catch(() => {})));
         updateNote.show();
       }
     }
     refreshSummary();
     notify();
-  } catch { /* Offline or rate limited. The next check tries again. */ }
+    return { checked: true, update: nextRelease, upToDate: !newer, error: null };
+  } catch (error) {
+    /* Offline or rate limited. The next check tries again. */
+    return { checked: false, update: null, upToDate: false, error: error?.message || "Could not reach GitHub." };
+  }
+}
+
+function syncFolderNow() {
+  if (!settings.syncFolder) {
+    syncStatus = null;
+    return null;
+  }
+  try {
+    const report30d = ledger.report({ now: new Date(), days: 30, timeZone });
+    const own = sync.writeDeviceSnapshot(settings.syncFolder, { deviceId: settings.deviceId, label: hostname(), report30d });
+    const peers = sync.readPeerSnapshots(settings.syncFolder, own.hash);
+    syncStatus = { ...peers, ownUpdatedAt: own.updatedAt, error: null };
+  } catch (error) {
+    syncStatus = { peers: [], peerCount: 0, combined30dCost: 0, lastSyncAt: null, error: error?.message || "Sync failed." };
+  }
+  notify();
+  return syncStatus;
 }
 
 // Every SQLite read touches the database's -shm file, so counting it would start a read every 20 seconds forever.
@@ -340,11 +367,13 @@ function runImporter(only) {
       const prefix = STATE_PREFIXES[source.id];
       if (prefix && !source.disabled && source.found && !source.error && Array.isArray(source.keys)) ledger.pruneStates([prefix], source.keys);
     }
+    ledger.finishProjectRepair();
     // The key lists can hold thousands of paths, so they stay out of what the window is sent.
     importSummary = { ...summary, sources: summary.sources.map(({ keys, ...source }) => source) };
     importError = null;
     readAccounts();
     watchRoots(summary);
+    if (settings.syncFolder) syncFolderNow();
   }).catch(error => {
     importError = "Reading logs failed: " + error.message;
   }).finally(() => {
@@ -616,8 +645,9 @@ function refreshSummary() {
     // A source where only other seats have readings has nothing to say about the default account.
     const limits = Object.fromEntries(Object.entries(today.limits).map(([source, limit]) => [source, limit?.kind === "none" ? null : limit]));
     const update = settings.latestRelease && isNewer(settings.latestRelease.version, version) ? settings.latestRelease.version : null;
+    const titleMode = settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off");
     tray.update({ today: today.totals.cost, tools: today.tools, limits, update, restart: Boolean(update && settings.latestRelease.sums && canRestart()),
-      relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle });
+      relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle, titleMode });
   }
   const parts = [`Today ${money(today.totals.cost)}`];
   for (const [source, label] of LIMIT_LABELS) {
@@ -773,11 +803,13 @@ function state(range) {
       ? { ...settings.latestRelease, restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
     survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
-      openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle, autoPrices: settings.autoPrices,
+      openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
+      trayTitleMode: settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off"), autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
       alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
-      theme: settings.theme,
+      theme: settings.theme, syncFolder: settings.syncFolder,
     },
+    sync: syncStatus,
     issue: ledgerIssue || importError,
   };
 }
@@ -789,6 +821,12 @@ function setSetting(name, value) {
     nativeTheme.themeSource = value;
     return notify();
   }
+  if (name === "trayTitleMode") {
+    if (!TRAY_MODES.includes(value)) throw new Error("Unknown menu bar mode.");
+    saveSettings({ trayTitleMode: value, trayTitle: value !== "off" });
+    notify();
+    return refreshSummary();
+  }
   if (typeof value !== "boolean") throw new Error("Unknown setting.");
   if (name.startsWith("source:")) {
     const id = name.slice(7);
@@ -796,7 +834,8 @@ function setSetting(name, value) {
     saveSettings({ sources: { ...settings.sources, [id]: value } });
     if (value) void importNow();
   } else if (["openAtLogin", "trayTitle", "autoPrices", "relayPaused", "checkUpdates", "codexCheck", "surveyDismissed"].includes(name)) {
-    saveSettings({ [name]: value });
+    const extra = name === "trayTitle" ? { trayTitleMode: value ? "cost" : "off" } : {};
+    saveSettings({ [name]: value, ...extra });
     if (name === "openAtLogin" && settings.onboarded) applyLoginItem();
     if (name === "autoPrices" && value) void refreshPrices(false);
     if (name === "checkUpdates") saveSettings(value ? { updatesCheckedAt: 0 } : { latestRelease: null });
@@ -823,6 +862,7 @@ async function initialize() {
   } catch { /* No server was ever added. */ }
   // Settings from 1.0.5 have no first-run time, so the week before the survey prompt starts at the upgrade.
   if (!settings.firstRunAt) saveSettings({ firstRunAt: Date.now() });
+  if (!settings.deviceId) saveSettings({ deviceId: randomUUID() });
   // Set before the first window so its first frame already has the chosen theme.
   nativeTheme.themeSource = THEMES.includes(settings.theme) ? settings.theme : "system";
   // The macOS glass sidebar needs a clear window: a solid background would cover it until the next restart.
@@ -831,8 +871,10 @@ async function initialize() {
   secrets = openSecrets(join(directory, "secrets.json"));
   ledger = openLedger(join(directory, "usage.sqlite"));
   loadPrices();
-  // An upgraded 1.0.3 ledger has calls without a stored cost, so price them all once.
-  usePrices(ledger.needsReprice() ? null : []);
+  // An upgraded 1.0.3 ledger or an app version change reprices stored calls once, so new bundled prices apply.
+  const fullReprice = ledger.needsReprice() || settings.pricedBy !== version;
+  usePrices(fullReprice ? null : []);
+  if (fullReprice) saveSettings({ pricedBy: version });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     // The Mac File menu holds Close Window, so Cmd+W closes the window as in every other Mac app.
     ...(process.platform === "darwin" ? [{ role: "appMenu" }, { role: "fileMenu" }] : []),
@@ -1051,8 +1093,29 @@ async function initialize() {
     const now = Date.now();
     const opts = { ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString()), project, prices: catalog.models, now, timeZone,
       locale: app.getLocale() || undefined };
+    const byModel = new Map();
+    let totalCost = 0;
+    let mainCost = 0;
+    let subagentCost = 0;
+    for (const call of opts.calls) {
+      if (call.project !== project) continue;
+      const cost = call.cost ?? 0;
+      totalCost += cost;
+      if (call.agent === "subagent") subagentCost += cost;
+      else if (call.agent != null) mainCost += cost;
+      if (!call.model) continue;
+      const key = `${call.source ?? ""}\n${call.model}`;
+      const entry = byModel.get(key) ?? byModel.set(key, { model: call.model, source: call.source, calls: 0, cost: 0 }).get(key);
+      if (call.granularity !== "session") entry.calls++;
+      entry.cost += cost;
+    }
+    const models = [...byModel.values()]
+      .sort((a, b) => b.cost - a.cost || b.calls - a.calls)
+      .slice(0, 6)
+      .map(m => ({ ...m, share: totalCost > 0 ? m.cost / totalCost : 0 }));
     return { cards: [planner.planHeadroom, planner.runway, planner.modelMix, planner.handoff, planner.cacheWaste]
-      .map(card => card(opts)).filter(Boolean), pick: planner.autoPick(opts) };
+      .map(card => card(opts)).filter(Boolean), pick: planner.autoPick(opts), models,
+      subagentSummary: { mainCost, subagentCost } };
   });
   // The Suggestions tab asks when it opens and again while it stays open, never on the refresh path. Local rows only.
   // Working them out reads 30 days of calls, so the answer is kept until the ledger, the prices, the alert marks, the
@@ -1082,6 +1145,39 @@ async function initialize() {
   handler("open-release-notes", () => openUpdate(false));
   handler("open-release", () => openUpdate());
   handler("install-update", () => installUpdate());
+  handler("check-updates-now", () => checkForUpdate(0, { force: true }));
+  handler("session-detail", (sessionId, source) => ledger.sessionDetail(sessionId, source));
+  handler("export-summary", async (format = "markdown", span = 30, save = true) => {
+    const kind = format === "json" ? "json" : "markdown";
+    const days = [1, 7, 30, 90].includes(span) ? span : 30;
+    const report = ledger.report({ now: new Date(), days, timeZone });
+    const text = kind === "json" ? exporter.formatJsonSummary(report) : exporter.formatMarkdownSummary(report);
+    if (save === false) return { text };
+    const ext = kind === "json" ? "json" : "md";
+    const { canceled, filePath } = await dialog.showSaveDialog(window, {
+      defaultPath: join(app.getPath("downloads"), `usage-harbor-summary.${ext}`),
+      filters: [{ name: kind === "json" ? "JSON" : "Markdown", extensions: [ext] }],
+    });
+    if (canceled || !filePath) return { filePath: null, text };
+    writeFileSync(filePath, text, "utf8");
+    return { filePath, text };
+  });
+  handler("set-sync-folder", async value => {
+    if (value === null) {
+      saveSettings({ syncFolder: null });
+      syncStatus = null;
+      notify();
+      return { syncFolder: null, sync: null };
+    }
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: "Choose a folder to sync usage summaries", properties: ["openDirectory", "createDirectory"],
+    });
+    if (canceled || !filePaths?.[0]) return null;
+    saveSettings({ syncFolder: filePaths[0] });
+    const syncResult = syncFolderNow();
+    return { syncFolder: filePaths[0], sync: syncResult };
+  });
+  handler("sync-folder-now", () => syncFolderNow());
 
   if (keepsRunning) {
     try {
@@ -1096,6 +1192,11 @@ async function initialize() {
         },
         toggleRelay: () => setSetting("relayPaused", !settings.relayPaused),
         importNow,
+        checkUpdates: () => void checkForUpdate(0, { force: true }).then(res => {
+          if (res?.update) showWindow();
+          else if (res?.checked && res.upToDate) tell("Usage Harbor is up to date", `You are running Usage Harbor ${version}.`);
+          else if (res?.error) tell("Update check failed", res.error);
+        }),
         quit: () => app.quit(),
       });
     } catch { /* The app still works from its window without a tray icon. */ }

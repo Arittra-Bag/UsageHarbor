@@ -122,7 +122,7 @@ Usage Harbor keeps its data in the operating system's app data folder, or in `US
 - For each server you add: its host name as you typed it, when it last synced and the result, and the copied log files in `remote/<host>`. These copies are whole log files, so unlike the database they can hold the prompts and answers the tool saved on the server. They never leave this computer, and **Remove** deletes them.
 - An OpenAI Admin key, only if you enter one, in `secrets.json`, readable only by your user account on macOS and Linux.
 
-Nothing in the database leaves this machine unless you export it. **Export CSV** saves every stored call to a file you pick. The export has no email, organization or seat details.
+Nothing in the database leaves this machine unless you export it or choose a local sync folder. **Export CSV** saves every stored call to a file you pick, without email, organization or seat details. **Export summary** copies or saves an anonymized Markdown or JSON summary containing aggregate totals only (no prompts, file paths, session IDs, emails or keys).
 
 ## Every network request
 
@@ -159,6 +159,7 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 | Session copy | **Copy the session file first** on the **Continue in another folder** card | Copies one session file |
 | Extra folders | **Add folder** in **Sources and settings** | Reads one more folder |
 | Remote servers | **Add a server** in **Sources and settings** | Runs your own `ssh` to that server and copies its usage logs to this computer |
+| Local folder sync | **Choose folder** under Local folder sync in **Sources and settings** | Writes one aggregate 30-day JSON snapshot (`usage-harbor-<hash>.json`, totals by tool and day only, no prompts, paths, session IDs or emails) into the folder you pick and reads peer snapshots in that folder |
 
 ## What it never does
 

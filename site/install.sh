@@ -91,6 +91,9 @@ install_mac() {
 }
 
 install_linux() {
+  if command -v pgrep >/dev/null 2>&1 && pgrep -x usage-harbor >/dev/null 2>&1; then
+    die "Usage Harbor is running. Close its window, then run this again."
+  fi
   if ! command -v apt-get >/dev/null 2>&1; then
     keep=1
     die "apt-get was not found, so nothing was installed. The checked package is at $tmp/$name"
@@ -161,7 +164,7 @@ main() {
   trap cleanup EXIT
   trap 'exit 1' HUP INT TERM
 
-  say "Downloading $name..."
+  say "Downloading $name (connecting to GitHub)..."
   curl --proto '=https' --tlsv1.2 -fL --progress-bar -o "$tmp/$name" "$base/$name" || die "Could not download $base/$name"
   curl --proto '=https' --tlsv1.2 -fsSL -o "$tmp/SHA256SUMS.txt" "$base/SHA256SUMS.txt" || die "Could not download $base/SHA256SUMS.txt"
 
