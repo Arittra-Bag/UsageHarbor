@@ -253,17 +253,25 @@ function openLedger(filename) {
       db.exec(`CREATE TABLE rollup (${ROLLUP}); CREATE UNIQUE INDEX rollup_key ON rollup(${KEYS})`);
       rebuildRollup();
     }
-    // One-time migration: re-read previously imported worktree files so their calls roll up to the parent repository.
-    if (!db.prepare("SELECT value FROM saved WHERE name = 'worktree-project-v1'").get()) {
+    // One-time migration: re-read previously imported worktree files and multi-project sessions so calls roll up to the parent repository.
+    if (!db.prepare("SELECT value FROM saved WHERE name = 'worktree-project-v2'").get()) {
       const worktreeMatch = `lower(key) LIKE '%worktree%' OR lower(value) LIKE '%worktree%'
+        OR lower(key) LIKE '%-wt-%' OR lower(key) LIKE '%/wt/%' OR lower(key) LIKE '%\\wt\\%'
+        OR lower(key) LIKE '%/.wt/%' OR lower(key) LIKE '%\\.wt\\%'
+        OR lower(value) LIKE '%/wt/%' OR lower(value) LIKE '%\\wt\\%'
+        OR lower(value) LIKE '%/.wt/%' OR lower(value) LIKE '%\\.wt\\%'
         OR lower(key) LIKE '%conductor%workspaces%' OR lower(value) LIKE '%conductor%workspaces%'`;
-      const hasWorktreeStates = db.prepare(`SELECT count(*) AS n FROM states WHERE ${worktreeMatch}`).get().n > 0;
-      if (hasWorktreeStates) {
-        db.prepare(`DELETE FROM states WHERE ${worktreeMatch}`).run();
-        db.prepare("INSERT INTO saved (name, value) VALUES ('worktree-project-v1', 'pending')").run();
-      } else {
-        db.prepare("INSERT INTO saved (name, value) VALUES ('worktree-project-v1', 'done')").run();
+      let cleared = db.prepare(`DELETE FROM states WHERE ${worktreeMatch}`).run().changes;
+      const multiProjectSessions = db.prepare(`SELECT DISTINCT session FROM calls
+        WHERE session IS NOT NULL AND project IS NOT NULL GROUP BY session HAVING count(DISTINCT project) > 1`).all();
+      if (multiProjectSessions.length) {
+        const dropSessionState = db.prepare("DELETE FROM states WHERE instr(key, ?) > 0");
+        for (const { session } of multiProjectSessions) {
+          if (session) cleared += dropSessionState.run(session).changes;
+        }
       }
+      db.prepare("DELETE FROM saved WHERE name = 'worktree-project-v1'").run();
+      db.prepare("INSERT INTO saved (name, value) VALUES ('worktree-project-v2', ?)").run(cleared > 0 ? "pending" : "done");
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -291,7 +299,7 @@ function openLedger(filename) {
     input = ?, cached = ?, cache_write = ?, cache_write_1h = ?, output = ?, reasoning = ?, speed = ?, geo = ?, known_cost = ?,
     cost = ?, saved = ?, project = coalesce(?, project), branch = coalesce(?, branch), session = coalesce(?, session) WHERE id = ?`);
   const updateMeta = db.prepare("UPDATE calls SET project = ?, branch = ?, session = ? WHERE id = ?");
-  let repairingProjects = db.prepare("SELECT value FROM saved WHERE name = 'worktree-project-v1'").get()?.value === "pending";
+  let repairingProjects = db.prepare("SELECT value FROM saved WHERE name = 'worktree-project-v2'").get()?.value === "pending";
   const addRollup = db.prepare(`INSERT INTO rollup VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT (${KEYS}) DO UPDATE SET calls = calls + excluded.calls, input = input + excluded.input,
     cached = cached + excluded.cached, cache_write = cache_write + excluded.cache_write, output = output + excluded.output,
@@ -949,7 +957,7 @@ function openLedger(filename) {
     },
     finishProjectRepair() {
       repairingProjects = false;
-      db.prepare("INSERT OR REPLACE INTO saved (name, value) VALUES ('worktree-project-v1', 'done')").run();
+      db.prepare("INSERT OR REPLACE INTO saved (name, value) VALUES ('worktree-project-v2', 'done')").run();
     },
     // A limit reading as section 2 of the contract describes, from the statusline bridge or an importer.
     setLimit(source, value) {

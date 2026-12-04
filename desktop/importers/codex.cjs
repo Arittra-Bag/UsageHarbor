@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, seatHash } = require('./jsonl.cjs');
+const { exists, collect, extraRoots, importFiles, iso, count, sessionProject, newSummary, limitTracker, seatHash } = require('./jsonl.cjs');
 
 const LINE_TYPE = /"type":"([a-z_]+)"/;
 const WANTED = new Set(['session_meta', 'turn_context', 'token_usage_record']);
@@ -22,7 +22,7 @@ function wants(head) {
 const text = (value) => (typeof value === 'string' && value ? value : null);
 
 function newCtx() {
-  return { session: null, cwd: null, provider: null, model: null, turns: false, mode: null, totals: null, meta: false, branch: null, agent: null, via: null, seat: null };
+  return { session: null, cwd: null, rootCwd: null, provider: null, model: null, turns: false, mode: null, totals: null, meta: false, branch: null, agent: null, via: null, seat: null };
 }
 
 function toRow(ctx, at, extId, usage) {
@@ -33,7 +33,7 @@ function toRow(ctx, at, extId, usage) {
     provider: ctx.provider || 'openai',
     model: ctx.model,
     client: 'Codex',
-    project: project(ctx.cwd),
+    project: sessionProject(ctx.cwd, ctx.rootCwd),
     branch: ctx.branch ?? null,
     session: ctx.session,
     endpoint: 'codex',
@@ -79,6 +79,7 @@ function onLine(line, ctx, emit, limits) {
       ctx.seat = seatHash(payload.creator_account_id);
       ctx.session = payload.id ?? payload.session_id ?? ctx.session;
       ctx.cwd = payload.cwd ?? ctx.cwd;
+      ctx.rootCwd ??= text(payload.cwd);
       ctx.provider = payload.model_provider ?? ctx.provider;
     }
     return;

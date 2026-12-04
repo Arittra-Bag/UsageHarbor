@@ -171,11 +171,30 @@ function isHomeDir(parts, prefixLen) {
   return (prefixLen === 2 && (parts[0] === 'Users' || parts[0] === 'home')) || (prefixLen === 1 && parts[0] === 'root');
 }
 
-function project(cwd) {
-  if (typeof cwd !== 'string' || !cwd) return null;
+const GENERIC_ROOT_DIRS = new Set(['desktop', 'documents', 'downloads', 'projects', 'repos', 'workspace', 'workspaces', 'code', 'dev', 'tmp']);
+
+function isGenericRoot(parts) {
+  if (parts.length <= 1) return true;
+  if (isHomeDir(parts, parts.length)) return true;
+  return isHomeDir(parts, parts.length - 1) && GENERIC_ROOT_DIRS.has(parts[parts.length - 1].toLowerCase());
+}
+
+function normalizedParts(cwd) {
+  if (typeof cwd !== 'string' || !cwd) return [];
   const clean = trimEndSlashes(cwd);
-  if (!clean) return null;
-  const parts = clean.split(/[\\/]+/).filter(Boolean);
+  return clean ? clean.split(/[\\/]+/).filter(Boolean) : [];
+}
+
+function isSubpath(rootParts, childParts) {
+  if (!rootParts.length || childParts.length < rootParts.length) return false;
+  for (let i = 0; i < rootParts.length; i++) {
+    if (rootParts[i] !== childParts[i]) return false;
+  }
+  return true;
+}
+
+function project(cwd) {
+  const parts = normalizedParts(cwd);
   if (!parts.length) return null;
   const lower = parts.map((part) => part.toLowerCase());
 
@@ -184,7 +203,11 @@ function project(cwd) {
     const after = parts.slice(i + 1);
     if (seg === 'worktrees' && after.length >= 1) {
       const prev = i > 0 ? lower[i - 1] : null;
-      // Central Codex worktrees: .../.codex/worktrees/<hex-hash>/<repo>[/...]
+      // Central Codex worktrees under home: ~/.codex/worktrees/<hash-or-slug>/<repo>[/...] -> <repo>
+      if (prev === '.codex' && i - 1 > 0 && isHomeDir(parts, i - 1) && after.length >= 2) {
+        return after[1] || null;
+      }
+      // Central Codex worktrees on custom roots: .../.codex/worktrees/<hex-hash>/<repo>[/...] -> <repo>
       if (prev === '.codex' && after.length >= 2 && /^[a-f0-9]{4,16}$/i.test(after[0])) {
         return after[1] || null;
       }
@@ -197,7 +220,7 @@ function project(cwd) {
       if (i > 0 && !isHomeDir(parts, i) && parts[i - 1]) return parts[i - 1];
       if (i > 0 && isHomeDir(parts, i) && after[0]) return after[0];
     }
-    if (seg === '.worktrees' && after.length >= 1) {
+    if ((seg === '.worktrees' || seg === 'wt' || seg === '.wt') && after.length >= 1) {
       if (i > 0 && !isHomeDir(parts, i) && parts[i - 1]) return parts[i - 1];
       if (i > 0 && isHomeDir(parts, i) && after[0]) return after[0];
     }
@@ -209,6 +232,18 @@ function project(cwd) {
     }
   }
   return parts[parts.length - 1] || null;
+}
+
+// Anchors mid-session directory switches into subdirectories (like wt/<branch> or research_notes/<dir>)
+// back to the session's initial project folder when that root is a real repository directory.
+function sessionProject(cwd, rootCwd) {
+  if (!rootCwd || !cwd) return project(cwd);
+  const rootParts = normalizedParts(rootCwd);
+  const childParts = normalizedParts(cwd);
+  if (rootParts.length && childParts.length && !isGenericRoot(rootParts) && isSubpath(rootParts, childParts)) {
+    return project(rootCwd);
+  }
+  return project(cwd);
 }
 
 // Device and inode as BigInt strings tell a replaced file from an appended one without losing precision.
@@ -444,6 +479,6 @@ async function importSessionTotals({ file, account }, { state, commit, summary }
 }
 
 module.exports = {
-  HEAD, BATCH, MAX_LINE, listFiles, exists, inside, collect, extraRoots, scanLines, importFiles, importJsonFiles, iso, count, project,
+  HEAD, BATCH, MAX_LINE, listFiles, exists, inside, collect, extraRoots, scanLines, importFiles, importJsonFiles, iso, count, project, sessionProject,
   newSummary, limitTracker, NO_LIMITS, identityOf, seatHash, importSessionTotals,
 };
