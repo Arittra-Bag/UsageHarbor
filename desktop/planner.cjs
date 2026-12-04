@@ -428,16 +428,17 @@ function waste(rows, prices) {
     const cached = row.cached ?? 0;
     const write = row.cacheWrite ?? 0;
     const long = Math.min(row.cacheWrite1h ?? 0, write);
-    const write5m = price.cacheWrite ?? price.input;
-    const premium = (price.cacheWrite1h ?? write5m) - write5m;
     if (gap > life && row.input >= 20000 && cached / row.input < 0.5) {
       found.breaks++;
       if (life === 5 * MINUTE && gap <= HOUR) found.short++;
-      found.extra += ((row.input - cached) * (price.input - (price.cacheRead ?? price.input)) + write * (write5m - price.input) + long * premium) / 1e6;
+      // costOf honors long-prompt tiers, fast mode and geo multipliers on both the actual call and a warm-cache equivalent.
+      const actual = costOf(price, { ...row, output: 0 }).cost;
+      const warm = costOf(price, { ...row, cached: row.input, cacheWrite: 0, cacheWrite1h: 0, output: 0 }).cost;
+      found.extra += Math.max(0, actual - warm);
     }
     if (long > 0) {
       session.hour = true;
-      session.unused += long * premium / 1e6;
+      session.unused += Math.max(0, costOf(price, { ...row, output: 0 }).cost - costOf(price, { ...row, cacheWrite1h: 0, output: 0 }).cost);
     }
   }
   for (const session of sessions.values()) {

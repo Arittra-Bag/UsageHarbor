@@ -6,7 +6,7 @@ const { join } = require("node:path");
 
 // app.js with the names the tests read or set handed out on globalThis.app. A test runs it against page().window.
 const APP = readFileSync(join(__dirname, "..", "desktop", "app.js"), "utf8")
-  + "\n;globalThis.app = { renderChart, renderActivity, renderSwitch, set state(value) { state = value; }, get switchFlow() { return switchFlow; } };";
+  + "\n;globalThis.app = { render, renderChart, renderActivity, renderSwitch, renderSettings, set state(value) { state = value; }, get switchFlow() { return switchFlow; } };";
 
 function page() {
   const nodes = new Map();
@@ -23,11 +23,11 @@ function page() {
   const get = id => nodes.get(id) ?? nodes.set(id, make()).get(id);
   // The handoff strip's two ends each hold a mark and a label.
   for (const id of ["flow-from", "flow-to"]) get(id).children = [make(), make()];
-  const document = { getElementById: get, createElement: make, createElementNS: make, querySelectorAll: () => [], addEventListener() {}, activeElement: null };
+  const document = { getElementById: get, createElement: make, createElementNS: make, querySelector: () => null, querySelectorAll: () => [], addEventListener() {}, activeElement: null, body: make() };
   // Every call to main waits for ever unless the test answers it.
   const harbor = new Proxy({ onChange() {} }, { get: (target, key) => target[key] ?? (() => new Promise(() => {})) });
-  const window = { document, harbor, navigator: { platform: "MacIntel" }, matchMedia: () => ({ matches: false, addEventListener() {} }),
-    location: { hash: "#overview" }, history: { replaceState() {} }, addEventListener() {}, setInterval() {}, setTimeout, clearTimeout };
+  const window = { document, harbor, CSS: { escape: value => String(value) }, navigator: { platform: "MacIntel" }, matchMedia: () => ({ matches: false, addEventListener() {} }),
+    location: { hash: "#overview" }, history: { replaceState() {} }, addEventListener() {}, setInterval() {}, setTimeout, clearTimeout, scrollTo() {} };
   window.window = window;
   return { window, get, document, harbor };
 }

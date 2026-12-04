@@ -229,6 +229,7 @@ async function refresh(moved = false) {
 }
 
 function render() {
+  const activeKey = document.activeElement?.dataset?.key;
   const firstRun = !!state.firstRun;
   get("shell").hidden = firstRun;
   get("onboarding").hidden = !firstRun;
@@ -261,6 +262,7 @@ function render() {
   void loadSuggestions();
   renderBudgets();
   renderSettings();
+  if (activeKey) refocus(activeKey);
 }
 
 // Navigation
@@ -1553,6 +1555,7 @@ function renderSettings() {
     Object.assign(toggle, { type: "checkbox", checked: on });
     toggle.setAttribute("role", "switch");
     toggle.setAttribute("aria-label", `Read ${source.name} logs`);
+    toggle.dataset.key = "source:" + source.id;
     toggle.addEventListener("change", () => void act(null, () => harbor.setSetting("source:" + source.id, toggle.checked),
       toggle.checked ? `Reading ${source.name} again.` : `Stopped reading ${source.name}. Numbers already counted stay.`));
     label.append(toggle);

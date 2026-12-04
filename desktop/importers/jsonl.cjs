@@ -13,15 +13,25 @@ const CHUNK = 1024 * 1024;
 // Wider than the fields JSONL lines often end with alike, so a rewrite that lands on the same line end is still caught.
 const TAIL = 1024;
 
-function listFiles(root, suffixes) {
-  try {
-    return fs.readdirSync(root, { recursive: true })
-      .filter((name) => suffixes.some((suffix) => name.endsWith(suffix)))
-      .map((name) => path.join(root, name))
-      .sort();
-  } catch {
-    return [];
+function listFiles(root, suffixes, onError) {
+  const found = [];
+  const stack = [root];
+  while (stack.length) {
+    const dir = stack.pop();
+    let entries;
+    try {
+      entries = fs.readdirSync(dir, { withFileTypes: true });
+    } catch (error) {
+      onError?.(error, dir);
+      continue;
+    }
+    for (const entry of entries) {
+      const full = path.join(dir, entry.name);
+      if (entry.isDirectory()) stack.push(full);
+      else if (suffixes.some((suffix) => full.endsWith(suffix))) found.push(full);
+    }
   }
+  return found.sort();
 }
 
 // True when file sits somewhere below dir.
@@ -36,7 +46,8 @@ function inside(dir, file) {
 function collect(roots, suffixes, only) {
   const accounts = new Map();
   for (const { dir, account } of roots) {
-    const files = only ? only.filter((file) => inside(dir, file) && suffixes.some((suffix) => file.endsWith(suffix))) : listFiles(dir, suffixes);
+    const files = only ? only.filter((file) => inside(dir, file) && suffixes.some((suffix) => file.endsWith(suffix)))
+      : listFiles(dir, suffixes, () => { accounts.partialError = true; });
     for (const file of files) if (!accounts.has(file)) accounts.set(file, account ?? null);
   }
   return accounts;
@@ -205,6 +216,7 @@ function newSummary(id, name, roots) {
 // .jsonl.zst files cannot be resumed mid-stream, so they are read whole whenever their size or mtime changes.
 // accounts: optional Map of file to the label of the extra folder it came from.
 async function importFiles({ source, files, state, commit, summary, onProgress, limits, accounts }) {
+  if (accounts?.partialError) summary.error ||= 'Some log folders could not be read.';
   if (!files.length) return;
   const canUnzip = typeof zlib.createZstdDecompress === 'function';
   let done = 0;
@@ -291,6 +303,7 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
 // keeps its old state and is tried again next run; the source skips bad entries one by one through skip(). stamp names
 // the state of another file the source reads with this one, so a change there reads this file again.
 async function importJsonFiles({ source, files, state, commit, summary, onProgress, accounts }) {
+  if (accounts?.partialError) summary.error ||= 'Some log folders could not be read.';
   let done = 0;
   for (const file of files) {
     done++;

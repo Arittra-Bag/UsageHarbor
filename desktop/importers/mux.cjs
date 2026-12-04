@@ -35,11 +35,17 @@ function projectNames(sessionsDir) {
   return names;
 }
 
-// Usage follows the AI SDK: inputTokens include cache reads and Anthropic cache writes, outputTokens include reasoning.
+// AI SDK v6+ reports inputTokens inclusive of cache reads and writes; AI SDK v5 Anthropic rows omitted them
+// from inputTokens and carried no inputTokenDetails, so input < cached + cacheWrite identifies fresh-only rows.
 function toRow(line, ctx, file, names) {
   const usage = line.metadata?.usage;
   if (line.role !== 'assistant' || !usage || typeof usage !== 'object') return null;
-  const input = count(usage.inputTokens);
+  const cached = count(usage.cachedInputTokens ?? usage.inputTokenDetails?.cacheReadTokens) ?? 0;
+  const cacheWrite = count(line.metadata.providerMetadata?.anthropic?.cacheCreationInputTokens
+    ?? usage.inputTokenDetails?.cacheWriteTokens) ?? 0;
+  const cacheWrite1h = count(line.metadata.providerMetadata?.anthropic?.cacheCreation1hInputTokens) ?? 0;
+  let input = count(usage.inputTokens);
+  if (input !== null && !usage.inputTokenDetails && input < cached + cacheWrite) input += cached + cacheWrite;
   const output = count(usage.outputTokens);
   if (!input && !output) return null;
   const at = iso(line.metadata.timestamp ?? line.createdAt);
@@ -65,11 +71,11 @@ function toRow(line, ctx, file, names) {
     status: 200,
     milliseconds: null,
     input,
-    cached: count(usage.cachedInputTokens) ?? 0,
-    cacheWrite: count(line.metadata.providerMetadata?.anthropic?.cacheCreationInputTokens) ?? 0,
-    cacheWrite1h: 0,
+    cached,
+    cacheWrite,
+    cacheWrite1h: Math.min(cacheWrite1h, cacheWrite),
     output,
-    reasoning: count(usage.reasoningTokens),
+    reasoning: count(usage.reasoningTokens ?? usage.outputTokenDetails?.reasoningTokens),
     speed: null,
     geo: null,
     keyHint: null,

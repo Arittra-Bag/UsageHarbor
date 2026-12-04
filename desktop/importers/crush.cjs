@@ -135,10 +135,10 @@ async function importDatabase({ dir, file, account }, { state, commit, onProgres
     };
     for (const record of list) {
       const before = sessions[record.id];
-      if (before?.[0] === record.updated_at) continue;
       try {
         const micros = Math.round(record.cost * 1e6);
         if (!Number.isSafeInteger(micros)) throw new Error('cost');
+        if (before?.[1] === micros) continue;
         const from = Number.isSafeInteger(before?.[1]) ? before[1] : 0;
         const added = micros - from;
         sessions[record.id] = [record.updated_at, micros];

@@ -77,10 +77,10 @@ function onLine(line, ctx, emit, limits) {
       ctx.via = originator && (VIA.get(originator) ?? originator);
       // The workspace id, hashed here so the saved ctx never holds the raw id.
       ctx.seat = seatHash(payload.creator_account_id);
+      ctx.session = payload.id ?? payload.session_id ?? ctx.session;
+      ctx.cwd = payload.cwd ?? ctx.cwd;
+      ctx.provider = payload.model_provider ?? ctx.provider;
     }
-    ctx.session = payload.id ?? payload.session_id ?? ctx.session;
-    ctx.cwd = payload.cwd ?? ctx.cwd;
-    ctx.provider = payload.model_provider ?? ctx.provider;
     return;
   }
   if (line.type === 'turn_context') {

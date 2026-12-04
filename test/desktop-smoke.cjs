@@ -34,7 +34,9 @@ function writeLines(file, lines) {
 // Synthetic logs: two Claude Code calls, one written twice as Claude Code does, one Codex response and a Copilot CLI
 // quota snapshot.
 function writeFixtureLogs(home, now) {
-  const at = new Date(now - 60000).toISOString();
+  const nowDate = new Date(now);
+  const startOfUtcDay = Date.UTC(nowDate.getUTCFullYear(), nowDate.getUTCMonth(), nowDate.getUTCDate());
+  const at = new Date(Math.max(now - 60000, startOfUtcDay)).toISOString();
   const claude = (id, usage) => ({ type: "assistant", timestamp: at, sessionId: "smoke-session", cwd: "/work/smoke-project",
     gitBranch: "main", entrypoint: "claude-vscode", requestId: "req_" + id, message: { id, model: "claude-sonnet-5", role: "assistant", content: [], usage } });
   const first = { input_tokens: 100000, cache_creation_input_tokens: 200000, cache_read_input_tokens: 3000000, output_tokens: 50000,
