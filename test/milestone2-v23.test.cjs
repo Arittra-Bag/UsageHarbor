@@ -37,7 +37,7 @@ const load = (extra = {}) => {
   stub.document.getElementById = id => wrap(origGet(id));
   stub.document.createElement = tag => wrap(origCreate(tag));
   vm.runInNewContext(
-    APP + "\n;globalThis.app.showProject = showProject; globalThis.app.showSession = showSession; globalThis.app.renderWindowUse = renderWindowUse;",
+    APP + "\n;globalThis.app.showProject = showProject; globalThis.app.showSession = showSession; globalThis.app.renderWindowUse = renderWindowUse; globalThis.app.renderSuggestions = renderSuggestions; globalThis.app.setSuggested = v => { suggested = v; };",
     stub.window,
     { filename: "app.js" },
   );
@@ -421,4 +421,55 @@ test("showSession hydrates facts from detail, skips redundant bars for pure suba
   assert.equal(hasClass(get("sheet-body"), "key"), true);
   assert.equal(hasClass(get("sheet-body"), "meter"), true);
   assert.match(textOf(get("sheet-body")), /Main agent \$7\.00 \(70%\).*Subagents \$3\.00 \(30%\)/);
+});
+
+test("missing branch is omitted from session rows and slide-over facts", async () => {
+  const { app, get } = load();
+  const textOf = node => (typeof node === "string" ? node : [node.textContent || "", ...(node.children ?? []).map(textOf)].join(" ")).trim();
+  app.state = baseState({
+    sessions: [
+      { id: "ag-1", source: "antigravity", tool: "Antigravity", folder: "OpenAI Usage Tracker", branch: null, model: "gemini-4-hydrogen", startedAt: "2026-12-04T15:00:00.000Z", input: 1000, cached: 500, output: 100, cost: 5 },
+    ],
+  });
+  app.renderActivity();
+  assert.doesNotMatch(textOf(get("sessions")), /no branch/i);
+  app.showSession({ id: "ag-1", source: "antigravity", folder: "OpenAI Usage Tracker", branch: null, model: "gemini-4-hydrogen", startedAt: "2026-12-04T15:00:00.000Z", input: 1000, cached: 500, output: 100, cost: 5 });
+  assert.doesNotMatch(textOf(get("sheet-body")), /No branch/i);
+});
+
+test("planner.suggestions includes otherTools (like Antigravity) and renderSuggestions renders observed model breakdown", () => {
+  const { suggestions } = require("../desktop/planner.cjs");
+  const now = Date.parse("2026-12-04T12:00:00.000Z");
+  const agCalls = [
+    ...Array.from({ length: 12 }, (_, i) => ({ source: "antigravity", model: "gemini-4-hydrogen", session: "s1", project: "p", input: 100000, cached: 80000, output: 1000, cost: 1.5, at: new Date(now - i * 3600000).toISOString() })),
+    ...Array.from({ length: 12 }, (_, i) => ({ source: "antigravity", model: "gemini-4-neon", session: "s2", project: "p", input: 50000, cached: 40000, output: 500, cost: 0.5, at: new Date(now - i * 3600000).toISOString() })),
+  ];
+  const prices = {
+    "gemini-4-hydrogen": { provider: "google", input: 3, output: 15, cacheRead: 0.3 },
+    "gemini-4-neon": { provider: "google", input: 0.5, output: 2.5, cacheRead: 0.05 },
+  };
+  const res = suggestions({ calls: agCalls, readings: [], prices, now, timeZone: "UTC", locale: "en-US" });
+  assert.equal(res.otherTools.length, 1);
+  assert.equal(res.otherTools[0].source, "antigravity");
+  assert.equal(res.otherTools[0].name, "Antigravity");
+  assert.equal(res.otherTools[0].models.length, 2);
+  assert.match(res.otherTools[0].note, /75% of spend went to gemini-4-hydrogen/);
+
+  const { app, get } = load();
+  app.state = baseState();
+  app.setSuggested(res);
+  app.renderSuggestions();
+  const textOf = node => (typeof node === "string" ? node : [node.textContent || "", ...(node.children ?? []).map(textOf)].join(" ")).trim();
+  const out = textOf(get("suggest-tools"));
+  assert.match(out, /Antigravity/);
+  assert.match(out, /Observed · no limit feed/);
+  assert.match(out, /gemini-4-hydrogen/);
+  assert.match(out, /gemini-4-neon/);
+});
+
+test("toast checkmark svg exists and dark mode buttons + white checkmark styles are configured", () => {
+  const { existsSync } = require("node:fs");
+  assert.ok(existsSync(join(__dirname, "..", "desktop", "check.svg")));
+  assert.match(css, /\.btn:not\(\.primary\)\s*\{/);
+  assert.match(css, /#status\.toast:not\(\.error\)::before\s*\{\s*background:\s*#FFFFFF;/);
 });

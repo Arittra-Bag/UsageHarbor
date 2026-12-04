@@ -8,6 +8,7 @@
 const { lookup, costOf } = require("./pricing.cjs");
 const { ROLES, WORK, NOTES, role, sessionLine, startLine, agentLine, defaultsLine, spawnText, pinsLine } = require("./roles.cjs");
 const { limitName } = require("./alerts.cjs");
+const { SOURCES } = require("./sources.cjs");
 
 const MINUTE = 60000;
 const QUARTER = 15 * MINUTE;
@@ -15,8 +16,11 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 // Limit source to the call source it meters, and display names, as in ledger.cjs and app.js.
 const LIMIT_SOURCES = { claude: "claude-code", codex: "codex", copilot: "copilot" };
-const TOOL_NAMES = { "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", gemini: "Gemini CLI", copilot: "Copilot CLI",
-  cline: "Cline, Roo Code, Kilo Code", qwen: "Qwen Code", relay: "API via relay" };
+const TOOL_NAMES = {
+  ...Object.fromEntries(SOURCES.map(s => [s.id, s.name])),
+  "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", gemini: "Gemini CLI", copilot: "Copilot CLI",
+  cline: "Cline, Roo Code, Kilo Code", qwen: "Qwen Code", relay: "API via relay",
+};
 // A reset time drifts by seconds between readings, so reset times within an hour are one window, as in alerts.cjs.
 const SAME_WINDOW = HOUR;
 // Limit use tracks cost when a single points per dollar figure explains each day's rise to within this share.
@@ -549,6 +553,78 @@ const folderName = seat => seat.isDefault ? "the default folder" : seat.label ? 
 // The most used window, which the alert marks and the warning go by. A reading settles it, with no history.
 const fullest = windows => windows.reduce((top, window) => !top || window.usedPercent > top.usedPercent ? window : top, null);
 
+// Non-metered active tools in the last 14 days (e.g. Antigravity, Gemini CLI, OpenCode), summarized strictly from logged calls.
+function otherToolsSummary(calls, prices, now) {
+  const metered = new Set(Object.values(LIMIT_SOURCES));
+  const groups = new Map();
+  for (const { row } of timed(calls, now - 14 * DAY, now, call => !metered.has(call.source))) {
+    const entry = groups.get(row.source) ?? groups.set(row.source, {
+      source: row.source,
+      name: TOOL_NAMES[row.source] ?? row.source,
+      cost: 0,
+      calls: 0,
+      input: 0,
+      cached: 0,
+      sessions: new Set(),
+      models: new Map(),
+      rows: [],
+    }).get(row.source);
+    const cost = row.cost ?? 0;
+    entry.cost += cost;
+    if (row.granularity !== "session") entry.calls++;
+    entry.input += row.input ?? 0;
+    entry.cached += row.cached ?? 0;
+    if (row.session) entry.sessions.add(row.session);
+    entry.rows.push(row);
+    const modelName = row.model || "Unknown";
+    const mod = entry.models.get(modelName) ?? entry.models.set(modelName, {
+      model: modelName, calls: 0, cost: 0, input: 0, cached: 0, rows: [],
+    }).get(modelName);
+    if (row.granularity !== "session") mod.calls++;
+    mod.cost += cost;
+    mod.input += row.input ?? 0;
+    mod.cached += row.cached ?? 0;
+    mod.rows.push(row);
+  }
+  const list = [];
+  for (const entry of groups.values()) {
+    if (!entry.calls && !entry.cost) continue;
+    const models = [...entry.models.values()].sort((a, b) => b.cost - a.cost || b.calls - a.calls);
+    let note = null;
+    const pricedModels = models.filter(m => Number.isFinite(lookup(prices, m.model)?.output));
+    if (pricedModels.length >= 2 && entry.cost >= 1) {
+      const sortedByRate = [...pricedModels].sort((a, b) => lookup(prices, b.model).output - lookup(prices, a.model).output);
+      const top = sortedByRate[0];
+      const cheap = [...sortedByRate].reverse().find(m => m.model !== top.model && m.calls >= 10
+        && lookup(prices, m.model).output < lookup(prices, top.model).output);
+      if (cheap && top.cost >= entry.cost * 0.6) {
+        const from = lookup(prices, top.model);
+        const to = lookup(prices, cheap.model);
+        const repriced = sum(top.rows, c => (c.cost ?? 0) * (tokenCost(from, c) > 0 ? tokenCost(to, c) / tokenCost(from, c) : 1));
+        note = `${percent(top.cost / entry.cost)} of spend went to ${top.model}. The same tokens on ${cheap.model} would cost about ${usd(repriced)} instead of ${usd(top.cost)} at API prices.`;
+      }
+    }
+    list.push({
+      source: entry.source,
+      name: entry.name,
+      cost: entry.cost,
+      calls: entry.calls,
+      sessions: entry.sessions.size,
+      cacheRate: entry.input > 0 ? entry.cached / entry.input : null,
+      models: models.slice(0, 6).map(m => ({
+        model: m.model,
+        calls: m.calls,
+        cost: m.cost,
+        share: entry.cost > 0 ? m.cost / entry.cost : 0,
+        cacheRate: m.input > 0 ? m.cached / m.input : null,
+        price: priceText(lookup(prices, m.model)),
+      })),
+      note,
+    });
+  }
+  return list.sort((a, b) => b.cost - a.cost || b.calls - a.calls);
+}
+
 // The Suggestions tab. For each tool with a role table and some use or a limit reading, a plan per seat: room left per
 // window, a main model and a subagent verdict from the role table and card 4's numbers, what a usual session would cost
 // on those models and use of each limit at the past pace, and the lines to copy. Each tool shows the plan of the seat
@@ -667,7 +743,8 @@ function suggestions(opts) {
   // The summary ranks the seat each tool shows.
   const headroom = planHeadroom({ ...opts, ...chosen, project: null });
   for (const item of tools) item.pick = headroom?.pick === item.source;
-  return { summary: headroom ? headroom.lines[0] : NEEDS, tools, until };
+  const otherTools = otherToolsSummary(calls, prices, now);
+  return { summary: headroom ? headroom.lines[0] : NEEDS, tools, ...(otherTools.length ? { otherTools } : {}), until };
 }
 
 module.exports = { costLink, planHeadroom, autoPick, runway, modelMix, handoff, cacheWaste, suggestions };

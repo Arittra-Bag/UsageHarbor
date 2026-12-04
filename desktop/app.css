@@ -119,26 +119,32 @@ main { flex: 1; min-width: 0; }
 .toast.error { color: var(--clay); font-weight: 600; }
 #status.toast {
   position: fixed; top: 18px; right: 22px; z-index: 50;
+  display: inline-flex; align-items: center; gap: 9px;
   max-width: min(360px, calc(100vw - 32px));
-  padding: 10px 14px; border: 1px solid var(--line); border-left: 3px solid var(--harbor);
+  padding: 10px 14px; border: 1px solid color-mix(in srgb, var(--harbor) 35%, var(--line));
   border-radius: 12px; background: var(--raised); color: var(--ink);
   font-size: 13px; font-weight: 560; box-shadow: 0 8px 24px var(--shadow);
   pointer-events: none;
 }
-#status.toast.error { border-color: var(--clay); border-left-color: var(--clay); background: var(--clay-pale); color: var(--clay); font-weight: 600; }
+#status.toast::before {
+  content: ""; flex: none; width: 14px; height: 14px;
+  background: var(--harbor); mask: url("check.svg") center / contain no-repeat;
+}
+#status.toast:empty { display: none; }
+#status.toast.error { border-color: var(--clay); background: var(--clay-pale); color: var(--clay); font-weight: 600; }
+#status.toast.error::before { display: none; }
 
 /* Controls */
 button, input, select { font: inherit; color: inherit; }
-.btn { min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 9px; background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 600; cursor: pointer; }
+.btn { min-height: 40px; padding: 0 14px; border: 1px solid color-mix(in srgb, var(--line-strong) 45%, var(--line)); border-radius: 9px; background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 600; box-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 65%, transparent); cursor: pointer; }
 .btn:hover { background: var(--well); }
-.btn:disabled { opacity: 0.6; cursor: default; }
-.btn.primary { min-height: 44px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--harbor); color: var(--on-harbor); font-size: 14px; font-weight: 650; }
+.btn:disabled { opacity: 0.55; cursor: default; }
+.btn.primary { min-height: 44px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--harbor); color: var(--on-harbor); font-size: 14px; font-weight: 650; box-shadow: none; }
 .btn.primary:hover { filter: brightness(1.1); }
 .btn.large { min-height: 48px; padding: 0 22px; border-radius: 11px; font-size: 15px; }
 .btn.small { min-height: 36px; padding: 0 12px; }
 .btn-icon { display: inline-grid; place-items: center; width: 40px; min-height: 40px; padding: 0; border-radius: 99px; }
-.collapse-btn { background: transparent; border-color: var(--line); color: var(--muted); font-weight: 600; }
-.collapse-btn:hover { color: var(--ink); background: var(--well); }
+.collapse-btn { font-weight: 580; }
 /* A copy button reads Copied for a moment. Its width holds, so nothing beside it moves. */
 .btn[data-copy] { min-width: calc(6ch + 28px); }
 .btn.copied { border-color: var(--harbor); color: var(--harbor); }
@@ -422,6 +428,8 @@ pre { margin: 0; padding: 12px 84px 12px 14px; border-radius: 10px; background: 
 #switch-more { display: contents; }
 #account-list > li > .swatch, #statusline-list > li > .swatch { align-self: flex-start; margin-top: 5px; }
 
+.other-tools-head { margin-top: 8px; }
+
 /* Settings */
 .folders { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
 .folders li { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 12px; padding: 8px 12px; border-radius: 10px; background: var(--well); color: var(--ink); font-size: 13px; }
@@ -438,6 +446,7 @@ pre { margin: 0; padding: 12px 84px 12px 14px; border-radius: 10px; background: 
 .list .error { color: var(--clay); }
 .rows { display: flex; flex-direction: column; }
 .line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 52px; padding: 8px 0; border-top: 1px solid var(--line); cursor: default; }
+.line > :first-child { flex: 1 1 260px; min-width: 0; }
 label.line { cursor: pointer; }
 .line:first-child { border-top: 0; }
 
@@ -476,6 +485,14 @@ label.line { cursor: pointer; }
 
 @media (prefers-reduced-motion: no-preference) {
   .btn, .segmented label, .chips button, .links a { transition: background-color var(--t-quick) var(--ease), color var(--t-quick) var(--ease); }
+}
+
+@media (prefers-color-scheme: dark) {
+  .btn:not(.primary) { background: color-mix(in srgb, var(--ink) 8%, var(--raised)); border-color: color-mix(in srgb, var(--line-strong) 78%, var(--line)); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
+  .btn:not(.primary):hover { background: color-mix(in srgb, var(--ink) 14%, var(--raised)); border-color: var(--line-strong); }
+  .chips button:not([aria-pressed="true"]) { background: color-mix(in srgb, var(--ink) 7%, var(--raised)); border-color: color-mix(in srgb, var(--line-strong) 70%, var(--line)); }
+  #status.toast:not(.error) { border: 1px solid var(--line-strong); background: color-mix(in srgb, var(--ink) 7%, var(--raised)); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); }
+  #status.toast:not(.error)::before { background: #FFFFFF; }
 }
 
 /* Window chrome and motion. macOS reports its traffic light area through env(titlebar-area-*), elsewhere it is 0 and nothing moves. */

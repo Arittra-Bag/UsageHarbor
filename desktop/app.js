@@ -1218,7 +1218,7 @@ function renderSessions() {
     const open = el("button", "row-link");
     open.type = "button";
     open.dataset.key = s.source + ":" + s.id;
-    open.append(el("b", null, s.folder ?? "No folder"), el("span", "muted", ` · ${s.branch ?? "no branch"}`));
+    open.append(el("b", null, s.folder ?? "No folder"), ...(s.branch ? [el("span", "muted", ` · ${s.branch}`)] : []));
     open.addEventListener("click", () => showSession(s));
     where.append(open);
     const who = el("td");
@@ -1290,7 +1290,7 @@ function showSession(s) {
     const roleLabel = data.subagentCost > 0 && !(data.mainCost > 0) ? "Subagent" : null;
     const rows = [
       ["Cost", costText(data)],
-      ["Branch", data.branch ?? "No branch"],
+      ...(data.branch ? [["Branch", data.branch]] : []),
       ["Model", modelName],
       ["Started", start ? started.format(new Date(start)) : "Not known"],
       ["Length", start && end ? duration(new Date(end) - new Date(start)) : "Not known"],
@@ -1589,6 +1589,55 @@ function toolCard(tool) {
   return card;
 }
 
+function otherToolCard(item) {
+  const displayName = TOOL_NAMES[item.source] ?? item.name;
+  const card = el("section", "card suggest");
+  const head = el("div", "card-head center");
+  const title = el("h2", "tool-name");
+  title.append(logo(item.source, displayName), displayName, el("span", "chip off", "Observed · no limit feed"));
+  head.append(title, el("span", "note", `${money(item.cost)} · 14 days`));
+
+  const summary = el("p", "note", [
+    plural(item.calls, "call", "calls"),
+    item.sessions ? plural(item.sessions, "session", "sessions") : null,
+    item.cacheRate != null ? `${percent(item.cacheRate)} cached` : null,
+  ].filter(Boolean).join(" · "));
+
+  const table = el("table", "roles");
+  const thead = el("thead");
+  const hrow = el("tr");
+  for (const [label, cls] of [["Model", null], ["Calls", "num"], ["Share", "num"], ["Cache", "num"], ["14d cost", "num"]]) {
+    const th = el("th", cls, label);
+    th.scope = "col";
+    hrow.append(th);
+  }
+  thead.append(hrow);
+  const tbody = el("tbody");
+  for (const m of item.models ?? []) {
+    const tr = el("tr");
+    const mod = el("td", "strong");
+    const wrap = el("span", "tool");
+    wrap.append(makerLogo(m.model), m.model);
+    mod.append(wrap, ...(m.price?.text ? [el("span", "sub", m.price.text)] : []));
+    tr.append(
+      mod,
+      el("td", "num", count(m.calls)),
+      el("td", "num muted", m.cost > 0 ? percent(m.share) : "—"),
+      el("td", "num muted", m.cacheRate != null ? percent(m.cacheRate) : "—"),
+      el("td", "num strong", m.cost > 0 ? money(m.cost) : "No price"),
+    );
+    tbody.append(tr);
+  }
+  table.append(thead, tbody);
+  const scroll = el("div", "scroll");
+  scroll.append(table);
+
+  card.append(head, summary, scroll);
+  if (item.note) card.append(el("p", null, item.note));
+  card.append(el("p", "note", "No plan-limit feed from this tool, so headroom hours are not estimated."));
+  return card;
+}
+
 function renderSuggestions() {
   const prices = state.prices ?? {};
   text("suggest-prices", `Prices per 1M tokens are API list prices for each exact version, from ${/litellm/i.test(prices.source ?? "") || !prices.source
@@ -1599,8 +1648,14 @@ function renderSuggestions() {
   // A redraw replaces every button and link, so keyboard focus moves to the same place in the new ones.
   const focusable = () => [...list.querySelectorAll("button, a, select")];
   const at = focusable().indexOf(document.activeElement);
-  list.replaceChildren(...(suggested.tools.length ? suggested.tools.map(toolCard)
-    : [el("p", "empty", "Use Claude Code, Codex or Copilot CLI on this computer and suggestions appear here.")]));
+  const items = suggested.tools.map(toolCard);
+  const others = suggested.otherTools ?? [];
+  if (others.length) {
+    const heading = el("h2", "other-tools-head", "Other active tools (last 14 days)");
+    items.push(heading, ...others.map(otherToolCard));
+  }
+  list.replaceChildren(...(items.length ? items
+    : [el("p", "empty", "Use any supported AI tool on this computer and suggestions appear here.")]));
   if (at >= 0) focusable()[at]?.focus({ preventScroll: true });
 }
 
