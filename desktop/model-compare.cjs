@@ -28,10 +28,21 @@ async function calculateComparison(days, ledger, catalog, now, cacheComplete) {
 }
 
 const comparison = (days, ledger, catalog, now = Date.now()) => calculateComparison(days, ledger, catalog, now, () => true);
-const comparisonForUi = (days, ledger, catalog, now = Date.now()) => calculateComparison(days, ledger, catalog, now,
-  row => row.input === 0
-    ? [row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || value === 0)
-    : Number.isFinite(row.cached) && Number.isFinite(row.cacheWrite) && row.cached + row.cacheWrite <= row.input
-      && (row.cacheWrite1h == null ? row.cacheWrite === 0 : Number.isFinite(row.cacheWrite1h) && row.cacheWrite1h <= row.cacheWrite));
+const tokenCount = value => Number.isSafeInteger(value) && value >= 0;
+async function comparisonForUi(days, ledger, catalog, now = Date.now()) {
+  try {
+    return await calculateComparison(days, ledger, catalog, now, row => {
+      if (!tokenCount(row.input) || !tokenCount(row.output)
+          || ![row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || tokenCount(value))) return false;
+      return row.input === 0
+        ? [row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || value === 0)
+        : tokenCount(row.cached) && tokenCount(row.cacheWrite) && row.cached + row.cacheWrite <= row.input
+          && (row.cacheWrite1h == null ? row.cacheWrite === 0 : row.cacheWrite1h <= row.cacheWrite);
+    });
+  } catch (error) {
+    if (error.code === "ERR_OUT_OF_RANGE") throw new Error("A ledger value is too large to compare safely.");
+    throw error;
+  }
+}
 
 module.exports = { compare, comparison, comparisonForUi };
