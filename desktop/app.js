@@ -609,6 +609,13 @@ function renderLimits() {
       item.append(grid);
       if (actual && limit.usedSince) item.append(el("p", "note", "Snapshot reading — more was used since, so current usage is higher."));
     }
+    if (perSeat) {
+      const missing = homes.some(home => !seats.some(reading => seatHome(key, reading.seat) === home || home.seats.some(seat => seat.seat === reading.seat)));
+      const pooled = missing ? [] : limitPace.pool(seats, homes.length);
+      const summary = pooled.length ? pooled.map(w => `Pooled ${windowName(w).toLowerCase()}: ${count(w.used)} of ${count(w.entitlement)} used`).join(" · ")
+        : "Pooled quota unavailable. Readings may be missing, outdated, or for different reset windows, or may not include usage and capacity counts.";
+      item.append(el("p", "note", summary));
+    }
     if (!actual) {
       const why = el("p", "note", `${toolName} does not write its limits to its logs, so this is estimated from your activity. `);
       const link = el("a", null, key === "claude" ? "Show real Claude limits" : "See Sources and settings");
@@ -616,14 +623,7 @@ function renderLimits() {
       why.append(link, key === "claude" ? " in Sources and settings." : "");
       item.append(why);
     }
-    if (perSeat) {
-      const missing = homes.some(home => !seats.some(reading => seatHome(key, reading.seat) === home || home.seats.some(seat => seat.seat === reading.seat)));
-      const pooled = missing ? [] : limitPace.pool(seats, homes.length);
-      const summary = pooled.length ? pooled.map(w => `Pooled ${windowName(w).toLowerCase()}: ${count(w.used)} of ${count(w.entitlement)} used`).join(" · ")
-        : "Pooled quota unavailable. Readings may be missing, outdated, or for different reset windows, or may not include usage and capacity counts.";
-      item.append(el("p", "note", summary));
-      item.append(...seats.map(reading => seatRow(key, reading, toolName)));
-    }
+    if (perSeat) item.append(...seats.map(reading => seatRow(key, reading, toolName)));
 
     const peaks = dailyPeaks((state.limitHistory?.[key] ?? []).filter(p => p.name === limit.name && p.usedPercent != null));
     if (limit.kind !== "none" && peaks.filter(v => v != null).length > 1) {
