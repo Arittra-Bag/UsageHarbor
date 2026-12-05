@@ -34,17 +34,7 @@ function dataDirectory() {
 function main(args) {
   const commands = { daily: query.daily, monthly: query.monthly, session: query.sessions, limits: query.limits };
   const command = args.shift();
-  if (command === "digest") {
-    if (!args.includes("--week") || args.some(arg => !["--week", "--html"].includes(arg)) || new Set(args).size !== args.length) throw new TypeError("Invalid arguments.");
-    const db = query.open(dataDirectory());
-    try {
-      const html = args.includes("--html");
-      const file = `usage-harbor-weekly-digest.${html ? "html" : "md"}`;
-      writeFileSync(file, weeklyDigest(db, { html }), { encoding: "utf8", flag: "wx" });
-      console.log(`Saved ${file}.`);
-    } finally { db.close(); }
-    return;
-  }
+  if (command === "digest") return digest(args);
   if (!Object.hasOwn(commands, command)) throw new TypeError("Unknown command.");
   const { options, seen } = parseOptions(args);
   const db = query.open(dataDirectory());
@@ -60,6 +50,16 @@ function main(args) {
       const widths = keys.map((_, i) => cells.reduce((width, row) => Math.max(width, row[i].length), 0));
       console.log(cells.map(row => row.map((cell, i) => cell.padEnd(widths[i])).join("  ").trimEnd()).join("\n"));
     }
+  } finally { db.close(); }
+}
+function digest(args) {
+  if (!args.includes("--week") || args.some(arg => !["--week", "--html"].includes(arg)) || new Set(args).size !== args.length) throw new TypeError("Invalid arguments.");
+  const db = query.open(dataDirectory());
+  try {
+    const html = args.includes("--html");
+    const file = `usage-harbor-weekly-digest.${html ? "html" : "md"}`;
+    writeFileSync(file, weeklyDigest(db, { html }), { encoding: "utf8", flag: "wx" });
+    console.log(`Saved ${file}.`);
   } finally { db.close(); }
 }
 function localDay(at) {

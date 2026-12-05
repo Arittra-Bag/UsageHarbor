@@ -121,8 +121,12 @@ function weeklyDigest(db, { now = new Date(), html = false } = {}) {
   const lines = [`Usage Harbor weekly digest (${since} to ${until})`, `Input tokens: ${total.input}`,
     `Cached tokens: ${total.cached}`, `Output tokens: ${total.output}`,
     `Priced cost at API rates (USD): ${total.cost}`, `Unpriced calls: ${total.unpriced}`];
-  if (html) return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>${lines[0]}</title></head><body><h1>${lines[0]}</h1><ul>${lines.slice(1).map(line => `<li>${line}</li>`).join("")}</ul></body></html>\n`;
-  return `# ${lines[0]}\n\n${lines.slice(1).map(line => `- ${line}`).join("\n")}\n`;
+  if (html) {
+    const items = lines.slice(1).map(line => `<li>${line}</li>`).join("");
+    return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>${lines[0]}</title></head><body><h1>${lines[0]}</h1><ul>${items}</ul></body></html>\n`;
+  }
+  const items = lines.slice(1).map(line => `- ${line}`).join("\n");
+  return `# ${lines[0]}\n\n${items}\n`;
 }
 
 module.exports = { buildSummary, formatMarkdownSummary, formatJsonSummary, weeklyDigest };

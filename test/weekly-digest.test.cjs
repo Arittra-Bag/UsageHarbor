@@ -21,14 +21,15 @@ test("weekly digest aggregates only the selected local week and omits identifier
   ]);
   ledger.close();
   const db = query.open(dir);
-  for (const html of [false, true]) {
-    const text = weeklyDigest(db, { now, html });
-    assert.match(text, /Input tokens: 100/);
-    assert.match(text, /Priced cost at API rates \(USD\): 2/);
-    assert.doesNotMatch(text, /private|example|999|\$8/);
-    if (html) assert.match(text, /<!doctype html>/);
-  }
-  db.close();
+  try {
+    for (const html of [false, true]) {
+      const text = weeklyDigest(db, { now, html });
+      assert.match(text, /Input tokens: 100/);
+      assert.match(text, /Priced cost at API rates \(USD\): 2/);
+      assert.doesNotMatch(text, /private|example|999|\$8/);
+      if (html) assert.match(text, /<!doctype html>/);
+    }
+  } finally { db.close(); }
   const run = args => spawnSync(process.execPath, [join(__dirname, "../cli/usage-harbor.cjs"), ...args], {
     cwd: dir, encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, USAGE_HARBOR_DATA: dir, NODE_NO_WARNINGS: "1" },
   });
@@ -48,7 +49,8 @@ test("weekly digest uses inclusive local calendar boundaries across daylight sav
   process.env.TZ = "America/New_York";
   t.after(() => { if (previousZone === undefined) delete process.env.TZ; else process.env.TZ = previousZone; });
   const dir = mkdtempSync(join(tmpdir(), "harbor-digest-boundary-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let db;
+  t.after(() => { db?.close(); rmSync(dir, { recursive: true, force: true }); });
   const ledger = openLedger(join(dir, "usage.sqlite"));
   const rows = [
     ["2026-03-05T04:59:59.999Z", 1000],
@@ -58,10 +60,9 @@ test("weekly digest uses inclusive local calendar boundaries across daylight sav
   ];
   ledger.insert(rows.map(([at, input]) => ({ source: "codex", at, input, knownCost: 1 })));
   ledger.close();
-  const db = query.open(dir);
-  t.after(() => db.close());
+  db = query.open(dir);
   const text = weeklyDigest(db, { now: new Date("2026-03-11T04:30:00.000Z") });
-  assert.match(text, /2026-03-05 to 2026-03-11/);
-  assert.match(text, /Input tokens: 11(?:\n|$)/);
-  assert.match(text, /Priced cost at API rates \(USD\): 2(?:\n|$)/);
+  assert.equal(text, "# Usage Harbor weekly digest (2026-03-05 to 2026-03-11)\n\n- Input tokens: 11\n- Cached tokens: 0\n- Output tokens: 0\n- Priced cost at API rates (USD): 2\n- Unpriced calls: 0\n");
+  const html = weeklyDigest(db, { now: new Date("2026-03-11T04:30:00.000Z"), html: true });
+  assert.equal(html, '<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>Usage Harbor weekly digest (2026-03-05 to 2026-03-11)</title></head><body><h1>Usage Harbor weekly digest (2026-03-05 to 2026-03-11)</h1><ul><li>Input tokens: 11</li><li>Cached tokens: 0</li><li>Output tokens: 0</li><li>Priced cost at API rates (USD): 2</li><li>Unpriced calls: 0</li></ul></body></html>\n');
 });
