@@ -42,10 +42,13 @@ function peerAllowed(peer, address, netmask) {
   return !!range && privateAddress(peer) && ip !== null && ((ip & range.mask) >>> 0) === range.network;
 }
 function monthlyData(db) {
-  return { monthly: query.monthly(db).map(({ month, tool, cost, tokens, unpriced, partial, missingInput, missingOutput }) => ({
+  return { monthly: query.monthly(db).map(({ month, tool, cost, tokens, unpriced, partial, missingInput, missingOutput, cacheWrite, cacheWrite1h, reasoning }) => ({
     month, tool, cost, tokens, unpriced, partial,
     ...(missingInput !== undefined ? { missingInput } : {}),
-    ...(missingOutput !== undefined ? { missingOutput } : {})
+    ...(missingOutput !== undefined ? { missingOutput } : {}),
+    ...(cacheWrite !== undefined ? { cacheWrite } : {}),
+    ...(cacheWrite1h !== undefined ? { cacheWrite1h } : {}),
+    ...(reasoning !== undefined ? { reasoning } : {})
   })) };
 }
 function start({ address = "127.0.0.1", netmask, port = 0, data }) {
