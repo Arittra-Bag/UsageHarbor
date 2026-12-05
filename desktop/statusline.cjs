@@ -208,13 +208,29 @@ function paths({ claudeDir, dataDir }) {
   return { settingsFile, dir, id, state: join(dir, `state-${id}.json`), previous: join(dir, `previous-${id}.txt`) };
 }
 
+function settingsIdentity(file) {
+  let entry;
+  try { entry = lstatSync(file); } catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  const target = realpathSync(file);
+  const object = statSync(target);
+  return { target, entryDev: entry.dev, entryIno: entry.ino, dev: object.dev, ino: object.ino };
+}
+
+function checkIdentity(file, expected) {
+  const actual = settingsIdentity(file);
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error("Settings changed while saving. Try again.");
+}
+
 // Strict read: a missing file is an empty object, anything that is not a JSON object is refused.
 function readSettings(settingsFile) {
   let text;
+  let identity;
   try {
-    text = readFileSync(settingsFile, "utf8");
+    identity = settingsIdentity(settingsFile);
+    if (!identity) return { settings: {}, text: null, identity: null };
+    text = readFileSync(identity.target, "utf8");
+    checkIdentity(settingsFile, identity);
   } catch (error) {
-    if (error.code === "ENOENT") return { settings: {}, text: null };
     return { error: `Could not read ${settingsFile}: ${error.message}` };
   }
   let settings;
@@ -226,7 +242,7 @@ function readSettings(settingsFile) {
   if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
     return { error: `${settingsFile} does not hold a JSON object. Fix it first; nothing was changed.` };
   }
-  return { settings, text };
+  return { settings, text, identity };
 }
 
 function settingsText(settings, text) {
@@ -237,24 +253,25 @@ function settingsText(settings, text) {
 
 const digest = text => createHash("sha256").update(text).digest("hex");
 
-function checkSettings(file, text) {
-  let current = null;
-  try { current = readFileSync(file, "utf8"); } catch (error) { if (error.code !== "ENOENT") throw error; }
+function checkSettings(file, text, identity) {
+  checkIdentity(file, identity);
+  const current = identity ? readFileSync(identity.target, "utf8") : null;
   if (current !== text) throw new Error("Settings changed while saving. Try again.");
+  checkIdentity(file, identity);
 }
 
 // Follow a symlinked settings.json (dotfile managers) so the link itself survives.
-function saveSettings(settingsFile, settings, text, data = settingsText(settings, text)) {
-  const target = text === null ? settingsFile : realpathSync(settingsFile);
-  const mode = text === null ? undefined : statSync(target).mode & 0o777;
-  writeAtomic(target, data, mode, () => checkSettings(target, text));
+function saveSettings(settingsFile, settings, text, data = settingsText(settings, text), identity) {
+  checkSettings(settingsFile, text, identity);
+  const target = identity?.target ?? settingsFile;
+  const mode = identity ? statSync(target).mode & 0o777 : undefined;
+  writeAtomic(target, data, mode, () => checkSettings(settingsFile, text, identity));
 }
 
-function removeSettings(settingsFile, text) {
+function removeSettings(settingsFile, text, identity) {
   if (!lstatSync(settingsFile).isFile()) throw new Error("Settings changed while saving. Try again.");
-  const target = realpathSync(settingsFile);
-  checkSettings(target, text);
-  rmSync(target);
+  checkSettings(settingsFile, text, identity);
+  rmSync(identity.target);
 }
 
 const isOurs = statusLine => typeof statusLine?.command === "string" && statusLine.command.includes(MARKER);
@@ -295,7 +312,7 @@ function status(options) {
 
 function install({ claudeDir, dataDir, platform = process.platform }) {
   const p = paths({ claudeDir, dataDir });
-  const { settings, text, error } = readSettings(p.settingsFile);
+  const { settings, text, identity, error } = readSettings(p.settingsFile);
   if (error) return { installed: false, previous: null, settingsFile: p.settingsFile, error };
   let ours;
   try {
@@ -318,7 +335,7 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
         else rmSync(p.previous, { force: true });
       }
       settings.statusLine = { ...settings.statusLine, command: ours };
-      saveSettings(p.settingsFile, settings, text);
+      saveSettings(p.settingsFile, settings, text, undefined, identity);
     }
     return status({ claudeDir, dataDir });
   }
@@ -338,13 +355,13 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
   // A fresh backup on every fresh install, so undo never falls back to a statusline from an older install.
   if (text !== null) writeAtomic(backup, Buffer.from(text), 0o600);
   else mkdirSync(claudeDir, { recursive: true });
-  saveSettings(p.settingsFile, settings, text, data);
+  saveSettings(p.settingsFile, settings, text, data, identity);
   return status({ claudeDir, dataDir });
 }
 
 function uninstall({ claudeDir, dataDir }) {
   const p = paths({ claudeDir, dataDir });
-  const { settings, text, error } = readSettings(p.settingsFile);
+  const { settings, text, identity, error } = readSettings(p.settingsFile);
   if (error) return { installed: false, previous: null, settingsFile: p.settingsFile, error };
   // Only our own value is replaced; a status line the user set since then stays as it is.
   let state = readState(p.state);
@@ -358,9 +375,9 @@ function uninstall({ claudeDir, dataDir }) {
     if (state.had) settings.statusLine = state.previous;
     else delete settings.statusLine;
     // Nothing else changed since the install: the file it made goes, and an older file comes back byte for byte.
-    if (untouched && state.created) removeSettings(p.settingsFile, text);
-    else if (untouched && existsSync(backupFile) && !state.created) saveSettings(p.settingsFile, settings, text, readBackup(backupFile));
-    else saveSettings(p.settingsFile, settings, text);
+    if (untouched && state.created) removeSettings(p.settingsFile, text, identity);
+    else if (untouched && existsSync(backupFile) && !state.created) saveSettings(p.settingsFile, settings, text, readBackup(backupFile), identity);
+    else saveSettings(p.settingsFile, settings, text, undefined, identity);
   }
   rmSync(p.state, { force: true });
   rmSync(p.previous, { force: true });
@@ -370,4 +387,4 @@ function uninstall({ claudeDir, dataDir }) {
   return status({ claudeDir, dataDir });
 }
 
-module.exports = { status, install, uninstall, readLatest, lastSeen, writeLine, normalizePayload, realPath, readSettings, saveSettings, removeSettings, writeAtomic, readBackup, MARKER };
+module.exports = { status, install, uninstall, readLatest, lastSeen, writeLine, normalizePayload, realPath, readSettings, settingsText, saveSettings, removeSettings, writeAtomic, readBackup, MARKER };

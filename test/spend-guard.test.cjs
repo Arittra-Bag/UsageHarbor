@@ -322,3 +322,75 @@ test("deleting created settings refuses a replacement symlink", t => {
   assert.throws(() => bridge.removeSettings(file, '{"model":"sample"}'), /Settings changed/);
   assert.equal(fs.readFileSync(target, "utf8"), '{"model":"sample"}');
 });
+
+test("restore metadata exists before saving settings and no later settings read is needed", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const save = bridge.saveSettings;
+  const readFile = fs.readFileSync;
+  bridge.saveSettings = (...args) => {
+    assert.match(JSON.parse(readFile(config, "utf8")).wrote, /^[a-f0-9]{64}$/);
+    const result = save(...args);
+    fs.readFileSync = (target, ...options) => {
+      if (target === file) throw Object.assign(new Error("synthetic read failure"), { code: "EIO" });
+      return readFile(target, ...options);
+    };
+    return result;
+  };
+  try { assert.equal(guard.install(f).installed, true); }
+  finally { bridge.saveSettings = save; fs.readFileSync = readFile; }
+  assert.equal(guard.uninstall(f).installed, false);
+  assert.equal(fs.existsSync(file), false);
+});
+
+test("replacing settings with a symlink to identical bytes is refused", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  const other = path.join(f.root, "other-settings");
+  const original = '{"model":"sample"}';
+  fs.writeFileSync(file, original);
+  fs.writeFileSync(other, original);
+  const save = bridge.saveSettings;
+  bridge.saveSettings = (...args) => {
+    fs.rmSync(file);
+    fs.symlinkSync(other, file);
+    return save(...args);
+  };
+  try { assert.throws(() => guard.install(f), /Settings changed/); }
+  finally { bridge.saveSettings = save; }
+  assert.equal(fs.readFileSync(other, "utf8"), original);
+  assert.equal(fs.lstatSync(file).isSymbolicLink(), true);
+});
+
+test("an existing settings symlink is preserved during install and undo", t => {
+  const f = fixture(t);
+  const file = path.join(f.claudeDir, "settings.json");
+  const other = path.join(f.root, "other-settings");
+  const original = '{"model":"sample"}';
+  fs.writeFileSync(other, original);
+  fs.symlinkSync(other, file);
+  assert.equal(guard.install(f).installed, true);
+  assert.equal(fs.lstatSync(file).isSymbolicLink(), true);
+  assert.equal(guard.uninstall(f).installed, false);
+  assert.equal(fs.readFileSync(other, "utf8"), original);
+  assert.equal(fs.lstatSync(file).isSymbolicLink(), true);
+});
+
+test("config deletion failure leaves cleanup visible and retryable", t => {
+  const f = fixture(t);
+  guard.install(f);
+  const file = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const remove = fs.rmSync;
+  fs.rmSync = (target, ...options) => {
+    if (target === file) throw Object.assign(new Error("synthetic cleanup failure"), { code: "EACCES" });
+    return remove(target, ...options);
+  };
+  try { assert.throws(() => guard.uninstall(f), { code: "EACCES" }); }
+  finally { fs.rmSync = remove; }
+  assert.equal(guard.status(f).installed, false);
+  assert.equal(guard.status(f).cleanupPending, true);
+  assert.equal(guard.uninstall(f).cleanupPending, false);
+});

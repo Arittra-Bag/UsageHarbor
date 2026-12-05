@@ -2162,8 +2162,8 @@ function renderSpendWarning() {
     form.append(label, save);
     form.addEventListener("submit", event => { event.preventDefault(); void act(save, () => harbor.setSpendWarning(true, folder.id, Number(amount.value)), "Session warning saved."); });
     body.append(form);
-    if (folder.warning?.installed) {
-      const undo = el("button", "btn small", "Turn off");
+    if (folder.warning?.installed || folder.warning?.cleanupPending) {
+      const undo = el("button", "btn small", folder.warning?.cleanupPending ? "Retry cleanup" : "Turn off");
       undo.type = "button";
       undo.addEventListener("click", () => void act(undo, () => harbor.setSpendWarning(false, folder.id, null), "Session warning turned off."));
       body.append(undo);

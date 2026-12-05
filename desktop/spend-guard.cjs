@@ -21,7 +21,9 @@ function status(options) {
   const result = bridge.readSettings(p.settings);
   if (result.error) return { installed: false, amount: null, error: result.error };
   const entries = result.settings.hooks?.PreToolUse;
-  return { installed: Array.isArray(entries) && entries.some(ours), amount: read(p.config)?.amount ?? null, error: null };
+  const installed = Array.isArray(entries) && entries.some(ours);
+  const cleanupPending = !installed && [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.backup].some(file => fs.existsSync(file));
+  return { installed, cleanupPending, amount: read(p.config)?.amount ?? null, error: null };
 }
 function install(options) {
   const { amount, executable, script, platform = process.platform } = options;
@@ -31,7 +33,7 @@ function install(options) {
     if (refreshed.error) throw new Error(refreshed.error);
   }
   const p = paths(options);
-  const { settings, text, error } = bridge.readSettings(p.settings);
+  const { settings, text, identity, error } = bridge.readSettings(p.settings);
   if (error) throw new Error(error);
   const files = [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.backup, path.join(p.dir, `${MARKER}.ps1`)];
   const saved = files.map(file => {
@@ -80,9 +82,11 @@ function install(options) {
     settings.hooks = { ...hooks, PreToolUse: next };
     fs.mkdirSync(p.dir, { recursive: true });
     fs.mkdirSync(path.join(p.dir, `samples-${p.id}-${state.generation}`), { recursive: true, mode: 0o700 });
+    const data = bridge.settingsText(settings, text);
+    if (!current.some(ours)) state.wrote = hash(data);
     atomic(p.config, JSON.stringify({ ...state, amount, folder: p.id, dataDir: p.dir }), 0o600);
     if (text === null) fs.mkdirSync(options.claudeDir, { recursive: true });
-    bridge.saveSettings(p.settings, settings, text);
+    bridge.saveSettings(p.settings, settings, text, data, identity);
   } catch (failure) {
     const errors = [];
     for (const item of saved) {
@@ -100,15 +104,11 @@ function install(options) {
     if (errors.length) throw new Error(`${failure.message} Cleanup failed: ${errors.join(", ")}`);
     throw failure;
   }
-  if (!current.some(ours)) {
-    state.wrote = hash(fs.readFileSync(p.settings));
-    atomic(p.config, JSON.stringify({ ...state, amount, folder: p.id, dataDir: p.dir }), 0o600);
-  }
-  return status(options);
+  return { installed: true, cleanupPending: false, amount, error: null };
 }
 function uninstall(options) {
   const p = paths(options);
-  const { settings, text, error } = bridge.readSettings(p.settings);
+  const { settings, text, identity, error } = bridge.readSettings(p.settings);
   if (error) throw new Error(error);
   const config = read(p.config);
   let retired = null;
@@ -133,9 +133,9 @@ function uninstall(options) {
         else delete hooks.PreToolUse;
         if (!Object.keys(hooks).length) delete settings.hooks;
         const state = read(p.config);
-        if (state?.wrote === hash(text) && state.created) bridge.removeSettings(p.settings, text);
-        else if (state?.wrote === hash(text) && fs.existsSync(p.backup)) bridge.saveSettings(p.settings, settings, text, bridge.readBackup(p.backup));
-        else bridge.saveSettings(p.settings, settings, text);
+        if (state?.wrote === hash(text) && state.created) bridge.removeSettings(p.settings, text, identity);
+        else if (state?.wrote === hash(text) && fs.existsSync(p.backup)) bridge.saveSettings(p.settings, settings, text, bridge.readBackup(p.backup), identity);
+        else bridge.saveSettings(p.settings, settings, text, undefined, identity);
       }
     }
   } catch (failure) {
@@ -193,7 +193,7 @@ if (require.main === module) {
   process.stdin.on("error", () => { process.exitCode = 0; });
 }
 function uninstallBridge(options) {
-  if (status(options).installed) uninstall(options);
+  if (status(options).installed || status(options).cleanupPending) uninstall(options);
   return bridge.uninstall(options);
 }
 module.exports = { status, install, uninstall, uninstallBridge, record, warning, folderKey, MARKER };
