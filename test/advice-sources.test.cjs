@@ -52,6 +52,8 @@ test("each enabled importer yields independently identified response findings", 
     { type: "llm.request", model: "heavy", time: ms },
     { type: "usage.record", model: "heavy", usageScope: "turn", time: ms,
       usage: { inputOther: 1800, inputCacheRead: 200, output: 10 } }], true);
+  write(home, ".kimi/sessions/fixture/legacy/wire.jsonl", [{ timestamp: ms / 1000,
+    message: { type: "StatusUpdate", payload: { model: "heavy", token_usage: { input_other: 1800, input_cache_read: 200, output: 10 } } } }], true);
   const msg = JSON.stringify({ role: "assistant", modelID: "heavy", providerID: "fixture", time: { created: ms, completed: ms + 1 },
     tokens: { input: 1800, cache: { read: 200 }, output: 10 } });
   database(home, ".local/share/mimocode/mimocode.db", "CREATE TABLE message (id TEXT, session_id TEXT, data TEXT)", db => {
@@ -98,8 +100,13 @@ test("each enabled importer yields independently identified response findings", 
   const rows = [];
   const importer = createImporter({ home, env: {}, platform: "linux", state: {}, commit: async batch => rows.push(...batch.rows) });
   const summary = await importer.runOnce();
-  const sources = ["openclaude", "qwen", "gemini", "amp", "mux", "command-code", "openclaw", "kimi", "mimo-code", "kilo-cli", "zcode", "devin-cli",
-    "cline", "copilot", "antigravity", "deepseek-harness", "jcode"];
+  const sources = ["openclaude", "qwen", "gemini", "amp", "mux", "command-code", "openclaw", "mimo-code", "kilo-cli", "zcode", "devin-cli",
+    "cline", "copilot", "deepseek-harness", "jcode"];
+  for (const excluded of ["antigravity", "kimi"]) {
+    const imported = rows.filter(row => row.source === excluded);
+    assert.equal(imported.length, excluded === "kimi" ? 2 : 1);
+    assert.deepEqual(logAdvice(imported, prices, ms), []);
+  }
   for (const source of sources) {
     const imported = rows.filter(row => row.source === source);
     assert.equal(imported.length, 1, `${source}: ${summary.sources.find(item => item.id === source)?.error ?? "missing row"}`);

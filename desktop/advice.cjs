@@ -3,8 +3,8 @@
 const { lookup } = require("./pricing.cjs");
 
 const RESPONSE_SOURCES = new Set(["claude-code", "openclaude", "qwen", "gemini", "amp", "mux", "command-code",
-  "openclaw", "kimi", "mimo-code", "kilo-cli", "zcode", "devin-cli", "cline", "copilot",
-  "antigravity", "deepseek-harness", "jcode"]);
+  "openclaw", "mimo-code", "kilo-cli", "zcode", "devin-cli", "cline", "copilot",
+  "deepseek-harness", "jcode"]);
 
 // These thresholds describe measured usage, not the difficulty or quality of the work.
 function logAdvice(calls, prices, now) {

@@ -1656,7 +1656,7 @@ function renderSuggestions() {
       : "At least 1,024 input tokens and a measured cache read below half of input tokens.";
     card.append(el("h2", null, title), el("p", null, `${plural(finding.count, "call", "calls")} from supported per-response sources in the last 14 days. ${detail}`),
       el("p", "note", finding.cost == null ? "Cost unavailable."
-        : `${finding.unpriced ? "Known API cost" : "API cost"}: ${money(finding.cost)}${finding.unpriced ? " (some call costs unavailable)" : ""}.`));
+        : `${finding.unpriced ? "Known cost" : "Cost"}: ${money(finding.cost)}${finding.unpriced ? " (some call costs unavailable)" : ""}.`));
     const links = el("div", "row");
     for (const [index, session] of finding.sessions.entries()) {
       const button = el("button", "btn small", `Session ${index + 1}${session.folder ? ` · ${session.folder}` : ""}`);
