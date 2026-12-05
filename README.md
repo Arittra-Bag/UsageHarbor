@@ -362,7 +362,7 @@ Only if you want a hard daily cap for an app that uses an API key. Everything el
 
 ## Build and test
 
-Development requires Node 22.12 or newer. Users of packaged installers do not need a development runtime.
+Development requires Node 22.13 or newer. Users of packaged installers do not need a development runtime.
 
 <details>
 <summary><b>Commands and CI</b></summary>
