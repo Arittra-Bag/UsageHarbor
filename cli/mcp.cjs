@@ -1,0 +1,94 @@
+"use strict";
+const query = require("../desktop/query.cjs");
+const { SOURCES } = require("../desktop/sources.cjs");
+const { homedir } = require("node:os");
+const { join } = require("node:path");
+
+const tools = [
+  { name: "limits", description: "Current limit readings without account labels.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "usage_today", description: "Usage for the current local day.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
+  { name: "usage_range", description: "Daily usage for an inclusive local date range.", inputSchema: { type: "object", properties: { since: { type: "string", format: "date" }, until: { type: "string", format: "date" } }, required: ["since", "until"], additionalProperties: false } },
+  { name: "top_models", description: "Usage by model for an inclusive local date range.", inputSchema: { type: "object", properties: { since: { type: "string", format: "date" }, until: { type: "string", format: "date" } }, required: ["since", "until"], additionalProperties: false } }
+];
+const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
+const keys = (value, allowed) => object(value) && Object.keys(value).every(key => allowed.includes(key));
+const validDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
+const safeModel = value => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:-]{0,127}$/.test(value) ? value : null;
+const safeTool = value => SOURCES.some(source => source.id === value) || value === "relay" ? value : null;
+const safeTime = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value) && Number.isFinite(Date.parse(value)) ? value : null;
+const number = value => typeof value === "number" && Number.isFinite(value) ? value : null;
+function day(date) {
+  return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+}
+function report(name, args, db) {
+  if (name === "limits") return query.limits(db, {}).map(row => ({
+    provider: ["claude", "codex", "copilot"].includes(row.provider) ? row.provider : null,
+    window: typeof row.window === "string" && /^\d+ (?:hour|hours|day|days|week|weeks)$/.test(row.window) ? row.window : null,
+    usedPercent: number(row.usedPercent), resetsAt: safeTime(row.resetsAt), readAt: safeTime(row.readAt), runOutAt: safeTime(row.runOutAt)
+  }));
+  const today = day(new Date());
+  const rows = query.daily(db, name === "usage_today" ? { since: today, until: today } : args).map(row => ({
+    day: validDate(row.day) ? row.day : null, tool: safeTool(row.tool), model: safeModel(row.model), input: number(row.input), cached: number(row.cached), output: number(row.output), cost: number(row.cost), unpriced: number(row.unpriced), partial: row.partial === true
+  }));
+  if (name !== "top_models") return rows;
+  const totals = new Map();
+  for (const row of rows) {
+    const key = row.model;
+    const item = totals.get(key) ?? { model: key, input: 0, cached: 0, output: 0, cost: null, unpriced: 0, partial: false };
+    for (const field of ["input", "cached", "output", "unpriced"]) item[field] += row[field] ?? 0;
+    if (row.cost !== null) item.cost = (item.cost ?? 0) + row.cost;
+    item.partial = item.cost !== null && item.unpriced > 0;
+    totals.set(key, item);
+  }
+  return [...totals.values()].sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1));
+}
+function serve(input = process.stdin, output = process.stdout) {
+  let state = "new", buffer = Buffer.alloc(0), oversized = false;
+  const send = value => output.write(JSON.stringify(value) + "\n");
+  const error = (id, code, message) => send({ jsonrpc: "2.0", id, error: { code, message } });
+  function handle(line) {
+    let request;
+    try { request = JSON.parse(line.toString("utf8")); } catch { return error(null, -32700, "Parse error"); }
+    if (!keys(request, ["jsonrpc", "id", "method", "params"]) || request.jsonrpc !== "2.0" || typeof request.method !== "string" || (Object.hasOwn(request, "id") && !(request.id === null || typeof request.id === "string" || (typeof request.id === "number" && Number.isFinite(request.id))))) return error(null, -32600, "Invalid request");
+    const hasId = Object.hasOwn(request, "id"), id = request.id;
+    if (!hasId) {
+      if (request.method === "notifications/initialized" && state === "initializing" && (!Object.hasOwn(request, "params") || keys(request.params, []))) state = "ready";
+      return;
+    }
+    if (request.method === "initialize") {
+      if (state !== "new" || !keys(request.params, ["protocolVersion", "capabilities", "clientInfo"]) || typeof request.params.protocolVersion !== "string" || !object(request.params.capabilities) || !object(request.params.clientInfo)) return error(id, -32602, "Invalid initialization");
+      const supported = ["2025-11-25", "2025-06-18", "2024-11-05"];
+      state = "initializing";
+      return send({ jsonrpc: "2.0", id, result: { protocolVersion: supported.includes(request.params.protocolVersion) ? request.params.protocolVersion : supported[0], capabilities: { tools: {} }, serverInfo: { name: "usage-harbor", version: "2.2.0" } } });
+    }
+    if (state !== "ready") return error(id, -32002, "Server not initialized");
+    if (request.method === "ping") return keys(Object.hasOwn(request, "params") ? request.params : {}, []) ? send({ jsonrpc: "2.0", id, result: {} }) : error(id, -32602, "Invalid parameters");
+    if (request.method === "tools/list") return keys(Object.hasOwn(request, "params") ? request.params : {}, []) ? send({ jsonrpc: "2.0", id, result: { tools } }) : error(id, -32602, "Invalid parameters");
+    if (request.method !== "tools/call") return error(id, -32601, "Method not found");
+    if (!keys(request.params, ["name", "arguments"]) || typeof request.params.name !== "string" || !tools.some(tool => tool.name === request.params.name)) return error(id, -32602, "Invalid tool");
+    const { name } = request.params, args = Object.hasOwn(request.params, "arguments") ? request.params.arguments : {};
+    const range = name === "usage_range" || name === "top_models";
+    if (!keys(args, range ? ["since", "until"] : []) || (range && (!validDate(args.since) || !validDate(args.until) || args.since > args.until))) return error(id, -32602, "Invalid arguments");
+    try {
+      const base = process.env.USAGE_HARBOR_DATA || process.env.USAGE_HARBOR_HOME || (process.platform === "darwin" ? join(homedir(), "Library", "Application Support", "Usage Harbor") : process.platform === "win32" ? join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "Usage Harbor") : join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "Usage Harbor"));
+      const db = query.open(base);
+      let result;
+      try { result = report(name, args, db); } finally { db.close(); }
+      return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });
+    } catch { return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "Unable to read the ledger." }], isError: true } }); }
+  }
+  input.on("data", chunk => {
+    let start = 0;
+    for (let i = 0; i < chunk.length; i++) if (chunk[i] === 10) {
+      const part = chunk.subarray(start, i);
+      if (oversized || buffer.length + part.length > 65536) error(null, -32600, "Input too large");
+      else handle(Buffer.concat([buffer, part]));
+      buffer = Buffer.alloc(0); oversized = false; start = i + 1;
+    }
+    const rest = chunk.subarray(start);
+    if (!oversized && buffer.length + rest.length <= 65536) buffer = Buffer.concat([buffer, rest]);
+    else { buffer = Buffer.alloc(0); oversized = true; }
+  });
+  input.on("end", () => { if (buffer.length || oversized) error(null, -32600, "Incomplete input"); });
+}
+module.exports = { serve };

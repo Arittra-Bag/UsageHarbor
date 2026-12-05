@@ -30,6 +30,7 @@ function dataDirectory() {
   return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "Usage Harbor");
 }
 function main(args) {
+  if (args[0] === "mcp" && args.length === 1) return require("./mcp.cjs").serve();
   const commands = { daily: query.daily, monthly: query.monthly, session: query.sessions, limits: query.limits };
   const command = args.shift();
   if (!Object.hasOwn(commands, command)) throw new TypeError("Unknown command.");
