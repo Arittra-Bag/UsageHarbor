@@ -625,9 +625,11 @@ test("Crush repair uses registry entries for custom data_dir, external data_dir,
   const wtDir = join(home, "UsageHarbor", ".claude", "worktrees", "feat-branch");
   const wtDb = join(wtDir, ".crush", "crush.db");
   const unregDb = join(home, "unregistered", ".crush", "crush.db");
+  const extraCustomDb = join(home, "extra-custom", ".state", "crush.db");
   makeCrushDb(customDb, "ses-custom", 0.5, ts);
   makeCrushDb(extDb, "ses-ext", 0.4, ts);
   makeCrushDb(wtDb, "ses-wt", 0.6, ts);
+  makeCrushDb(extraCustomDb, "ses-extra", 0.3, ts);
 
   const regFile = join(home, ".local", "share", "crush", "projects.json");
   mkdirSync(join(regFile, ".."), { recursive: true });
@@ -653,12 +655,14 @@ test("Crush repair uses registry entries for custom data_dir, external data_dir,
       row("crush:ses-ext:0", "ses-ext", "other", 0.4),
       row("crush:ses-wt:0", "ses-wt", "feat-branch", 0.6),
       row("crush:ses-unreg:0", "ses-unreg", "kept-project", 0.2),
+      row("crush:ses-extra:0", "ses-extra", "app-extra", 0.3),
     ],
     states: {
       [`crush:${customDb}`]: { sessions: { "ses-custom": [ts, 500000] } },
       [`crush:${extDb}`]: { sessions: { "ses-ext": [ts, 400000] } },
       [`crush:${wtDb}`]: { sessions: { "ses-wt": [ts, 600000] } },
       [`crush:${unregDb}`]: { sessions: { "ses-unreg": [ts, 200000] } },
+      [`crush:${extraCustomDb}`]: { sessions: { "ses-extra": [ts, 300000] } },
     },
   });
   first.close();
@@ -672,6 +676,7 @@ test("Crush repair uses registry entries for custom data_dir, external data_dir,
   ledger = openLedger(dbPath);
   await importCrush({
     home, env: {}, platform: "darwin", state: ledger.getStates(), onProgress() {},
+    extra: [{ source: "crush", path: join(home, "extra-custom", ".state"), label: "Extra" }],
     commit: (batch) => ledger.commitImport(batch),
   });
 
@@ -681,6 +686,7 @@ test("Crush repair uses registry entries for custom data_dir, external data_dir,
   assert.equal(projectsAfterRepair.get("other"), 0.4);
   assert.equal(projectsAfterRepair.get("UsageHarbor"), 0.6);
   assert.equal(projectsAfterRepair.get("kept-project"), 0.2);
+  assert.equal(projectsAfterRepair.get("app-extra"), 0.3);
   assert.equal(projectsAfterRepair.has(".state"), false);
   assert.equal(projectsAfterRepair.has("shared"), false);
   assert.equal(projectsAfterRepair.has("feat-branch"), false);

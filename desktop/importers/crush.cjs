@@ -37,7 +37,7 @@ function registered(file) {
     const entries = (Array.isArray(data) ? data : data?.projects ?? []).filter((entry) => typeof entry?.path === 'string' && entry.path);
     return entries.map((entry) => {
       const dataDir = typeof entry.data_dir === 'string' && entry.data_dir ? entry.data_dir : '.crush';
-      return { dir: entry.path, file: path.join(path.resolve(entry.path, dataDir), 'crush.db'), account: null };
+      return { dir: entry.path, file: path.join(path.resolve(entry.path, dataDir), 'crush.db'), account: null, fromRegistry: true };
     });
   } catch {
     return [];
@@ -53,7 +53,7 @@ function databases(home, env, platform, extra) {
     const file = [path.join(base, '.crush', 'crush.db'), path.join(base, 'crush.db'), base].find(isFile);
     if (!file) continue;
     const dir = path.basename(path.dirname(file)) === '.crush' ? path.dirname(path.dirname(file)) : path.dirname(file);
-    found.push({ dir, file, account: typeof root.label === 'string' ? root.label : null });
+    found.push({ dir, file, account: typeof root.label === 'string' ? root.label : null, fromRegistry: false });
   }
   return found.filter((db, index) => isFile(db.file) && found.findIndex((other) => other.file === db.file) === index);
 }
@@ -114,7 +114,7 @@ function sessionRepairs(saved, dir) {
 }
 
 // State is one entry per database: { sessions: { <session id>: [updated_at, cost in micros] } }.
-async function importDatabase({ dir, file, account }, { state, commit, onProgress, summary }) {
+async function importDatabase({ dir, file, account, fromRegistry }, { state, commit, onProgress, summary }) {
   summary.files++;
   const key = `crush:${file}`;
   summary.keys.push(key);
@@ -129,7 +129,7 @@ async function importDatabase({ dir, file, account }, { state, commit, onProgres
     const saved = state[key]?.sessions && typeof state[key].sessions === 'object' ? state[key].sessions : {};
     // Sessions not reached yet keep their saved totals, so a run that stops part way never counts them from zero again.
     const sessions = Object.fromEntries(list.filter(({ id }) => Array.isArray(saved[id])).map(({ id }) => [id, saved[id]]));
-    let repairProjects = sessionRepairs(saved, dir);
+    let repairProjects = fromRegistry ? sessionRepairs(saved, dir) : null;
     let rows = [];
     let dirty = false;
     const send = (batch) => Promise.resolve(commit(batch)).catch((error) => {
