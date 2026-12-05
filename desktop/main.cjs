@@ -252,6 +252,19 @@ async function installUpdate() {
   app.quit();
 }
 
+function notifyNewRelease(latest, download, sums) {
+  saveSettings({ notifiedRelease: latest });
+  if (!Notification.isSupported()) return;
+  const restart = Boolean(sums && canRestart());
+  const scoop = updater.isScoop(process.platform, process.execPath);
+  let body = download ? "Click to download the installer for this computer." : "Click to see what is new.";
+  if (restart) body = "Open Usage Harbor to update and restart.";
+  if (scoop) body = "Update with scoop update usage-harbor";
+  updateNote = new Notification({ title: `Usage Harbor ${latest} is out`, body });
+  updateNote.on?.("click", () => (restart || scoop ? showWindow() : void openUpdate().catch(() => {})));
+  updateNote.show();
+}
+
 // Tells the person about a newer release. Downloading and installing it waits for their click.
 async function checkForUpdate(every = UPDATES_EVERY, { force = false } = {}) {
   if (!force && (!settings.checkUpdates || Date.now() - settings.updatesCheckedAt < every)) return { checked: false, skipped: true };
@@ -273,21 +286,7 @@ async function checkForUpdate(every = UPDATES_EVERY, { force = false } = {}) {
     const sums = download ? sumsFor(release.assets) : null;
     const nextRelease = newer ? { version: latest, url, download, sums } : null;
     saveSettings({ latestRelease: nextRelease });
-    // One system notification per new version, so a person who lives in the menu bar still hears of it.
-    if (newer && settings.notifiedRelease !== latest) {
-      saveSettings({ notifiedRelease: latest });
-      if (Notification.isSupported()) {
-        // A click on the notice opens the window, where Update and restart waits. It never installs by itself.
-        const restart = Boolean(sums && canRestart());
-        const scoop = updater.isScoop(process.platform, process.execPath);
-        let body = download ? "Click to download the installer for this computer." : "Click to see what is new.";
-        if (restart) body = "Open Usage Harbor to update and restart.";
-        if (scoop) body = "Update with scoop update usage-harbor";
-        updateNote = new Notification({ title: `Usage Harbor ${latest} is out`, body });
-        updateNote.on?.("click", () => (restart || scoop ? showWindow() : void openUpdate().catch(() => {})));
-        updateNote.show();
-      }
-    }
+    if (newer && settings.notifiedRelease !== latest) notifyNewRelease(latest, download, sums);
     refreshSummary();
     notify();
     return { checked: true, update: nextRelease, upToDate: !newer, error: null };

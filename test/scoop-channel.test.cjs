@@ -60,3 +60,22 @@ test("Scoop manifest receives fixture checksums and only extracts the payload", 
   assert.doesNotMatch(scoop.installer.script.join("\n"), /Start-Process|Uninstall/i);
   assert.equal(scoop.uninstaller, undefined);
 });
+
+test("release notifications keep Scoop and installer actions distinct", () => {
+  const source = readFileSync(join(root, "desktop/main.cjs"), "utf8");
+  const code = source.match(/function notifyNewRelease\([\s\S]*?\n\}/)[0];
+  for (const [scoop, restart, download, body, action] of [
+    [true, false, true, "Update with scoop update usage-harbor", "window"],
+    [false, true, true, "Open Usage Harbor to update and restart.", "window"],
+    [false, false, true, "Click to download the installer for this computer.", "download"],
+    [false, false, false, "Click to see what is new.", "download"],
+  ]) {
+    const calls = [];
+    const context = { saveSettings: value => calls.push(value.notifiedRelease), canRestart: () => restart,
+      updater: { isScoop: () => scoop }, process: { platform: "win32", execPath: "fixture" },
+      showWindow: () => calls.push("window"), openUpdate: () => { calls.push("download"); return Promise.resolve(); },
+      Notification: class { static isSupported() { return true; } constructor(value) { calls.push(value.body); } on(_name, fn) { this.click = fn; } show() { this.click(); } } };
+    vm.runInNewContext(`${code}\nnotifyNewRelease("3.0.0", ${download}, true)`, context);
+    assert.deepEqual(calls, ["3.0.0", body, action]);
+  }
+});

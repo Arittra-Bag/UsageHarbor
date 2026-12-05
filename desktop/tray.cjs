@@ -44,6 +44,29 @@ function menuBarTitle({ today, limits, showTitle, titleMode }) {
   return money(today);
 }
 
+function limitItems(limits) {
+  const items = [];
+  for (const [source, label] of [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]]) {
+    const limit = limits?.[source];
+    if (!limit) continue;
+    const unlimited = limit.windows?.some(window => window.name === limit.name && window.unlimited);
+    if (limit.kind === "estimate") {
+      items.push({ label: `${label} window: ${money(limit.cost)} so far`, enabled: false,
+        sublabel: limit.end ? `Ends ${clock.format(new Date(limit.end))}, estimated` : undefined });
+    } else if (unlimited || limit.usedPercent == null) {
+      // An unlimited plan or a real reading without a percent: say which, with its real reset time, as the window does.
+      items.push({ label: `${label} ${limitName(limit.name)} limit: ${unlimited ? "unlimited" : "usage not known"}`, enabled: false,
+        sublabel: limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined });
+    } else {
+      items.push({ label: `${label} ${limitName(limit.name)} limit: ${Math.round(limit.usedPercent)}% used`, enabled: false,
+        sublabel: limit.runOutAt ? `Runs out ${time.format(new Date(limit.runOutAt))} at this pace`
+          : limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined });
+    }
+  }
+  if (items.length) items.push({ type: "separator" });
+  return items;
+}
+
 function createTray({ open, openUpdate, toggleRelay, importNow, checkUpdates, quit }) {
   const mac = process.platform === "darwin";
   const tray = new Tray(mac ? templateImage()
@@ -62,26 +85,7 @@ function createTray({ open, openUpdate, toggleRelay, importNow, checkUpdates, qu
         ...tools.filter(tool => tool.cost > 0).map(tool => ({ label: `${tool.name}   ${money(tool.cost)}`, enabled: false })),
         { type: "separator" },
       ];
-      let anyLimit = false;
-      for (const [source, label] of [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]]) {
-        const limit = limits?.[source];
-        if (!limit) continue;
-        anyLimit = true;
-        const unlimited = limit.windows?.some(window => window.name === limit.name && window.unlimited);
-        if (limit.kind === "estimate") {
-          items.push({ label: `${label} window: ${money(limit.cost)} so far`, enabled: false,
-            sublabel: limit.end ? `Ends ${clock.format(new Date(limit.end))}, estimated` : undefined });
-        } else if (unlimited || limit.usedPercent == null) {
-          // An unlimited plan or a real reading without a percent: say which, with its real reset time, as the window does.
-          items.push({ label: `${label} ${limitName(limit.name)} limit: ${unlimited ? "unlimited" : "usage not known"}`, enabled: false,
-            sublabel: limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined });
-        } else {
-          items.push({ label: `${label} ${limitName(limit.name)} limit: ${Math.round(limit.usedPercent)}% used`, enabled: false,
-            sublabel: limit.runOutAt ? `Runs out ${time.format(new Date(limit.runOutAt))} at this pace`
-              : limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined });
-        }
-      }
-      if (anyLimit) items.push({ type: "separator" });
+      items.push(...limitItems(limits));
       items.push(relay.running
         ? { label: "Relay on", type: "checkbox", checked: !relay.paused, click: toggleRelay }
         : { label: "Relay off: its port is busy", enabled: false });
