@@ -17,18 +17,17 @@ On 2026-12-05 UTC, ccusage 20.1.2 and Usage Harbor read the same two synthetic C
 
 The first cost differs only in floating point representation. There were no token gaps. Usage Harbor used its bundled catalog and ccusage used its offline pricing. Different catalog versions or pricing rules can produce cost differences on other logs. This check does not establish parity for other models, versions or real usage.
 
-The tool was obtained with the explicitly approved `npx --yes ccusage@20.1.2 --help` in a fresh temporary home. The comparison used the installed native executable, not npx. The command passed to the macOS sandbox was:
-
-```text
-/private/tmp/harbor-ccusage-2012.Yq1ZEK/cache/npm/_npx/469061b0a840c986/node_modules/@ccusage/ccusage-darwin-arm64/bin/ccusage daily --json --offline --timezone UTC
-```
-
-The exact synthetic fixture was `/private/tmp/harbor-ccusage-2012.Yq1ZEK/run/tmp/harbor-parity-tKi41b/.claude/projects/fixture/fixture.jsonl`. The harness removed its temporary fixture home after the comparison. The comparison ran with the fixture home as its working directory and used the following environment and sandbox. The variables below reproduce the actual paths used in that run, which no longer contain the fixture.
+The tool was obtained with the explicitly approved `npx --yes ccusage@20.1.2 --help` in a fresh temporary home. The comparison used the installed native executable, not npx. The command below preserves the command form and sandbox policy, with placeholders for the generated temporary paths. The synthetic fixture was `$fixture/.claude/projects/fixture/fixture.jsonl`. The fixture home was the working directory and was removed after the run.
 
 ```sh
-fixture=/private/tmp/harbor-ccusage-2012.Yq1ZEK/run/tmp/harbor-parity-tKi41b
-tool=/private/tmp/harbor-ccusage-2012.Yq1ZEK/cache/npm/_npx/469061b0a840c986/node_modules/@ccusage/ccusage-darwin-arm64/bin/ccusage
-profile='(version 1) (allow default) (deny network*) (deny file-read* (subpath "/Users") (subpath "/Library") (subpath "/Volumes") (subpath "/private/etc") (subpath "/private/var") (subpath "/usr/local") (subpath "/opt")) (deny file-read-data (require-all (subpath "/private/tmp") (require-not (subpath "/private/tmp/harbor-ccusage-2012.Yq1ZEK")))) (deny file-write* (require-all (require-not (subpath "/private/tmp/harbor-ccusage-2012.Yq1ZEK/run")) (require-not (subpath "/dev")))) (deny mach-lookup (global-name "com.apple.securityd") (global-name "com.apple.SecurityServer"))'
+task_root='/private/tmp/<temporary-root>'
+fixture="$task_root/run/tmp/<fixture-home>"
+tool="$task_root/cache/npm/_npx/<cache-id>/node_modules/@ccusage/ccusage-darwin-arm64/bin/ccusage"
+profile=$(cat <<EOF
+(version 1) (allow default) (deny network*) (deny file-read* (subpath "/Users") (subpath "/Library") (subpath "/Volumes") (subpath "/private/etc") (subpath "/private/var") (subpath "/usr/local") (subpath "/opt")) (deny file-read-data (require-all (subpath "/private/tmp") (require-not (subpath "$task_root")))) (deny file-write* (require-all (require-not (subpath "$task_root/run")) (require-not (subpath "/dev")))) (deny mach-lookup (global-name "com.apple.securityd") (global-name "com.apple.SecurityServer"))
+EOF
+)
+cd "$fixture"
 env -i HOME="$fixture" USERPROFILE="$fixture" TMPDIR="$fixture" \
   XDG_CONFIG_HOME="$fixture/config" XDG_CACHE_HOME="$fixture/cache" XDG_DATA_HOME="$fixture/data" \
   CLAUDE_CONFIG_DIR="$fixture/.claude" CODEX_HOME="$fixture/.codex" DO_NOT_TRACK=1 TZ=UTC PATH=/usr/bin:/bin \
