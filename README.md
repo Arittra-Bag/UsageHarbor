@@ -349,7 +349,7 @@ No. Cost is what the tokens would cost at public API prices. On a subscription, 
 <details>
 <summary><b>Why does macOS or Windows warn me when I open it?</b></summary>
 <br>
-macOS builds are ad hoc signed without notarization, and Windows builds are unsigned, so each system asks once. <b>Update and restart</b> and the one-line installers update without asking again. Scoop copies do not offer <b>Update and restart</b>. Use <code>scoop update usage-harbor</code> instead. If macOS ever says Usage Harbor was prevented from modifying apps, allow it under <b>Privacy & Security → App Management</b>, or run the one-line installer. The steps are under <a href="#first-launch">First launch</a>. Check the file against <code>SHA256SUMS.txt</code> first.
+macOS builds are ad hoc signed without notarization, and direct Windows installers are unsigned, so each system asks once. On supported direct installs, <b>Update and restart</b> and the one-line installers update without asking again. Scoop copies use <code>scoop update usage-harbor</code>. The Store re-signs packages it accepts, and Store copies update through the Store. If macOS ever says Usage Harbor was prevented from modifying apps, allow it under <b>Privacy & Security → App Management</b>, or run the one-line installer. The steps are under <a href="#first-launch">First launch</a>. Check the file against <code>SHA256SUMS.txt</code> first.
 </details>
 
 <details>
