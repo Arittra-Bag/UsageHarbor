@@ -149,3 +149,24 @@ test("estimated limits retain block details and match date filters", t => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).find(item => item.provider === "claude").kind, "estimate");
 });
+
+test("stale readings do not present a run-out forecast as current", t => {
+  const { dir, now } = fixture(t);
+  const ledger = openLedger(join(dir, "usage.sqlite"));
+  const at = new Date(now.getTime() - 20 * 60000).toISOString();
+  const resetsAt = new Date(now.getTime() + 3600000).toISOString();
+  ledger.setLimit("claude", { at, windows: [{ name: "5 hour", windowMinutes: 300, usedPercent: 85, resetsAt }] });
+  ledger.insert([{ source: "claude-code", at: new Date(now.getTime() - 5 * 60000).toISOString(), input: 1, knownCost: 0 }]);
+  const expected = ledger.limits(now).claude;
+  ledger.close();
+  assert.equal(expected.usedSince, true);
+  assert.ok(Date.parse(expected.runOutAt) > now.getTime());
+  const db = query.open(dir);
+  t.after(() => db.close());
+  const row = query.limits(db, { now }).find(item => item.provider === "claude");
+  assert.equal(row.usedSince, true);
+  assert.equal(row.runOutAt, null);
+  const result = run(dir, ["limits", "--json"]);
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).find(item => item.provider === "claude").runOutAt, null);
+});
