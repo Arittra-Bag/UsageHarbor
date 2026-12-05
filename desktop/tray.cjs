@@ -52,10 +52,10 @@ function createTray({ open, openUpdate, toggleRelay, importNow, checkUpdates, qu
   // macOS opens the menu on click. Elsewhere a click opens the window and a right click shows the menu.
   if (!mac) tray.on("click", open);
   return {
-    update({ today, tools, limits, update, restart, relay, showTitle, titleMode }) {
+    update({ today, tools, limits, update, restart, scoop, relay, showTitle, titleMode }) {
       const items = [
         // A newer release leads the menu until it is installed. The click opens its installer in the browser.
-        ...(update ? [{ label: restart ? `Update to ${update} and restart` : `Download Usage Harbor ${update}`, click: openUpdate }, { type: "separator" }] : []),
+        ...(update ? [{ label: scoop ? "Update with scoop update usage-harbor" : restart ? `Update to ${update} and restart` : `Download Usage Harbor ${update}`, click: openUpdate }, { type: "separator" }] : []),
         { label: `Today ${money(today)}`, enabled: false },
         ...tools.filter(tool => tool.cost > 0).map(tool => ({ label: `${tool.name}   ${money(tool.cost)}`, enabled: false })),
         { type: "separator" },

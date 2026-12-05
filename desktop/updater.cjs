@@ -23,8 +23,12 @@ const LEFTOVER_AGE = 3600000;
 // How this copy can replace itself, or null. Linux needs apt-get with sudo and a Store copy updates through the Store,
 // so they keep the download and the one-line installer. A Mac app run from the disk image or from App Translocation's
 // read-only copy has no folder of its own to update.
+function isScoop(platform, execPath) {
+  return platform === "win32" && typeof execPath === "string" && /(?:^|\\)apps\\usage-harbor(?:\\[^\\]+)+\\usage harbor\.exe$/i.test(path.win32.normalize(execPath));
+}
+
 function inPlace({ platform, isPackaged, execPath, windowsStore, writable }) {
-  if (!isPackaged || windowsStore) return null;
+  if (!isPackaged || windowsStore || isScoop(platform, execPath)) return null;
   if (platform === "win32") return { kind: "nsis" };
   if (platform !== "darwin") return null;
   const bundle = path.posix.resolve(execPath, "../../..");
@@ -183,4 +187,4 @@ async function sweep(folders, running, now = Date.now()) {
   }
 }
 
-module.exports = { inPlace, parseSums, releaseFiles, download, fetchVerified, stageMac, handOver, sweep, SWAP, PREFIX, BUNDLE, FAILED };
+module.exports = { isScoop, inPlace, parseSums, releaseFiles, download, fetchVerified, stageMac, handOver, sweep, SWAP, PREFIX, BUNDLE, FAILED };

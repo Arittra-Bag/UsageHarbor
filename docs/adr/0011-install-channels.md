@@ -10,8 +10,8 @@ The CLI needs its ledger readers and the app releases provide platform installer
 
 ## Decision
 
-Package the CLI and its local runtime files for npm. Prepare winget and Homebrew manifests against versioned release assets. Fill their hashes from the release checksum file before submission.
+Package the CLI and its local runtime files for npm. Prepare Scoop, winget and Homebrew manifests against versioned release assets. Fill their hashes from the release checksum file before submission.
 
 ## Consequences
 
-Package maintainers must prepare and verify manifests for each release. The channels are not published by this change. Scoop remains out of scope until its installer can be isolated and verified.
+Package maintainers must prepare and verify manifests for each release. The channels are not published by this change. The Scoop manifest extracts the installer payload without running the installer. Scoop installs use Scoop for updates. The extraction lifecycle needs verification on Windows.

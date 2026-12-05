@@ -280,8 +280,8 @@ async function checkForUpdate(every = UPDATES_EVERY, { force = false } = {}) {
         // A click on the notice opens the window, where Update and restart waits. It never installs by itself.
         const restart = Boolean(sums && canRestart());
         updateNote = new Notification({ title: `Usage Harbor ${latest} is out`,
-          body: restart ? "Open Usage Harbor to update and restart." : download ? "Click to download the installer for this computer." : "Click to see what is new." });
-        updateNote.on?.("click", () => (restart ? showWindow() : void openUpdate().catch(() => {})));
+          body: updater.isScoop(process.platform, process.execPath) ? "Update with scoop update usage-harbor" : restart ? "Open Usage Harbor to update and restart." : download ? "Click to download the installer for this computer." : "Click to see what is new." });
+        updateNote.on?.("click", () => (restart || updater.isScoop(process.platform, process.execPath) ? showWindow() : void openUpdate().catch(() => {})));
         updateNote.show();
       }
     }
@@ -648,7 +648,7 @@ function refreshSummary() {
     const update = settings.latestRelease && isNewer(settings.latestRelease.version, version) ? settings.latestRelease.version : null;
     const titleMode = settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off");
     tray.update({ today: today.totals.cost, tools: today.tools, limits, update, restart: Boolean(update && settings.latestRelease.sums && canRestart()),
-      relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle, titleMode });
+      scoop: updater.isScoop(process.platform, process.execPath), relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle, titleMode });
   }
   const parts = [`Today ${money(today.totals.cost)}`];
   for (const [source, label] of LIMIT_LABELS) {
@@ -801,7 +801,7 @@ function state(range) {
     },
     statusline: statuslineView(),
     update: settings.latestRelease && isNewer(settings.latestRelease.version, version)
-      ? { ...settings.latestRelease, restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
+      ? { ...settings.latestRelease, ...(updater.isScoop(process.platform, process.execPath) ? { scoop: true } : {}), restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
     survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
@@ -1187,6 +1187,7 @@ async function initialize() {
         // With Update and restart on offer the menu item starts it and shows the window, where its progress and any
         // error appear. Otherwise it opens the download.
         openUpdate: () => {
+          if (updater.isScoop(process.platform, process.execPath)) return showWindow();
           if (!(settings.latestRelease?.sums && canRestart())) return void openUpdate().catch(() => {});
           showWindow();
           void installUpdate().catch(() => {});

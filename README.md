@@ -93,7 +93,7 @@ With Node 22.13 or newer, run `node cli/usage-harbor.cjs daily` from the source 
 
 ## Install
 
-The repository includes prepared npm, winget and Homebrew manifests under `packaging/`. They are not published channels yet. The npm package provides the CLI and needs Node 22.13 or newer. Before submitting the platform manifests, run `node scripts/fill-manifests.cjs <version> <path-to-SHA256SUMS.txt>` using the matching release checksums. The Homebrew cask installs the desktop app, not the CLI.
+The repository includes prepared npm, Scoop, winget and Homebrew manifests under `packaging/`. They are not published channels yet. The npm package provides the CLI and needs Node 22.13 or newer. Before submitting the platform manifests, run `node scripts/fill-manifests.cjs <version> <path-to-SHA256SUMS.txt>` using the matching release checksums. The Homebrew cask installs the desktop app, not the CLI. The Scoop manifest extracts the Windows app without running its installer. Its Windows lifecycle has not been verified.
 
 macOS may warn that the app is not notarized. Follow the **First launch** instructions below to open it.
 
