@@ -6,9 +6,8 @@ function providerUsage(db, range, price) {
   const rows = db.prepare(`SELECT source, count(*) AS entries, sum(input) AS input, sum(output) AS output,
     sum(input IS NULL OR output IS NULL OR ext_id IS NULL) AS incomplete,
     sum(CASE WHEN known_cost IS NULL THEN cost ELSE 0 END) AS cost,
-    sum(known_cost IS NULL AND cost IS NULL) AS unpriced
+    sum((known_cost IS NULL AND cost IS NULL) OR (source = 'copilot' AND granularity = 'session')) AS unpriced
     FROM calls WHERE source IN ('claude-code', 'codex', 'copilot') AND at >= ? AND at <= ?
-      AND (input IS NOT NULL OR output IS NOT NULL OR cost IS NOT NULL)
     GROUP BY source`).all(...range);
   for (const row of rows) result[row.source] = { tokens: row.incomplete ? null : row.input + row.output,
     cost: row.incomplete || row.unpriced ? null : row.cost, entries: row.entries };
@@ -20,6 +19,10 @@ function providerUsage(db, range, price) {
     const cost = price({ ...row, knownCost: null }).cost;
     if (cost == null) item.cost = null;
     else item.cost += cost;
+  }
+  // A relay row may have replaced any imported row, and the ledger no longer records its original source.
+  if (db.prepare("SELECT 1 FROM calls WHERE source = 'relay' AND at >= ? AND at <= ? LIMIT 1").get(...range)) {
+    for (const item of Object.values(result)) { item.tokens = null; item.cost = null; }
   }
   return result;
 }

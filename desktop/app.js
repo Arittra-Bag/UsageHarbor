@@ -604,6 +604,11 @@ function renderLimits() {
     const tightest = limitPace.tightest(readingList);
     const summary = tightest ? `Tightest known: ${seatName(key, tightest.reading.seat)}, ${windowName(tightest.window).toLowerCase()}, ${Math.round(tightest.window.usedPercent)}% used${tightest.reading.usedSince ? " at last reading" : ""}. ${!tightest.reading.usedSince && tightest.window.runOutAt ? `Runs out ${when(tightest.window.runOutAt)}.` : "Run-out time unavailable."}` : "Tightest known: no limit reading.";
     item.append(el("p", "note", summary));
+    const missingReading = homes.some(home => home.seats.length
+      ? home.seats.some(seat => !readingList.some(reading => reading.seat === seat.seat
+        || (!reading.seat && home.isDefault && home.seats.length === 1)))
+      : !readingList.some(reading => seatHome(key, reading.seat) === home));
+    if (missingReading) item.append(el("p", "note", "Some accounts have no limit reading."));
     const usage = state.providerUsage?.[sourceId];
     const shownRange = state.range ?? range;
     const period = shownRange === 1 ? "today" : `last ${shownRange} days`;
@@ -611,9 +616,12 @@ function renderLimits() {
     const cost = usage?.cost == null ? "unavailable" : money(usage.cost);
     const provider = { claude: "anthropic", codex: "openai" }[key];
     const planAccounts = (state.planAccounts ?? []).filter(account => account.provider === provider);
-    const mapped = !perSeat || (homes.every(home => home.seats.some(seat => seats.some(reading => reading.seat === seat.seat)))
-      && seats.every(reading => reading.seat && planAccounts.some(account => account.seat === reading.seat))
-      && planAccounts.every(account => account.seat && seats.some(reading => reading.seat === account.seat)));
+    const knownSeats = new Set([...homes.flatMap(home => home.seats.map(seat => seat.seat)), ...readingList.map(reading => reading.seat)].filter(Boolean));
+    const needsMapping = homes.length > 1 || knownSeats.size > 1 || planAccounts.length > 1
+      || planAccounts.some(account => account.seat && !knownSeats.has(account.seat));
+    const mapped = !needsMapping || (homes.every(home => home.seats.length > 0) && knownSeats.size > 0
+      && [...knownSeats].every(seat => planAccounts.some(account => account.seat === seat))
+      && planAccounts.every(account => account.seat && knownSeats.has(account.seat)));
     const monthly = provider && mapped ? limitPace.monthly(state.plans?.[provider]?.monthly, planAccounts) : null;
     item.append(el("p", "note", `Logged tokens (${period}): ${tokens} · API-equivalent cost (${period}): ${cost} · Plan spend: ${monthly == null ? "not set or account prices incomplete" : `${money(monthly)}/month`}.`));
 

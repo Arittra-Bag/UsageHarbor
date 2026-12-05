@@ -48,3 +48,42 @@ test("provider summary names the tightest account and never pools percentages", 
   const incomplete = stub.get("limit-list").children[0].children.map(node => String(node.textContent));
   assert.ok(incomplete.some(label => /Plan spend: not set or account prices incomplete/.test(label)));
 });
+
+
+test("a relay replacement or a reading without any usage makes totals unavailable", t => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "harbor-provider-relay-"));
+  const ledger = openLedger(join(dir, "ledger.sqlite"));
+  t.after(() => { ledger.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  ledger.setPricer(createPricer());
+  const row = { source: "claude-code", provider: "anthropic", extId: "fixture-replaced", at: "2026-11-30T12:00:00Z", model: "gpt-4o-mini", input: 100, output: 20 };
+  const report = () => ledger.report({ now: new Date("2026-11-30T13:00:00Z"), days: 1, timeZone: "UTC" }).providerUsage;
+  ledger.insert([row, { ...row, extId: "fixture-kept" }]);
+  ledger.insert([{ ...row, source: "codex", extId: "fixture-empty", input: null, output: null }]);
+  assert.equal(report()["claude-code"].tokens, 240);
+  assert.deepEqual(report().codex, { tokens: null, cost: null, entries: 1 });
+  ledger.insert([{ ...row, source: "relay" }]);
+  assert.deepEqual(report()["claude-code"], { tokens: null, cost: null, entries: 1 });
+});
+
+test("a Copilot session rollup cannot be priced as one model", t => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "harbor-provider-session-"));
+  const ledger = openLedger(join(dir, "ledger.sqlite"));
+  t.after(() => { ledger.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  ledger.setPricer(createPricer());
+  ledger.insert([{ source: "copilot", extId: "fixture-session", at: "2026-11-30T12:00:00Z", model: "gpt-4o-mini", input: 100, output: 20, granularity: "session" }]);
+  const item = ledger.report({ now: new Date("2026-11-30T13:00:00Z"), days: 1, timeZone: "UTC" }).providerUsage.copilot;
+  assert.deepEqual(item, { tokens: 120, cost: null, entries: 1 });
+});
+
+test("an unseen second seat cannot be hidden by a single limit card", () => {
+  const stub = page();
+  vm.runInNewContext(APP, stub.window);
+  const accounts = [{ id: "one", kind: "codex", found: true, isDefault: true, seats: [{ seat: "one" }, { seat: "two" }] }];
+  const reading = { seat: "one", windows: [{ name: "5 hour", usedPercent: 10 }] };
+  stub.window.app.state = { accounts, plans: { openai: { monthly: 20 } }, planAccounts: [{ provider: "openai", seat: "one", monthly: 10 }],
+    limits: { codex: { kind: "actual", seat: "one", windows: reading.windows, bySeat: [reading] } } };
+  stub.window.app.render();
+  const labels = stub.get("limit-list").children[0].children.map(node => String(node.textContent));
+  assert.ok(labels.some(label => /Plan spend: not set or account prices incomplete/.test(label)));
+  assert.ok(labels.some(label => /Some accounts have no limit reading/.test(label)));
+});
