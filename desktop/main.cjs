@@ -12,7 +12,7 @@ const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
 const { createTray } = require("./tray.cjs");
 const statusline = require("./statusline.cjs");
-const { alertsToSend, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
+const { alertsToSend, alertBody, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
 const updater = require("./updater.cjs");
 const pricing = require("./pricing.cjs");
 const { runImport } = require("./importers/host.cjs");
@@ -630,14 +630,13 @@ function checkAlerts() {
   const runOut = alertsToSend(limits, [], settings.runOutAlerted, LIMIT_LABELS, true, settings.runOutAlert);
   const notices = [...send, ...runOut.send.filter(alert => !send.some(sent => sent.source === alert.source && sent.seat === alert.seat && sent.window === alert.window))];
   const seats = notices.length ? ledger.seats() : [];
-  for (const { label, seat, window: limit } of notices) {
+  for (const alert of notices) {
+    const { label, seat, window: limit } = alert;
     // Another folder's seat is named, so two seats of one tool can be told apart.
     // An added Codex folder's seat has no organization label, so it goes by the folder's name.
     const found = seats.find(one => one.seat === seat);
     const name = found?.label ?? found?.account;
-    tell(`${label}${name && name !== "default" ? ` (${name})` : ""} ${limitName(limit.name)} limit at ${Math.round(limit.usedPercent)}%`, limit.runOutAt
-      ? `At this pace it runs out ${when.format(new Date(limit.runOutAt))}, before it resets ${when.format(new Date(limit.resetsAt))}.`
-      : `It resets ${when.format(new Date(limit.resetsAt))}.`);
+    tell(`${label}${name && name !== "default" ? ` (${name})` : ""} ${limitName(limit.name)} limit at ${Math.round(limit.usedPercent)}%`, alertBody(alert, when));
   }
   const runOutAlerted = runOut.alerted;
   if (JSON.stringify(alerted) !== JSON.stringify(settings.alerted) || JSON.stringify(runOutAlerted) !== JSON.stringify(settings.runOutAlerted)) {

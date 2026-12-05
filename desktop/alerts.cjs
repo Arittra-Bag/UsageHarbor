@@ -14,7 +14,7 @@ function alertsToSend(limits, thresholds, alerted, labels, runOut = false, enabl
   for (const [source, label] of labels) {
     const limit = limits?.[source];
     // bySeat holds one reading per account, the default account's among them. A limit without it is one reading.
-    for (const { seat = null, windows } of limit?.bySeat?.length ? limit.bySeat : [{ windows: limit?.windows ?? [] }]) {
+    for (const { seat = null, windows, usedSince } of limit?.bySeat?.length ? limit.bySeat : [{ windows: limit?.windows ?? [], usedSince: limit?.usedSince }]) {
       for (const window of windows) {
         if (window.usedPercent == null || !window.resetsAt) continue;
         const resets = Date.parse(window.resetsAt);
@@ -23,16 +23,22 @@ function alertsToSend(limits, thresholds, alerted, labels, runOut = false, enabl
         // repeat its alerts. The limit's own seat is the default account's.
         const prefix = `${source}|${seat && seat !== limit.seat ? seat + "|" : ""}${window.name}|`;
         const same = Object.keys(alerted ?? {}).find(key => key.startsWith(prefix) && Math.abs(Number(key.slice(prefix.length)) - resets) < SAME_WINDOW);
-        const level = !enabled ? 0 : runOut ? (Date.parse(window.runOutAt) < resets ? 1 : 0)
+        const level = !enabled ? 0 : runOut ? (!usedSince && Date.parse(window.runOutAt) < resets ? 1 : 0)
           : levels.filter(threshold => window.usedPercent >= threshold).at(-1) ?? 0;
         const before = same ? alerted[same] : 0;
         // Saved under the newest reset time, so slow drift never adds up to a new window.
         next[prefix + resets] = Math.max(before, level);
-        if (level > before) send.push({ source, label, seat, window, level });
+        if (level > before) send.push({ source, label, seat, window, level, usedSince });
       }
     }
   }
   return { send, alerted: next };
+}
+
+function alertBody({ window, usedSince }, when) {
+  return !usedSince && window.runOutAt
+    ? `At this pace it runs out ${when.format(new Date(window.runOutAt))}, before it resets ${when.format(new Date(window.resetsAt))}.`
+    : `It resets ${when.format(new Date(window.resetsAt))}.`;
 }
 
 // Each part of a version counts as a number, so 1.0.10 is newer than 1.0.9.
@@ -67,4 +73,4 @@ function releaseUrl(asset) {
 // Copilot's monthly window keeps the name its stored readings have, and shows under the name GitHub gives the allowance now.
 const limitName = name => name === "premium requests" ? "AI credits" : name;
 
-module.exports = { alertsToSend, limitName, isNewer, installerFor, sumsFor };
+module.exports = { alertsToSend, alertBody, limitName, isNewer, installerFor, sumsFor };

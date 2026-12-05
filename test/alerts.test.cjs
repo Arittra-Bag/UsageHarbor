@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { alertsToSend, limitName, isNewer, installerFor } = require("../desktop/alerts.cjs");
+const { alertsToSend, alertBody, limitName, isNewer, installerFor } = require("../desktop/alerts.cjs");
 
 const LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
 const weekly = (usedPercent, resetsAt = "2026-12-04T15:00:20.000Z") =>
@@ -104,4 +104,22 @@ test("run-out alerts track each seat separately", () => {
   const first = alertsToSend(limits, [], {}, LABELS, true);
   assert.deepEqual(first.send.map(item => item.seat), ["first", "second"]);
   assert.equal(alertsToSend(limits, [], first.alerted, LABELS, true).send.length, 0);
+});
+
+
+test("stale forecasts stay unsent per seat until a fresh reading arrives", () => {
+  const window = { name: "weekly", usedPercent: 85, resetsAt: "2026-12-04T15:00:00.000Z", runOutAt: "2026-12-04T14:00:00.000Z" };
+  const limits = stale => ({ codex: { seat: "first", usedSince: true, bySeat: [
+    { seat: "first", usedSince: stale, windows: [window] }, { seat: "second", usedSince: false, windows: [window] }] } });
+  const stale = alertsToSend(limits(true), [], {}, LABELS, true);
+  assert.deepEqual(stale.send.map(alert => alert.seat), ["second"]);
+  const fresh = alertsToSend(limits(false), [], stale.alerted, LABELS, true);
+  assert.deepEqual(fresh.send.map(alert => alert.seat), ["first"]);
+  assert.equal(alertsToSend(limits(false), [], fresh.alerted, LABELS, true).send.length, 0);
+  const fallback = { codex: { usedSince: true, windows: [window] } };
+  assert.equal(alertsToSend(fallback, [], {}, LABELS, true).send.length, 0);
+  const threshold = alertsToSend(limits(true), [80], {}, LABELS).send;
+  const formatter = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", hour: "2-digit", minute: "2-digit" });
+  assert.equal(alertBody(threshold[0], formatter), "It resets 03:00 PM.");
+  assert.match(alertBody(threshold[1], formatter), /At this pace it runs out/);
 });
