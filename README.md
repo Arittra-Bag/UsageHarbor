@@ -58,7 +58,7 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 
 ## Command line
 
-With Node 22.12 or newer, run `node cli/usage-harbor.cjs daily` from the source checkout. The commands are `daily`, `monthly`, `session` and `limits`. Add `--json` for JSON, `--since YYYY-MM-DD` and `--until YYYY-MM-DD` for inclusive local dates, or `--tool <id>` to select a source. An unknown cost is null in JSON and blank in tables. The `unpriced` count and `partial` flag identify totals that omit unpriced calls. The app must have created its ledger first. Set `USAGE_HARBOR_DATA` to use another data folder.
+With Node 22.13 or newer, run `node cli/usage-harbor.cjs daily` from the source checkout. The commands are `daily`, `monthly`, `session` and `limits`. Add `--json` for JSON, `--since YYYY-MM-DD` and `--until YYYY-MM-DD` for inclusive local dates, or `--tool <id>` to select a source. An unknown cost is null in JSON and blank in tables. The `unpriced` count and `partial` flag identify totals that omit unpriced calls. The app must have created its ledger first. Set `USAGE_HARBOR_DATA` to use another data folder.
 
 ## What you get
 
