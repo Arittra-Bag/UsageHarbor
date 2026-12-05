@@ -32,6 +32,8 @@ export function formatLimits(rows, now = Date.now()) {
     const label = [row.provider, row.account, row.window].filter(item => typeof item === 'string' && item).join(' / ') || 'Limit';
     return `${label}: ${value}${stale ? ' (stale)' : ''}${row.kind === 'estimate' ? ' (estimate)' : ''}`;
   });
-  const panel = tightest === null ? (uncertain ? 'Usage: unavailable' : 'Usage: unlimited') : `Usage: ${tightest}%${estimated ? ' · estimate' : ''}${uncertain ? ' · incomplete' : ''}`;
+  let panel;
+  if (tightest === null) panel = uncertain ? 'Usage: unavailable' : 'Usage: unlimited';
+  else panel = `Usage: ${tightest}%${estimated ? ' · estimate' : ''}${uncertain ? ' · incomplete' : ''}`;
   return { panel, lines };
 }
