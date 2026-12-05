@@ -7,18 +7,23 @@ const ENDPOINTS = Object.freeze({
 const EVERY = 15 * 60 * 1000;
 const MAX_BYTES = 256 * 1024;
 
-async function check(url, component, { fetch: request = fetch, timeout = 10000, now = Date.now() } = {}) {
+async function check(url, component, { fetch: request = fetch, timeout = 10000, now = Date.now } = {}) {
   if (!Object.values(ENDPOINTS).some(entry => entry.url === url && entry.component === component)) throw new Error("Unknown status endpoint.");
   const controller = new AbortController();
   const timer = setTimeout(() => controller.abort(), timeout);
   try {
     const response = await request(url, { headers: { "User-Agent": "UsageHarbor" }, redirect: "error", signal: controller.signal });
+    if (response.status === 429 || !response.ok) {
+      controller.abort();
+      if (response.body) void response.body.cancel().catch(() => {});
+    }
     if (response.status === 429) {
+      const receivedAt = now();
       const header = response.headers.get("retry-after");
-      const seconds = header && /^\d+$/.test(header) ? Number(header) * 1000 : NaN;
-      const date = header ? Date.parse(header) - now : NaN;
+      const seconds = header && /^\d+$/.test(header) ? Math.min(Number(header) * 1000, Number.MAX_SAFE_INTEGER - receivedAt) : NaN;
+      const date = header ? Date.parse(header) - receivedAt : NaN;
       const delay = Number.isFinite(seconds) ? seconds : Number.isFinite(date) ? date : EVERY;
-      return { retryAt: now + Math.max(EVERY, delay) };
+      return { retryAt: receivedAt + Math.max(EVERY, delay) };
     }
     if (!response.ok || !response.body) throw new Error("Status request failed.");
     const reader = response.body.getReader();

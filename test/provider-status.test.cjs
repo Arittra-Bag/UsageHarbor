@@ -36,11 +36,12 @@ test("timeout aborts a stalled request and oversized responses are rejected", as
 
 test("rate limits honor Retry-After seconds and HTTP dates with a minimum interval", async () => {
   const now = Date.parse("2026-12-05T00:00:00Z");
-  const rate = header => check(endpoint.url, endpoint.component, { now, fetch: async () => response(null, { status: 429, headers: { "Retry-After": header } }) });
+  const rate = header => check(endpoint.url, endpoint.component, { now: () => now, fetch: async () => response(null, { status: 429, headers: { "Retry-After": header } }) });
   assert.deepEqual(await rate("10"), { retryAt: now + EVERY });
   assert.deepEqual(await rate("3600"), { retryAt: now + 3600000 });
   assert.deepEqual(await rate("Sat, 05 Dec 2026 02:00:00 GMT"), { retryAt: now + 7200000 });
   assert.deepEqual(await rate("invalid"), { retryAt: now + EVERY });
+  assert.deepEqual(await rate("9".repeat(400)), { retryAt: Number.MAX_SAFE_INTEGER });
 });
 
 test("GitHub Copilot is matched to its own component", async () => {
@@ -74,4 +75,30 @@ test("the refresh gate is opt-in and persists rate limits across refreshes", asy
   now += 3600000;
   await runRefresh();
   assert.equal(calls, 2);
+});
+
+
+test("a delayed rate-limit response starts a numeric Retry-After at receipt", async () => {
+  let now = 1000000;
+  const result = await check(endpoint.url, endpoint.component, { now: () => now, fetch: async () => {
+    now += 9000;
+    return response(null, { status: 429, headers: { "Retry-After": "3600" } });
+  } });
+  assert.deepEqual(result, { retryAt: 1000000 + 9000 + 3600000 });
+});
+
+test("rate-limit and error responses abort and cancel their streaming bodies", async () => {
+  for (const status of [429, 500]) {
+    let cancelled = false;
+    let signal;
+    const body = new ReadableStream({ cancel() { cancelled = true; } });
+    const result = check(endpoint.url, endpoint.component, { fetch: async (_url, options) => {
+      signal = options.signal;
+      return response(body, { status });
+    } });
+    if (status === 429) await result;
+    else await assert.rejects(result, /request failed/);
+    assert.equal(signal.aborted, true);
+    assert.equal(cancelled, true);
+  }
 });

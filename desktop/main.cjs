@@ -133,7 +133,7 @@ async function refreshProviderStatus() {
     if (statusRunning.has(key) || now < (settings.statusNext?.[key] || 0)) continue;
     statusRunning.add(key);
     saveSettings({ statusNext: { ...settings.statusNext, [key]: now + providerStatus.EVERY } });
-    void providerStatus.check(endpoint.url, endpoint.component, { now }).then(result => {
+    void providerStatus.check(endpoint.url, endpoint.component).then(result => {
       if (result.retryAt) {
         saveSettings({ statusNext: { ...settings.statusNext, [key]: result.retryAt } });
         delete statusReadings[key];
@@ -1243,7 +1243,7 @@ async function initialize() {
   void importNow();
   syncServers();
   void refreshProviderStatus();
-  setInterval(() => void refreshProviderStatus(), providerStatus.EVERY).unref();
+  setInterval(() => void refreshProviderStatus(), 60000).unref();
   setInterval(readClaudeLimits, CLAUDE_LIMITS_EVERY).unref();
   setInterval(() => { if (windowOpen()) void runCodexCheck(); }, CODEX_CHECK_EVERY).unref();
   setInterval(importChanged, QUICK_EVERY).unref();
