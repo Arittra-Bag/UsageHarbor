@@ -1,15 +1,16 @@
 "use strict";
-const vscode = require("vscode");
 const { execFile } = require("node:child_process");
 const { parseLimits, formatLimits } = require("./limits.cjs");
 
-function activate(context) {
+function start(context, vscode, run = execFile, platform = process.platform, timers = globalThis) {
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right);
   let running = false, disposed = false;
   function refresh() {
     if (running || disposed) return;
     running = true;
-    execFile("usage-harbor", ["limits", "--json"], { timeout: 30000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+    const command = platform === "win32" ? "cmd.exe" : "usage-harbor";
+    const args = platform === "win32" ? ["/d", "/s", "/c", "usage-harbor limits --json"] : ["limits", "--json"];
+    run(command, args, { timeout: 30000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
       running = false;
       if (disposed) return;
       try {
@@ -24,7 +25,8 @@ function activate(context) {
   item.text = "Usage: loading";
   item.show();
   refresh();
-  const timer = setInterval(refresh, 3 * 60 * 1000);
-  context.subscriptions.push(item, { dispose() { disposed = true; clearInterval(timer); } });
+  const timer = timers.setInterval(refresh, 3 * 60 * 1000);
+  context.subscriptions.push(item, { dispose() { disposed = true; timers.clearInterval(timer); } });
 }
-module.exports = { activate };
+function activate(context) { start(context, require("vscode")); }
+module.exports = { activate, start };

@@ -4,11 +4,11 @@ const assert = require("node:assert/strict");
 const { parseLimits, formatLimits } = require("../extensions/vscode/limits.cjs");
 
 const now = Date.parse("2026-12-05T12:00:00Z");
-const row = { provider: "tool-a", account: "Work", window: "daily", usedPercent: 25, readAt: "2026-12-05T11:00:00Z", start: "2026-12-05T00:00:00Z", resetsAt: "2026-12-06T00:00:00Z" };
+const row = { unlimited: false, usedSince: false, kind: "actual", provider: "tool-a", account: "Work", window: "daily", usedPercent: 25, readAt: "2026-12-05T11:00:00Z", start: "2026-12-05T00:00:00Z", resetsAt: "2026-12-06T00:00:00Z" };
 
 test("parses CLI arrays and rejects invalid responses", () => {
   assert.deepEqual(parseLimits(JSON.stringify([row])), [row]);
-  for (const input of ["bad", "{}", "[null]"]) assert.throws(() => parseLimits(input));
+  for (const input of ["bad", "{}", "[null]", JSON.stringify([{ ...row, unlimited: "false" }]), JSON.stringify([{ ...row, usedPercent: "25" }]), JSON.stringify([{ ...row, usedSince: 1 }])]) assert.throws(() => parseLimits(input));
 });
 test("shows the tightest finite limit and its identity", () => {
   const result = formatLimits([row, { ...row, account: "Other", usedPercent: 87.5 }, { ...row, unlimited: true, usedPercent: 99 }], now);
@@ -17,11 +17,49 @@ test("shows the tightest finite limit and its identity", () => {
 });
 test("distinguishes missing, unlimited, estimated and stale data", () => {
   assert.match(formatLimits([], now).text, /unavailable/);
-  assert.equal(formatLimits([{ unlimited: true }], now).text, "Usage: unlimited");
-  assert.equal(formatLimits([{ unlimited: true, usedSince: true }], now).text, "Usage: unlimited (stale)");
+  assert.equal(formatLimits([{ ...row, unlimited: true }], now).text, "Usage: unlimited");
+  assert.equal(formatLimits([{ ...row, unlimited: true, usedSince: true }], now).text, "Usage: unlimited (stale)");
   assert.match(formatLimits([row, { ...row, usedPercent: 10, usedSince: true }], now).text, /stale/);
-  assert.match(formatLimits([{ ...row, kind: "estimate", usedSince: true }, { usedPercent: null }], now).text, /estimate, stale, incomplete/);
+  assert.match(formatLimits([{ ...row, kind: "estimate", usedSince: true }, { ...row, usedPercent: null }], now).text, /estimate, stale, incomplete/);
   assert.match(formatLimits([{ ...row, readAt: "2026-12-03T00:00:00Z" }], now).text, /stale/);
   assert.match(formatLimits([{ ...row, resetsAt: "2026-12-05T11:30:00Z" }], now).text, /stale/);
   assert.match(formatLimits([{ usedPercent: null }], now).tooltip, /No usable/);
+  assert.match(formatLimits(parseLimits(JSON.stringify([{ ...row, readAt: undefined }])), now).text, /freshness unknown/);
+  assert.match(formatLimits([{ ...row, readAt: null }], now).text, /freshness unknown/);
+  assert.match(formatLimits([{ ...row, readAt: "invalid" }], now).text, /freshness unknown/);
+  assert.match(formatLimits([{ ...row, unlimited: true, readAt: null }], now).text, /freshness unknown/);
+});
+
+const { start } = require("../extensions/vscode/extension.cjs");
+test("activation launches a fixed command on each platform and handles refresh, errors and disposal", () => {
+  for (const platform of ["win32", "darwin"]) {
+    const calls = [], context = { subscriptions: [] };
+    const item = { show() { this.shown = true; }, dispose() {} };
+    const vscode = { window: { createStatusBarItem: () => item }, StatusBarAlignment: { Right: 1 } };
+    let tick, cleared;
+    const timers = { setInterval(fn, ms) { tick = fn; assert.equal(ms, 180000); return 7; }, clearInterval(id) { cleared = id; } };
+    start(context, vscode, (...args) => calls.push(args), platform, timers);
+    assert.equal(item.shown, true);
+    assert.equal(item.text, "Usage: loading");
+    assert.deepEqual(calls[0].slice(0, 3), platform === "win32"
+      ? ["cmd.exe", ["/d", "/s", "/c", "usage-harbor limits --json"], { timeout: 30000, maxBuffer: 1048576 }]
+      : ["usage-harbor", ["limits", "--json"], { timeout: 30000, maxBuffer: 1048576 }]);
+    tick();
+    assert.equal(calls.length, 1);
+    calls[0][3](null, JSON.stringify([row]));
+    assert.match(item.text, /25%/);
+    tick();
+    calls[1][3](Object.assign(new Error("timed out"), { killed: true }), "");
+    assert.equal(item.text, "Usage: unavailable");
+    tick();
+    calls[2][3](null, JSON.stringify([{ ...row, unlimited: "false" }]));
+    assert.equal(item.text, "Usage: unavailable");
+    tick();
+    context.subscriptions[1].dispose();
+    calls[3][3](null, JSON.stringify([row]));
+    assert.equal(item.text, "Usage: unavailable");
+    assert.equal(cleared, 7);
+    tick();
+    assert.equal(calls.length, 4);
+  }
 });
