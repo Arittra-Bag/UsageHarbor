@@ -21,7 +21,7 @@ async function compare(rows, catalog, overrides = []) {
 
 async function comparison(days, ledger, catalog, now = Date.now()) {
   if (![1, 7, 30, 90].includes(days)) throw new Error("Invalid comparison range.");
-  const rows = ledger.comparisonRows(new Date(now - days * 86400000).toISOString(), new Date(now).toISOString());
+  const rows = await ledger.comparisonRows(new Date(now - days * 86400000).toISOString(), new Date(now).toISOString());
   const calls = rows.filter(row => row.granularity !== "session" && Number.isFinite(row.input) && Number.isFinite(row.output));
   const snapshots = rows.filter(row => row.granularity === "session").length;
   return { calls: calls.length, snapshots, incomplete: rows.length - calls.length - snapshots, models: await compare(calls, catalog, ledger.prices()) };

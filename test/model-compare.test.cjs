@@ -35,7 +35,7 @@ test("ledger range supplies per-call cache data to the comparison", async t => {
     { source: "claude-code", extId: "one", at: "2026-01-02T00:00:00.000Z", model: "old", input: 100, cached: 50, cacheWrite: 20, cacheWrite1h: 10, output: 10 },
     { source: "claude-code", extId: "two", at: "2026-01-03T00:00:00.000Z", model: "old", input: 1000, output: 100 },
   ]);
-  const rows = ledger.comparisonRows("2026-01-02T00:00:00.000Z", "2026-01-03T00:00:00.000Z");
+  const rows = await ledger.comparisonRows("2026-01-02T00:00:00.000Z", "2026-01-03T00:00:00.000Z");
   assert.equal(rows.length, 1);
   const [result] = await compare(rows, { models: { target: { input: 2, output: 4, cacheRead: 1, cacheWrite: 3, cacheWrite1h: 5 } } });
   assert.ok(Math.abs(result.cost - (30 * 2 + 50 + 10 * 3 + 10 * 5 + 10 * 4) / 1e6) < 1e-12);
@@ -59,14 +59,26 @@ test("comparison validates ranges and counts ineligible rows", async () => {
   assert.ok(Math.abs(result.models[0].cost - 0.00011) < 1e-12);
 });
 
-test("large comparisons yield to the event loop before completing", async () => {
-  const rows = Array.from({ length: 10000 }, () => ({ input: 100, output: 10 }));
-  const catalog = loadCatalog();
-  let yielded = false;
-  setImmediate(() => { yielded = true; });
-  const pending = compare(rows, catalog);
-  assert.equal(yielded, false);
+test("the ledger read and full catalog comparison yield while still pending", async t => {
+  const { mkdtempSync, rmSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const { openLedger } = require("../desktop/ledger.cjs");
+  const folder = mkdtempSync(join(tmpdir(), "comparison-large-"));
+  const ledger = openLedger(join(folder, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(folder, { recursive: true, force: true }); });
+  ledger.insert(Array.from({ length: 10000 }, (_, i) => ({ source: "claude-code", extId: String(i),
+    at: "2026-01-02T00:00:00.000Z", model: "old", input: 100, output: 10 })));
+  let readDone = false;
+  const reading = ledger.comparisonRows("2026-01-01T00:00:00.000Z", "2026-01-03T00:00:00.000Z").then(rows => { readDone = true; return rows; });
   await new Promise(resolve => setImmediate(resolve));
-  assert.equal(yielded, true);
+  assert.equal(readDone, false, "database read must yield before it completes");
+  const rows = await reading;
+  assert.equal(rows.length, 10000);
+  const catalog = loadCatalog();
+  let done = false;
+  const pending = compare(rows, catalog).then(result => { done = true; return result; });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(done, false, "pricing must yield before it completes");
   assert.equal((await pending).length, Object.keys(catalog.models).length);
 });

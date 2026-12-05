@@ -1191,9 +1191,19 @@ function openLedger(filename) {
           FROM limit_history WHERE at >= ? ${every ? "" : `AND ${DEFAULT_ACCOUNT}`} AND origin IS NOT 'claude-app' ORDER BY at`).all(since),
       };
     },
-    comparisonRows(since, until) {
-      return db.prepare(`SELECT input, cached, cache_write AS cacheWrite, cache_write_1h AS cacheWrite1h,
-        output, speed, geo, granularity FROM calls WHERE at >= ? AND at < ? ORDER BY at`).all(since, until);
+    async comparisonRows(since, until) {
+      const query = db.prepare(`SELECT id, at, input, cached, cache_write AS cacheWrite, cache_write_1h AS cacheWrite1h,
+        output, speed, geo, granularity FROM calls WHERE (at, id) > (?, ?) AND at < ? ORDER BY at, id LIMIT 512`);
+      const rows = [];
+      let at = since;
+      let id = 0;
+      while (true) {
+        const batch = query.all(at, id, until);
+        rows.push(...batch);
+        if (batch.length < 512) return rows;
+        ({ at, id } = batch.at(-1));
+        await new Promise(resolve => setImmediate(resolve));
+      }
     },
     // Rows this connection has written, deleted or changed since it opened. Every write goes through it, so a reader can
     // tell the ledger has not changed without reading it again.
