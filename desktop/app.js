@@ -1654,7 +1654,7 @@ function renderSuggestions() {
     const title = finding.kind === "tiny-output" ? "Higher-priced model calls with tiny output" : "Low measured cache reuse";
     const detail = finding.kind === "tiny-output" ? "Output was 1 to 32 tokens and the model input price was at least $5 per million tokens."
       : "At least 1,024 input tokens and a measured cache read below half of input tokens.";
-    card.append(el("h2", null, title), el("p", null, `${plural(finding.count, "Claude Code call", "Claude Code calls")} in the last 14 days. ${detail}`),
+    card.append(el("h2", null, title), el("p", null, `${plural(finding.count, "call", "calls")} from supported per-response sources in the last 14 days. ${detail}`),
       el("p", "note", finding.cost == null ? "Cost unavailable."
         : `${finding.unpriced ? "Known API cost" : "API cost"}: ${money(finding.cost)}${finding.unpriced ? " (some call costs unavailable)" : ""}.`));
     const links = el("div", "row");

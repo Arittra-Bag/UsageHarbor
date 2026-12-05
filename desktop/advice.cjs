@@ -2,12 +2,16 @@
 
 const { lookup } = require("./pricing.cjs");
 
+const RESPONSE_SOURCES = new Set(["claude-code", "openclaude", "qwen", "gemini", "amp", "mux", "command-code",
+  "openclaw", "kimi", "mimo-code", "kilo-cli", "zcode", "devin-cli", "cline", "copilot",
+  "antigravity", "deepseek-harness", "jcode"]);
+
 // These thresholds describe measured usage, not the difficulty or quality of the work.
 function logAdvice(calls, prices, now) {
   const groups = new Map();
   for (const row of calls) {
     const time = Date.parse(row.at);
-    if (!row.session || row.source !== "claude-code" || row.granularity === "session" || !Number.isFinite(time)
+    if (!row.session || !RESPONSE_SOURCES.has(row.source) || row.granularity === "session" || !Number.isFinite(time)
       || time < now - 14 * 86400000 || time > now) continue;
     const price = lookup(prices, row.model);
     const kinds = [];
