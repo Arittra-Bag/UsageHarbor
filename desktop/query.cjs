@@ -36,7 +36,12 @@ function daily(db, options = {}) {
     const day = localDay(row.at);
     const key = JSON.stringify([day, row.source, row.model]);
     const item = result.get(key) ?? { day, tool: row.source, model: row.model, input: 0, cached: 0, output: 0, cost: null, unpriced: 0, partial: false };
-    for (const field of ["input", "cached", "output"]) item[field] += row[field] ?? 0;
+    for (const field of ["input", "cached", "output"]) {
+      if (row[field] === null) {
+        const missing = `missing${field[0].toUpperCase()}${field.slice(1)}`;
+        item[missing] = (item[missing] ?? 0) + 1;
+      } else item[field] += row[field];
+    }
     addCost(item, row.cost);
     result.set(key, item);
   }
@@ -49,6 +54,9 @@ function monthly(db, options = {}) {
     const item = result.get(key) ?? { month, tool: row.tool, cost: null, tokens: 0, unpriced: 0, partial: false };
     addCost(item, row.cost, row.unpriced);
     item.tokens += row.input + row.output;
+    for (const field of ["missingInput", "missingOutput"]) {
+      if (row[field]) item[field] = (item[field] ?? 0) + row[field];
+    }
     result.set(key, item);
   }
   return [...result.values()];

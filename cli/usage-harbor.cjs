@@ -40,7 +40,9 @@ function main(args) {
     if (command === "limits") rows = rows.filter(row => (!options.tool || ({ claude: "claude-code", codex: "codex", copilot: "copilot" })[row.provider] === options.tool) && (!options.since || localDay(row.readAt ?? row.end) >= options.since) && (!options.until || localDay(row.readAt ?? row.start) <= options.until));
     if (seen.has("--json")) console.log(JSON.stringify(rows));
     else if (rows.length) {
-      const keys = Object.keys(rows[0]);
+      const columns = new Set();
+      for (const row of rows) for (const key of Object.keys(row)) columns.add(key);
+      const keys = [...columns];
       const cells = [keys, ...rows.map(row => keys.map(key => String(row[key] ?? "")))];
       const widths = keys.map((_, i) => cells.reduce((width, row) => Math.max(width, row[i].length), 0));
       console.log(cells.map(row => row.map((cell, i) => cell.padEnd(widths[i])).join("  ").trimEnd()).join("\n"));
