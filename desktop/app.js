@@ -1826,6 +1826,7 @@ function renderSettings() {
   const enabled = settings.sources ?? {};
   const relay = state.relay ?? {};
   renderStatusline();
+  renderSpendWarning();
   renderThresholds();
   renderAccounts();
   renderFolderTools();
@@ -2133,6 +2134,44 @@ function renderStatusline() {
     : line.limitsSeenAt ? `Installed. Claude Code last shared its limits ${ago(line.limitsSeenAt)}.`
     : line.lastSeenAt ? `Installed. Claude Code last ran ${ago(line.lastSeenAt)} without sharing plan limits.`
     : "Installed. Limits appear after Claude Code next runs.";
+}
+
+let warningKey = null;
+function renderSpendWarning() {
+  const folders = state.statusline?.folders ?? [];
+  const key = JSON.stringify(folders);
+  if (key === warningKey) return;
+  warningKey = key;
+  get("spend-warning-list").replaceChildren(...folders.map(folder => {
+    const item = el("li");
+    const body = el("div", "body");
+    body.append(el("p", null, `Claude Code · ${homeName(folder)}`));
+    const form = el("form");
+    const label = el("label", null, "Warning amount in dollars ");
+    const amount = el("input");
+    amount.type = "number";
+    amount.min = "0.01";
+    amount.max = "1000000";
+    amount.step = "0.01";
+    amount.required = true;
+    amount.value = folder.warning?.amount ?? "";
+    label.append(amount);
+    const save = el("button", "btn small primary", folder.warning?.installed ? "Update" : "Turn on");
+    save.type = "submit";
+    save.disabled = !folder.installed;
+    form.append(label, save);
+    form.addEventListener("submit", event => { event.preventDefault(); void act(save, () => harbor.setSpendWarning(true, folder.id, Number(amount.value)), "Session warning saved."); });
+    body.append(form);
+    if (folder.warning?.installed) {
+      const undo = el("button", "btn small", "Turn off");
+      undo.type = "button";
+      undo.addEventListener("click", () => void act(undo, () => harbor.setSpendWarning(false, folder.id, null), "Session warning turned off."));
+      body.append(undo);
+    }
+    if (folder.warning?.error) body.append(el("p", "error", tilde(folder.warning.error)));
+    item.append(body);
+    return item;
+  }));
 }
 
 const thresholdsOf = () => state.settings?.alertThresholds ?? [80, 95];

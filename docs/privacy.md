@@ -105,6 +105,7 @@ For Gemini CLI the copy also reads the `.project_root` file beside the chat's fo
 Only these, and only when you ask, apart from the SQLite side files described under [What it reads](#what-it-reads):
 
 - **Show real Claude limits** adds a statusline command to the `settings.json` of the Claude Code folder whose button you click: the default folder, or any other Claude Code folder Usage Harbor lists. Only that folder's file changes. It backs the file up first to `settings.json.usage-harbor-backup`, and **Undo** puts back the statusline you had. The script it adds lives in Usage Harbor's own folder and makes no network calls.
+- **Session spend warning** adds a marked `PreToolUse` hook to the selected Claude Code folder settings and backs them up as `settings.json.usage-harbor-spend-warning-backup`. Turning it off removes its hook and backup while keeping other hooks. Uses the last known cost, so it can warn late. It never stops a session. Off by default and opt-in.
 - **Copy the session file first** copies one session file into another Claude Code, Codex or Gemini CLI folder, as described above. For Gemini CLI it can also make the project's folder under `tmp` there, with its `chats` folder and `.project_root` file.
 - **Export CSV** saves a file where you choose.
 - **Update and restart** downloads the new installer into a temp folder named `usage-harbor-update-…`, and deletes it when the update is done or fails. On a Mac it also copies the new app into a hidden `.usage-harbor-update-…` folder beside the installed one, then swaps the two once Usage Harbor has quit. Leftovers from an update that was cut off are deleted at the next start once they are an hour old.
@@ -116,6 +117,7 @@ Usage Harbor keeps its data in the operating system's app data folder, or in `US
 - For each call: time, tool, model, provider, token counts (input, cache reads, cache writes, output, reasoning), the tool's own cost when it records one, the price worked out from the list, the folder name (not the full path), branch, session id, the app that started the session, and whether a subagent made the call.
 - The organization or account id a call was billed to, when the log names one, is kept only as the first 16 characters of its SHA-256 hash. The raw id never reaches the database.
 - Per account: the hashed id, folder label, organization name and type, seat tier, role and email. The email comes from `.claude.json` or from the Codex check. It shows only in **Sources and settings**, never in the overview, the menu bar or a notification. Anthropic names a personal organization after its email, so an organization name that holds an email is stored as Personal.
+- Session spend warnings keep the last known cost and time per hashed folder and session in the app data folder. These readings remain there after the warning is turned off.
 - Limit readings: the percent used, when the window resets, where the reading came from, when it was seen and which account it belongs to. From the Codex check it also keeps how many banked resets you have, their type and when each expires.
 - Where it stopped reading each log file, under that file's path, so it never reads the same lines twice. Folders you add are kept in its settings the same way.
 - For relay calls, the last four characters of the API key, to tell keys apart. The key itself is never stored.
@@ -153,6 +155,7 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 
 | Feature | Setting | What it does |
 | --- | --- | --- |
+| Session spend warning | **Session spend warning** in **Sources and settings** | Adds an optional per-folder hook and requires the statusline bridge |
 | Statusline bridge | **Show real Claude limits** in **Sources and settings**, also offered unticked on first launch | Edits Claude Code's `settings.json` as described above |
 | Codex check | **Codex check** in **Sources and settings** | Starts your own Codex for plan limits |
 | OpenAI report | **Match your OpenAI bill** in **Sources and settings** | Sends your Admin key to `api.openai.com` |

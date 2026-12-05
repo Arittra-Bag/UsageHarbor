@@ -328,4 +328,4 @@ function uninstall({ claudeDir, dataDir }) {
   return status({ claudeDir, dataDir });
 }
 
-module.exports = { status, install, uninstall, readLatest, lastSeen, writeLine, normalizePayload, MARKER };
+module.exports = { status, install, uninstall, readLatest, lastSeen, writeLine, normalizePayload, realPath, readSettings, saveSettings, MARKER };
