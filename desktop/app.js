@@ -1638,6 +1638,31 @@ function otherToolCard(item) {
   return card;
 }
 
+function logAdviceCard(finding) {
+  const card = el("section", "card");
+  const title = finding.kind === "tiny-output" ? "Higher-priced model calls with tiny output" : "Low measured cache reuse";
+  const detail = finding.kind === "tiny-output" ? "Output was 1 to 32 tokens and the model input price was at least $5 per million tokens."
+    : "At least 1,024 input tokens and a measured cache read below half of input tokens.";
+  let cost = "Cost unavailable.";
+  if (finding.cost != null) {
+    const label = finding.unpriced ? "Known cost" : "Cost";
+    const missing = finding.unpriced ? " (some call costs unavailable)" : "";
+    cost = `${label}: ${money(finding.cost)}${missing}.`;
+  }
+  card.append(el("h2", null, title), el("p", null, `${plural(finding.count, "call", "calls")} from supported per-response sources in the last 14 days. ${detail}`),
+    el("p", "note", cost));
+  const links = el("div", "row");
+  for (const [index, session] of finding.sessions.entries()) {
+    const folder = session.folder ? " · " + session.folder : "";
+    const button = el("button", "btn small", `Session ${index + 1}${folder}`);
+    button.type = "button";
+    button.addEventListener("click", () => showSession(session));
+    links.append(button);
+  }
+  card.append(links);
+  return card;
+}
+
 function renderSuggestions() {
   const prices = state.prices ?? {};
   text("suggest-prices", `Prices per 1M tokens are API list prices for each exact version, from ${/litellm/i.test(prices.source ?? "") || !prices.source
@@ -1649,24 +1674,7 @@ function renderSuggestions() {
   const focusable = () => [...list.querySelectorAll("button, a, select")];
   const at = focusable().indexOf(document.activeElement);
   const items = suggested.tools.map(toolCard);
-  for (const finding of suggested.logAdvice ?? []) {
-    const card = el("section", "card");
-    const title = finding.kind === "tiny-output" ? "Higher-priced model calls with tiny output" : "Low measured cache reuse";
-    const detail = finding.kind === "tiny-output" ? "Output was 1 to 32 tokens and the model input price was at least $5 per million tokens."
-      : "At least 1,024 input tokens and a measured cache read below half of input tokens.";
-    card.append(el("h2", null, title), el("p", null, `${plural(finding.count, "call", "calls")} from supported per-response sources in the last 14 days. ${detail}`),
-      el("p", "note", finding.cost == null ? "Cost unavailable."
-        : `${finding.unpriced ? "Known cost" : "Cost"}: ${money(finding.cost)}${finding.unpriced ? " (some call costs unavailable)" : ""}.`));
-    const links = el("div", "row");
-    for (const [index, session] of finding.sessions.entries()) {
-      const button = el("button", "btn small", `Session ${index + 1}${session.folder ? ` · ${session.folder}` : ""}`);
-      button.type = "button";
-      button.addEventListener("click", () => showSession(session));
-      links.append(button);
-    }
-    card.append(links);
-    items.push(card);
-  }
+  items.push(...(suggested.logAdvice ?? []).map(logAdviceCard));
   const others = suggested.otherTools ?? [];
   if (others.length) {
     const heading = el("h2", "other-tools-head", "Other active tools (last 14 days)");
