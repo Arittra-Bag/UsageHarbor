@@ -2,7 +2,6 @@
 const { DatabaseSync } = require("node:sqlite");
 const { openSync, writeSync, closeSync } = require("node:fs");
 const { createHash } = require("node:crypto");
-const { project: projectOfPath } = require("./importers/jsonl.cjs");
 
 const HOUR = 3600000;
 const DAY = 86400000;
@@ -183,35 +182,11 @@ const QUARTER_SQL = `substr(at, 1, 14) || CASE WHEN substr(at, 15, 2) < '15' THE
   WHEN substr(at, 15, 2) < '45' THEN '30' ELSE '45' END || ':00.000Z'`;
 const HAS_USAGE = "(input IS NOT NULL OR output IS NOT NULL OR cost IS NOT NULL)";
 const COUNTED_ENDPOINT = "endpoint != '/v1/models' AND endpoint NOT LIKE '/v1/models/%'";
-const PLAN_KEY_RE = /^(anthropic|openai):([0-9a-f]{16}|default|account:([^\r\n]{1,64}))$/;
+const PLAN_KEY_RE = /^(anthropic|openai):([0-9a-f]{16}|default|account:([^\r\n]{1,128}))$/;
 const CUMULATIVE_STATE_SQL = `(key LIKE 'crush:%' OR key LIKE 'droid:%' OR key LIKE 'goose:%' OR key LIKE 'hermes:%'
   OR key LIKE 'fx:%' OR key LIKE 'mistral-vibe:%' OR key LIKE 'zed:%' OR key LIKE 'copilot:%' OR key LIKE 'cline%')`;
 
-function crushProjectFromKey(key) {
-  const normFile = key.slice(6).replaceAll("\\", "/").replace(/\/+$/, "");
-  const parent = normFile.slice(0, Math.max(0, normFile.lastIndexOf("/")));
-  const parentName = parent.slice(parent.lastIndexOf("/") + 1);
-  const dir = parentName === ".crush" ? parent.slice(0, Math.max(0, parent.lastIndexOf("/"))) : parent;
-  return projectOfPath(dir);
-}
-
-function repairCrushWorktrees(db) {
-  let updated = 0;
-  const updateCrush = db.prepare("UPDATE calls SET project = ? WHERE source = 'crush' AND session = ? AND (project IS NULL OR project != ?)");
-  for (const { key, value } of db.prepare("SELECT key, value FROM states WHERE key LIKE 'crush:%'").all()) {
-    const norm = crushProjectFromKey(key);
-    if (!norm) continue;
-    let sessions = null;
-    try { sessions = JSON.parse(value)?.sessions; } catch { continue; }
-    if (!sessions || typeof sessions !== "object") continue;
-    for (const sessionId of Object.keys(sessions)) {
-      updated += updateCrush.run(norm, sessionId, norm).changes;
-    }
-  }
-  return updated;
-}
-
-function migrateWorktreeProjects(db, rebuildRollup) {
+function migrateWorktreeProjects(db) {
   const worktreeMatch = `(lower(key) LIKE '%worktree%' OR lower(value) LIKE '%worktree%'
     OR lower(key) LIKE '%-wt-%' OR lower(key) LIKE '%/wt/%' OR lower(key) LIKE '%\\wt\\%'
     OR lower(key) LIKE '%/.wt/%' OR lower(key) LIKE '%\\.wt\\%'
@@ -227,9 +202,9 @@ function migrateWorktreeProjects(db, rebuildRollup) {
       if (session) cleared += dropSessionState.run(session).changes;
     }
   }
-  if (repairCrushWorktrees(db) > 0) rebuildRollup();
+  const hasCrushState = Boolean(db.prepare("SELECT 1 FROM states WHERE key LIKE 'crush:%' LIMIT 1").get());
   db.prepare("DELETE FROM saved WHERE name = 'worktree-project-v1'").run();
-  db.prepare("INSERT INTO saved (name, value) VALUES ('worktree-project-v2', ?)").run(cleared > 0 ? "pending" : "done");
+  db.prepare("INSERT INTO saved (name, value) VALUES ('worktree-project-v2', ?)").run(cleared > 0 || hasCrushState ? "pending" : "done");
 }
 
 function planKeyForRow(provider, seat, account) {
@@ -371,7 +346,7 @@ function openLedger(filename) {
     }
     // One-time migration: re-read previously imported worktree files and multi-project sessions so calls roll up to the parent repository.
     if (!db.prepare("SELECT value FROM saved WHERE name = 'worktree-project-v2'").get()) {
-      migrateWorktreeProjects(db, rebuildRollup);
+      migrateWorktreeProjects(db);
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -399,7 +374,22 @@ function openLedger(filename) {
     input = ?, cached = ?, cache_write = ?, cache_write_1h = ?, output = ?, reasoning = ?, speed = ?, geo = ?, known_cost = ?,
     cost = ?, saved = ?, project = coalesce(?, project), branch = coalesce(?, branch), session = coalesce(?, session) WHERE id = ?`);
   const updateMeta = db.prepare("UPDATE calls SET project = ?, branch = ?, session = ? WHERE id = ?");
+  const findSessionCalls = db.prepare("SELECT * FROM calls WHERE source = ? AND session = ? AND (project IS NULL OR project != ?)");
   let repairingProjects = db.prepare("SELECT value FROM saved WHERE name = 'worktree-project-v2'").get()?.value === "pending";
+
+  function applyProjectRepairs(list) {
+    for (const item of list) {
+      const src = text(item?.source, 64);
+      const sess = text(item?.session, 256);
+      const proj = text(item?.project);
+      if (!src || !sess || !proj) continue;
+      for (const old of findSessionCalls.all(src, sess, proj)) {
+        updateMeta.run(proj, old.branch, old.session, old.id);
+        rollup(old, -1);
+        rollup({ ...old, project: proj });
+      }
+    }
+  }
   const addRollup = db.prepare(`INSERT INTO rollup VALUES (?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?,?)
     ON CONFLICT (${KEYS}) DO UPDATE SET calls = calls + excluded.calls, input = input + excluded.input,
     cached = cached + excluded.cached, cache_write = cache_write + excluded.cache_write, output = output + excluded.output,
@@ -985,7 +975,7 @@ function openLedger(filename) {
     // An import run's rows, per file read positions and rate limits land together or not at all.
     // Importers send null for parts a batch does not have. A source's limits can be one reading or a list of them.
     // drop: [{ source, extId }] names stored calls an importer has learned were copies, removed before the rows go in.
-    commitImport({ rows, states, limits, drop } = {}) {
+    commitImport({ rows, states, limits, drop, repairProjects } = {}) {
       return transaction(() => {
         for (const item of drop ?? []) {
           const old = typeof item?.extId === "string" ? existingCall.get(item.extId) : null;
@@ -995,6 +985,7 @@ function openLedger(filename) {
           budgets.clear();
         }
         const inserted = (rows ?? []).reduce((count, row) => count + insertOne(row), 0);
+        if (repairingProjects && Array.isArray(repairProjects) && repairProjects.length) applyProjectRepairs(repairProjects);
         for (const [key, value] of Object.entries(states ?? {})) setState.run(key, JSON.stringify(value));
         for (const [source, value] of Object.entries(limits ?? {})) {
           for (const one of [value].flat()) if (one && source in LIMIT_SOURCES) storeLimit(source, one, "log");

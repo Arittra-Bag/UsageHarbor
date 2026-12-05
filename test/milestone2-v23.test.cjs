@@ -536,7 +536,7 @@ test("worktree-project-v2 migration clears worktree states and multi-project ses
       sampleRow("msg_multi_2", "v2 planning", "sess-multi-1"),
       {
         source: "crush", extId: "crush:ses-c1:0", at: "2026-12-04T10:00:00.000Z", provider: null,
-        model: "claude-sonnet-5-5", client: "Crush", project: "feat-branch", branch: null,
+        model: "claude-sonnet-5-5", client: "Crush", project: "kept-project", branch: null,
         session: "ses-c1", endpoint: "crush", status: 200, input: null, cached: null, cacheWrite: null,
         cacheWrite1h: 0, output: null, knownCost: 0.6, granularity: "session",
       },
@@ -561,7 +561,7 @@ test("worktree-project-v2 migration clears worktree states and multi-project ses
   assert.equal("claude:/Users/alice/.claude/projects/foo--claude-worktrees-release-prep/s.jsonl" in states, false);
   assert.equal("claude:/Users/alice/.claude/projects/main-repo/sess-multi-1.jsonl" in states, false);
   assert.equal(states["claude:/Users/alice/.claude/projects/foo/other.jsonl"].offset, 99);
-  // Cumulative Crush state checkpoint must be preserved while its project metadata is repaired in place.
+  // Cumulative Crush state checkpoint and existing unregistered project stay untouched during DB migration.
   assert.deepEqual(states["crush:/Users/alice/UsageHarbor/.claude/worktrees/feat-branch/.crush/crush.db"], {
     sessions: { "ses-c1": [1796000100, 600000] },
   });
@@ -576,15 +576,126 @@ test("worktree-project-v2 migration clears worktree states and multi-project ses
   const now = new Date("2026-12-04T12:00:00.000Z");
   const firstRep = migrated.report({ now, days: 7, timeZone: "UTC" });
   const projects = firstRep.projects.map(p => p.name).sort((a, b) => a.localeCompare(b));
-  assert.deepEqual(projects, ["OpenAI Usage Tracker", "UsageHarbor"]);
-  assert.equal(firstRep.projects.find(p => p.name === "UsageHarbor").cost, 5.6);
+  assert.deepEqual(projects, ["kept-project", "OpenAI Usage Tracker", "UsageHarbor"]);
+  assert.equal(firstRep.projects.find(p => p.name === "kept-project").cost, 0.6);
 
   // After finishing repair, normal duplicate insertion must not overwrite existing project.
   migrated.finishProjectRepair();
   migrated.commitImport({ rows: [sampleRow("msg_wt_1", "other-proj", "s-wt-1")] });
   const afterFinish = migrated.report({ now, days: 7, timeZone: "UTC" }).projects.map(p => p.name).sort((a, b) => a.localeCompare(b));
-  assert.deepEqual(afterFinish, ["OpenAI Usage Tracker", "UsageHarbor"]);
+  assert.deepEqual(afterFinish, ["kept-project", "OpenAI Usage Tracker", "UsageHarbor"]);
   migrated.close();
+});
+
+test("Crush repair uses registry entries for custom data_dir, external data_dir, and worktree DBs", async t => {
+  const { mkdtempSync, mkdirSync, rmSync, writeFileSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { DatabaseSync } = require("node:sqlite");
+  const { openLedger } = require("../desktop/ledger.cjs");
+  const { importCrush } = require("../desktop/importers/crush.cjs");
+
+  const home = mkdtempSync(join(tmpdir(), "harbor-crush-repair-"));
+  const dbPath = join(home, "ledger.sqlite");
+  const dbsToClose = [];
+  let ledger = null;
+  t.after(() => {
+    for (const db of dbsToClose) {
+      try { db.close(); } catch {}
+    }
+    ledger?.close();
+    rmSync(home, { recursive: true, force: true });
+  });
+
+  const makeCrushDb = (file, sessionId, cost, updatedAt) => {
+    mkdirSync(join(file, ".."), { recursive: true });
+    const db = new DatabaseSync(file);
+    dbsToClose.push(db);
+    db.exec(`CREATE TABLE sessions (id TEXT PRIMARY KEY, parent_session_id TEXT, title TEXT, message_count INTEGER,
+      prompt_tokens INTEGER, completion_tokens INTEGER, cost REAL, updated_at INTEGER, created_at INTEGER);
+      CREATE TABLE messages (id TEXT PRIMARY KEY, session_id TEXT, role TEXT, parts TEXT, model TEXT,
+      created_at INTEGER, updated_at INTEGER);`);
+    db.prepare("INSERT INTO sessions VALUES (?, NULL, 's', 1, 100, 10, ?, ?, 1796000000)").run(sessionId, cost, updatedAt);
+    db.prepare("INSERT INTO messages VALUES ('m1', ?, 'assistant', '[]', 'claude-sonnet-5', 1796000001, 1796000001)").run(sessionId);
+    db.close();
+  };
+
+  const ts = Math.floor(Date.parse("2026-12-04T10:00:00.000Z") / 1000);
+  const customDb = join(home, "work", "app", ".state", "crush.db");
+  const extDb = join(home, "shared", ".crush", "crush.db");
+  const wtDir = join(home, "UsageHarbor", ".claude", "worktrees", "feat-branch");
+  const wtDb = join(wtDir, ".crush", "crush.db");
+  const unregDb = join(home, "unregistered", ".crush", "crush.db");
+  makeCrushDb(customDb, "ses-custom", 0.5, ts);
+  makeCrushDb(extDb, "ses-ext", 0.4, ts);
+  makeCrushDb(wtDb, "ses-wt", 0.6, ts);
+
+  const regFile = join(home, ".local", "share", "crush", "projects.json");
+  mkdirSync(join(regFile, ".."), { recursive: true });
+  writeFileSync(regFile, JSON.stringify({
+    projects: [
+      { path: join(home, "work", "app"), data_dir: ".state" },
+      { path: join(home, "work", "other"), data_dir: join(home, "shared", ".crush") },
+      { path: wtDir, data_dir: ".crush" },
+    ],
+  }));
+
+  const row = (extId, session, project, knownCost) => ({
+    source: "crush", extId, at: "2026-12-04T10:00:00.000Z", provider: null,
+    model: "claude-sonnet-5", client: "Crush", project, branch: null,
+    session, endpoint: "crush", status: 200, input: null, cached: null, cacheWrite: null,
+    cacheWrite1h: 0, output: null, knownCost, granularity: "session",
+  });
+
+  const first = openLedger(dbPath);
+  first.commitImport({
+    rows: [
+      row("crush:ses-custom:0", "ses-custom", "app", 0.5),
+      row("crush:ses-ext:0", "ses-ext", "other", 0.4),
+      row("crush:ses-wt:0", "ses-wt", "feat-branch", 0.6),
+      row("crush:ses-unreg:0", "ses-unreg", "kept-project", 0.2),
+    ],
+    states: {
+      [`crush:${customDb}`]: { sessions: { "ses-custom": [ts, 500000] } },
+      [`crush:${extDb}`]: { sessions: { "ses-ext": [ts, 400000] } },
+      [`crush:${wtDb}`]: { sessions: { "ses-wt": [ts, 600000] } },
+      [`crush:${unregDb}`]: { sessions: { "ses-unreg": [ts, 200000] } },
+    },
+  });
+  first.close();
+
+  const raw = new DatabaseSync(dbPath);
+  dbsToClose.push(raw);
+  raw.prepare("INSERT OR REPLACE INTO saved (name, value) VALUES ('worktree-project-v1', 'done')").run();
+  raw.prepare("DELETE FROM saved WHERE name = 'worktree-project-v2'").run();
+  raw.close();
+
+  ledger = openLedger(dbPath);
+  await importCrush({
+    home, env: {}, platform: "darwin", state: ledger.getStates(), onProgress() {},
+    commit: (batch) => ledger.commitImport(batch),
+  });
+
+  const now = new Date("2026-12-04T12:00:00.000Z");
+  const projectsAfterRepair = new Map(ledger.report({ now, days: 7, timeZone: "UTC" }).projects.map(p => [p.name, p.cost]));
+  assert.equal(projectsAfterRepair.get("app"), 0.5);
+  assert.equal(projectsAfterRepair.get("other"), 0.4);
+  assert.equal(projectsAfterRepair.get("UsageHarbor"), 0.6);
+  assert.equal(projectsAfterRepair.get("kept-project"), 0.2);
+  assert.equal(projectsAfterRepair.has(".state"), false);
+  assert.equal(projectsAfterRepair.has("shared"), false);
+  assert.equal(projectsAfterRepair.has("feat-branch"), false);
+
+  // Subsequent cost growth in the worktree DB emits only the $0.30 delta against the preserved checkpoint.
+  const writer = new DatabaseSync(wtDb);
+  dbsToClose.push(writer);
+  writer.prepare("UPDATE sessions SET cost = 0.9, updated_at = ? WHERE id = 'ses-wt'").run(ts + 60);
+  writer.close();
+  await importCrush({
+    home, env: {}, platform: "darwin", state: ledger.getStates(), onProgress() {},
+    commit: (batch) => ledger.commitImport(batch),
+  });
+  const afterGrowth = new Map(ledger.report({ now, days: 7, timeZone: "UTC" }).projects.map(p => [p.name, p.cost]));
+  assert.ok(Math.abs(afterGrowth.get("UsageHarbor") - 0.9) < 1e-6);
 });
 
 test("planAccounts keeps seatless added folders separate from default and never merges into seats lacking metadata", t => {
@@ -596,6 +707,7 @@ test("planAccounts keeps seatless added folders separate from default and never 
   t.after(() => { ledger.close(); rmSync(dir, { recursive: true, force: true }); });
 
   const now = new Date("2026-12-04T12:00:00.000Z");
+  const longAccount = "w".repeat(65);
   ledger.insert([
     { source: "claude-code", extId: "p-def", at: "2026-12-04T09:00:00.000Z", provider: "anthropic",
       model: "claude-sonnet-5-5", client: "Claude Code", endpoint: "claude-code", status: 200,
@@ -603,6 +715,9 @@ test("planAccounts keeps seatless added folders separate from default and never 
     { source: "claude-code", extId: "p-work-seatless", at: "2026-12-04T09:10:00.000Z", provider: "anthropic",
       model: "claude-sonnet-5-5", client: "Claude Code", endpoint: "claude-code", status: 200,
       input: 1000, cached: 0, output: 100, knownCost: 15, account: "work", seat: null },
+    { source: "claude-code", extId: "p-long-seatless", at: "2026-12-04T09:15:00.000Z", provider: "anthropic",
+      model: "claude-sonnet-5-5", client: "Claude Code", endpoint: "claude-code", status: 200,
+      input: 1000, cached: 0, output: 100, knownCost: 25, account: longAccount, seat: null },
     { source: "codex", extId: "o-def", at: "2026-12-04T09:20:00.000Z", provider: "openai",
       model: "gpt-5", client: "Codex", endpoint: "codex", status: 200,
       input: 1000, cached: 0, output: 100, knownCost: 10, account: null, seat: null },
@@ -611,9 +726,11 @@ test("planAccounts keeps seatless added folders separate from default and never 
       input: 1000, cached: 0, output: 100, knownCost: 20, account: "work", seat: "aaaaaaaaaaaaaaaa" },
   ]);
   ledger.setPlan("anthropic:account:work", 30);
+  ledger.setPlan(`anthropic:account:${longAccount}`, 45);
 
   const accounts = ledger.report({ now, days: 30, timeZone: "UTC" }).planAccounts;
   const anthWork = accounts.find(a => a.key === "anthropic:account:work");
+  const anthLong = accounts.find(a => a.key === `anthropic:account:${longAccount}`);
   const anthDef = accounts.find(a => a.key === "anthropic:default");
   const openWork = accounts.find(a => a.key === "openai:aaaaaaaaaaaaaaaa");
   const openDef = accounts.find(a => a.key === "openai:default");
@@ -621,6 +738,9 @@ test("planAccounts keeps seatless added folders separate from default and never 
   assert.equal(anthWork?.label, "work");
   assert.equal(anthWork?.value, 15);
   assert.equal(anthWork?.monthly, 30);
+  assert.equal(anthLong?.label, longAccount);
+  assert.equal(anthLong?.value, 25);
+  assert.equal(anthLong?.monthly, 45);
   assert.equal(anthDef?.label, "Default");
   assert.equal(anthDef?.value, 10);
   assert.equal(openWork?.value, 20);

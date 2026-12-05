@@ -106,6 +106,13 @@ async function importCrush({ home, env, platform, state, commit, onProgress, onl
   return summary;
 }
 
+function sessionRepairs(saved, dir) {
+  const proj = project(dir);
+  if (!proj) return null;
+  const ids = Object.keys(saved);
+  return ids.length ? ids.map((session) => ({ source: 'crush', session, project: proj })) : null;
+}
+
 // State is one entry per database: { sessions: { <session id>: [updated_at, cost in micros] } }.
 async function importDatabase({ dir, file, account }, { state, commit, onProgress, summary }) {
   summary.files++;
@@ -122,16 +129,19 @@ async function importDatabase({ dir, file, account }, { state, commit, onProgres
     const saved = state[key]?.sessions && typeof state[key].sessions === 'object' ? state[key].sessions : {};
     // Sessions not reached yet keep their saved totals, so a run that stops part way never counts them from zero again.
     const sessions = Object.fromEntries(list.filter(({ id }) => Array.isArray(saved[id])).map(({ id }) => [id, saved[id]]));
+    let repairProjects = sessionRepairs(saved, dir);
     let rows = [];
     let dirty = false;
+    const send = (batch) => Promise.resolve(commit(batch)).catch((error) => {
+      commitError = error;
+      throw error;
+    });
     const save = () => {
-      const batch = { rows, states: { [key]: { sessions } }, limits: null };
+      const batch = { rows, states: { [key]: { sessions } }, limits: null, ...(repairProjects && { repairProjects }) };
       rows = [];
       dirty = false;
-      return Promise.resolve(commit(batch)).catch((error) => {
-        commitError = error;
-        throw error;
-      });
+      repairProjects = null;
+      return send(batch);
     };
     for (const record of list) {
       const before = sessions[record.id];
@@ -155,6 +165,7 @@ async function importDatabase({ dir, file, account }, { state, commit, onProgres
       if (rows.length >= BATCH) await save();
     }
     if (dirty) await save();
+    else if (repairProjects) await send({ rows: [], states: {}, limits: null, repairProjects });
     onProgress?.({ source: 'crush', done: 1, total: 1, bytes: 0 });
   } catch {
     // A commit failure is rethrown, a read failure only marks this source as unreadable.
