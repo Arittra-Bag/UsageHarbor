@@ -1,7 +1,10 @@
 'use strict';
 const { test } = require('node:test');
 const assert = require('node:assert/strict');
-const { executable, differences, run } = require('../scripts/parity-ccusage.cjs');
+const fs = require('node:fs');
+const os = require('node:os');
+const path = require('node:path');
+const { availability, differences, run } = require('../scripts/parity-ccusage.cjs');
 
 test('daily differences identify changed and missing totals', () => {
   const harbor = [{ day: '2026-12-01', inputTokens: 10, outputTokens: 5, cacheCreationTokens: 2, cacheReadTokens: 3, totalCost: 1 }];
@@ -11,6 +14,18 @@ test('daily differences identify changed and missing totals', () => {
   assert.throws(() => differences(harbor, [{ date: '2026-12-01' }]), /Invalid ccusage report/);
 });
 
-test('synthetic daily totals match the installed tool offline', { skip: !executable() || process.platform !== 'darwin' ? 'ccusage on a system PATH and macOS sandbox-exec are required' : false }, async () => {
+test('availability distinguishes missing tools, platforms and sandbox access', t => {
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harbor-parity-path-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const options = { pathValue: dir, platform: 'darwin', sandbox: '/usr/bin/true' };
+  assert.match(availability(options).reason, /not found on PATH/);
+  const tool = path.join(dir, 'ccusage');
+  fs.writeFileSync(tool, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  assert.match(availability({ ...options, platform: 'linux' }).reason, /only supported on macOS/);
+  assert.match(availability({ ...options, sandbox: path.join(dir, 'missing') }).reason, /sandbox-exec is unavailable/);
+  assert.match(availability(options).reason, /outside supported system paths/);
+});
+
+test('synthetic daily totals match the installed tool offline', { skip: availability().reason || false }, async () => {
   assert.deepEqual(await run(), []);
 });

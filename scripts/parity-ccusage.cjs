@@ -8,15 +8,24 @@ const { importClaude } = require('../desktop/importers/claude.cjs');
 const { openLedger } = require('../desktop/ledger.cjs');
 const query = require('../desktop/query.cjs');
 
-function executable() {
-  for (const dir of (process.env.PATH || '').split(path.delimiter).filter(Boolean)) {
+function availability({ pathValue = process.env.PATH || '', platform = process.platform, sandbox = '/usr/bin/sandbox-exec' } = {}) {
+  let tool = null;
+  for (const dir of pathValue.split(path.delimiter).filter(Boolean)) {
     try {
       const file = fs.realpathSync(path.resolve(dir, 'ccusage'));
       fs.accessSync(file, fs.constants.X_OK);
-      if (['/usr/', '/opt/'].some(root => file.startsWith(root))) return file;
+      tool = file;
+      break;
     } catch { /* Try the next PATH entry. */ }
   }
-  return null;
+  if (!tool) return { reason: 'ccusage was not found on PATH' };
+  if (platform !== 'darwin') return { reason: 'offline isolation is only supported on macOS' };
+  try { fs.accessSync(sandbox, fs.constants.X_OK); }
+  catch { return { reason: 'macOS sandbox-exec is unavailable' }; }
+  if (!['/usr/', '/opt/'].some(root => tool.startsWith(root))) {
+    return { reason: 'ccusage is outside supported system paths and cannot be isolated from the real home' };
+  }
+  return { tool };
 }
 
 function differences(harbor, other) {
@@ -35,9 +44,9 @@ function differences(harbor, other) {
 }
 
 async function run() {
-  const tool = executable();
-  if (!tool || process.platform !== 'darwin' || !fs.existsSync('/usr/bin/sandbox-exec')) {
-    console.log('Skipped: ccusage on a system PATH and macOS sandbox-exec are required.');
+  const { tool, reason } = availability();
+  if (reason) {
+    console.log(`Skipped: ${reason}.`);
     return null;
   }
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harbor-parity-')));
@@ -71,7 +80,7 @@ async function run() {
       db.close();
       if (previousZone === undefined) delete process.env.TZ; else process.env.TZ = previousZone;
     }
-    const profile = `(version 1) (deny default) (allow process*) (allow sysctl-read) (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/opt") (subpath "/bin") (subpath "/private/etc") (subpath "/dev") (subpath ${JSON.stringify(home)})) (allow file-write* (subpath ${JSON.stringify(home)}) (literal "/dev/null")) (deny network*)`;
+    const profile = `(version 1) (deny default) (allow process*) (allow sysctl-read) (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/opt") (subpath "/bin") (literal "/private/etc/localtime") (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom") (subpath ${JSON.stringify(home)})) (allow file-write* (subpath ${JSON.stringify(home)}) (literal "/dev/null")) (deny file-read* (subpath ${JSON.stringify(os.userInfo().homedir)})) (deny network*)`;
     const result = spawnSync('/usr/bin/sandbox-exec', ['-p', profile, tool, 'daily', '--json', '--offline'], {
       cwd: home, encoding: 'utf8', timeout: 60000, maxBuffer: 4 * 1024 * 1024,
       env: { HOME: home, USERPROFILE: home, TMPDIR: home, PATH: '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin', TZ: 'UTC', NO_COLOR: '1' },
@@ -87,4 +96,4 @@ async function run() {
 }
 
 if (require.main === module) run().then(diff => { if (diff?.length) process.exitCode = 1; }).catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { executable, differences, run };
+module.exports = { availability, differences, run };
