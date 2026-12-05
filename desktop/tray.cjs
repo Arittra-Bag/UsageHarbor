@@ -44,24 +44,22 @@ function menuBarTitle({ today, limits, showTitle, titleMode }) {
   return money(today);
 }
 
+function limitItem(label, limit) {
+  const unlimited = limit.windows?.some(window => window.name === limit.name && window.unlimited);
+  if (limit.kind === "estimate") return { label: `${label} window: ${money(limit.cost)} so far`, enabled: false,
+    sublabel: limit.end ? `Ends ${clock.format(new Date(limit.end))}, estimated` : undefined };
+  if (unlimited || limit.usedPercent == null) return { label: `${label} ${limitName(limit.name)} limit: ${unlimited ? "unlimited" : "usage not known"}`, enabled: false,
+    sublabel: limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined };
+  return { label: `${label} ${limitName(limit.name)} limit: ${Math.round(limit.usedPercent)}% used`, enabled: false,
+    sublabel: limit.runOutAt ? `Runs out ${time.format(new Date(limit.runOutAt))} at this pace`
+      : limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined };
+}
+
 function limitItems(limits) {
   const items = [];
   for (const [source, label] of [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]]) {
     const limit = limits?.[source];
-    if (!limit) continue;
-    const unlimited = limit.windows?.some(window => window.name === limit.name && window.unlimited);
-    if (limit.kind === "estimate") {
-      items.push({ label: `${label} window: ${money(limit.cost)} so far`, enabled: false,
-        sublabel: limit.end ? `Ends ${clock.format(new Date(limit.end))}, estimated` : undefined });
-    } else if (unlimited || limit.usedPercent == null) {
-      // An unlimited plan or a real reading without a percent: say which, with its real reset time, as the window does.
-      items.push({ label: `${label} ${limitName(limit.name)} limit: ${unlimited ? "unlimited" : "usage not known"}`, enabled: false,
-        sublabel: limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined });
-    } else {
-      items.push({ label: `${label} ${limitName(limit.name)} limit: ${Math.round(limit.usedPercent)}% used`, enabled: false,
-        sublabel: limit.runOutAt ? `Runs out ${time.format(new Date(limit.runOutAt))} at this pace`
-          : limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined });
-    }
+    if (limit) items.push(limitItem(label, limit));
   }
   if (items.length) items.push({ type: "separator" });
   return items;
