@@ -34,19 +34,22 @@ function addCount(item, field, amount) {
   if (!Number.isSafeInteger(total)) throw new RangeError("Usage total is not a safe integer.");
   item[field] = total;
 }
+function addUsage(item, row) {
+  for (const field of ["input", "cached", "output", "unpriced"]) addCount(item, field, row[field] ?? 0);
+  for (const field of [...missingFields, ...componentFields]) if (row[field]) addCount(item, field, row[field]);
+  if (row.cost !== null) {
+    const cost = (item.cost ?? 0) + row.cost;
+    if (!Number.isFinite(cost)) throw new RangeError("Usage cost is not finite.");
+    item.cost = cost;
+  }
+  item.partial = item.cost !== null && item.unpriced > 0;
+}
 function aggregateUsage(rows, name) {
   const totals = new Map();
   for (const row of rows) {
     const key = name === "top_models" ? JSON.stringify(row.model) : JSON.stringify([row.day, row.tool, row.model]);
     const item = totals.get(key) ?? { ...(name === "top_models" ? {} : { day: row.day, tool: row.tool }), model: row.model, input: 0, cached: 0, output: 0, cost: null, unpriced: 0, partial: false };
-    for (const field of ["input", "cached", "output", "unpriced"]) addCount(item, field, row[field] ?? 0);
-    for (const field of [...missingFields, ...componentFields]) if (row[field]) addCount(item, field, row[field]);
-    if (row.cost !== null) {
-      const cost = (item.cost ?? 0) + row.cost;
-      if (!Number.isFinite(cost)) throw new RangeError("Usage cost is not finite.");
-      item.cost = cost;
-    }
-    item.partial = item.cost !== null && item.unpriced > 0;
+    addUsage(item, row);
     totals.set(key, item);
   }
   return [...totals.values()];
