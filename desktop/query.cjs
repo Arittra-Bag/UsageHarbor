@@ -17,7 +17,7 @@ const localDay = at => {
 function* selected(db, { since, until, tool } = {}) {
   const from = since ? new Date(Date.parse(since) - 86400000).toISOString() : null;
   const to = until ? new Date(Date.parse(until) + 2 * 86400000).toISOString() : null;
-  const rows = db.prepare("SELECT at, source, model, project, session, input, cached, output, cost FROM calls WHERE (input IS NOT NULL OR output IS NOT NULL OR cost IS NOT NULL) AND (? IS NULL OR source = ?) AND (? IS NULL OR at >= ?) AND (? IS NULL OR at < ?)")
+  const rows = db.prepare("SELECT at, source, model, project, session, input, cached, cache_write, cache_write_1h, output, reasoning, cost FROM calls WHERE (input IS NOT NULL OR output IS NOT NULL OR cost IS NOT NULL OR cached > 0 OR cache_write > 0 OR cache_write_1h > 0 OR reasoning > 0) AND (? IS NULL OR source = ?) AND (? IS NULL OR at >= ?) AND (? IS NULL OR at < ?)")
     .iterate(tool ?? null, tool ?? null, from, from, to, to);
   for (const row of rows) {
     const day = localDay(row.at);
@@ -42,6 +42,9 @@ function daily(db, options = {}) {
         item[missing] = (item[missing] ?? 0) + 1;
       } else item[field] += row[field];
     }
+    for (const [column, field] of [["cache_write", "cacheWrite"], ["cache_write_1h", "cacheWrite1h"], ["reasoning", "reasoning"]]) {
+      if (row[column] > 0) item[field] = (item[field] ?? 0) + row[column];
+    }
     addCost(item, row.cost);
     result.set(key, item);
   }
@@ -54,7 +57,7 @@ function monthly(db, options = {}) {
     const item = result.get(key) ?? { month, tool: row.tool, cost: null, tokens: 0, unpriced: 0, partial: false };
     addCost(item, row.cost, row.unpriced);
     item.tokens += row.input + row.output;
-    for (const field of ["missingInput", "missingOutput"]) {
+    for (const field of ["missingInput", "missingOutput", "cacheWrite", "cacheWrite1h", "reasoning"]) {
       if (row[field]) item[field] = (item[field] ?? 0) + row[field];
     }
     result.set(key, item);
