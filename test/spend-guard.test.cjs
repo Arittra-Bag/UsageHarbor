@@ -100,7 +100,7 @@ test("Windows hook launcher uses a fail-open command accepted by both shells", t
   const command = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PostToolUse[0].hooks[0].command;
   assert.match(command, /^powershell .*; exit 0 # usage-harbor-spend-warning [a-f0-9]{32}$/);
   assert.doesNotMatch(command, /\|\|/);
-  assert.match(fs.readFileSync(path.join(f.dataDir, "spend-warning", "usage-harbor-spend-warning.ps1"), "utf8"), /exit 0/);
+  assert.match(fs.readFileSync(path.join(f.dataDir, "spend-warning", `usage-harbor-spend-warning-${guard.folderKey(f.claudeDir)}.ps1`), "utf8"), /exit 0/);
 });
 
 test("bridge captures concurrent sessions before the folder snapshot is replaced", t => {
@@ -510,6 +510,10 @@ test("hook config path must be a matching regular app-data file", t => {
   const payload = '{"session_id":"sample"}';
   const run = file => spawnSync(process.execPath, [f.script, file], { input: payload, encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
   assert.match(JSON.parse(run(config).stdout).systemMessage, /8\.00/);
+  const validConfig = fs.readFileSync(config, "utf8");
+  fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(validConfig), padding: "x".repeat(16384) }));
+  assert.equal(run(config).stdout, "");
+  fs.writeFileSync(config, validConfig);
   const traversal = [path.dirname(config), "..", "spend-warning", path.basename(config)].join(path.sep);
   assert.equal(run(traversal).stdout, "");
   const saved = config + ".saved";
@@ -528,4 +532,58 @@ test("hook config path must be a matching regular app-data file", t => {
   assert.equal(run(config).stdout, "");
   fs.writeFileSync(config, JSON.stringify({ ...data, dataDir: path.dirname(config), folder: "a".repeat(64) }));
   assert.equal(run(config).stdout, "");
+});
+
+test("Windows launchers stay isolated across folders, rollback and undo", t => {
+  const first = { ...fixture(t), platform: "win32" };
+  const second = { ...first, claudeDir: path.join(first.root, "second config") };
+  fs.mkdirSync(second.claudeDir);
+  const firstFile = path.join(first.claudeDir, "settings.json");
+  const secondFile = path.join(second.claudeDir, "settings.json");
+  const other = { hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "echo other" }] }] } };
+  fs.writeFileSync(firstFile, JSON.stringify(other));
+  fs.writeFileSync(secondFile, JSON.stringify(other));
+  guard.install(first);
+  const folder = path.join(first.dataDir, "spend-warning");
+  const firstId = guard.folderKey(first.claudeDir);
+  const secondId = guard.folderKey(second.claudeDir);
+  const launcher = id => path.join(folder, `usage-harbor-spend-warning-${id}.ps1`);
+  const config = id => path.join(folder, `${id}.json`);
+  const firstScript = fs.readFileSync(launcher(firstId), "utf8");
+  assert.ok(firstScript.includes(config(firstId)));
+  const bridge = require("../desktop/statusline.cjs");
+  const save = bridge.saveSettings;
+  bridge.saveSettings = () => { throw Object.assign(new Error("synthetic install failure"), { code: "EIO" }); };
+  try { assert.throws(() => guard.install(second), { code: "EIO" }); }
+  finally { bridge.saveSettings = save; }
+  assert.equal(fs.readFileSync(launcher(firstId), "utf8"), firstScript);
+  assert.equal(fs.existsSync(launcher(secondId)), false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(secondFile)), other);
+  guard.install(second);
+  assert.equal(fs.readFileSync(launcher(firstId), "utf8"), firstScript);
+  const secondScript = fs.readFileSync(launcher(secondId), "utf8");
+  assert.ok(secondScript.includes(config(secondId)));
+  assert.notEqual(firstScript, secondScript);
+  const hook = file => JSON.parse(fs.readFileSync(file)).hooks.PostToolUse[0].hooks[0];
+  assert.ok(hook(firstFile).command.includes(path.basename(launcher(firstId))));
+  assert.ok(hook(secondFile).command.includes(path.basename(launcher(secondId))));
+  assert.equal(hook(firstFile).async, true);
+  assert.equal(hook(secondFile).onFailure, "continue");
+  const at = "2026-01-01T00:00:00.000Z";
+  guard.record(first.dataDir, { folder: first.claudeDir, session: "sample", costUsd: 8, at });
+  guard.record(second.dataDir, { folder: second.claudeDir, session: "sample", costUsd: 1, at });
+  assert.match(guard.warning(JSON.parse(fs.readFileSync(config(firstId))), { session_id: "sample" }), /8\.00/);
+  assert.equal(guard.warning(JSON.parse(fs.readFileSync(config(secondId))), { session_id: "sample" }), null);
+  if (process.platform === "win32") {
+    const run = script => spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], { input: '{"session_id":"sample"}', encoding: "utf8", env: { ...process.env, HOME: first.root, USERPROFILE: first.root } });
+    assert.match(JSON.parse(run(launcher(firstId)).stdout).systemMessage, /8\.00/);
+    assert.equal(run(launcher(secondId)).stdout.trim(), "");
+  }
+  guard.uninstall(second);
+  assert.equal(fs.existsSync(launcher(secondId)), false);
+  assert.equal(fs.readFileSync(launcher(firstId), "utf8"), firstScript);
+  assert.equal(guard.status(first).installed, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(secondFile)), other);
+  guard.uninstall(first);
+  assert.deepEqual(JSON.parse(fs.readFileSync(firstFile)), other);
 });

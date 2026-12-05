@@ -42,7 +42,7 @@ function paths({ claudeDir, dataDir }) {
   const settings = path.join(claudeDir, "settings.json");
   const dir = path.join(dataDir, "spend-warning");
   const id = folderKey(claudeDir);
-  return { settings, dir, id, capture: path.join(dir, `capture-${id.slice(0, 12)}`), config: path.join(dir, `${id}.json`), backup: `${settings}.${MARKER}-backup` };
+  return { settings, dir, id, launcher: path.join(dir, `${MARKER}-${id}.ps1`), capture: path.join(dir, `capture-${id.slice(0, 12)}`), config: path.join(dir, `${id}.json`), backup: `${settings}.${MARKER}-backup` };
 }
 function status(options) {
   const p = paths(options);
@@ -50,7 +50,7 @@ function status(options) {
   if (result.error) return { installed: false, amount: null, error: result.error };
   const hooks = result.settings.hooks;
   const installed = [hooks?.PreToolUse, hooks?.PostToolUse, hooks?.PostToolUseFailure].some(entries => Array.isArray(entries) && entries.some(ours));
-  const cleanupPending = !installed && [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.backup].some(file => fs.existsSync(file));
+  const cleanupPending = !installed && [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.launcher, p.backup].some(file => fs.existsSync(file));
   return { installed, cleanupPending, amount: read(p.config)?.amount ?? null, error: null };
 }
 function snapshotFiles(files) {
@@ -72,7 +72,7 @@ function writeLaunchers(p, executable, script, platform) {
   let command = `ELECTRON_RUN_AS_NODE=1 ${quote(executable)} ${quote(script)} ${quote(p.config)} || true`;
   fs.mkdirSync(p.dir, { recursive: true });
   if (platform === "win32") {
-    const launcher = path.join(p.dir, `${MARKER}.ps1`).replaceAll("\\", "/");
+    const launcher = p.launcher.replaceAll("\\", "/");
     if (/["`$]/.test(launcher)) throw new Error("The data folder path cannot be quoted for the hook.");
     atomic(launcher, `$env:ELECTRON_RUN_AS_NODE = '1'\ntry { & ${ps(executable)} ${ps(script)} ${ps(p.config)} } catch {}\nexit 0\n`);
     command = `powershell -NoProfile -ExecutionPolicy Bypass -File "${launcher}"; exit 0`;
@@ -134,7 +134,7 @@ function install(options) {
   const p = paths(options);
   const { settings, text, identity, error } = bridge.readSettings(p.settings);
   if (error) throw new Error(error);
-  const files = [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.backup, path.join(p.dir, `${MARKER}.ps1`)];
+  const files = [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.launcher, p.backup];
   const saved = snapshotFiles(files);
   const hooks = validateHooks(settings);
   const current = hooks.PostToolUse ?? [];
@@ -214,6 +214,7 @@ function uninstall(options) {
   fs.rmSync(p.config, { force: true });
   fs.rmSync(`${p.capture}.sh`, { force: true });
   fs.rmSync(`${p.capture}.ps1`, { force: true });
+  fs.rmSync(p.launcher, { force: true });
   fs.rmSync(p.backup, { force: true });
   return status(options);
 }
