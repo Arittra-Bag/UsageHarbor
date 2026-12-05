@@ -59,6 +59,32 @@ function normalizeDaily(rows) {
   });
 }
 
+function harborDaily(db) {
+  const previousZone = process.env.TZ;
+  process.env.TZ = 'UTC';
+  try {
+    const writes = new Map(db.prepare(`SELECT substr(at, 1, 10) AS day, source, model, sum(cache_write) AS total,
+      count(*) - count(cache_write) AS missing,
+      sum(CASE WHEN cache_write < 0 OR cached + cache_write > input THEN 1 ELSE 0 END) AS inconsistent FROM calls
+      WHERE input IS NOT NULL OR output IS NOT NULL OR cost IS NOT NULL OR cached > 0 OR cache_write > 0 OR cache_write_1h > 0 OR reasoning > 0
+      GROUP BY day, source, model`).all().map(row => [JSON.stringify([row.day, row.source, row.model]), row]));
+    return query.daily(db).map(row => {
+      if (row.cost === null || row.partial) throw new Error(`Unpriced usage on ${row.day}`);
+      const write = writes.get(JSON.stringify([row.day, row.tool, row.model]));
+      if (row.missingInput || row.missingCached || row.missingOutput || !write || write.missing ||
+          ![row.input, row.cached, row.output, write.total].every(Number.isFinite)) throw new Error(`Incomplete token counts on ${row.day}`);
+      if (write.inconsistent || write.total !== (row.cacheWrite ?? 0) ||
+          row.input < 0 || row.cached < 0 || row.output < 0 || row.cached + write.total > row.input) {
+        throw new Error(`Inconsistent token counts on ${row.day}`);
+      }
+      return { day: row.day, inputTokens: row.input - row.cached - write.total, outputTokens: row.output,
+        cacheCreationTokens: write.total, cacheReadTokens: row.cached, totalCost: row.cost };
+    });
+  } finally {
+    if (previousZone === undefined) delete process.env.TZ; else process.env.TZ = previousZone;
+  }
+}
+
 async function withFixture(compare) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harbor-parity-')));
   try {
@@ -80,20 +106,8 @@ async function withFixture(compare) {
     finally { ledger.close(); }
     const db = query.open(home);
     let harbor;
-    const previousZone = process.env.TZ;
-    process.env.TZ = 'UTC';
-    try {
-      const writes = new Map(db.prepare("SELECT substr(at, 1, 10) AS day, sum(cache_write) AS total FROM calls GROUP BY day").all().map(row => [row.day, row.total]));
-      harbor = query.daily(db).map(row => {
-        if (row.cost === null) throw new Error(`Unpriced usage on ${row.day}`);
-        const cacheCreationTokens = writes.get(row.day);
-        return { day: row.day, inputTokens: row.input - row.cached - cacheCreationTokens, outputTokens: row.output,
-          cacheCreationTokens, cacheReadTokens: row.cached, totalCost: row.cost };
-      });
-    } finally {
-      db.close();
-      if (previousZone === undefined) delete process.env.TZ; else process.env.TZ = previousZone;
-    }
+    try { harbor = harborDaily(db); }
+    finally { db.close(); }
     return await compare({ home, harbor });
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 }
@@ -121,4 +135,4 @@ async function run() {
 }
 
 if (require.main === module) run().then(diff => { if (diff?.length) process.exitCode = 1; }).catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { availability, differences, normalizeDaily, withFixture, run };
+module.exports = { availability, differences, normalizeDaily, harborDaily, withFixture, run };
