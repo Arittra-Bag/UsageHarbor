@@ -4,7 +4,7 @@ function parseLimits(output) {
   const rows = JSON.parse(output);
   if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== "object" || Array.isArray(row)
     || typeof row.unlimited !== "boolean" || typeof row.usedSince !== "boolean"
-    || (row.usedPercent !== null && (typeof row.usedPercent !== "number" || !Number.isFinite(row.usedPercent) || row.usedPercent < 0 || row.usedPercent > 100))
+    || (row.usedPercent !== null && (typeof row.usedPercent !== "number" || !Number.isFinite(row.usedPercent) || row.usedPercent < 0))
     || [row.readAt, row.start, row.resetsAt].some(value => value != null && typeof value !== "string")
     || [row.provider, row.account, row.window, row.kind].some(value => typeof value !== "string"))) throw new TypeError("Invalid limits response.");
   return rows;
@@ -13,10 +13,13 @@ function parseLimits(output) {
 function formatLimits(rows, now = Date.now()) {
   const stale = row => {
     const at = Date.parse(row.readAt), start = Date.parse(row.start), reset = Date.parse(row.resetsAt);
-    return row.usedSince || (Number.isFinite(at) && Number.isFinite(start) && Number.isFinite(reset) && now - at > reset - start) || (Number.isFinite(reset) && reset <= now);
+    return row.usedSince || (Number.isFinite(at) && Number.isFinite(start) && Number.isFinite(reset) && reset > start && now - at > reset - start) || (Number.isFinite(reset) && reset <= now);
   };
-  const unknown = rows.some(row => !Number.isFinite(Date.parse(row.readAt)));
-  const finite = rows.filter(row => !row.unlimited && typeof row.usedPercent === "number" && Number.isFinite(row.usedPercent) && row.usedPercent >= 0 && row.usedPercent <= 100);
+  const unknown = rows.some(row => {
+    const at = Date.parse(row.readAt), start = Date.parse(row.start), reset = Date.parse(row.resetsAt);
+    return !Number.isFinite(at) || !Number.isFinite(start) || !Number.isFinite(reset) || reset <= start;
+  });
+  const finite = rows.filter(row => !row.unlimited && typeof row.usedPercent === "number" && Number.isFinite(row.usedPercent) && row.usedPercent >= 0);
   const missing = rows.some(row => !row.unlimited && !finite.includes(row));
   const qualifiers = [rows.some(stale) ? "stale" : null, unknown ? "freshness unknown" : null, missing ? "incomplete" : null].filter(Boolean);
   if (!finite.length) return rows.length && !missing

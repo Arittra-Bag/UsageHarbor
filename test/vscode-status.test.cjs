@@ -14,6 +14,8 @@ test("shows the tightest finite limit and its identity", () => {
   const result = formatLimits([row, { ...row, account: "Other", usedPercent: 87.5 }, { ...row, unlimited: true, usedPercent: 99 }], now);
   assert.equal(result.text, "Usage: 87.5%");
   assert.match(result.tooltip, /tool-a \/ Other \/ daily/);
+  const over = parseLimits(JSON.stringify([row, { ...row, provider: "tool-b", usedPercent: 125.5 }]));
+  assert.equal(formatLimits(over, now).text, "Usage: 125.5%");
 });
 test("distinguishes missing, unlimited, estimated and stale data", () => {
   assert.match(formatLimits([], now).text, /unavailable/);
@@ -27,6 +29,9 @@ test("distinguishes missing, unlimited, estimated and stale data", () => {
   assert.match(formatLimits(parseLimits(JSON.stringify([{ ...row, readAt: undefined }])), now).text, /freshness unknown/);
   assert.match(formatLimits([{ ...row, readAt: null }], now).text, /freshness unknown/);
   assert.match(formatLimits([{ ...row, readAt: "invalid" }], now).text, /freshness unknown/);
+  for (const window of [{ start: null }, { resetsAt: null }, { start: "invalid" }, { start: row.resetsAt }]) {
+    assert.match(formatLimits([{ ...row, ...window }], now).text, /freshness unknown/);
+  }
   assert.match(formatLimits([{ ...row, unlimited: true, readAt: null }], now).text, /freshness unknown/);
 });
 
