@@ -17,7 +17,8 @@ function logAdvice(calls, prices, now) {
     const kinds = [];
     if (price?.input >= 5 && row.output > 0 && row.output <= 32) kinds.push("tiny-output");
     // A positive cached count proves the source reported cache reuse. Zero can also mean the field was absent.
-    if (row.input >= 1024 && row.cached > 0 && row.cached < row.input / 2) kinds.push("low-cache");
+    const reusableInput = row.input - (row.cacheWrite ?? 0);
+    if (reusableInput >= 1024 && row.cached > 0 && row.cached < reusableInput / 2) kinds.push("low-cache");
     for (const kind of kinds) {
       const list = groups.get(kind) ?? [];
       list.push(row);

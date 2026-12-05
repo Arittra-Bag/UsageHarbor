@@ -1642,7 +1642,7 @@ function logAdviceCard(finding) {
   const card = el("section", "card");
   const title = finding.kind === "tiny-output" ? "Higher-priced model calls with tiny output" : "Low measured cache reuse";
   const detail = finding.kind === "tiny-output" ? "Output was 1 to 32 tokens and the model input price was at least $5 per million tokens."
-    : "At least 1,024 input tokens and a measured cache read below half of input tokens.";
+    : "At least 1,024 input tokens excluding cache writes and a measured cache read below half of those tokens.";
   let cost = "Cost unavailable.";
   if (finding.cost != null) {
     const label = finding.unpriced ? "Known cost" : "Cost";
