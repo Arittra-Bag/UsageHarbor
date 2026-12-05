@@ -108,7 +108,7 @@ function formatMarkdownSummary(report) {
   return lines.join("\n");
 }
 
-// Low-level renderer. File exports must pass its output through finalizeWeeklyDigest.
+// shortcut: raw output omits the subtotal caveat, use the finalizer for every file export.
 function weeklyDigest(db, { now = new Date(), html = false } = {}) {
   const query = require("./query.cjs");
   const day = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -116,9 +116,16 @@ function weeklyDigest(db, { now = new Date(), html = false } = {}) {
   start.setDate(start.getDate() - 6);
   const since = day(start), until = day(now);
   const rows = query.daily(db, { since, until });
-  const total = rows.reduce((sum, row) => ({ input: sum.input + row.input, cached: sum.cached + row.cached,
-    output: sum.output + row.output, cost: sum.cost + (row.cost ?? 0), unpriced: sum.unpriced + row.unpriced }),
-  { input: 0, cached: 0, output: 0, cost: 0, unpriced: 0 });
+  const total = { input: 0, cached: 0, output: 0, cost: 0, unpriced: 0 };
+  for (const row of rows) {
+    for (const field of ["input", "cached", "output", "unpriced"]) {
+      const value = total[field] + row[field];
+      if (!Number.isSafeInteger(value)) throw new Error("Digest count exceeds the safe integer range.");
+      total[field] = value;
+    }
+    total.cost += row.cost ?? 0;
+    if (!Number.isFinite(total.cost)) throw new Error("Digest cost exceeds the finite range.");
+  }
   const lines = [`Usage Harbor weekly digest (${since} to ${until})`, `Input tokens: ${total.input}`,
     `Cached tokens: ${total.cached}`, `Output tokens: ${total.output}`,
     `Priced cost at API rates (USD): ${total.cost}`, `Unpriced calls: ${total.unpriced}`];
