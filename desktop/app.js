@@ -588,6 +588,7 @@ function renderLimits() {
     const statusLabel = !actual ? "Estimated" : limit.usedSince ? "Snapshot" : "Live";
     tag.append(swatch(sourceId), logo(sourceId, toolName), toolName, el("span", actual ? "chip" : "chip off", statusLabel));
     if (limit.kind === "actual" && !perSeat) tag.append(sourceChip(limit));
+    if (state.providerStatus?.[key] === true) tag.append(el("span", "chip stop", "Service incident"));
     head.append(tag, el("span", "note", planLabel(key, limit)));
     item.append(head);
 
@@ -1830,6 +1831,7 @@ function renderSettings() {
   renderAccounts();
   renderFolderTools();
   renderServers();
+  get("provider-status").checked = !!settings.providerStatus;
   const checkUpdates = get("check-updates");
   checkUpdates.checked = settings.checkUpdates !== false;
   checkUpdates.setAttribute("aria-checked", String(checkUpdates.checked));
@@ -2367,6 +2369,8 @@ get("bill-form").addEventListener("submit", event => {
 });
 get("open-at-login").addEventListener("change", event => void act(null, () => harbor.setSetting("openAtLogin", event.target.checked),
   event.target.checked ? "Usage Harbor opens when you log in." : "Usage Harbor no longer opens when you log in."));
+get("provider-status").addEventListener("change", event => void act(null, () => harbor.setSetting("providerStatus", event.target.checked),
+  event.target.checked ? "Provider status checks are on." : "Provider status checks are off."));
 get("check-updates").addEventListener("change", event => {
   event.target.setAttribute?.("aria-checked", String(event.target.checked));
   void act(null, () => harbor.setSetting("checkUpdates", event.target.checked),

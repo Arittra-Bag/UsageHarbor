@@ -134,10 +134,11 @@ Usage Harbor sends two requests on its own. The price list goes at most once a d
 | Release check | `api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest` | A plain request with the user agent `UsageHarbor`. Nothing about your usage. It shows a notice, a menu item and one notification per version. It downloads and installs nothing by itself. | **Check for updates** under General in **Sources and settings** |
 | Update and restart | `github.com/Arittra-Bag/UsageHarbor/releases/download/`, the release on offer, which GitHub serves from its own file host | Two plain downloads with the user agent `UsageHarbor`: the installer for your computer and the release's `SHA256SUMS.txt`. Nothing about your usage. Only when you click **Update and restart**. A file whose checksum does not match is deleted and nothing is installed. | None. It runs only on your click. Where it is not offered, **Download** opens the installer in your browser instead. |
 
-Four more features can reach the network, and only after you set them up.
+Five more features can reach the network, and only after you set them up.
 
 | Feature | Where it goes | What it sends | Setting |
 | --- | --- | --- | --- |
+| Provider status | `status.claude.com` and `www.githubstatus.com` | A plain request with the user agent `UsageHarbor` at most every 15 minutes per service. Nothing about your usage is sent. Only the relevant service component status is used. | **Check provider status** under General in **Sources and settings**, off by default |
 | Relay | `api.openai.com` or `api.anthropic.com` | The calls your own tools send through it, with their own keys. It listens on 127.0.0.1 only and makes no request of its own. Nothing goes through it until you point a tool's base URL at it. | **Relay on** under Local relay in **Budgets** |
 | OpenAI report | `api.openai.com` | Your OpenAI Admin key, to read your organization's usage and cost for the last seven days. | **Match your OpenAI bill** in **Sources and settings**, or `OPENAI_ADMIN_KEY` |
 | Codex check | None from Usage Harbor. It starts your own `codex app-server` and talks to it over a local pipe. Codex may contact OpenAI with its own login to answer. | Nothing. Codex gets the app's environment without `OPENAI_ADMIN_KEY`. | **Codex check** in **Sources and settings**, off by default |
@@ -153,6 +154,7 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 
 | Feature | Setting | What it does |
 | --- | --- | --- |
+| Provider status | **Check provider status** in **Sources and settings** | Checks the Claude Code and GitHub Copilot service components for incidents |
 | Statusline bridge | **Show real Claude limits** in **Sources and settings**, also offered unticked on first launch | Edits Claude Code's `settings.json` as described above |
 | Codex check | **Codex check** in **Sources and settings** | Starts your own Codex for plan limits |
 | OpenAI report | **Match your OpenAI bill** in **Sources and settings** | Sends your Admin key to `api.openai.com` |

@@ -25,6 +25,7 @@ const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
 const exporter = require("./export.cjs");
 const sync = require("./sync.cjs");
+const providerStatus = require("./provider-status.cjs");
 
 // Tests point these at a temporary profile, a free port and a fixture home folder.
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
@@ -68,7 +69,7 @@ const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, trayTit
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
   codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {},
-  pricedBy: null, syncFolder: null, deviceId: null };
+  pricedBy: null, syncFolder: null, deviceId: null, providerStatus: false, statusNext: {} };
 const THEMES = ["system", "light", "dark"];
 const TRAY_MODES = ["cost", "limit", "both", "off"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
@@ -117,11 +118,32 @@ const homeSeats = new Map();
 // The last Suggestions answer and what it was worked out from.
 let suggestionsKept = null;
 let syncStatus = null;
+let statusReadings = {};
+const statusRunning = new Set();
 const capped = new Set();
 // Server id to its running sync.
 const syncing = new Map();
 const watchers = new Map();
 const changed = new Set();
+
+async function refreshProviderStatus() {
+  if (!settings.providerStatus) return;
+  for (const [key, endpoint] of Object.entries(providerStatus.ENDPOINTS)) {
+    const now = Date.now();
+    if (statusRunning.has(key) || now < (settings.statusNext?.[key] || 0)) continue;
+    statusRunning.add(key);
+    saveSettings({ statusNext: { ...settings.statusNext, [key]: now + providerStatus.EVERY } });
+    void providerStatus.check(endpoint.url, endpoint.component, { now }).then(result => {
+      if (result.retryAt) {
+        saveSettings({ statusNext: { ...settings.statusNext, [key]: result.retryAt } });
+        delete statusReadings[key];
+      }
+      if (settings.providerStatus && Object.hasOwn(result, "incident")) statusReadings = { ...statusReadings, [key]: result.incident };
+    }).catch(() => {
+      delete statusReadings[key];
+    }).finally(() => { statusRunning.delete(key); notify(); });
+  }
+}
 
 function readSettings() {
   try {
@@ -790,6 +812,7 @@ function state(range) {
     // The last synced OpenAI bill, shown in Sources and settings.
     official: ledger.official(),
     codexCheck: { enabled: settings.codexCheck, ...codexCheck },
+    providerStatus: settings.providerStatus ? statusReadings : {},
     importing: importProgress,
     relay: {
       recent: ledger.recent(50), running: Boolean(relay), port, paused: settings.relayPaused, error: relayError,
@@ -808,7 +831,7 @@ function state(range) {
       trayTitleMode: settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off"), autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
       alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
-      theme: settings.theme, syncFolder: settings.syncFolder,
+      theme: settings.theme, syncFolder: settings.syncFolder, providerStatus: settings.providerStatus,
     },
     sync: syncStatus,
     issue: ledgerIssue || importError,
@@ -834,7 +857,7 @@ function setSetting(name, value) {
     if (!(id in DEFAULTS.sources)) throw new Error("Unknown source.");
     saveSettings({ sources: { ...settings.sources, [id]: value } });
     if (value) void importNow();
-  } else if (["openAtLogin", "trayTitle", "autoPrices", "relayPaused", "checkUpdates", "codexCheck", "surveyDismissed"].includes(name)) {
+  } else if (["openAtLogin", "trayTitle", "autoPrices", "relayPaused", "checkUpdates", "codexCheck", "surveyDismissed", "providerStatus"].includes(name)) {
     const extra = name === "trayTitle" ? { trayTitleMode: value ? "cost" : "off" } : {};
     saveSettings({ [name]: value, ...extra });
     if (name === "openAtLogin" && settings.onboarded) applyLoginItem();
@@ -843,6 +866,10 @@ function setSetting(name, value) {
     if (name === "checkUpdates" && value) void checkForUpdate();
     if (name === "relayPaused") capped.clear();
     if (name === "codexCheck" && value) void runCodexCheck();
+    if (name === "providerStatus") {
+      if (value) void refreshProviderStatus();
+      else statusReadings = {};
+    }
   } else {
     throw new Error("Unknown setting.");
   }
@@ -1215,6 +1242,8 @@ async function initialize() {
   if (!settings.onboarded || !openedAtLogin()) showWindow();
   void importNow();
   syncServers();
+  void refreshProviderStatus();
+  setInterval(() => void refreshProviderStatus(), providerStatus.EVERY).unref();
   setInterval(readClaudeLimits, CLAUDE_LIMITS_EVERY).unref();
   setInterval(() => { if (windowOpen()) void runCodexCheck(); }, CODEX_CHECK_EVERY).unref();
   setInterval(importChanged, QUICK_EVERY).unref();
