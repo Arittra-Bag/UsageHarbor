@@ -21,6 +21,12 @@ const number = value => typeof value === "number" && Number.isFinite(value) ? va
 function day(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
+const missingFields = ["missingInput", "missingCached", "missingOutput"];
+function safeUsage(row) {
+  const result = { day: validDate(row.day) ? row.day : null, tool: safeTool(row.tool), model: safeModel(row.model), input: number(row.input), cached: number(row.cached), output: number(row.output), cost: number(row.cost), unpriced: number(row.unpriced), partial: row.partial === true };
+  for (const field of missingFields) if (Number.isSafeInteger(row[field]) && row[field] > 0) result[field] = row[field];
+  return result;
+}
 function report(name, args, db) {
   if (name === "limits") return query.limits(db, {}).map(row => ({
     provider: ["claude", "codex", "copilot"].includes(row.provider) ? row.provider : null,
@@ -28,12 +34,7 @@ function report(name, args, db) {
     usedPercent: number(row.usedPercent), used: number(row.used), entitlement: number(row.entitlement), unlimited: row.unlimited === true, resetsAt: safeTime(row.resetsAt), readAt: safeTime(row.readAt), runOutAt: safeTime(row.runOutAt)
   }));
   const today = day(new Date());
-  const missingFields = ["missingInput", "missingCached", "missingOutput"];
-  const rows = query.daily(db, name === "usage_today" ? { since: today, until: today } : args).map(row => {
-    const result = { day: validDate(row.day) ? row.day : null, tool: safeTool(row.tool), model: safeModel(row.model), input: number(row.input), cached: number(row.cached), output: number(row.output), cost: number(row.cost), unpriced: number(row.unpriced), partial: row.partial === true };
-    for (const field of missingFields) if (Number.isSafeInteger(row[field]) && row[field] > 0) result[field] = row[field];
-    return result;
-  });
+  const rows = query.daily(db, name === "usage_today" ? { since: today, until: today } : args).map(safeUsage);
   const unidentifiedModelRows = rows.filter(row => row.model === null).length;
   const totals = new Map();
   for (const row of rows) {
