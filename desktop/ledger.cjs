@@ -1194,11 +1194,21 @@ function openLedger(filename) {
     async comparisonRows(since, until) {
       const query = db.prepare(`SELECT id, at, input, cached, cache_write AS cacheWrite, cache_write_1h AS cacheWrite1h,
         output, speed, geo, granularity FROM calls WHERE (at, id) > (?, ?) AND at < ? ORDER BY at, id LIMIT 512`);
+      const changes = db.prepare("SELECT total_changes() AS n");
+      const version = db.prepare("PRAGMA data_version");
+      const initialChanges = changes.get().n;
+      const initialVersion = version.get().data_version;
       const rows = [];
       let at = since;
       let id = 0;
       while (true) {
+        if (changes.get().n !== initialChanges || version.get().data_version !== initialVersion) {
+          throw new Error("The ledger changed during the price comparison. Please try again.");
+        }
         const batch = query.all(at, id, until);
+        if (changes.get().n !== initialChanges || version.get().data_version !== initialVersion) {
+          throw new Error("The ledger changed during the price comparison. Please try again.");
+        }
         rows.push(...batch);
         if (batch.length < 512) return rows;
         ({ at, id } = batch.at(-1));

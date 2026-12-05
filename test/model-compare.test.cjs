@@ -82,3 +82,36 @@ test("the ledger read and full catalog comparison yield while still pending", as
   assert.equal(done, false, "pricing must yield before it completes");
   assert.equal((await pending).length, Object.keys(catalog.models).length);
 });
+
+
+test("a changed ledger discards a comparison rather than mixing batches", async t => {
+  const { mkdtempSync, rmSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const { openLedger } = require("../desktop/ledger.cjs");
+  const folder = mkdtempSync(join(tmpdir(), "comparison-change-"));
+  const ledger = openLedger(join(folder, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(folder, { recursive: true, force: true }); });
+  const row = (extId, at) => ({ source: "claude-code", extId, at, model: "old", input: 100, output: 10 });
+  ledger.insert(Array.from({ length: 1200 }, (_, i) => row(String(i), "2026-01-02T00:00:00.000Z")));
+  const pending = ledger.comparisonRows("2026-01-01T00:00:00.000Z", "2026-01-04T00:00:00.000Z");
+  ledger.insert([row("before", "2026-01-01T12:00:00.000Z"), row("after", "2026-01-03T00:00:00.000Z")]);
+  await assert.rejects(pending, /ledger changed.*try again/i);
+});
+
+test("a different connection changing the ledger also discards the comparison", async t => {
+  const { mkdtempSync, rmSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { join } = require("node:path");
+  const { openLedger } = require("../desktop/ledger.cjs");
+  const folder = mkdtempSync(join(tmpdir(), "comparison-external-"));
+  const file = join(folder, "ledger.sqlite");
+  const ledger = openLedger(file);
+  const other = openLedger(file);
+  t.after(() => { other.close(); ledger.close(); rmSync(folder, { recursive: true, force: true }); });
+  const row = (extId, at) => ({ source: "claude-code", extId, at, model: "old", input: 100, output: 10 });
+  ledger.insert(Array.from({ length: 600 }, (_, i) => row(String(i), "2026-01-02T00:00:00.000Z")));
+  const pending = ledger.comparisonRows("2026-01-01T00:00:00.000Z", "2026-01-04T00:00:00.000Z");
+  other.insert([row("external", "2026-01-01T12:00:00.000Z")]);
+  await assert.rejects(pending, /ledger changed.*try again/i);
+});
