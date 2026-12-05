@@ -17,17 +17,10 @@ const hashes = Object.fromEntries(assets.map(asset => {
   if (!hash) throw new Error(`Missing checksum for ${asset}.`);
   return [asset, hash];
 }));
-const scoopPath = "packaging/scoop/usage-harbor.json";
-const scoop = JSON.parse(readFileSync(join(root, scoopPath), "utf8"));
-scoop.version = version;
-for (const [arch, suffix] of [["64bit", "Windows-x64.exe"], ["arm64", "Windows-arm64.exe"]]) {
-  scoop.architecture[arch].url = `https://github.com/Arittra-Bag/UsageHarbor/releases/download/v${version}/UsageHarbor-${version}-${suffix}#/setup.exe`;
-  scoop.architecture[arch].hash = hashes[suffix];
-}
 const npmPath = "packaging/npm/package.json";
 const npmPackage = JSON.parse(readFileSync(join(root, npmPath), "utf8"));
 npmPackage.version = version;
-const files = new Map([[scoopPath, JSON.stringify(scoop, null, 2) + "\n"], [npmPath, JSON.stringify(npmPackage, null, 2) + "\n"]]);
+const files = new Map([[npmPath, JSON.stringify(npmPackage, null, 2) + "\n"]]);
 for (const file of ["ArittraBag.UsageHarbor.yaml", "ArittraBag.UsageHarbor.locale.en-US.yaml", "ArittraBag.UsageHarbor.installer.yaml"]) {
   const path = `packaging/winget/${file}`;
   let text = readFileSync(join(root, path), "utf8").replace(/^PackageVersion: .+$/m, `PackageVersion: ${version}`);
