@@ -126,7 +126,7 @@ Usage Harbor keeps its data in the operating system's app data folder, or in `US
 - For each server you add: its host name as you typed it, when it last synced and the result, and the copied log files in `remote/<host>`. These copies are whole log files, so unlike the database they can hold the prompts and answers the tool saved on the server. They never leave this computer, and **Remove** deletes them.
 - An OpenAI Admin key, only if you enter one, in `secrets.json`, readable only by your user account on macOS and Linux.
 
-Nothing in the database leaves this machine unless you export it or choose a local sync folder. **Export CSV** saves every stored call to a file you pick, without email, organization or seat details. **Export summary** copies or saves an anonymized Markdown or JSON summary containing aggregate totals only (no prompts, file paths, session IDs, emails or keys).
+Database records stay on this machine unless you export them or choose a local sync folder. If you turn on phone view, devices with the session link can read derived monthly tool totals on the private network you select. **Export CSV** saves every stored call to a file you pick, without email, organization or seat details. **Export summary** copies or saves an anonymized Markdown or JSON summary containing aggregate totals only (no prompts, file paths, session IDs, emails or keys).
 
 ## Every network request
 
