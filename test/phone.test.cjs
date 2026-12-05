@@ -83,15 +83,19 @@ test("phone QR decodes with the platform detector", { skip: process.platform !==
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
 
-test("phone view selects private physical interfaces and restricts peers to the subnet", () => {
+test("phone view offers valid private interfaces and restricts peers to the subnet", () => {
   const { localInterfaces, peerAllowed } = require("../desktop/phone.cjs");
   const item = (address, netmask = "255.255.255.0") => ({ address, netmask, family: "IPv4", internal: false });
-  assert.deepEqual(localInterfaces({ en0: [item("8.8.8.8")], utun0: [item("10.1.2.3")], tun0: [item("192.168.1.2")], wg0: [item("10.2.3.4")] }), []);
-  assert.deepEqual(localInterfaces({ en0: [item("10.1.2.3", "255.0.0.0")] }), []);
-  assert.deepEqual(localInterfaces({ utun0: [item("10.1.2.3")], en0: [item("192.168.5.10")], en1: [item("10.0.2.5")] }), [{ name: "en0", address: "192.168.5.10", netmask: "255.255.255.0" }, { name: "en1", address: "10.0.2.5", netmask: "255.255.255.0" }]);
+  assert.deepEqual(localInterfaces({ public: [item("8.8.8.8")], bad: [item("10.1.2.3", "255.0.255.0")] }), []);
+  assert.deepEqual(localInterfaces({ "Wireless Network Connection": [item("192.168.1.3")], "Wi-Fi": [item("10.1.2.3", "255.0.0.0")], utun0: [item("10.5.6.7")] }), [
+    { name: "Wireless Network Connection", address: "192.168.1.3", netmask: "255.255.255.0" },
+    { name: "Wi-Fi", address: "10.1.2.3", netmask: "255.0.0.0" },
+    { name: "utun0", address: "10.5.6.7", netmask: "255.255.255.0" }
+  ]);
+  assert.equal(peerAllowed("10.200.3.4", "10.1.2.3", "255.0.0.0"), true);
   assert.equal(peerAllowed("192.168.5.20", "192.168.5.10", "255.255.255.0"), true);
   assert.equal(peerAllowed("192.168.6.20", "192.168.5.10", "255.255.255.0"), false);
-  assert.equal(peerAllowed("8.8.8.8", "192.168.5.10", "255.255.255.0"), false);
+  assert.equal(peerAllowed("8.8.8.8", "10.1.2.3", "0.0.0.0"), false);
   assert.equal(peerAllowed("::1", "192.168.5.10", "255.255.255.0"), false);
   assert.throws(() => start({ address: "8.8.8.8", netmask: "255.255.255.0", data: () => ({}) }), /Invalid local/);
 });

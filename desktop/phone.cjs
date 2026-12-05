@@ -23,13 +23,12 @@ function privateAddress(address) {
 }
 function subnet(address, mask) {
   const ip = ipv4(address), bits = ipv4(mask);
-  if (ip === null || bits === null || bits < 0xffff0000 || bits > 0xfffffffc || ((~bits >>> 0) & ((~bits >>> 0) + 1)) !== 0) return null;
+  if (ip === null || bits === null || ((~bits >>> 0) & ((~bits >>> 0) + 1)) !== 0) return null;
   return { network: (ip & bits) >>> 0, mask: bits };
 }
 function localInterfaces(interfaces) {
   const result = [];
   for (const [name, entries] of Object.entries(interfaces)) {
-    if (!/^(?:en\d+|en[opsx][a-z0-9]+|eth\d+|wlan\d+|wl[opsx][a-z0-9]+|wi-?fi(?: \d+)?|ethernet(?: \d+)?)$/i.test(name)) continue;
     for (const item of entries ?? []) {
       if (item.family === "IPv4" && !item.internal && privateAddress(item.address) && subnet(item.address, item.netmask)) result.push({ name, address: item.address, netmask: item.netmask });
     }

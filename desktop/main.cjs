@@ -815,7 +815,7 @@ function state(range) {
       theme: settings.theme, syncFolder: settings.syncFolder,
     },
     phone: phoneView ? { url: phoneView.url } : null,
-    phoneInterfaces: phone.localInterfaces(networkInterfaces()).map(({ name, address }) => ({ name, address })),
+    phoneInterfaces: phone.localInterfaces(networkInterfaces()),
     sync: syncStatus,
     issue: ledgerIssue || importError,
   };
@@ -933,7 +933,7 @@ async function initialize() {
     phoneChanging = true;
     try {
       if (enabled && !phoneView) {
-        const local = phone.localInterfaces(networkInterfaces()).find(item => item.address === address);
+        const local = phone.localInterfaces(networkInterfaces()).find(item => JSON.stringify([item.name, item.address, item.netmask]) === address);
         if (!local) throw new Error("Select an available private local network.");
         phoneView = await phone.start({ address: local.address, netmask: local.netmask, data: () => {
           const db = query.open(directory);

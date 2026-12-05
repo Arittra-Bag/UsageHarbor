@@ -1933,12 +1933,12 @@ function renderGeneral(settings) {
   for (const radio of document.querySelectorAll("[name=tray-title-mode]")) radio.checked = radio.value === trayMode;
   get("phone-view").checked = !!state.phone;
   const phoneInterface = get("phone-interface"), selectedPhone = phoneInterface.value;
-  const placeholder = el("option", null, "Select a network");
+  const placeholder = el("option", null, (state.phoneInterfaces ?? []).length ? "Select a network" : "No private network address available");
   placeholder.value = "";
   phoneInterface.replaceChildren(placeholder);
   for (const item of state.phoneInterfaces ?? []) {
     const option = el("option", null, `${item.name} (${item.address})`);
-    option.value = item.address;
+    option.value = JSON.stringify([item.name, item.address, item.netmask]);
     phoneInterface.append(option);
   }
   phoneInterface.value = selectedPhone;
