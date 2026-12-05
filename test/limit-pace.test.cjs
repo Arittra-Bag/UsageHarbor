@@ -2,6 +2,12 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
+const fs = require("node:fs");
+const { join } = require("node:path");
+const { tmpdir } = require("node:os");
+const { importCopilot } = require("../desktop/importers/copilot.cjs");
+const { openLedger } = require("../desktop/ledger.cjs");
+const { readClaudeCache } = require("../desktop/claude-cache.cjs");
 const { even, pool } = require("../desktop/limit-pace.js");
 const { page, APP } = require("./page.cjs");
 
@@ -61,4 +67,67 @@ test("a current limit bar shows its even pace and a reset bar omits it", () => {
   const expired = stub.window.drawLimit({ ...current, resetsAt: new Date(Date.now() - 1000).toISOString() }, "Provider", "test");
   assert.ok(!expired.children[1].children.some(node => node.className === "pace-mark"));
   assert.doesNotMatch(expired.children[2].textContent, /Even pace/);
+});
+
+
+test("the real quota importer and ledger derive a monthly pace across a reset", async t => {
+  const folder = fs.mkdtempSync(join(tmpdir(), "harbor-pace-"));
+  const ledger = openLedger(join(folder, "ledger.sqlite"));
+  t.after(() => { ledger.close(); fs.rmSync(folder, { recursive: true, force: true }); });
+  const home = join(folder, "home"), other = join(folder, "other");
+  function session(root, at, resetsAt, used) {
+    const dir = join(root, ".copilot", "session-state", "fixture");
+    fs.mkdirSync(dir, { recursive: true });
+    const event = { type: "model.model_call_success", id: "fixture", timestamp: at,
+      data: { quotaSnapshots: { premium_interactions: { usedRequests: used, entitlementRequests: 300, resetDate: resetsAt } } } };
+    fs.writeFileSync(join(dir, "events.jsonl"), JSON.stringify(event) + "\n");
+  }
+  session(home, "2026-11-16T00:00:00Z", "2026-12-01T00:00:00Z", 75);
+  session(other, "2026-11-16T00:00:00Z", "2026-12-01T00:00:00Z", 150);
+  async function ingest() {
+    await importCopilot({ home, env: {}, platform: "darwin", state: {}, extra: [{ source: "copilot", path: other, label: "Other" }],
+      onProgress() {}, commit: async batch => ledger.commitImport(batch) });
+  }
+  await ingest();
+  let limit = ledger.limits(new Date("2026-11-16T00:00:00Z")).copilot;
+  assert.equal(limit.bySeat.length, 1);
+  assert.equal(limit.windows[0].used, 75);
+  assert.equal(limit.windows[0].entitlement, 300);
+  assert.equal(limit.windows[0].windowMinutes, 30 * 24 * 60);
+  assert.equal(even(limit.windows[0], Date.parse("2026-11-16T00:00:00Z")), 50);
+  assert.equal(even(limit.windows[0], Date.parse("2026-12-01T00:00:00Z")), null);
+  session(home, "2026-12-01T00:00:00Z", "2027-01-01T00:00:00Z", 0);
+  await ingest();
+  limit = ledger.limits(new Date("2026-12-01T00:00:00Z")).copilot;
+  assert.equal(limit.windows[0].windowMinutes, 31 * 24 * 60);
+  assert.equal(even(limit.windows[0], Date.parse("2026-12-01T00:00:00Z")), 0);
+});
+
+test("unavailable pool explains mismatched resets and outdated snapshots", () => {
+  const stub = page();
+  vm.runInNewContext(APP, stub.window);
+  const accounts = [{ id: "one", kind: "codex", found: true, isDefault: true, seats: [{ seat: "one" }] }, { id: "two", kind: "codex", found: true, seats: [{ seat: "two" }] }];
+  for (const readings of [
+    [{ seat: "one", windows: [window(10, 100)] }, { seat: "two", windows: [window(20, 300, "2026-12-06T05:00:00Z")] }],
+    [{ seat: "one", usedSince: true, windows: [window(10, 100)] }, { seat: "two", windows: [window(20, 300)] }],
+  ]) {
+    stub.window.app.state = { accounts, limits: { codex: { kind: "actual", windows: readings[0].windows, bySeat: readings } } };
+    stub.window.app.render();
+    const summary = stub.get("limit-list").children[0].children.find(node => String(node.textContent).includes("Pooled quota unavailable"));
+    assert.match(summary.textContent, /outdated.*different reset windows/);
+  }
+});
+
+
+test("actual cache readings do not supply capacities for an account pool", t => {
+  const folder = fs.mkdtempSync(join(tmpdir(), "harbor-pace-cache-"));
+  t.after(() => fs.rmSync(folder, { recursive: true, force: true }));
+  const readings = [20, 60].map((used, index) => {
+    const file = join(folder, `fixture-${index}.json`);
+    fs.writeFileSync(file, JSON.stringify({ cachedUsageUtilization: { fetchedAtMs: start,
+      utilization: { five_hour: { utilization: used, resets_at: end } } } }));
+    return readClaudeCache(file);
+  });
+  assert.deepEqual(readings.map(reading => reading.windows[0].usedPercent), [20, 60]);
+  assert.deepEqual(pool(readings, 2), []);
 });

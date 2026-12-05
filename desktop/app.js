@@ -620,7 +620,7 @@ function renderLimits() {
       const missing = homes.some(home => !seats.some(reading => seatHome(key, reading.seat) === home || home.seats.some(seat => seat.seat === reading.seat)));
       const pooled = missing ? [] : limitPace.pool(seats, homes.length);
       const summary = pooled.length ? pooled.map(w => `Pooled ${windowName(w).toLowerCase()}: ${count(w.used)} of ${count(w.entitlement)} used`).join(" · ")
-        : "Pooled quota unavailable because matching usage and capacity counts are not available for every account.";
+        : "Pooled quota unavailable. Readings may be missing, outdated, or for different reset windows, or may not include usage and capacity counts.";
       item.append(el("p", "note", summary));
       item.append(...seats.map(reading => seatRow(key, reading, toolName)));
     }
