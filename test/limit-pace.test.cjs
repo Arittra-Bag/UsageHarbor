@@ -31,6 +31,7 @@ test("the tightest known window is an individual reading", () => {
   assert.equal(monthly(20, [{ seat: "one", monthly: 30 }, { seat: "two", monthly: null }]), 50);
   assert.equal(monthly(null, [{ seat: "one", monthly: 30 }, { seat: "two", monthly: null }]), null);
   assert.equal(monthly(20, [{ seat: null, monthly: 30 }, { seat: "two", monthly: 20 }]), null);
+  assert.equal(monthly(20, [{ seat: "one", monthly: null }, { seat: "two", monthly: null }]), null);
 });
 
 test("limit cards retain each account and identify the tightest reading", () => {

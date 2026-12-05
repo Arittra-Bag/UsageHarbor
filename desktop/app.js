@@ -610,7 +610,11 @@ function renderLimits() {
     const tokens = usage?.tokens == null ? "unavailable" : count(usage.tokens);
     const cost = usage?.cost == null ? "unavailable" : money(usage.cost);
     const provider = { claude: "anthropic", codex: "openai" }[key];
-    const monthly = provider ? limitPace.monthly(state.plans?.[provider]?.monthly, (state.planAccounts ?? []).filter(account => account.provider === provider)) : null;
+    const planAccounts = (state.planAccounts ?? []).filter(account => account.provider === provider);
+    const mapped = !perSeat || (homes.every(home => home.seats.some(seat => seats.some(reading => reading.seat === seat.seat)))
+      && seats.every(reading => reading.seat && planAccounts.some(account => account.seat === reading.seat))
+      && planAccounts.every(account => account.seat && seats.some(reading => reading.seat === account.seat)));
+    const monthly = provider && mapped ? limitPace.monthly(state.plans?.[provider]?.monthly, planAccounts) : null;
     item.append(el("p", "note", `Logged tokens (${period}): ${tokens} · API-equivalent cost (${period}): ${cost} · Plan spend: ${monthly == null ? "not set or account prices incomplete" : `${money(monthly)}/month`}.`));
 
     // With a row per seat the default account's reading is one of them, so only an estimate shows on its own.

@@ -33,7 +33,7 @@ test("provider summary names the tightest account and never pools percentages", 
   const accounts = [{ id: "one", label: "One", kind: "codex", found: true, isDefault: true, seats: [{ seat: "one" }] },
     { id: "two", label: "Two", kind: "codex", found: true, seats: [{ seat: "two" }] }];
   const reading = (seat, usedPercent) => ({ seat, windows: [{ name: "5 hour", usedPercent, resetsAt: new Date(Date.now() + 7200000).toISOString(), runOutAt: new Date(Date.now() + 3600000).toISOString() }] });
-  stub.window.app.state = { accounts, providerUsage: { codex: { tokens: 1200, cost: 1.25 } }, plans: { openai: { monthly: 20 } },
+  stub.window.app.state = { accounts, providerUsage: { codex: { tokens: 1200, cost: 1.25 } }, plans: { openai: { monthly: 20 } }, planAccounts: [{ provider: "openai", seat: "one", monthly: 10 }, { provider: "openai", seat: "two", monthly: 10 }],
     limits: { codex: { kind: "actual", windows: [], bySeat: [reading("one", 10), reading("two", 70)] } } };
   stub.window.app.render();
   const provider = stub.get("limit-list").children[0];
@@ -42,4 +42,9 @@ test("provider summary names the tightest account and never pools percentages", 
   assert.ok(labels.some(label => /Logged tokens.*1,200.*API-equivalent cost.*\$1.25.*Plan spend.*\$20.00\/month/.test(label)));
   assert.ok(!labels.some(label => /pooled.*%|%.*pooled/i.test(label)));
   assert.equal(provider.children.filter(node => node.className === "seat").length, 2);
+  stub.window.app.state = { accounts, plans: { openai: { monthly: 20 } }, planAccounts: [{ provider: "openai", seat: "one", monthly: 10 }],
+    limits: { codex: { kind: "actual", windows: [], bySeat: [reading("one", 10), reading("two", 70)] } } };
+  stub.window.app.render();
+  const incomplete = stub.get("limit-list").children[0].children.map(node => String(node.textContent));
+  assert.ok(incomplete.some(label => /Plan spend: not set or account prices incomplete/.test(label)));
 });

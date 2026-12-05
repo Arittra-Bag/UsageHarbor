@@ -17,7 +17,7 @@ const limitPace = {
   },
   monthly(defaultPrice, accounts) {
     const custom = accounts.filter(account => account.monthly != null);
-    if (!custom.length) return defaultPrice ?? null;
+    if (!custom.length) return accounts.length > 1 ? null : defaultPrice ?? null;
     if (accounts.length > 1 && accounts.some(account => !account.seat)) return null;
     const prices = accounts.map(account => account.monthly ?? defaultPrice);
     return prices.some(value => value == null) ? null : prices.reduce((sum, value) => sum + value, 0);
