@@ -675,7 +675,7 @@ test("the main process wiring", async t => {
     try {
       const insert = db.prepare(`INSERT INTO calls (source, ext_id, at, model, endpoint, status, input, output, cached, cache_write, cache_write_1h)
         VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
-      const at = new Date().toISOString();
+      const at = new Date(Date.now() - 60000).toISOString();
       insert.run("claude-code", "compare-complete", at, "fixture", "claude-code", 200, 100, 10, 0, 0, 0);
       insert.run("claude-code", "compare-incomplete", at, "fixture", "claude-code", 200, 100, 10, null, 0, 0);
     } finally {
