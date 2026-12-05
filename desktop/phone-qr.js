@@ -13,7 +13,12 @@ function phoneQr(value) {
   for (let i = 0; data.length < 136; i++) data.push(i % 2 ? 17 : 236);
   function multiply(a, b) {
     let result = 0;
-    while (b) { if (b & 1) result ^= a; b >>>= 1; a <<= 1; if (a & 256) a ^= 285; }
+    while (b) {
+      if (b & 1) result ^= a;
+      b >>>= 1;
+      a <<= 1;
+      if (a & 256) a ^= 285;
+    }
     return result;
   }
   let polynomial = [1];
