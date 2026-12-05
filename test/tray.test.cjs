@@ -130,3 +130,13 @@ test("menu bar title modes support cost, limit, both, and off, and Check for upd
   checkItem.click();
   assert.equal(checks, 1);
 });
+
+test("Scoop update item opens its instructions", () => {
+  const { createTray, menus } = loadTray();
+  let opened = 0;
+  const tray = createTray({ ...actions, openUpdate: () => { opened++; } });
+  tray.update({ today: 0, tools: [], limits: {}, relay: { running: false }, update: "2.0.1", scoop: true });
+  assert.equal(menus.at(-1)[0].label, "Update with scoop update usage-harbor");
+  menus.at(-1)[0].click();
+  assert.equal(opened, 1);
+});

@@ -53,9 +53,11 @@ function createTray({ open, openUpdate, toggleRelay, importNow, checkUpdates, qu
   if (!mac) tray.on("click", open);
   return {
     update({ today, tools, limits, update, restart, scoop, relay, showTitle, titleMode }) {
+      let updateLabel = restart ? `Update to ${update} and restart` : `Download Usage Harbor ${update}`;
+      if (scoop) updateLabel = "Update with scoop update usage-harbor";
       const items = [
-        // A newer release leads the menu until it is installed. The click opens its installer in the browser.
-        ...(update ? [{ label: scoop ? "Update with scoop update usage-harbor" : restart ? `Update to ${update} and restart` : `Download Usage Harbor ${update}`, click: openUpdate }, { type: "separator" }] : []),
+        // A newer release leads the menu until it is installed.
+        ...(update ? [{ label: updateLabel, click: openUpdate }, { type: "separator" }] : []),
         { label: `Today ${money(today)}`, enabled: false },
         ...tools.filter(tool => tool.cost > 0).map(tool => ({ label: `${tool.name}   ${money(tool.cost)}`, enabled: false })),
         { type: "separator" },

@@ -279,9 +279,12 @@ async function checkForUpdate(every = UPDATES_EVERY, { force = false } = {}) {
       if (Notification.isSupported()) {
         // A click on the notice opens the window, where Update and restart waits. It never installs by itself.
         const restart = Boolean(sums && canRestart());
-        updateNote = new Notification({ title: `Usage Harbor ${latest} is out`,
-          body: updater.isScoop(process.platform, process.execPath) ? "Update with scoop update usage-harbor" : restart ? "Open Usage Harbor to update and restart." : download ? "Click to download the installer for this computer." : "Click to see what is new." });
-        updateNote.on?.("click", () => (restart || updater.isScoop(process.platform, process.execPath) ? showWindow() : void openUpdate().catch(() => {})));
+        const scoop = updater.isScoop(process.platform, process.execPath);
+        let body = download ? "Click to download the installer for this computer." : "Click to see what is new.";
+        if (restart) body = "Open Usage Harbor to update and restart.";
+        if (scoop) body = "Update with scoop update usage-harbor";
+        updateNote = new Notification({ title: `Usage Harbor ${latest} is out`, body });
+        updateNote.on?.("click", () => (restart || scoop ? showWindow() : void openUpdate().catch(() => {})));
         updateNote.show();
       }
     }
