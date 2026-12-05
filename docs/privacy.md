@@ -126,7 +126,7 @@ Nothing in the database leaves this machine unless you export it or choose a loc
 
 ## Every network request
 
-Usage Harbor sends two requests on its own. The price list goes at most once a day. The release check goes when the app starts, every hour, when the computer wakes and when you open the window, at most once in 10 minutes. Both are on by default and both can be turned off.
+By default, Usage Harbor sends two requests. The price list goes at most once a day. The release check goes when the app starts, every hour, when the computer wakes and when you open the window, at most once in 10 minutes. Both are on by default and both can be turned off.
 
 | Request | Where it goes | What it sends | Setting |
 | --- | --- | --- | --- |
