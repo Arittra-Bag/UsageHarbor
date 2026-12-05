@@ -132,7 +132,7 @@ Usage Harbor sends two requests on its own. The price list goes at most once a d
 | --- | --- | --- | --- |
 | Price list | `raw.githubusercontent.com`, the LiteLLM `model_prices_and_context_window.json` file | A plain download. Nothing about your usage. | **Update daily** under Prices in **Sources and settings** |
 | Release check | `api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest` | A plain request with the user agent `UsageHarbor`. Nothing about your usage. It shows a notice, a menu item and one notification per version. It downloads and installs nothing by itself. | **Check for updates** under General in **Sources and settings** |
-| Update and restart | `github.com/Arittra-Bag/UsageHarbor/releases/download/`, the release on offer, which GitHub serves from its own file host | Two plain downloads with the user agent `UsageHarbor`: the installer for your computer and the release's `SHA256SUMS.txt`. Nothing about your usage. Only when you click **Update and restart**. A file whose checksum does not match is deleted and nothing is installed. | None. It runs only on your click. Where it is not offered, **Download** opens the installer in your browser instead. |
+| Update and restart | `github.com/Arittra-Bag/UsageHarbor/releases/download/`, the release on offer, which GitHub serves from its own file host | Two plain downloads with the user agent `UsageHarbor`: the installer for your computer and the release's `SHA256SUMS.txt`. Nothing about your usage. Only when you click **Update and restart**. A file whose checksum does not match is deleted and nothing is installed. | None. It runs only on your click. Where it is not offered, **Download** opens the installer in your browser, except for Scoop copies. Scoop copies show `Update with scoop update usage-harbor` and do not offer the built-in update. |
 
 Four more features can reach the network, and only after you set them up.
 
@@ -167,7 +167,7 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 - It never sends telemetry, crash reports or analytics. There is no account. The fit survey link only opens a GitHub form in your browser, and the app sends nothing.
 - It never spends tokens. It does not call a model. The project plans and **Suggestions** are arithmetic on your own history. The Codex check asks Codex for limits only and starts no session. The relay only forwards calls your tools already make.
 - It never runs a coding agent for you. **Continue in another folder** gives you a command, and you run it yourself.
-- It never downloads or installs an update by itself. **Update and restart** does both only when you click it, on Windows and on a Mac where the app sits in a folder you can write to, such as Applications. On Linux and in the Microsoft Store copy, updates stay with `apt-get` and the Store.
+- It never downloads or installs an update by itself. **Update and restart** does both only when you click it, on Windows outside Microsoft Store and Scoop installations and on a Mac where the app sits in a folder you can write to, such as Applications. On Linux and in Microsoft Store and Scoop copies, updates stay with `apt-get`, the Store and `scoop update usage-harbor`, respectively.
 
 ## This website
 

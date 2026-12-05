@@ -19,6 +19,20 @@ test("Scoop paths never offer the NSIS updater", () => {
   assert.equal(updater.isScoop("linux", "/tools/apps/usage-harbor/current/Usage Harbor.exe"), false);
 });
 
+test("Scoop update action rejects before any download or installer handover", async () => {
+  const source = readFileSync(join(root, "desktop/main.cjs"), "utf8");
+  const canRestart = source.match(/function canRestart\(\) \{[\s\S]*?\n\}/)[0];
+  const install = source.match(/async function installUpdate\(\) \{[\s\S]*?\n\}/)[0];
+  const calls = [];
+  const context = { settings: { latestRelease: { version: "3.0.0", sums: "fixture" } }, version: "2.0.0", isNewer: () => true,
+    process: { platform: "win32", execPath: "C:\\Users\\Example\\scoop\\apps\\usage-harbor\\current\\Usage Harbor.exe" },
+    app: { isPackaged: true, quit: () => calls.push("quit") }, accessSync: () => {}, fsConstants: { W_OK: 2 },
+    updater: { ...updater, fetchVerified: () => calls.push("download"), handOver: () => calls.push("handover") } };
+  const action = vm.runInNewContext(`${canRestart}\n${install}\ninstallUpdate`, context);
+  await assert.rejects(action(), /This copy cannot update itself/);
+  assert.deepEqual(calls, []);
+});
+
 test("Scoop update banner gives the package manager command", () => {
   const source = readFileSync(join(root, "desktop/app.js"), "utf8");
   const words = vm.runInNewContext(source.match(/function updateWords\([\s\S]*?\n\}/)[0] + "; updateWords");
