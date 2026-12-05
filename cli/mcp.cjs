@@ -49,29 +49,15 @@ function serve(input = process.stdin, output = process.stdout) {
   let state = "new", buffer = Buffer.alloc(0), oversized = false, blocked = false;
   const send = value => { blocked = !output.write(JSON.stringify(value) + "\n"); };
   const error = (id, code, message) => send({ jsonrpc: "2.0", id, error: { code, message } });
-  function handle(line) {
-    let request;
-    try { request = JSON.parse(line.toString("utf8")); } catch { return error(null, -32700, "Parse error"); }
-    if (!keys(request, ["jsonrpc", "id", "method", "params"]) || request.jsonrpc !== "2.0" || typeof request.method !== "string" || (Object.hasOwn(request, "id") && !(request.id === null || typeof request.id === "string" || (typeof request.id === "number" && Number.isFinite(request.id))))) return error(null, -32600, "Invalid request");
-    const hasId = Object.hasOwn(request, "id"), id = request.id;
-    if (!hasId) {
-      if (request.method === "notifications/initialized" && state === "initializing" && (!Object.hasOwn(request, "params") || keys(request.params, ["_meta"]) && (!Object.hasOwn(request.params, "_meta") || object(request.params._meta)))) state = "ready";
-      return;
-    }
-    if (request.method === "initialize") {
-      if (state !== "new" || !keys(request.params, ["protocolVersion", "capabilities", "clientInfo", "_meta"]) || (Object.hasOwn(request.params, "_meta") && !object(request.params._meta)) || typeof request.params.protocolVersion !== "string" || !object(request.params.capabilities) || !object(request.params.clientInfo)) return error(id, -32602, "Invalid initialization");
-      const supported = ["2025-11-25", "2025-06-18", "2024-11-05"];
-      state = "initializing";
-      return send({ jsonrpc: "2.0", id, result: { protocolVersion: supported.includes(request.params.protocolVersion) ? request.params.protocolVersion : supported[0], capabilities: { tools: {} }, serverInfo: { name: "usage-harbor", version: "2.2.0" } } });
-    }
-    if (state !== "ready") return error(id, -32002, "Server not initialized");
-    if (request.method === "ping" || request.method === "tools/list") {
-      const params = Object.hasOwn(request, "params") ? request.params : {};
-      const listing = request.method === "tools/list";
-      if (!keys(params, listing ? ["_meta", "cursor"] : ["_meta"]) || (Object.hasOwn(params, "_meta") && !object(params._meta)) || (Object.hasOwn(params, "cursor") && typeof params.cursor !== "string")) return error(id, -32602, "Invalid parameters");
-      return send({ jsonrpc: "2.0", id, result: listing ? { tools } : {} });
-    }
-    if (request.method !== "tools/call") return error(id, -32601, "Method not found");
+  function initialize(request) {
+    const { id } = request;
+    if (state !== "new" || !keys(request.params, ["protocolVersion", "capabilities", "clientInfo", "_meta"]) || (Object.hasOwn(request.params, "_meta") && !object(request.params._meta)) || typeof request.params.protocolVersion !== "string" || !object(request.params.capabilities) || !object(request.params.clientInfo)) return error(id, -32602, "Invalid initialization");
+    const supported = ["2025-11-25", "2025-06-18", "2024-11-05"];
+    state = "initializing";
+    return send({ jsonrpc: "2.0", id, result: { protocolVersion: supported.includes(request.params.protocolVersion) ? request.params.protocolVersion : supported[0], capabilities: { tools: {} }, serverInfo: { name: "usage-harbor", version: "2.2.0" } } });
+  }
+  function callTool(request) {
+    const { id } = request;
     if (!keys(request.params, ["name", "arguments", "_meta"]) || (Object.hasOwn(request.params ?? {}, "_meta") && !object(request.params._meta)) || typeof request.params.name !== "string" || !tools.some(tool => tool.name === request.params.name)) return error(id, -32602, "Invalid tool");
     const { name } = request.params, args = Object.hasOwn(request.params, "arguments") ? request.params.arguments : {};
     const range = name === "usage_range" || name === "top_models";
@@ -86,6 +72,26 @@ function serve(input = process.stdin, output = process.stdout) {
       try { result = report(name, args, db); } finally { db.close(); }
       return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });
     } catch { return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "Unable to read the ledger." }], isError: true } }); }
+  }
+  function handle(line) {
+    let request;
+    try { request = JSON.parse(line.toString("utf8")); } catch { return error(null, -32700, "Parse error"); }
+    if (!keys(request, ["jsonrpc", "id", "method", "params"]) || request.jsonrpc !== "2.0" || typeof request.method !== "string" || (Object.hasOwn(request, "id") && !(request.id === null || typeof request.id === "string" || (typeof request.id === "number" && Number.isFinite(request.id))))) return error(null, -32600, "Invalid request");
+    const hasId = Object.hasOwn(request, "id"), id = request.id;
+    if (!hasId) {
+      if (request.method === "notifications/initialized" && state === "initializing" && (!Object.hasOwn(request, "params") || keys(request.params, ["_meta"]) && (!Object.hasOwn(request.params, "_meta") || object(request.params._meta)))) state = "ready";
+      return;
+    }
+    if (request.method === "initialize") return initialize(request);
+    if (state !== "ready") return error(id, -32002, "Server not initialized");
+    if (request.method === "ping" || request.method === "tools/list") {
+      const params = Object.hasOwn(request, "params") ? request.params : {};
+      const listing = request.method === "tools/list";
+      if (!keys(params, listing ? ["_meta", "cursor"] : ["_meta"]) || (Object.hasOwn(params, "_meta") && !object(params._meta)) || (Object.hasOwn(params, "cursor") && typeof params.cursor !== "string")) return error(id, -32602, "Invalid parameters");
+      return send({ jsonrpc: "2.0", id, result: listing ? { tools } : {} });
+    }
+    if (request.method !== "tools/call") return error(id, -32601, "Method not found");
+    return callTool(request);
   }
   async function read() {
     for await (const chunk of input) {

@@ -100,3 +100,18 @@ test("anonymous unpriced usage keeps its unknown cost", t => {
   }
   assert.doesNotMatch(JSON.stringify(responses), /private-prompt/);
 });
+
+test("initialization gates tools and ledger failures stay private", t => {
+  const dir = mkdtempSync(join(tmpdir(), "mcp-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const invalid = request(0, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: {}, extra: true });
+  const call = request(2, "tools/call", { name: "limits", arguments: {} });
+  const rows = run(dir, [invalid, call, initialize, call, initialized, initialize, call]);
+  assert.deepEqual(rows.slice(0, 2).map(row => row.error.code), [-32602, -32002]);
+  assert.equal(rows[2].result.protocolVersion, "2025-11-25");
+  assert.equal(rows[3].error.code, -32002);
+  assert.equal(rows[4].error.code, -32602);
+  assert.equal(rows[5].result.isError, true);
+  assert.equal(rows[5].result.content[0].text, "Unable to read the ledger.");
+  assert.doesNotMatch(JSON.stringify(rows), /mcp-test-/);
+});
