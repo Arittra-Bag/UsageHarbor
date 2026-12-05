@@ -51,7 +51,7 @@ function normalizeDaily(rows) {
   return rows.map(row => {
     const day = row?.date ?? row?.period;
     if (row?.date !== undefined && row?.period !== undefined && row.date !== row.period) throw new Error('Conflicting daily dates.');
-    const parsed = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T00:00:00.000Z`) : NaN;
+    const parsed = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T00:00:00.000Z`) : Number.NaN;
     if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== day) throw new Error('Invalid daily date.');
     if (days.has(day)) throw new Error('Duplicate daily date.');
     days.add(day);
