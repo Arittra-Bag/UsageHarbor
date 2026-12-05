@@ -1830,7 +1830,9 @@ function renderSettings() {
   renderAccounts();
   renderFolderTools();
   renderServers();
-  get("check-updates").checked = settings.checkUpdates !== false;
+  const checkUpdates = get("check-updates");
+  checkUpdates.checked = settings.checkUpdates !== false;
+  checkUpdates.setAttribute("aria-checked", String(checkUpdates.checked));
   for (const radio of document.querySelectorAll("[name=theme]")) radio.checked = radio.value === (settings.theme ?? "system");
   const sources = state.sources ?? [];
   const items = sources.filter(source => !source.account).map(source => {
@@ -2365,8 +2367,11 @@ get("bill-form").addEventListener("submit", event => {
 });
 get("open-at-login").addEventListener("change", event => void act(null, () => harbor.setSetting("openAtLogin", event.target.checked),
   event.target.checked ? "Usage Harbor opens when you log in." : "Usage Harbor no longer opens when you log in."));
-get("check-updates").addEventListener("change", event => void act(null, () => harbor.setSetting("checkUpdates", event.target.checked),
-  event.target.checked ? "Usage Harbor looks for updates now, every hour and when the computer wakes." : "Usage Harbor no longer looks for updates."));
+get("check-updates").addEventListener("change", event => {
+  event.target.setAttribute?.("aria-checked", String(event.target.checked));
+  void act(null, () => harbor.setSetting("checkUpdates", event.target.checked),
+    event.target.checked ? "Usage Harbor looks for updates now, every hour and when the computer wakes." : "Usage Harbor no longer looks for updates.");
+});
 get("open-release").addEventListener("click", event => void act(event.currentTarget, () => harbor.openRelease()));
 get("open-release-notes").addEventListener("click", event => void act(event.currentTarget, () => harbor.openReleaseNotes()));
 // Progress and any failure show in the banner itself, so the status line stays quiet.

@@ -292,9 +292,9 @@ test("Audit #16: render restores focus to the control matching activeElement.dat
 
 // Audit #17: DST transition at 00:00 (America/Santiago 2026-09-06) keeps Today hourly buckets non-empty.
 test("Audit #17: Today hourly buckets are non-empty when DST jumps forward at local midnight", t => {
-  const dir = tempDir(t, "uh-dst-");
+  const dir = fs.mkdtempSync(join(tmpdir(), "uh-dst-"));
   const ledger = openLedger(join(dir, "ledger.sqlite"));
-  t.after(() => ledger.close());
+  t.after(() => { ledger.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   ledger.setPricer(() => ({ cost: 1, saved: 0 }));
   // 2026-09-06 00:00 in America/Santiago jumps to 01:00 (-03:00). 12:30 local is 15:30Z.
   ledger.insert([{ source: "claude-code", extId: "dst-1", at: "2026-09-06T15:30:00.000Z", provider: "anthropic",
@@ -344,9 +344,9 @@ test("paretoSummary computes 80/20 counts, shares, and Gini concentration", () =
 
 // Active sessions, sessionDetail, and per-account planAccounts.
 test("ledger reports activeSessions, sessionDetail, and per-account planAccounts", t => {
-  const dir = tempDir(t, "uh-ledger-v23-");
+  const dir = fs.mkdtempSync(join(tmpdir(), "uh-ledger-v23-"));
   const ledger = openLedger(join(dir, "ledger.sqlite"));
-  t.after(() => ledger.close());
+  t.after(() => { ledger.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   ledger.setPricer(() => ({ cost: 2.5, saved: 0.5 }));
   const now = Date.parse("2026-12-04T12:00:00.000Z");
   const workSeat = ledger.upsertSeat({ seat: "org-work-1", source: "claude", account: "work", label: "Work", orgName: "Acme", seatTier: "team" });

@@ -13,6 +13,12 @@ const CHUNK = 1024 * 1024;
 // Wider than the fields JSONL lines often end with alike, so a rewrite that lands on the same line end is still caught.
 const TAIL = 1024;
 
+function comparePaths(a, b) {
+  if (a < b) return -1;
+  if (a > b) return 1;
+  return 0;
+}
+
 function listFiles(root, suffixes, onError) {
   const found = [];
   const stack = [root];
@@ -31,7 +37,7 @@ function listFiles(root, suffixes, onError) {
       else if (suffixes.some((suffix) => full.endsWith(suffix))) found.push(full);
     }
   }
-  return found.sort();
+  return found.sort(comparePaths);
 }
 
 // True when file sits somewhere below dir.
