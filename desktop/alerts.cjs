@@ -7,7 +7,8 @@ const SAME_WINDOW = 3600000;
 // Which limit alerts to send: one per window and level, the highest level crossed, and again only when a higher
 // level is crossed. alerted maps source|window|reset time in ms to the level already sent, with the seat after the
 // source for another account's reading, so two seats of one tool alert on their own. Windows that are gone drop out.
-function alertsToSend(limits, thresholds, alerted, labels) {
+function alertsToSend(limits, thresholds, alerted, labels, runOut = false, enabled = true) {
+  if (!enabled) return { send: [], alerted };
   const levels = [...thresholds].sort((a, b) => a - b);
   const next = {};
   const send = [];
@@ -23,7 +24,8 @@ function alertsToSend(limits, thresholds, alerted, labels) {
         // repeat its alerts. The limit's own seat is the default account's.
         const prefix = `${source}|${seat && seat !== limit.seat ? seat + "|" : ""}${window.name}|`;
         const same = Object.keys(alerted ?? {}).find(key => key.startsWith(prefix) && Math.abs(Number(key.slice(prefix.length)) - resets) < SAME_WINDOW);
-        const level = levels.filter(threshold => window.usedPercent >= threshold).at(-1) ?? 0;
+        const level = runOut ? (Date.parse(window.runOutAt) < resets ? 1 : 0)
+          : levels.filter(threshold => window.usedPercent >= threshold).at(-1) ?? 0;
         const before = same ? alerted[same] : 0;
         // Saved under the newest reset time, so slow drift never adds up to a new window.
         next[prefix + resets] = Math.max(before, level);

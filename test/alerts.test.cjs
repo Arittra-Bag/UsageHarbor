@@ -66,3 +66,17 @@ test("Copilot's monthly window shows under GitHub's name for the allowance, and 
   // https://docs.github.com/en/copilot/get-started/plans calls it a monthly allowance of AI credits.
   assert.deepEqual(["premium requests", "weekly", "5 hour"].map(limitName), ["AI credits", "weekly", "5 hour"]);
 });
+
+test("run-out alerts are independent, once per window and respect the setting", () => {
+  const limits = (runOutAt, reset = "2026-12-04T15:00:00.000Z") =>
+    ({ codex: { windows: [{ name: "weekly", usedPercent: 40, resetsAt: reset, runOutAt }] } });
+  const before = limits("2026-12-04T14:00:00.000Z");
+  assert.equal(alertsToSend(before, [80], {}, LABELS).send.length, 0);
+  let result = alertsToSend(before, [], {}, LABELS, true);
+  assert.equal(result.send.length, 1);
+  assert.equal(alertsToSend(before, [], result.alerted, LABELS, true).send.length, 0);
+  assert.equal(alertsToSend(limits("2026-12-04T16:00:00.000Z"), [], {}, LABELS, true).send.length, 0);
+  result = alertsToSend(limits("2026-12-11T14:00:00.000Z", "2026-12-11T15:00:00.000Z"), [], result.alerted, LABELS, true);
+  assert.equal(result.send.length, 1);
+  assert.equal(alertsToSend(before, [], {}, LABELS, true, false).send.length, 0);
+});

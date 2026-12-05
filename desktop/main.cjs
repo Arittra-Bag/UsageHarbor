@@ -66,7 +66,7 @@ const canWatch = process.platform !== "linux";
 const loginItemSupported = (process.platform === "darwin" || process.platform === "win32") && app.isPackaged;
 const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, trayTitleMode: null, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
-  alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
+  alerted: {}, runOutAlert: true, runOutAlerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
   codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {},
   pricedBy: null, syncFolder: null, deviceId: null };
 const THEMES = ["system", "light", "dark"];
@@ -625,9 +625,12 @@ function statuslineView() {
 }
 
 function checkAlerts() {
-  const { send, alerted } = alertsToSend(ledger.limits(new Date()), settings.alertThresholds, settings.alerted, LIMIT_LABELS);
-  const seats = send.length ? ledger.seats() : [];
-  for (const { label, seat, window: limit } of send) {
+  const limits = ledger.limits(new Date());
+  const { send, alerted } = alertsToSend(limits, settings.alertThresholds, settings.alerted, LIMIT_LABELS);
+  const runOut = alertsToSend(limits, [], settings.runOutAlerted, LIMIT_LABELS, true, settings.runOutAlert);
+  const notices = [...send, ...runOut.send.filter(alert => !send.some(sent => sent.source === alert.source && sent.seat === alert.seat && sent.window === alert.window))];
+  const seats = notices.length ? ledger.seats() : [];
+  for (const { label, seat, window: limit } of notices) {
     // Another folder's seat is named, so two seats of one tool can be told apart.
     // An added Codex folder's seat has no organization label, so it goes by the folder's name.
     const found = seats.find(one => one.seat === seat);
@@ -636,7 +639,10 @@ function checkAlerts() {
       ? `At this pace it runs out ${when.format(new Date(limit.runOutAt))}, before it resets ${when.format(new Date(limit.resetsAt))}.`
       : `It resets ${when.format(new Date(limit.resetsAt))}.`);
   }
-  if (JSON.stringify(alerted) !== JSON.stringify(settings.alerted)) saveSettings({ alerted });
+  const runOutAlerted = settings.runOutAlert ? runOut.alerted : settings.runOutAlerted;
+  if (JSON.stringify(alerted) !== JSON.stringify(settings.alerted) || JSON.stringify(runOutAlerted) !== JSON.stringify(settings.runOutAlerted)) {
+    saveSettings({ alerted, runOutAlerted });
+  }
 }
 
 // Today's line for the menu bar and the statusline script.
@@ -807,7 +813,7 @@ function state(range) {
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
       trayTitleMode: settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off"), autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
-      alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
+      alertThresholds: settings.alertThresholds, runOutAlert: settings.runOutAlert, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
       theme: settings.theme, syncFolder: settings.syncFolder,
     },
     sync: syncStatus,
@@ -834,7 +840,7 @@ function setSetting(name, value) {
     if (!(id in DEFAULTS.sources)) throw new Error("Unknown source.");
     saveSettings({ sources: { ...settings.sources, [id]: value } });
     if (value) void importNow();
-  } else if (["openAtLogin", "trayTitle", "autoPrices", "relayPaused", "checkUpdates", "codexCheck", "surveyDismissed"].includes(name)) {
+  } else if (["openAtLogin", "trayTitle", "autoPrices", "relayPaused", "checkUpdates", "codexCheck", "surveyDismissed", "runOutAlert"].includes(name)) {
     const extra = name === "trayTitle" ? { trayTitleMode: value ? "cost" : "off" } : {};
     saveSettings({ [name]: value, ...extra });
     if (name === "openAtLogin" && settings.onboarded) applyLoginItem();
