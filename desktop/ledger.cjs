@@ -1160,6 +1160,30 @@ function openLedger(filename) {
       }
       db.prepare("INSERT OR REPLACE INTO prices(model,input,cached,output) VALUES(?,?,?,?)").run(model, input, cached, output);
     },
+    async comparisonRows(since, until) {
+      const query = db.prepare(`SELECT id, at, input, cached, cache_write AS cacheWrite, cache_write_1h AS cacheWrite1h,
+        output, speed, geo, granularity FROM calls WHERE (at, id) > (?, ?) AND at < ? ORDER BY at, id LIMIT 512`);
+      const changes = db.prepare("SELECT total_changes() AS n");
+      const version = db.prepare("PRAGMA data_version");
+      const initialChanges = changes.get().n;
+      const initialVersion = version.get().data_version;
+      const rows = [];
+      let at = since;
+      let id = 0;
+      while (true) {
+        if (changes.get().n !== initialChanges || version.get().data_version !== initialVersion) {
+          throw new Error("The ledger changed during the price comparison. Please try again.");
+        }
+        const batch = query.all(at, id, until);
+        if (changes.get().n !== initialChanges || version.get().data_version !== initialVersion) {
+          throw new Error("The ledger changed during the price comparison. Please try again.");
+        }
+        rows.push(...batch);
+        if (batch.length < 512) return rows;
+        ({ at, id } = batch.at(-1));
+        await new Promise(resolve => setImmediate(resolve));
+      }
+    },
     // Only the limits, for alerts and the menu bar, without building a whole report.
     limits(now = new Date()) {
       return allLimits(now.getTime());
@@ -1190,30 +1214,6 @@ function openLedger(filename) {
         readings: db.prepare(`SELECT source, name, used_percent AS usedPercent, resets_at AS resetsAt, seat, ${DEFAULT_ACCOUNT} AS mine, at
           FROM limit_history WHERE at >= ? ${every ? "" : `AND ${DEFAULT_ACCOUNT}`} AND origin IS NOT 'claude-app' ORDER BY at`).all(since),
       };
-    },
-    async comparisonRows(since, until) {
-      const query = db.prepare(`SELECT id, at, input, cached, cache_write AS cacheWrite, cache_write_1h AS cacheWrite1h,
-        output, speed, geo, granularity FROM calls WHERE (at, id) > (?, ?) AND at < ? ORDER BY at, id LIMIT 512`);
-      const changes = db.prepare("SELECT total_changes() AS n");
-      const version = db.prepare("PRAGMA data_version");
-      const initialChanges = changes.get().n;
-      const initialVersion = version.get().data_version;
-      const rows = [];
-      let at = since;
-      let id = 0;
-      while (true) {
-        if (changes.get().n !== initialChanges || version.get().data_version !== initialVersion) {
-          throw new Error("The ledger changed during the price comparison. Please try again.");
-        }
-        const batch = query.all(at, id, until);
-        if (changes.get().n !== initialChanges || version.get().data_version !== initialVersion) {
-          throw new Error("The ledger changed during the price comparison. Please try again.");
-        }
-        rows.push(...batch);
-        if (batch.length < 512) return rows;
-        ({ at, id } = batch.at(-1));
-        await new Promise(resolve => setImmediate(resolve));
-      }
     },
     // Rows this connection has written, deleted or changed since it opened. Every write goes through it, so a reader can
     // tell the ledger has not changed without reading it again.
