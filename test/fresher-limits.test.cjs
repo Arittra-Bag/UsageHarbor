@@ -136,3 +136,22 @@ test("bridge metadata stays with its authorized folder, yields to newer limits a
   assert.deepEqual(staleSeats(), [homeSeats.get(homes[1].dir).seat]);
   assert.deepEqual(alertsToSend(ledger.limits(new Date(now)), [80], {}, [["claude", "Claude"]]).send, []);
 });
+
+
+test("limit cards retain their status labels", () => {
+  const vm = require("node:vm");
+  const { page, APP } = require("./page.cjs");
+  const stub = page();
+  vm.runInNewContext(APP + `\n;globalThis.drawLimits = value => { state = value; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); };`, stub.window);
+  const nodes = node => [node, ...node.children.flatMap(child => typeof child === "object" ? nodes(child) : [])];
+  for (const [limit, label] of [
+    [{ kind: "none", windows: [] }, "Stale"],
+    [{ kind: "estimate", windows: [] }, "Estimated"],
+    [{ kind: "actual", usedSince: true, windows: [] }, "Snapshot"],
+    [{ kind: "actual", windows: [] }, "Live"],
+    [{ kind: "none", windows: [], bySeat: [{ seat: null, windows: [] }] }, "Live"],
+  ]) {
+    stub.window.drawLimits({ limits: { codex: limit }, accounts: [] });
+    assert.ok(nodes(stub.get("limit-list")).some(node => node.textContent === label), label);
+  }
+});

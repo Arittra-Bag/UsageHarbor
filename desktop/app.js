@@ -585,7 +585,10 @@ function renderLimits() {
     const head = el("div", "limit-head");
     const tag = el("span", "tag");
     const actual = limit.kind !== "estimate";
-    const statusLabel = limit.kind === "none" && !seats.length ? "Stale" : !actual ? "Estimated" : limit.usedSince ? "Snapshot" : "Live";
+    let statusLabel = "Live";
+    if (limit.kind === "none" && !seats.length) statusLabel = "Stale";
+    else if (!actual) statusLabel = "Estimated";
+    else if (limit.usedSince) statusLabel = "Snapshot";
     tag.append(swatch(sourceId), logo(sourceId, toolName), toolName, el("span", actual ? "chip" : "chip off", statusLabel));
     if (limit.kind === "actual" && !perSeat) tag.append(sourceChip(limit));
     head.append(tag, el("span", "note", planLabel(key, limit)));
