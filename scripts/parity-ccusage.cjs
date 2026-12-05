@@ -31,14 +31,15 @@ function availability({ pathValue = process.env.PATH || '', platform = process.p
 function differences(harbor, other) {
   const days = new Set([...harbor.map(row => row.day), ...other.map(row => row.date)]);
   const fields = ['inputTokens', 'outputTokens', 'cacheCreationTokens', 'cacheReadTokens', 'totalCost'];
-  return [...days].sort().flatMap(day => {
+  return [...days].sort((a, b) => a.localeCompare(b)).flatMap(day => {
     const a = harbor.find(row => row.day === day);
     const b = other.find(row => row.date === day);
     if (b && fields.some(field => !Number.isFinite(b[field]))) throw new Error(`Invalid ccusage report for ${day}`);
     return fields.flatMap(field => {
       const left = a?.[field] ?? 0, right = b?.[field] ?? 0;
       if (!Number.isFinite(left) || !Number.isFinite(right)) throw new Error(`Invalid ${field} for ${day}`);
-      return Math.abs(left - right) > (field === 'totalCost' ? 0.000001 : 0) ? [{ day, field, harbor: left, ccusage: right }] : [];
+      const tolerance = field === 'totalCost' ? 0.000001 : 0;
+      return Math.abs(left - right) > tolerance ? [{ day, field, harbor: left, ccusage: right }] : [];
     });
   });
 }
