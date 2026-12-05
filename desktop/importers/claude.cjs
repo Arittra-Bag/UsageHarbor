@@ -1,7 +1,8 @@
 'use strict';
 
+const fs = require('node:fs');
 const path = require('node:path');
-const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, seatHash } = require('./jsonl.cjs');
+const { exists, collect, extraRoots, importFiles, iso, count, sessionProject, newSummary, seatHash } = require('./jsonl.cjs');
 
 function claudeRoots(home, env) {
   const roots = [];
@@ -26,7 +27,30 @@ function agentOf(line, file) {
   return line.isSidechain === true || (typeof file === 'string' && file.split(/[\\/]/).includes('subagents')) ? 'subagent' : 'main';
 }
 
-function toRow(line, file) {
+// Reads the first non-empty cwd from the top of a session file without persisting full paths in state.
+function readFirstCwd(file) {
+  let fd = null;
+  try {
+    fd = fs.openSync(file, 'r');
+    const buf = Buffer.alloc(16384);
+    const bytes = fs.readSync(fd, buf, 0, buf.length, 0);
+    if (!bytes) return null;
+    for (const raw of buf.subarray(0, bytes).toString('utf8').split('\n')) {
+      if (!raw.includes('"cwd"')) continue;
+      try {
+        const parsed = JSON.parse(raw);
+        if (typeof parsed?.cwd === 'string' && parsed.cwd) return parsed.cwd;
+      } catch { /* Ignore partial line at read boundary. */ }
+    }
+  } catch {
+    return null;
+  } finally {
+    if (fd !== null) fs.closeSync(fd);
+  }
+  return null;
+}
+
+function toRow(line, file, rootCwd = null) {
   const message = line.message;
   const usage = message?.usage;
   if (line.type !== 'assistant' || !usage || typeof message.id !== 'string' || !message.id) return null;
@@ -43,7 +67,7 @@ function toRow(line, file) {
     provider: 'anthropic',
     model: typeof message.model === 'string' ? message.model : null,
     client: 'Claude Code',
-    project: project(line.cwd),
+    project: sessionProject(line.cwd, rootCwd),
     branch: typeof line.gitBranch === 'string' && line.gitBranch ? line.gitBranch : null,
     session: typeof line.sessionId === 'string' ? line.sessionId : null,
     endpoint: 'claude-code',
@@ -74,6 +98,7 @@ async function importClaude({ home, env, state, commit, onProgress, only, extra 
   const accounts = collect(roots, ['.jsonl'], only);
   // Claude Code writes one line per content block, each with the same message id and usage.
   const seen = new Set();
+  const fileRoots = new Map();
   const source = {
     id: 'claude-code',
     keyPrefix: 'claude',
@@ -86,7 +111,12 @@ async function importClaude({ home, env, state, commit, onProgress, only, extra 
         ctx.org = seatHash(line.attachment.organizationUuid);
         return;
       }
-      const row = toRow(line, file);
+      if (!fileRoots.has(file)) {
+        const initial = state?.[`claude:${file}`]?.offset > 0 ? readFirstCwd(file) : null;
+        if (initial) fileRoots.set(file, initial);
+        else if (typeof line.cwd === 'string' && line.cwd) fileRoots.set(file, line.cwd);
+      }
+      const row = toRow(line, file, fileRoots.get(file) ?? null);
       if (row && !seen.has(row.extId)) {
         // Rows above the first marker carry no seat at all.
         if (ctx.org) row.seat = ctx.org;

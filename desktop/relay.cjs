@@ -277,9 +277,17 @@ function startRelay({ onRecord, allow = () => null, port = 8766, request = https
     try { refusal = metered ? allow(client) : null; } catch (error) { server.emit('recordError', error); }
     if (refusal) {
       // x-should-retry stops the OpenAI and Anthropic SDKs from retrying a refusal that will not change for a while.
-      res.writeHead(429, { 'content-type': 'application/json', 'x-should-retry': 'false', connection: 'close' })
-        .end(errorBody(provider, 429, 'usage_harbor_budget', String(refusal)));
+      // Send the 429 payload at once, drain any remaining upload bytes, and end the response only once the request ends.
+      const payload = errorBody(provider, 429, 'usage_harbor_budget', String(refusal));
+      res.writeHead(429, { 'content-type': 'application/json', 'content-length': String(Buffer.byteLength(payload)), 'x-should-retry': 'false' });
+      res.write(payload);
       finish(429);
+      if (req.complete) res.end();
+      else {
+        req.on('end', () => { if (!res.writableEnded) res.end(); });
+        req.on('error', () => { if (!res.writableEnded) res.end(); });
+        req.resume();
+      }
       return;
     }
     const chunks = [];

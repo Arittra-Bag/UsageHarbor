@@ -3,7 +3,7 @@
 // for the app and prints one short line. Install and uninstall edit the user's settings.json with great care.
 const { createHash } = require("node:crypto");
 const { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
-const { join, resolve } = require("node:path");
+const { join, resolve, dirname, basename } = require("node:path");
 
 const MARKER = "usage-harbor-statusline";
 // Our command in settings.json ends with the id of the folder it was installed from.
@@ -166,11 +166,24 @@ function writeLine(dataDir, text, claudeDir) {
   else rmSync(file, { force: true });
 }
 
+function realPath(file) {
+  const parts = [];
+  let cur = resolve(file);
+  while (true) {
+    try { return join(realpathSync(cur), ...parts); } catch {
+      const parent = dirname(cur);
+      if (parent === cur) return resolve(file);
+      parts.unshift(basename(cur));
+      cur = parent;
+    }
+  }
+}
+
 function paths({ claudeDir, dataDir }) {
   const settingsFile = join(claudeDir, "settings.json");
   const dir = resolve(dataDir, "statusline");
-  // One id per settings file, so two Claude config folders keep separate previous status lines.
-  const id = createHash("sha256").update(resolve(settingsFile)).digest("hex").slice(0, 12);
+  // One id per real settings file (resolving existing ancestors), so two folders symlinked to one file share one state.
+  const id = createHash("sha256").update(realPath(settingsFile)).digest("hex").slice(0, 12);
   return { settingsFile, dir, id, state: join(dir, `state-${id}.json`), previous: join(dir, `previous-${id}.txt`) };
 }
 
@@ -273,12 +286,13 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
   const kept = previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {};
   settings.statusLine = { ...kept, type: "command", command: ours };
   const data = settingsText(settings, text);
+  const backup = p.settingsFile + ".usage-harbor-backup";
   // wrote lets undo put the original bytes back while the file is as this install left it. created: there was none.
-  writeAtomic(p.state, JSON.stringify({ settingsFile: p.settingsFile, had, previous: had ? previous : null, wrote: digest(data), created: text === null }));
+  writeAtomic(p.state, JSON.stringify({ settingsFile: p.settingsFile, backupFile: backup, had, previous: had ? previous : null,
+    wrote: digest(data), created: text === null }));
   if (typeof previous?.command === "string" && previous.command.trim()) writeAtomic(p.previous, previous.command);
   else rmSync(p.previous, { force: true });
 
-  const backup = p.settingsFile + ".usage-harbor-backup";
   // A fresh backup on every fresh install, so undo never falls back to a statusline from an older install.
   if (text !== null) copyFileSync(p.settingsFile, backup);
   else mkdirSync(claudeDir, { recursive: true });
@@ -291,9 +305,9 @@ function uninstall({ claudeDir, dataDir }) {
   const { settings, text, error } = readSettings(p.settingsFile);
   if (error) return { installed: false, previous: null, settingsFile: p.settingsFile, error };
   // Only our own value is replaced; a status line the user set since then stays as it is.
-  const backupFile = p.settingsFile + ".usage-harbor-backup";
+  let state = readState(p.state);
+  const backupFile = state?.backupFile || (p.settingsFile + ".usage-harbor-backup");
   if (text !== null && isOurs(settings.statusLine)) {
-    let state = readState(p.state);
     const untouched = state?.wrote === digest(text);
     if (!state) {
       const backup = readState(backupFile);
@@ -310,6 +324,7 @@ function uninstall({ claudeDir, dataDir }) {
   rmSync(p.previous, { force: true });
   // The backup is a full copy of the settings, env block included, so it does not stay behind.
   rmSync(backupFile, { force: true });
+  if (backupFile !== p.settingsFile + ".usage-harbor-backup") rmSync(p.settingsFile + ".usage-harbor-backup", { force: true });
   return status({ claudeDir, dataDir });
 }
 

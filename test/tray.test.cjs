@@ -7,12 +7,13 @@ const Module = require("node:module");
 // would show, so its wording is checked on every platform CI runs.
 function loadTray() {
   const menus = [];
+  const titles = [];
   const electron = {
     Tray: class {
       setToolTip() {}
       on() {}
       setContextMenu(items) { menus.push(items); }
-      setTitle() {}
+      setTitle(text) { titles.push(text); }
       destroy() {}
     },
     Menu: { buildFromTemplate: items => items },
@@ -25,7 +26,7 @@ function loadTray() {
   require.cache[id] = stub;
   delete require.cache[require.resolve("../desktop/tray.cjs")];
   try {
-    return { createTray: require("../desktop/tray.cjs").createTray, menus };
+    return { createTray: require("../desktop/tray.cjs").createTray, menus, titles };
   } finally {
     if (saved) require.cache[id] = saved;
     else delete require.cache[id];
@@ -101,4 +102,31 @@ test("a newer release leads the menu with a download item until it is installed"
   assert.equal(opened, 2);
   tray.update({ ...state, update: null });
   assert.ok(!shown(menus.at(-1)).some(label => /^(Download|Update to)/.test(String(label))));
+});
+
+test("menu bar title modes support cost, limit, both, and off, and Check for updates runs when wired", () => {
+  const { createTray, menus, titles } = loadTray();
+  let checks = 0;
+  const tray = createTray({ ...actions, checkUpdates: () => { checks++; } });
+  const base = {
+    today: 12.5,
+    tools: [],
+    relay: { running: true, paused: false },
+    limits: {
+      claude: { kind: "actual", name: "5 hour", usedPercent: 86.2, resetsAt: soon(), windows: [{ name: "5 hour", usedPercent: 86.2 }] },
+      codex: { kind: "actual", name: "weekly", usedPercent: 13, resetsAt: soon(), windows: [{ name: "weekly", usedPercent: 13 }] },
+    },
+  };
+  tray.update({ ...base, titleMode: "cost" });
+  tray.update({ ...base, titleMode: "limit" });
+  tray.update({ ...base, titleMode: "both" });
+  tray.update({ ...base, titleMode: "off" });
+  tray.update({ ...base, limits: {}, titleMode: "both" });
+  if (process.platform === "darwin") {
+    assert.deepEqual(titles, ["$12.50", "86%", "$12.50 · 86%", "", "$12.50"]);
+  }
+  const checkItem = menus.at(-1).find(item => item.label === "Check for updates...");
+  assert.ok(checkItem);
+  checkItem.click();
+  assert.equal(checks, 1);
 });

@@ -5,14 +5,14 @@
 <h1 align="center">Usage Harbor</h1>
 
 <p align="center">
-  <b>See which of your Claude Code and Codex accounts has room left, and get warned before the wall, without any app reading your login.</b><br>
+  <b>One lightweight local cockpit for 45 AI coding tools: plan limits per account, Pareto cost drivers, session drill-downs, and calm next-session advice without reading your logins.</b><br>
   A free, open source desktop app that shows each account's plan limits side by side and what your AI coding tools cost.
 </p>
 
 <p align="center">
-  <a href="https://github.com/Arittra-Bag/UsageHarbor/releases/latest"><img src="https://img.shields.io/github/v/release/Arittra-Bag/UsageHarbor?label=release&color=F2541B" alt="Latest release"></a>
-  <a href="LICENSE"><img src="https://img.shields.io/github/license/Arittra-Bag/UsageHarbor?color=0E1726" alt="MIT license"></a>
-  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-3A4556" alt="macOS, Windows and Linux">
+  <a href="https://github.com/Arittra-Bag/UsageHarbor/releases/latest"><img src="https://img.shields.io/github/v/release/Arittra-Bag/UsageHarbor?label=release&color=1F4A37" alt="Latest release"></a>
+  <a href="LICENSE"><img src="https://img.shields.io/github/license/Arittra-Bag/UsageHarbor?color=1C2621" alt="MIT license"></a>
+  <img src="https://img.shields.io/badge/platforms-macOS%20%7C%20Windows%20%7C%20Linux-526058" alt="macOS, Windows and Linux">
   <a href="https://github.com/Arittra-Bag/UsageHarbor/actions/workflows/installers.yml"><img src="https://img.shields.io/github/actions/workflow/status/Arittra-Bag/UsageHarbor/installers.yml?branch=main&label=installer%20builds" alt="Installer builds"></a>
 </p>
 
@@ -31,27 +31,27 @@
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/limits-dark.png">
-    <img src="docs/images/limits-light.png" width="100%" alt="Plan limits with made-up sample data: three Claude Code accounts, each with its plan, Codex and Copilot CLI limits read from logs, and the top of the card that offers to continue in another folder">
+    <img src="docs/images/limits-light.png" width="100%" alt="Plan limits with made-up sample data: three Claude Code accounts labeled Live with source and age, Codex and Copilot CLI limits, and the switch card below">
   </picture>
 </p>
 <p align="center"><sub>Each account's limits, running on made-up sample data. It follows your light or dark setting.</sub></p>
 
 ## Your first minute
 
-Usage Harbor is a free desktop app for macOS, Windows and Linux. It reads the usage logs your AI coding tools already keep and shows how much of each account's plan limits is left and what the tools cost. There is no account, no key to paste and no telemetry. It never opens a login file.
+Usage Harbor is a free desktop app for macOS, Windows and Linux. It reads the usage logs your AI coding tools already keep and shows how much of each account's plan limits is left, which models and repos drive spend, and what to use next. There is no account, no key to paste and no telemetry. It never opens a login file.
 
 1. **It finds your tools and accounts.** The first screen lists the tools it found on this computer. It offers the other Claude Code, Codex and Gemini CLI folders it finds, like `~/.claude-work`.
-2. **It shows your plan limits, one row per account.** Claude Code, Codex and Copilot limits appear with the percent used, when each window resets and when you would reach 100% at your current pace. Each reading says where it came from and how old it is.
+2. **It shows your plan limits, one row per account.** Claude Code, Codex and Copilot limits appear tagged **Live**, **Snapshot** or **Estimated**, with when each window resets and when you would reach 100% at your current pace.
 3. **It warns you before the wall.** A notification comes when a limit passes 80% and again at 95%. You can pick other marks.
-4. **It prices every call.** As it reads, the overview shows cost by tool, model, project and session at public API prices. It can read about 45 tools today.
-5. **It stays out of the way.** Close the window and it keeps running in the menu bar or tray with today's spend.
+4. **It analyzes cost locally.** As it reads, Overview shows active sessions (**Active now**), Pareto 80/20 + Gini concentration across models and worktree-rolled-up projects, and spend across 45 AI coding tools at public API prices.
+5. **It stays out of the way.** Close the window and it keeps running in the menu bar or tray, displaying today's spend, binding limit %, or both.
 
 Everything stays on your computer. It stores token counts, never prompts or answers. [docs/privacy.md](docs/privacy.md) lists every file it reads and every request it can make.
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/overview-dark.png">
-    <img src="docs/images/overview-light.png" width="100%" alt="The Usage Harbor overview with made-up sample data: cost for the last 30 days, plan value, Claude Code, Codex and Copilot CLI plan limits marked Actual, the card that offers to continue in another folder, and what used the current window">
+    <img src="docs/images/overview-light.png" width="100%" alt="The Usage Harbor overview with made-up sample data: 30-day API price cost, Plan value, Active now sessions, Live Claude Code, Codex and Copilot CLI limits, Switch card, and all-tools window breakdown">
   </picture>
 </p>
 <p align="center"><sub>The overview, running on made-up sample data. It follows your light or dark setting.</sub></p>
@@ -60,31 +60,29 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 
 | Feature | What it does |
 | --- | --- |
-| **Plan limits per account** | Claude Code, Codex and Copilot limits, each marked **Actual** or **Estimate**. Every reading shows its source and age, and a reading older than its window is marked stale. With more than one account signed in, each gets its own row. A line of daily peaks shows the last 14 days. |
+| **Plan limits per account** | Claude Code, Codex and Copilot limits tagged **Live**, **Snapshot** (with calls logged since), or **Estimated**. Every reading shows its source and age, and stale readings are marked cleanly. Multiple accounts each get their own row plus 14-day daily peaks. |
 | **More than one account** | Usage Harbor offers the other Claude Code, Codex and Gemini CLI folders it finds, like `~/.claude-work`. **Add folder** follows any other folder. |
-| **Accounts** | **Sources and settings** lists each Claude Code and Codex folder and the account it is signed in to: organization, seat tier and role. The email shows only there. |
-| **Real Claude limits with no setup** | Claude Code and the Claude desktop app save their last usage reading on disk. Usage Harbor reads it, so Claude limits are Actual without any setup when that reading exists. |
+| **Accounts & plan value** | **Sources and settings** lists each folder's organization, seat tier and role (with emails shown only there). Set provider or per-account monthly plan pricing in **Budgets** to drive Overview's **Plan value** ratio. |
+| **Active now & session drill-down** | Live pills on Overview highlight sessions active in the last 15 minutes. Click any session in Overview or Activity for a slide-over showing main-agent vs subagent spend, model mix and recent calls. |
 | **Alerts before the wall** | Notifications at the levels you pick, 80% and 95% by default, once per window and level. |
-| **Continue in another folder** | When you have two or more folders for Claude Code, Codex or Gemini CLI, a card offers a ready command to resume the latest session of your busiest folder in the one with the most room. It stays collapsed until you open it, and opens by itself once an account passes your first alert mark. You run the command yourself. |
-| **What used this window** | The current Claude or Codex window split by session, project, model and subagent, with its costly cache misses. |
-| **Nothing to set up** | It finds the logs your tools already keep. The first screen lists what it found. |
-| **Menu bar and tray** | Today's spend, plan limits, a relay switch and quick actions. It keeps running when you close the window on macOS and Windows. |
-| **About 45 tools** | 35 sources, from Claude Code, Codex and Gemini CLI to Cline, Roo Code, Kilo Code, Zed, Amp, Goose and Kimi. The full list is under [What it reads](#what-it-reads). |
-| **Every call priced** | The bundled LiteLLM price list covers 1,650 models from Anthropic, OpenAI, Google, xAI, DeepSeek, Moonshot, Alibaba, Mistral, Zhipu, Groq, Fireworks, Together, OpenRouter and Bedrock. It prices cache reads, 5 minute and 1 hour cache writes, long prompt tiers and fast mode. Your own prices win. |
-| **Cost by tool, model, project and session** | See which folder, branch or session the money went to, plus a 6 month calendar and a weekday by hour rhythm. |
-| **Labelled by app** | Sessions show the app that started them, such as the CLI, VS Code, a desktop app, T3 Code or an SDK. **Activity** can filter by tool and by app. |
-| **Project plans** | Click a project to see five cards: plan headroom, runway, model mix, subagent handoff and cache waste. They are worked out from your own history and spend no tokens. |
-| **Suggestions** | One tab plans your next Claude Code, Codex or Copilot CLI session: room left in each limit, a main model, whether subagents pay off, a model for each kind of work from the vendors' own docs with its version and list price, banked Codex resets, and the settings and a prompt to copy. It spends no tokens and changes no setting. |
-| **Plan value** | See what your Claude and ChatGPT plans delivered at API prices. |
-| **Optional daily caps** | A local relay that forwards each tool's own key and stops an app at its daily limit. |
-| **Update notice** | A check when the app starts, every hour and when the computer wakes tells you when a newer release is out: a notice in the window, an item at the top of the menu bar or tray menu, and one notification per version. On Windows, and on a Mac with the app in Applications, **Update and restart** downloads the new version from GitHub, checks it against the release's `SHA256SUMS.txt`, puts it in place and opens it. Your history and settings stay. Elsewhere **Download** opens the installer for your computer in your browser. Nothing is downloaded until you click. |
-| **Smaller download** | macOS disk images use lzma compression, about 23% smaller than before, and the app ships with English locale files only. |
-| **Looks at home** | System, Light and Dark appearance, native window chrome, real switches and radio buttons, and icons for tools and model makers. |
+| **Continue in another folder** | When you have two or more folders for Claude Code, Codex or Gemini CLI, Overview offers **Copy to &lt;target&gt;** and a ready resume command for macOS/Linux or Windows. It stays collapsed until opened or until an account passes your first alert mark. |
+| **What used this window** | Splits the current 5-hour window across Claude Code, Codex, Copilot CLI and other active tools by session, project, model and costly cache misses. |
+| **Pareto 80/20 & worktree rollup** | Marks the top models and projects driving 80% of spend alongside the Gini concentration score, and automatically rolls git worktrees (Claude Code, Codex, T3 Code, Cursor, Conductor) up into their parent repository. |
+| **Menu bar and tray modes** | Choose **Spend**, **Limit %**, or **Both** for the menu bar/tray title alongside quick limit status and relay control. Keeps running when closed on macOS and Windows. |
+| **About 45 tools** | 35 sources, from Claude Code, Codex and Gemini CLI to Cline, Roo Code, Kilo Code, Zed, Antigravity, Amp, Goose and Kimi. The full list is under [What it reads](#what-it-reads). |
+| **Every call priced** | The bundled LiteLLM price list covers 1,650 models from 14 providers, including cache reads, 5-minute and 1-hour cache writes, long-prompt tiers and fast mode. Your custom overrides win. |
+| **Cost by tool, model, project and session** | Filter Activity by tool, app (`CLI`, `VS Code`, `T3 Code`, desktop app, SDK), or search, plus a 6-month calendar and weekday-by-hour rhythm. |
+| **Project plans** | Click a project for five local cards: plan headroom, runway, model mix (with observed 30-day fallback), subagent handoff and cache waste. |
+| **Suggestions** | Plans your next Claude Code, Codex or Copilot CLI session (accounts, main model, subagent value, role table with doc links and copyable prompts), plus observed model breakdowns across active non-metered tools like Antigravity, Gemini CLI and OpenCode. |
+| **Export summary & local folder sync** | Copy or save an anonymized **Markdown or JSON summary** (no file paths, session IDs or emails) or full **Export CSV**. Optionally sync aggregate device summaries through a synced folder you pick (iCloud Drive, Syncthing, Dropbox). |
+| **Optional daily caps** | A local HTTP relay (`127.0.0.1:8766`) that forwards each tool's own API key and enforces hard daily spend caps per app. |
+| **Update notice & on-demand check** | Automatic startup/hourly release check plus a **Check for updates** button in **Sources and settings** with checksum-verified in-app swap on macOS and Windows. |
+| **Looks at home** | System, Light and Dark appearance, native window chrome, accessible switches and radio groups, subtle ambient motion (off under Reduced Motion), and 24×24 crisp tool/maker icons. |
 
 <p align="center">
   <picture>
     <source media="(prefers-color-scheme: dark)" srcset="docs/images/suggestions-dark.png">
-    <img src="docs/images/suggestions-light.png" width="100%" alt="Suggestions with made-up sample data: a work account's 5 hour limit is 96% used, so the Claude Code card points to the side folder with the most room, shows the room left in each account, and lists a model for each kind of work with its price and source">
+    <img src="docs/images/suggestions-light.png" width="100%" alt="Suggestions with made-up sample data: a work account's 5 hour limit is 96% used, so the Claude Code card points to the side folder with the most room, shows room left per account, and lists role-matched models with prices and source links">
   </picture>
 </p>
 <p align="center"><sub>Suggestions, running on made-up sample data. It follows your light or dark setting.</sub></p>
@@ -212,9 +210,9 @@ Each limit says where its reading came from and how long ago it was taken:
 - **Statusline**: the opt-in statusline bridge below. It updates each time Claude Code redraws its statusline.
 - **Codex check**: the opt-in Codex check below.
 
-When several readings exist, the one the tool saw last wins. When there is none for Claude, Usage Harbor estimates the 5 hour window from your activity and marks it **Estimate**. An estimate has no percent, so it cannot set off an alert.
+When several readings exist, the one the tool saw last wins. When there is none for Claude, Usage Harbor estimates the 5 hour window from your activity and marks it **Estimated**. An estimate has no percent, so it cannot set off an alert.
 
-The Claude app saves a new reading only every few hours. When a reading is more than 15 minutes old and the tool has logged calls since, the limit shows the time it was taken, such as "3% at 12:06 PM", with a muted bar, because more has been used since.
+The Claude app saves a new reading only every few hours. When a reading is more than 15 minutes old and the tool has logged calls since, the limit is marked **Snapshot** with the time it was taken (such as "86% at 4:29 PM") and a muted bar, because more has been used since. Live readings carry the green **Live** badge.
 
 <details>
 <summary><a name="show-real-claude-limits-opt-in"></a><b>Show real Claude limits (opt-in)</b></summary>
@@ -269,7 +267,7 @@ Tools that keep a database instead of log files, such as OpenCode, are not synce
 - **Plan limits** show each window's percent used, when it resets and, at the current pace, when it would reach 100%. Notifications come at the levels you pick, 80% and 95% by default, once per window and level.
 - **What used this window** splits the current Claude or Codex window by session, project, model and subagent, and lists the costly cache misses, which resend the whole conversation at full input price. A Claude app reading has no reset time, so then the window is the 5 hour block estimated from your activity, and the card says so.
 - **Next 7 days** estimates spend from the previous 56 full days. The range is a distribution-free bound (Cantelli's inequality), so actual spend can still fall outside it. When the range is too wide to help, the card says it is a rough guess instead.
-- **By model** marks the models that together make up 80% of cost. **Prompt cache** shows the share of input served from cache and what that saved.
+- **By model and By project** mark the items that together make up 80% of cost and compute Gini concentration. Git worktree sessions roll up cleanly into their parent repository name. **Prompt cache** shows the share of input served from cache and what that saved.
 - **Project plans** read the project's last 30 days of calls and limit readings. They are plain arithmetic on your own history and call no model.
 - **Suggestions** read the last 30 days of calls and the limit readings of each account. When a tool has more than one account, the card plans for the one with the most room, and **Plan for** picks another. Once a limit reaches your first alert mark, the card leads with that limit and when it resets, then points to another folder with room, the cheapest model in the table or the reset. A usual session is the middle one by cost from the last 14 days, and its share of each limit comes from the pace you have shown. Model advice comes from a small table in `desktop/roles.cjs` that links each vendor page and the day it was checked. Model lines name a full model id, and a line for another folder starts the tool there with `CLAUDE_CONFIG_DIR` or `CODEX_HOME`. The Claude Code prompt names subagent models by alias, because its Agent tool takes only an alias, and the version pins beside it hold each alias on the version shown. Each row's price is that exact version's list price. Copilot CLI bills those same per-token prices in AI credits, which a test checks against GitHub's own table.
 
@@ -335,9 +333,9 @@ No. Cost is what the tokens would cost at public API prices. On a subscription, 
 </details>
 
 <details>
-<summary><b>What is the difference between Estimate and Actual limits?</b></summary>
+<summary><b>What is the difference between Live, Snapshot and Estimated limits?</b></summary>
 <br>
-<b>Actual</b> means the number comes from the tool itself: Codex's own logs, the Copilot quota, the usage reading Claude Code or the Claude app saved on disk, the statusline bridge or the Codex check. Each one shows its source and age. <b>Estimate</b> means no reading was found, so Usage Harbor guessed the Claude 5 hour window from your activity. Turning on <b>Show real Claude limits</b> gives a fresh Actual reading each time Claude Code redraws its statusline.
+<b>Live</b> means the reading came straight from the tool or statusline bridge recently. <b>Snapshot</b> means a slightly older disk reading with new calls logged since. <b>Estimated</b> means no reading was found on disk, so Usage Harbor estimated the Claude 5 hour window from local activity. Turning on <b>Show real Claude limits</b> keeps readings Live each time Claude Code redraws its statusline.
 </details>
 
 <details>

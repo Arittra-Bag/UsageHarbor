@@ -2,15 +2,22 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { exists, extraRoots, newSummary, BATCH } = require('./jsonl.cjs');
+const { exists, extraRoots, iso, newSummary, BATCH } = require('./jsonl.cjs');
 const { toRow } = require('./opencode.cjs');
 
 // Kilo CLI is an OpenCode fork with the same `message` table, in kilo.db or kilo-<channel>.db (splitrail kilo_cli.rs).
+// A fork copies earlier messages into its new session under new ids and keeps their times, so messages older than
+// their session are skipped when the `session` table is present.
 const SQL = `SELECT m.id, m.session_id, m.time_updated, m.data, NULL AS directory FROM message m
   WHERE (m.time_updated > ? OR (m.time_updated = ? AND m.id > ?)) AND json_extract(m.data, '$.role') = 'assistant'
   ORDER BY m.time_updated, m.id LIMIT ?`;
 const TABLE = { name: 'message', model: (data) => [data.providerID, data.modelID] };
 const DB_NAME = /^kilo(-[^.]+)?\.db$/;
+
+function ms(value) {
+  if (!Number.isFinite(value) || value <= 0) return null;
+  return value > 1e12 ? value : value * 1000;
+}
 
 function databases(dirs) {
   const found = [];
@@ -58,6 +65,10 @@ async function importDatabase({ file, account }, { state, commit, onProgress, su
     db = new DatabaseSync(file, { readOnly: true });
     db.exec('PRAGMA busy_timeout = 3000');
     if (!db.prepare("SELECT 1 FROM sqlite_master WHERE type = 'table' AND name = 'message'").get()) return;
+    const sessions = new Map();
+    try {
+      for (const session of db.prepare('SELECT id, time_created FROM session').iterate()) sessions.set(session.id, ms(session.time_created));
+    } catch {}
     const key = `kilo-cli:${file}:message`;
     summary.keys.push(key);
     let mark = state[key] || { time: 0, id: '' };
@@ -68,6 +79,9 @@ async function importDatabase({ file, account }, { state, commit, onProgress, su
         try {
           const row = kiloRow(record);
           if (!row) continue;
+          const born = sessions.get(record.session_id);
+          const created = Date.parse(row.at);
+          if (born != null && Number.isFinite(created) && created < born) continue;
           row.account = account;
           rows.push(row);
           if (!summary.lastAt || row.at > summary.lastAt) summary.lastAt = row.at;
