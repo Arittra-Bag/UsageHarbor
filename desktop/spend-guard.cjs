@@ -67,7 +67,8 @@ function snapshotFiles(files) {
 }
 
 function writeLaunchers(p, executable, script, platform) {
-  const quote = value => `'${value.replaceAll("'", String.raw`'\''`)}'`;
+  const escapedQuote = String.raw`'\''`;
+  const quote = value => `'${value.replaceAll("'", escapedQuote)}'`;
   const ps = value => `'${value.replaceAll("'", "''")}'`;
   let command = `ELECTRON_RUN_AS_NODE=1 ${quote(executable)} ${quote(script)} ${quote(p.config)} || true`;
   fs.mkdirSync(p.dir, { recursive: true });
