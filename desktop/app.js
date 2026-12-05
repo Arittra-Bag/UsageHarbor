@@ -1952,7 +1952,10 @@ function renderGeneral(settings) {
 
 const CODEX_ERRORS = { "codex-missing": `Codex was not found on this ${/Mac/.test(navigator.platform) ? "Mac" : "computer"}.`,
   "codex-too-old": "Your Codex is too old to report its limits. Update Codex and check again.",
-  timeout: "Codex did not answer in time.", "codex-error": "Codex could not report its limits." };
+  timeout: "Codex did not answer in time.", "codex-error": "Codex could not report its limits.",
+  "codex-no-account": "Codex did not identify this account, so its limits were not saved.",
+  "codex-home-changed": "This folder changed or is unavailable. Turn checks off and enable them again after checking the folder.",
+  "codex-account-changed": "This folder now reports a different account. Turn checks off and enable them again to check it." };
 
 // Every Claude Code, Codex and Gemini CLI folder found, with the account it is signed in to. The email shows here and nowhere else.
 // Redrawn only when the accounts change, so a refresh never takes keyboard focus off Add.
@@ -1985,6 +1988,17 @@ function renderAccounts() {
     where.append(el("code", null, tilde(home.dir)));
     body.append(where);
     item.append(swatch(sourceId), body);
+    if (home.kind === "codex" && !home.isDefault && home.added) {
+      const button = el("button", "btn small", home.codexCheck ? "Stop checks" : "Check limits");
+      button.type = "button";
+      button.setAttribute("aria-label", `${home.codexCheck ? "Stop" : "Enable"} limit checks for the ${home.label} Codex folder`);
+      button.dataset.key = "codex-check:" + home.id;
+      body.append(el("p", "note", home.codexCheck ? "Limit checks are on for this folder. If the login changes, stop checks and enable them again." : "Enabling checks authorizes the account currently signed in to this folder. Codex may use its login and contact its service. If the login changes, stop checks and enable them again."));
+      if (home.codexCheck && home.codexCheckStatus?.error) body.append(el("p", "error", CODEX_ERRORS[home.codexCheckStatus.error] ?? CODEX_ERRORS["codex-error"]));
+      button.addEventListener("click", () => void act(button, () => harbor.setCodexFolderCheck(!home.codexCheck, home.id),
+        home.codexCheck ? `Stopped limit checks for ${home.label}.` : `Enabled limit checks for ${home.label}.`).then(() => refocus(button.dataset.key)));
+      item.append(button);
+    }
     if (!home.added) {
       const add = el("button", "btn small", "Add");
       add.type = "button";

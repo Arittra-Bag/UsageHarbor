@@ -542,7 +542,7 @@ function openLedger(filename) {
       if (seat) putSeatLimit.run(source, seat, isDefault ? 1 : 0, json);
       else putLimit.run(source, json);
       // The check reads the account ~/.codex signs in with now, so an account it read before is no longer the default.
-      if (seat && reading.origin === "codex-check") otherCodexSeats.run(seat);
+      if (seat && reading.origin === "codex-check" && value.isDefault !== false) otherCodexSeats.run(seat);
     }
     for (const window of limitWindows(source, value)) {
       const last = lastReading.get(source, window.name, seat);
@@ -638,8 +638,14 @@ function openLedger(filename) {
 
   // One source's limit in its 1.x shape for the default account, plus bySeat with one live reading per account.
   function sourceLimit(source, nowMs) {
-    const live = storedLimits(source).map(row => ({ ...row, limit: liveLimit(source, nowMs, row.value) })).filter(row => row.limit)
+    let live = storedLimits(source).map(row => ({ ...row, limit: liveLimit(source, nowMs, row.value) })).filter(row => row.limit)
       .map(row => ({ ...row, limit: { ...row.limit, usedSince: usedSince(source, row, nowMs) } }));
+    if (source === "codex") {
+      const checked = new Map(live.filter(row => row.value.origin === "codex-check" && row.value.account)
+        .map(row => [row.value.account, row.value.at]));
+      live = live.filter(row => !(checked.has(row.value.account) && row.value.seat === seatHash(`codex-folder:${row.value.account}`)
+        && row.value.at <= checked.get(row.value.account)));
+    }
     // The desktop app's samples carry no reset times, so a reading that has them comes first. Then the freshest wins.
     const rank = limit => (limit.windows.some(window => window.resetsAt) ? "1" : "0") + (limit.at ?? "");
     const top = live.filter(row => row.isDefault).map(row => row.limit).reduce((best, limit) => !best || rank(limit) > rank(best) ? limit : best, null);

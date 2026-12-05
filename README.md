@@ -226,7 +226,7 @@ The script saves the numbers for Usage Harbor and prints one line with today's s
 <details>
 <summary><a name="codex-check-opt-in"></a><b>Codex check (opt-in)</b></summary>
 
-**Codex check** in **Sources and settings** is off by default. When you turn it on, Usage Harbor starts your own `codex app-server` about every 15 minutes while the window is open, asks it for your plan limits, banked resets, account and workspace, and stops it. Codex uses its own login to answer. Usage Harbor never reads that login and never passes Codex the OpenAI Admin key.
+**Codex check** in **Sources and settings** is off by default. When you turn it on, Usage Harbor starts your own `codex app-server` about every 15 minutes while the window is open, asks it for your plan limits, banked resets, account and workspace, and stops it. Codex uses its own login to answer. Usage Harbor never reads that login and never passes Codex the OpenAI Admin key. For another added Codex folder, use its **Check limits** button under **Accounts**. Each folder is off until you enable it, and **Stop checks** turns it off. Enabling a folder authorizes the account currently signed in there. If its login changes, stop checks and enable them again. Codex may use the new login before a changed account is detected.
 
 </details>
 
