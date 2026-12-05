@@ -65,7 +65,7 @@ function harborDaily(db) {
   try {
     const writes = new Map(db.prepare(`SELECT substr(at, 1, 10) AS day, source, model, sum(cache_write) AS total,
       count(*) - count(cache_write) AS missing,
-      sum(CASE WHEN cache_write < 0 OR cached + cache_write > input THEN 1 ELSE 0 END) AS inconsistent FROM calls
+      sum(CASE WHEN cache_write < 0 OR cache_write_1h < 0 OR cache_write_1h > cache_write OR cached + cache_write > input THEN 1 ELSE 0 END) AS inconsistent FROM calls
       WHERE input IS NOT NULL OR output IS NOT NULL OR cost IS NOT NULL OR cached > 0 OR cache_write > 0 OR cache_write_1h > 0 OR reasoning > 0
       GROUP BY day, source, model`).all().map(row => [JSON.stringify([row.day, row.source, row.model]), row]));
     return query.daily(db).map(row => {
@@ -85,6 +85,14 @@ function harborDaily(db) {
   }
 }
 
+function validateFixture(lines) {
+  for (const line of lines) {
+    const usage = line.message?.usage;
+    if (!['input_tokens', 'output_tokens', 'cache_creation_input_tokens', 'cache_read_input_tokens']
+      .every(field => Number.isSafeInteger(usage?.[field]) && usage[field] >= 0)) throw new Error('Incomplete synthetic usage.');
+  }
+}
+
 async function withFixture(compare) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harbor-parity-')));
   try {
@@ -93,11 +101,12 @@ async function withFixture(compare) {
     const lines = [
       ['2026-12-01T12:00:00.000Z', 'msg_fixture_1', 1000, 200, 300, 50],
       ['2026-12-02T12:00:00.000Z', 'msg_fixture_2', 500, 100, 400, 70],
-    ].map(([timestamp, id, input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens]) => JSON.stringify({
+    ].map(([timestamp, id, input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens]) => ({
       type: 'assistant', timestamp, sessionId: 'fixture-session', requestId: id,
       message: { id, role: 'assistant', model: 'claude-sonnet-4-20250514', usage: { input_tokens, cache_creation_input_tokens, cache_read_input_tokens, output_tokens } },
-    })).join('\n') + '\n';
-    fs.writeFileSync(path.join(folder, 'fixture.jsonl'), lines);
+    }));
+    validateFixture(lines);
+    fs.writeFileSync(path.join(folder, 'fixture.jsonl'), lines.map(line => JSON.stringify(line)).join('\n') + '\n');
     const ledger = openLedger(path.join(home, 'usage.sqlite'));
     try {
       ledger.setPricer(createPricer());
@@ -135,4 +144,4 @@ async function run() {
 }
 
 if (require.main === module) run().then(diff => { if (diff?.length) process.exitCode = 1; }).catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { availability, differences, normalizeDaily, harborDaily, withFixture, run };
+module.exports = { availability, differences, normalizeDaily, harborDaily, validateFixture, withFixture, run };
