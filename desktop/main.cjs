@@ -515,9 +515,12 @@ function readAccounts() {
   for (const home of [...homes].sort((a, b) => a.isDefault - b.isDefault)) {
     // An added Codex folder has the seat its newest reading came from. The default one's comes from the Codex check.
     if (home.kind === "codex" && !home.isDefault) {
-      const bound = settings.extraFolders.find(folder => folder.source === "codex" && resolve(folder.path) === home.dir && folder.codexCheck === true)?.codexCheckSeat;
-      const seat = seats.find(seat => seat.source === "codex" && seat.seat === bound)?.seat
-        ?? seats.filter(seat => seat.source === "codex" && seat.account === home.label)
+      const folder = settings.extraFolders.find(item => item.source === "codex" && resolve(item.path) === home.dir);
+      const bound = folder?.codexCheck === true && folder.codexCheckBlocked !== true ? folder.codexCheckSeat : null;
+      const unknown = createHash("sha256").update(`codex-folder:${home.label}`).digest("hex").slice(0, 16);
+      const seat = seats.find(item => item.source === "codex" && item.seat === bound)?.seat
+        ?? seats.filter(item => item.source === "codex" && item.account === home.label
+          && (folder?.codexCheckBlocked !== true || item.seat === unknown))
           .sort((a, b) => Number(visible.has(b.seat)) - Number(visible.has(a.seat))
             || Number(checked.has(b.seat)) - Number(checked.has(a.seat)) || b.updatedAt.localeCompare(a.updatedAt))[0]?.seat;
       if (seat) homeSeats.set(home.dir, { id: seat, seat });
@@ -618,10 +621,18 @@ const sameCodexFolder = folder => {
   return Boolean(current && saved && current.path === saved.path && current.dev === saved.dev && current.ino === saved.ino);
 };
 
+function blockExtraCodexFolder(folder, error) {
+  revokeExtraCodexCheck(folder);
+  homeSeats.delete(resolve(folder.path));
+  saveSettings({ extraFolders: settings.extraFolders.map(item => item.id === folder.id
+    ? { ...item, codexCheckBlocked: true, codexCheckError: error } : item) });
+}
+
 // Extra checks use only folders whose own switch is on, and a revoked run cannot write its answer.
 function runExtraCodexCheck(folder) {
   if (folder.codexCheck !== true || folder.codexCheckBlocked === true || extraCodexRuns.has(folder.id)) return;
   if (!sameCodexFolder(folder)) {
+    blockExtraCodexFolder(folder, "codex-home-changed");
     extraCodexStatus.set(folder.id, { lastAt: new Date().toISOString(), error: "codex-home-changed" });
     notify();
     return;
@@ -635,7 +646,11 @@ function runExtraCodexCheck(folder) {
       signal: AbortSignal.any([quitting.signal, controller.signal]) }) : { error: "codex-missing" };
     const current = settings.extraFolders.find(item => item.id === folder.id && item.source === "codex");
     if (controller.signal.aborted || current?.codexCheck !== true || extraCodexRuns.get(folder.id) !== run) return;
-    if (!sameCodexFolder(folder) || !sameCodexFolder(current)) { run.error = "codex-home-changed"; return; }
+    if (!sameCodexFolder(folder) || !sameCodexFolder(current)) {
+      blockExtraCodexFolder(current, "codex-home-changed");
+      run.error = "codex-home-changed";
+      return;
+    }
     if (result.error || !result.account?.id) {
       run.error = result.error ?? "codex-no-account";
       return;
@@ -643,8 +658,7 @@ function runExtraCodexCheck(folder) {
     const { account, planType, windows, origin, observedAt, resetCredits } = result;
     const hash = /^[0-9a-f]{16}$/.test(account.id) ? account.id : createHash("sha256").update(account.id).digest("hex").slice(0, 16);
     if (current.codexCheckSeat && current.codexCheckSeat !== hash) {
-      revokeExtraCodexCheck(current);
-      saveSettings({ extraFolders: settings.extraFolders.map(item => item.id === current.id ? { ...item, codexCheckBlocked: true } : item) });
+      blockExtraCodexFolder(current, "codex-account-changed");
       run.error = "codex-account-changed";
       return;
     }
@@ -858,24 +872,33 @@ function serversView(since, until) {
 function plannerSeats(limits) {
   return Object.fromEntries(Object.entries(limits).map(([source, limit]) => {
     const others = (limit?.bySeat ?? []).filter(reading => !(limit.kind === "actual" && reading.seat === limit.seat)).map(reading => {
-      const home = homes.find(home => home.kind === source && homeSeats.get(home.dir)?.seat === reading.seat);
-      return { seat: reading.seat, isDefault: false, label: home?.label ?? null, dir: home?.dir ?? null, account: home?.added ? home.label : null };
+      const home = homes.find(home => home.kind === source && (homeSeats.get(home.dir)?.seat === reading.seat
+        || (source === "codex" && !home.isDefault && reading.unverified
+          && createHash("sha256").update(`codex-folder:${home.label}`).digest("hex").slice(0, 16) === reading.seat)));
+      return { seat: reading.seat, isDefault: false, label: home?.label ?? null, dir: home?.dir ?? null, account: home?.added ? home.label : null,
+        ...(source === "codex" && !reading.unverified && reading.seat ? { verified: true } : {}) };
     });
     const seat = limit?.kind === "actual" ? limit.seat ?? null : null;
-    return [source, [{ seat, isDefault: true, label: "default", dir: null, account: null }, ...others]];
+    return [source, [{ seat, isDefault: true, label: "default", dir: null, account: null,
+      ...(source === "codex" && seat ? { verified: true } : {}) }, ...others]];
   }));
 }
 
 function accountsView() {
   const seats = ledger.seats();
   // found tells the window which homes knownHome answers for, so the switch card offers only those.
-  return homes.map(({ id, label, kind, dir, isDefault, added, found }) => ({ id, label, kind, dir, isDefault, added, found,
-    ...(kind === "codex" && !isDefault && added ? (() => {
-      const folder = settings.extraFolders.find(item => item.source === "codex" && resolve(item.path) === dir);
-      return { codexCheck: folder?.codexCheck === true, codexCheckStatus: folder?.codexCheckBlocked === true
-        ? { error: "codex-account-changed" } : extraCodexStatus.get(folder?.id) ?? null };
-    })() : {}),
-    seats: seats.filter(seat => seat.seat === homeSeats.get(dir)?.seat) }));
+  return homes.map(({ id, label, kind, dir, isDefault, added, found }) => {
+    const primary = homeSeats.get(dir)?.seat;
+    const folderSeat = kind === "codex" && !isDefault ? createHash("sha256").update(`codex-folder:${label}`).digest("hex").slice(0, 16) : null;
+    const folder = kind === "codex" && !isDefault && added
+      ? settings.extraFolders.find(item => item.source === "codex" && resolve(item.path) === dir) : null;
+    return { id, label, kind, dir, isDefault, added, found,
+      ...(folder ? { codexCheck: folder.codexCheck === true, codexCheckStatus: folder.codexCheckBlocked === true
+        ? { error: folder.codexCheckError ?? "codex-account-changed" } : extraCodexStatus.get(folder.id) ?? null } : {}),
+      seats: seats.filter(seat => seat.seat === primary || seat.seat === folderSeat)
+        .sort((a, b) => Number(b.seat === primary) - Number(a.seat === primary))
+        .map(seat => seat.seat === folderSeat ? { ...seat, folderOnly: true } : seat) };
+  });
 }
 
 
@@ -1103,7 +1126,8 @@ async function initialize() {
     if (!on) { stopExtraCodexCheck(folder.id); revokeExtraCodexCheck(folder); }
     const choice = { ...folder, codexCheck: on, codexCheckIdentity: identity,
       codexCheckSeat: on && folder.codexCheck === true ? folder.codexCheckSeat ?? null : null,
-      codexCheckBlocked: on && folder.codexCheck === true && folder.codexCheckBlocked === true };
+      codexCheckBlocked: on && folder.codexCheck === true && folder.codexCheckBlocked === true,
+      codexCheckError: on && folder.codexCheck === true ? folder.codexCheckError ?? null : null };
     saveSettings({ extraFolders: settings.extraFolders.map(item => item.id === folder.id ? choice : item) });
     if (on) runExtraCodexCheck(choice);
     notify();

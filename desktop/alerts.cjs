@@ -14,7 +14,8 @@ function alertsToSend(limits, thresholds, alerted, labels) {
   for (const [source, label] of labels) {
     const limit = limits?.[source];
     // bySeat holds one reading per account, the default account's among them. A limit without it is one reading.
-    for (const { seat = null, windows } of limit?.bySeat?.length ? limit.bySeat : [{ windows: limit?.windows ?? [] }]) {
+    for (const { seat = null, windows, unverified } of limit?.bySeat?.length ? limit.bySeat : [{ windows: limit?.windows ?? [] }]) {
+      if (unverified) continue;
       for (const window of windows) {
         if (window.usedPercent == null || !window.resetsAt) continue;
         const resets = Date.parse(window.resetsAt);

@@ -552,7 +552,10 @@ const homeTitle = (home, info) => {
 // A tool with no account folders, as Copilot CLI, has one reading for this computer, so it is never another account.
 function seatName(kind, seat) {
   const home = seatHome(kind, seat);
-  if (home) return homeTitle(home, home.seats.find(s => s.seat === seat));
+  if (home) {
+    const info = home.seats.find(s => s.seat === seat);
+    return homeTitle(home, info) + (info?.folderOnly ? " · folder log, account unknown" : "");
+  }
   return (state.accounts ?? []).some(a => a.kind === kind) ? "Another account" : "This computer";
 }
 
@@ -1981,7 +1984,8 @@ function renderAccounts() {
     const title = el("p", null, `${TOOL_NAMES[sourceId] ?? home.kind} · ${homeName(home)}`);
     title.append(el("span", home.added ? "chip" : "chip off", home.added ? "Read" : "Not added"));
     const seat = home.seats[0];
-    body.append(title, el("p", null, seat ? [seat.email, seat.orgName, tierName(seat), capital(seat.role)].filter(Boolean).join(" · ")
+    body.append(title, el("p", null, seat?.folderOnly ? "Account unknown. This reading is scoped to the folder."
+      : seat ? [seat.email, seat.orgName, tierName(seat), capital(seat.role)].filter(Boolean).join(" · ")
       : home.kind === "codex" ? "The account shows after a Codex check."
       : home.kind === "claude" ? "No account found in this folder." : `Usage Harbor reads no account file for ${TOOL_NAMES[sourceId] ?? home.kind}, so no account shows here.`));
     const where = el("p");
