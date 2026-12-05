@@ -93,7 +93,7 @@ For Gemini CLI the copy also reads the `.project_root` file beside the chat's fo
 
 ### Phone view
 
-Phone view is off until you turn it on in Settings. It listens on one local network address and serves monthly tool totals to anyone with its random session link. The link is created anew each time and is not saved. Turn the view off to close the listener. It does not include prompts, paths, session IDs or email addresses. The connection is unencrypted, so use it only on a network you trust.
+Phone view is off until you turn it on in Settings. You select a private network address in Settings. It listens on that address, accepts peers from the same subnet, and serves monthly tool totals to anyone with its random session link. The link is created anew each time and is not saved. Turn the view off to close the listener. It does not include prompts, paths, session IDs or email addresses. The connection is unencrypted, so use it only on a network you trust. Interface names cannot prove whether a network is a VPN. Only common physical interface names and private subnets of /16 or narrower are offered.
 
 ## What it never reads
 

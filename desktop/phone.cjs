@@ -12,7 +12,37 @@ const assets = {
   "/phone.css": ["text/css; charset=utf-8", "body{font:16px system-ui;margin:2rem}pre{white-space:pre-wrap}"],
   "/phone.js": ["text/javascript; charset=utf-8", 'fetch("/data.json"+location.search).then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{document.getElementById("data").textContent=JSON.stringify(data,null,2)}).catch(()=>{document.getElementById("data").textContent="Could not load usage."})']
 };
-function start({ address = "127.0.0.1", port = 0, data }) {
+function ipv4(value) {
+  if (typeof value !== "string" || !/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(value)) return null;
+  const parts = value.split(".").map(Number);
+  return parts.some(part => part > 255) ? null : parts.reduce((n, part) => (n * 256 + part) >>> 0, 0);
+}
+function privateAddress(address) {
+  const n = ipv4(address);
+  return n !== null && ((n >>> 24) === 10 || (n >>> 20) === 0xac1 || (n >>> 16) === 0xc0a8);
+}
+function subnet(address, mask) {
+  const ip = ipv4(address), bits = ipv4(mask);
+  if (ip === null || bits === null || bits < 0xffff0000 || bits > 0xfffffffc || ((~bits >>> 0) & ((~bits >>> 0) + 1)) !== 0) return null;
+  return { network: (ip & bits) >>> 0, mask: bits };
+}
+function localInterfaces(interfaces) {
+  const result = [];
+  for (const [name, entries] of Object.entries(interfaces)) {
+    if (!/^(?:en\d+|en[opsx][a-z0-9]+|eth\d+|wlan\d+|wl[opsx][a-z0-9]+|wi-?fi(?: \d+)?|ethernet(?: \d+)?)$/i.test(name)) continue;
+    for (const item of entries ?? []) {
+      if (item.family === "IPv4" && !item.internal && privateAddress(item.address) && subnet(item.address, item.netmask)) result.push({ name, address: item.address, netmask: item.netmask });
+    }
+  }
+  return result;
+}
+function peerAllowed(peer, address, netmask) {
+  if (address === "127.0.0.1") return peer === "127.0.0.1";
+  const range = subnet(address, netmask), ip = ipv4(peer);
+  return !!range && privateAddress(peer) && ip !== null && ((ip & range.mask) >>> 0) === range.network;
+}
+function start({ address = "127.0.0.1", netmask, port = 0, data }) {
+  if (address !== "127.0.0.1" && (!privateAddress(address) || !subnet(address, netmask))) throw new Error("Invalid local network address.");
   const token = randomBytes(32).toString("hex");
   const clients = new Map();
   const server = http.createServer((req, res) => {
@@ -24,6 +54,7 @@ function start({ address = "127.0.0.1", port = 0, data }) {
     req.on("end", () => {
       if (bytes > 1024) return;
       const client = req.socket.remoteAddress;
+      if (!peerAllowed(client, address, netmask)) return reply(403);
       const now = Date.now();
       for (const [key, times] of clients) if (now - times[times.length - 1] >= 60000) clients.delete(key);
       if (!clients.has(client) && clients.size >= 1024) return reply(429);
@@ -62,4 +93,4 @@ function start({ address = "127.0.0.1", port = 0, data }) {
     server.listen(port, address, () => { server.removeListener("error", reject); resolve({ server, token, url: `http://${address}:${server.address().port}/?token=${token}` }); });
   });
 }
-module.exports = { start, headers };
+module.exports = { start, headers, localInterfaces, peerAllowed };

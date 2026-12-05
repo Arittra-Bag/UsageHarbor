@@ -82,3 +82,27 @@ test("phone QR decodes with the platform detector", { skip: process.platform !==
     assert.throws(() => phoneQr("x".repeat(135)), /too long/);
   } finally { rmSync(dir, { recursive: true, force: true }); }
 });
+
+test("phone view selects private physical interfaces and restricts peers to the subnet", () => {
+  const { localInterfaces, peerAllowed } = require("../desktop/phone.cjs");
+  const item = (address, netmask = "255.255.255.0") => ({ address, netmask, family: "IPv4", internal: false });
+  assert.deepEqual(localInterfaces({ en0: [item("8.8.8.8")], utun0: [item("10.1.2.3")], tun0: [item("192.168.1.2")], wg0: [item("10.2.3.4")] }), []);
+  assert.deepEqual(localInterfaces({ en0: [item("10.1.2.3", "255.0.0.0")] }), []);
+  assert.deepEqual(localInterfaces({ utun0: [item("10.1.2.3")], en0: [item("192.168.5.10")], en1: [item("10.0.2.5")] }), [{ name: "en0", address: "192.168.5.10", netmask: "255.255.255.0" }, { name: "en1", address: "10.0.2.5", netmask: "255.255.255.0" }]);
+  assert.equal(peerAllowed("192.168.5.20", "192.168.5.10", "255.255.255.0"), true);
+  assert.equal(peerAllowed("192.168.6.20", "192.168.5.10", "255.255.255.0"), false);
+  assert.equal(peerAllowed("8.8.8.8", "192.168.5.10", "255.255.255.0"), false);
+  assert.equal(peerAllowed("::1", "192.168.5.10", "255.255.255.0"), false);
+  assert.throws(() => start({ address: "8.8.8.8", netmask: "255.255.255.0", data: () => ({}) }), /Invalid local/);
+});
+
+test("phone view rejects a peer outside its allowed subnet on a socket", async t => {
+  const { server, token } = await start({ data: () => ({}) });
+  t.after(() => server.close());
+  const status = await new Promise((resolve, reject) => {
+    const req = http.request({ host: "127.0.0.1", localAddress: "127.0.0.2", port: server.address().port, path: `/?token=${token}` }, res => { res.resume(); res.on("end", () => resolve(res.statusCode)); });
+    req.on("error", error => error.code === "EADDRNOTAVAIL" ? resolve(null) : reject(error)); req.end();
+  });
+  if (status === null) return t.skip("The second loopback address is not assigned.");
+  assert.equal(status, 403);
+});

@@ -1932,6 +1932,17 @@ function renderGeneral(settings) {
   const trayMode = settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off");
   for (const radio of document.querySelectorAll("[name=tray-title-mode]")) radio.checked = radio.value === trayMode;
   get("phone-view").checked = !!state.phone;
+  const phoneInterface = get("phone-interface"), selectedPhone = phoneInterface.value;
+  const placeholder = el("option", null, "Select a network");
+  placeholder.value = "";
+  phoneInterface.replaceChildren(placeholder);
+  for (const item of state.phoneInterfaces ?? []) {
+    const option = el("option", null, `${item.name} (${item.address})`);
+    option.value = item.address;
+    phoneInterface.append(option);
+  }
+  phoneInterface.value = selectedPhone;
+  phoneInterface.disabled = !!state.phone;
   text("phone-link", state.phone?.url ?? "Phone view is off.");
   const qr = get("phone-qr");
   qr.toggleAttribute("hidden", !state.phone);
@@ -2347,7 +2358,7 @@ document.addEventListener("click", event => {
   harbor.openSource(link.getAttribute("href")).catch(error => say(errorText(error), true));
 });
 for (const radio of document.querySelectorAll("[name=shell]")) radio.addEventListener("change", () => { shell = radio.value; renderBudgets(); renderSwitch(); });
-get("phone-view").addEventListener("change", event => void act(null, () => harbor.setPhoneView(event.target.checked)));
+get("phone-view").addEventListener("change", event => void act(null, () => harbor.setPhoneView(event.target.checked, get("phone-interface").value)));
 get("relay-on").addEventListener("change", event => void act(null, () => harbor.setSetting("relayPaused", !event.target.checked),
   event.target.checked ? "The relay is on." : "The relay is paused."));
 get("plans-form").addEventListener("submit", event => {

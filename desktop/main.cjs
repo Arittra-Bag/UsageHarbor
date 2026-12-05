@@ -815,6 +815,7 @@ function state(range) {
       theme: settings.theme, syncFolder: settings.syncFolder,
     },
     phone: phoneView ? { url: phoneView.url } : null,
+    phoneInterfaces: phone.localInterfaces(networkInterfaces()).map(({ name, address }) => ({ name, address })),
     sync: syncStatus,
     issue: ledgerIssue || importError,
   };
@@ -927,14 +928,14 @@ async function initialize() {
     notify();
   });
   handler("set-setting", setSetting);
-  handler("set-phone-view", async enabled => {
-    if (typeof enabled !== "boolean" || phoneChanging) throw new Error("Invalid phone view request.");
+  handler("set-phone-view", async (enabled, address) => {
+    if (typeof enabled !== "boolean" || (enabled && typeof address !== "string") || phoneChanging) throw new Error("Invalid phone view request.");
     phoneChanging = true;
     try {
       if (enabled && !phoneView) {
-        const address = Object.values(networkInterfaces()).flat().find(item => item && item.family === "IPv4" && !item.internal)?.address;
-        if (!address) throw new Error("No local network address found.");
-        phoneView = await phone.start({ address, data: () => {
+        const local = phone.localInterfaces(networkInterfaces()).find(item => item.address === address);
+        if (!local) throw new Error("Select an available private local network.");
+        phoneView = await phone.start({ address: local.address, netmask: local.netmask, data: () => {
           const db = query.open(directory);
           try { return { monthly: query.monthly(db).map(({ month, tool, cost, tokens, unpriced, partial }) => ({ month, tool, cost, tokens, unpriced, partial })) }; }
           finally { db.close(); }
