@@ -154,10 +154,10 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 
 | Feature | Setting | What it does |
 | --- | --- | --- |
-| Provider status | **Check provider status** in **Sources and settings** | Checks the Claude Code and GitHub Copilot service components for incidents |
 | Statusline bridge | **Show real Claude limits** in **Sources and settings**, also offered unticked on first launch | Edits Claude Code's `settings.json` as described above |
 | Codex check | **Codex check** in **Sources and settings** | Starts your own Codex for plan limits |
 | OpenAI report | **Match your OpenAI bill** in **Sources and settings** | Sends your Admin key to `api.openai.com` |
+| Provider status | **Check provider status** in **Sources and settings** | Checks the Claude Code and GitHub Copilot service components for incidents |
 | Session copy | **Copy the session file first** on the **Continue in another folder** card | Copies one session file |
 | Extra folders | **Add folder** in **Sources and settings** | Reads one more folder |
 | Remote servers | **Add a server** in **Sources and settings** | Runs your own `ssh` to that server and copies its usage logs to this computer |
