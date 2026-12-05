@@ -50,9 +50,10 @@ function limitItem(label, limit) {
     sublabel: limit.end ? `Ends ${clock.format(new Date(limit.end))}, estimated` : undefined };
   if (unlimited || limit.usedPercent == null) return { label: `${label} ${limitName(limit.name)} limit: ${unlimited ? "unlimited" : "usage not known"}`, enabled: false,
     sublabel: limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined };
-  return { label: `${label} ${limitName(limit.name)} limit: ${Math.round(limit.usedPercent)}% used`, enabled: false,
-    sublabel: limit.runOutAt ? `Runs out ${time.format(new Date(limit.runOutAt))} at this pace`
-      : limit.resetsAt ? `Resets ${time.format(new Date(limit.resetsAt))}` : undefined };
+  let sublabel;
+  if (limit.runOutAt) sublabel = `Runs out ${time.format(new Date(limit.runOutAt))} at this pace`;
+  else if (limit.resetsAt) sublabel = `Resets ${time.format(new Date(limit.resetsAt))}`;
+  return { label: `${label} ${limitName(limit.name)} limit: ${Math.round(limit.usedPercent)}% used`, enabled: false, sublabel };
 }
 
 function limitItems(limits) {
