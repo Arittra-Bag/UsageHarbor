@@ -1655,8 +1655,8 @@ function renderSuggestions() {
     const detail = finding.kind === "tiny-output" ? "Output was 1 to 32 tokens and the model input price was at least $5 per million tokens."
       : "At least 1,024 input tokens and a measured cache read below half of input tokens.";
     card.append(el("h2", null, title), el("p", null, `${plural(finding.count, "Claude Code call", "Claude Code calls")} in the last 14 days. ${detail}`),
-      el("p", "note", finding.cost == null ? "No API price available."
-        : `${finding.unpriced ? "Known API cost" : "API cost"}: ${money(finding.cost)}${finding.unpriced ? " (some calls have no price)" : ""}.`));
+      el("p", "note", finding.cost == null ? "Cost unavailable."
+        : `${finding.unpriced ? "Known API cost" : "API cost"}: ${money(finding.cost)}${finding.unpriced ? " (some call costs unavailable)" : ""}.`));
     const links = el("div", "row");
     for (const [index, session] of finding.sessions.entries()) {
       const button = el("button", "btn small", `Session ${index + 1}${session.folder ? ` · ${session.folder}` : ""}`);
