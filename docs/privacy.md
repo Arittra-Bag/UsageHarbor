@@ -177,4 +177,4 @@ The website at [usage-harbor.vercel.app](https://usage-harbor.vercel.app/) is se
 - Each record holds the page path, referrer, country (Web Analytics may add region and city), browser, operating system and device type. Speed Insights adds page load timings (Web Vitals) and network speed.
 - The data is shown only as totals. It is not tied to a person or an IP address.
 
-The site never sees your usage logs. The app sends nothing to Vercel or anyone else.
+The site never sees your usage logs. The app never calls Vercel and sends no telemetry. Its own requests are listed in [Every network request](#every-network-request).
