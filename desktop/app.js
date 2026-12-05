@@ -600,6 +600,19 @@ function renderLimits() {
     head.append(tag, el("span", "note", planLabel(key, limit)));
     item.append(head);
 
+    const readingList = seats.length ? seats : limit.kind === "actual" ? [limit] : [];
+    const tightest = limitPace.tightest(readingList);
+    const summary = tightest ? `Tightest known: ${seatName(key, tightest.reading.seat)}, ${windowName(tightest.window).toLowerCase()}, ${Math.round(tightest.window.usedPercent)}% used${tightest.reading.usedSince ? " at last reading" : ""}. ${!tightest.reading.usedSince && tightest.window.runOutAt ? `Runs out ${when(tightest.window.runOutAt)}.` : "Run-out time unavailable."}` : "Tightest known: no limit reading.";
+    item.append(el("p", "note", summary));
+    const usage = state.providerUsage?.[sourceId];
+    const shownRange = state.range ?? range;
+    const period = shownRange === 1 ? "today" : `last ${shownRange} days`;
+    const tokens = usage?.tokens == null ? "unavailable" : count(usage.tokens);
+    const cost = usage?.cost == null ? "unavailable" : money(usage.cost);
+    const provider = { claude: "anthropic", codex: "openai" }[key];
+    const monthly = provider ? limitPace.monthly(state.plans?.[provider]?.monthly, (state.planAccounts ?? []).filter(account => account.provider === provider)) : null;
+    item.append(el("p", "note", `Logged tokens (${period}): ${tokens} · API-equivalent cost (${period}): ${cost} · Plan spend: ${monthly == null ? "not set or account prices incomplete" : `${money(monthly)}/month`}.`));
+
     // With a row per seat the default account's reading is one of them, so only an estimate shows on its own.
     if (!perSeat || limit.kind === "estimate") {
       const windows = (limit.windows ?? []).filter(w => w.usedPercent != null || w.unlimited);
@@ -608,13 +621,6 @@ function renderLimits() {
       else if (limit.start && limit.end) grid.append(estimateWindow(limit));
       item.append(grid);
       if (actual && limit.usedSince) item.append(el("p", "note", "Snapshot reading — more was used since, so current usage is higher."));
-    }
-    if (perSeat) {
-      const missing = homes.some(home => !seats.some(reading => seatHome(key, reading.seat) === home || home.seats.some(seat => seat.seat === reading.seat)));
-      const pooled = missing ? [] : limitPace.pool(seats, homes.length);
-      const summary = pooled.length ? pooled.map(w => `Pooled ${windowName(w).toLowerCase()}: ${count(w.used)} of ${count(w.entitlement)} used`).join(" · ")
-        : "Pooled quota unavailable. Readings may be missing, outdated, or for different reset windows, or may not include usage and capacity counts.";
-      item.append(el("p", "note", summary));
     }
     if (!actual) {
       const why = el("p", "note", `${toolName} does not write its limits to its logs, so this is estimated from your activity. `);

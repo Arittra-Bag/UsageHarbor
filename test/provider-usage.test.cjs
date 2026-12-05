@@ -1,0 +1,45 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const { join } = require("node:path");
+const { tmpdir } = require("node:os");
+const vm = require("node:vm");
+const { openLedger } = require("../desktop/ledger.cjs");
+const { createPricer } = require("../desktop/pricing.cjs");
+const { page, APP } = require("./page.cjs");
+
+test("logged usage uses catalog pricing even when the provider supplies its own charge", t => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "harbor-provider-"));
+  const ledger = openLedger(join(dir, "ledger.sqlite"));
+  t.after(() => { ledger.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  ledger.setPricer(createPricer());
+  const row = { source: "copilot", extId: "fixture-1", at: "2026-11-30T12:00:00Z", model: "gpt-4o-mini", input: 1000000, output: 1000000, knownCost: 8 };
+  ledger.insert([row, row]);
+  const usage = () => ledger.report({ now: new Date("2026-11-30T13:00:00Z"), days: 1, timeZone: "UTC" }).providerUsage.copilot;
+  assert.deepEqual(usage(), { tokens: 2000000, cost: 0.75, entries: 1 });
+  ledger.insert([{ ...row, extId: "fixture-2", model: "fixture-unknown", knownCost: null }]);
+  assert.deepEqual(usage(), { tokens: 4000000, cost: null, entries: 2 });
+  ledger.insert([{ ...row, extId: "fixture-3", input: null }]);
+  assert.deepEqual(usage(), { tokens: null, cost: null, entries: 3 });
+  ledger.insert([{ ...row, source: "codex", extId: null, knownCost: null }]);
+  const ambiguous = ledger.report({ now: new Date("2026-11-30T13:00:00Z"), days: 1, timeZone: "UTC" }).providerUsage.codex;
+  assert.deepEqual(ambiguous, { tokens: null, cost: null, entries: 1 });
+});
+
+test("provider summary names the tightest account and never pools percentages", () => {
+  const stub = page();
+  vm.runInNewContext(APP, stub.window);
+  const accounts = [{ id: "one", label: "One", kind: "codex", found: true, isDefault: true, seats: [{ seat: "one" }] },
+    { id: "two", label: "Two", kind: "codex", found: true, seats: [{ seat: "two" }] }];
+  const reading = (seat, usedPercent) => ({ seat, windows: [{ name: "5 hour", usedPercent, resetsAt: new Date(Date.now() + 7200000).toISOString(), runOutAt: new Date(Date.now() + 3600000).toISOString() }] });
+  stub.window.app.state = { accounts, providerUsage: { codex: { tokens: 1200, cost: 1.25 } }, plans: { openai: { monthly: 20 } },
+    limits: { codex: { kind: "actual", windows: [], bySeat: [reading("one", 10), reading("two", 70)] } } };
+  stub.window.app.render();
+  const provider = stub.get("limit-list").children[0];
+  const labels = provider.children.map(node => String(node.textContent));
+  assert.ok(labels.some(label => /Tightest known: Two.*70% used.*Runs out/.test(label)));
+  assert.ok(labels.some(label => /Logged tokens.*1,200.*API-equivalent cost.*\$1.25.*Plan spend.*\$20.00\/month/.test(label)));
+  assert.ok(!labels.some(label => /pooled.*%|%.*pooled/i.test(label)));
+  assert.equal(provider.children.filter(node => node.className === "seat").length, 2);
+});

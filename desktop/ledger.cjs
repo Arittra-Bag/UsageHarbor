@@ -2,6 +2,7 @@
 const { DatabaseSync } = require("node:sqlite");
 const { openSync, writeSync, closeSync } = require("node:fs");
 const { createHash } = require("node:crypto");
+const { providerUsage } = require("./provider-usage.cjs");
 
 const HOUR = 3600000;
 const DAY = 86400000;
@@ -953,6 +954,7 @@ function openLedger(filename) {
       },
       plans,
       planAccounts,
+      providerUsage: providerUsage(db, range, price),
       limits,
       limitHistory: limitHistory(midnight(addDays(today, 1 - HISTORY_DAYS)), nowMs, localDay, midnight),
       // The Claude app's numbers carry no reset time, so its window falls back to the 5 hour block of your activity.

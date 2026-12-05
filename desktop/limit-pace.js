@@ -7,14 +7,20 @@ const limitPace = {
     if (!Number.isFinite(end) || !Number.isFinite(duration) || duration <= 0 || now >= end || now < end - duration) return null;
     return (now - (end - duration)) / duration * 100;
   },
-  pool(readings, expected) {
-    if (readings.length < 2 || readings.length < expected || readings.some(reading => reading.usedSince)) return [];
-    const first = readings[0].windows ?? [];
-    return first.flatMap(window => {
-      const matches = readings.map(reading => (reading.windows ?? []).find(w => w.name === window.name && w.windowMinutes === window.windowMinutes && w.resetsAt && w.resetsAt === window.resetsAt));
-      if (matches.some(w => !w || w.unlimited || !Number.isFinite(w.used) || w.used < 0 || !Number.isFinite(w.entitlement) || w.entitlement <= 0)) return [];
-      return [{ name: window.name, used: matches.reduce((sum, w) => sum + w.used, 0), entitlement: matches.reduce((sum, w) => sum + w.entitlement, 0) }];
-    });
+  tightest(readings) {
+    let best = null;
+    for (const reading of readings) for (const window of reading.windows ?? []) {
+      if (window.unlimited || !Number.isFinite(window.usedPercent) || window.usedPercent < 0) continue;
+      if (!best || window.usedPercent > best.window.usedPercent) best = { reading, window };
+    }
+    return best;
+  },
+  monthly(defaultPrice, accounts) {
+    const custom = accounts.filter(account => account.monthly != null);
+    if (!custom.length) return defaultPrice ?? null;
+    if (accounts.length > 1 && accounts.some(account => !account.seat)) return null;
+    const prices = accounts.map(account => account.monthly ?? defaultPrice);
+    return prices.some(value => value == null) ? null : prices.reduce((sum, value) => sum + value, 0);
   }
 };
 if (typeof module !== "undefined") module.exports = limitPace;

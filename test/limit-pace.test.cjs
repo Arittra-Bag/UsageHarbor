@@ -8,7 +8,7 @@ const { tmpdir } = require("node:os");
 const { importCopilot } = require("../desktop/importers/copilot.cjs");
 const { openLedger } = require("../desktop/ledger.cjs");
 const { readClaudeCache } = require("../desktop/claude-cache.cjs");
-const { even, pool } = require("../desktop/limit-pace.js");
+const { even, tightest, monthly } = require("../desktop/limit-pace.js");
 const { page, APP } = require("./page.cjs");
 
 const end = "2026-12-05T05:00:00Z";
@@ -22,16 +22,18 @@ test("even pace starts at zero and disappears after reset or without a duration"
   assert.equal(even({ resetsAt: end }, start), null);
 });
 
-test("pool sums actual counts only for complete matching windows", () => {
-  const readings = [{ windows: [window(10, 100)] }, { windows: [window(20, 300)] }];
-  assert.deepEqual(pool(readings, 2), [{ name: "5 hour", used: 30, entitlement: 400 }]);
-  assert.deepEqual(pool(readings, 3), []);
-  assert.deepEqual(pool([{ ...readings[0], usedSince: true }, readings[1]], 2), []);
-  assert.deepEqual(pool([{ windows: [window(10, 100)] }, { windows: [window()] }], 2), []);
-  assert.deepEqual(pool([{ windows: [window(10, 100)] }, { windows: [window(20, 300, "2026-12-06T05:00:00Z")] }], 2), []);
+test("the tightest known window is an individual reading", () => {
+  const readings = [{ seat: "one", windows: [{ ...window(), usedPercent: 20 }] },
+    { seat: "two", windows: [{ ...window(), usedPercent: 70 }] }];
+  assert.equal(tightest(readings).reading.seat, "two");
+  assert.equal(tightest(readings).window.usedPercent, 70);
+  assert.equal(tightest([{ windows: [{ unlimited: true }] }]), null);
+  assert.equal(monthly(20, [{ seat: "one", monthly: 30 }, { seat: "two", monthly: null }]), 50);
+  assert.equal(monthly(null, [{ seat: "one", monthly: 30 }, { seat: "two", monthly: null }]), null);
+  assert.equal(monthly(20, [{ seat: null, monthly: 30 }, { seat: "two", monthly: 20 }]), null);
 });
 
-test("limit cards retain each account and explain unavailable pooled quotas", () => {
+test("limit cards retain each account and identify the tightest reading", () => {
   const stub = page();
   vm.runInNewContext(APP, stub.window);
   const accounts = [{ id: "one", kind: "codex", found: true, isDefault: true, seats: [{ seat: "one" }] }, { id: "two", kind: "codex", found: true, seats: [{ seat: "two" }] }];
@@ -40,7 +42,7 @@ test("limit cards retain each account and explain unavailable pooled quotas", ()
   stub.window.app.render();
   const provider = stub.get("limit-list").children[0];
   assert.equal(provider.children.filter(node => node.className === "seat").length, 2);
-  assert.ok(provider.children.some(node => String(node.textContent).includes("Pooled quota unavailable")));
+  assert.ok(provider.children.some(node => String(node.textContent).includes("Tightest known")));
 });
 
 
@@ -53,7 +55,7 @@ test("a missing account reading is disclosed without hiding the available card",
   stub.window.app.render();
   const provider = stub.get("limit-list").children[0];
   assert.equal(provider.children.filter(node => node.className === "seat").length, 1);
-  assert.ok(provider.children.some(node => String(node.textContent).includes("Pooled quota unavailable")));
+  assert.ok(provider.children.some(node => String(node.textContent).includes("Tightest known")));
 });
 
 
@@ -103,21 +105,18 @@ test("the real quota importer and ledger derive a monthly pace across a reset", 
   assert.equal(even(limit.windows[0], Date.parse("2026-12-01T00:00:00Z")), 0);
 });
 
-test("unavailable pool explains mismatched resets and outdated snapshots", () => {
+test("snapshot summaries do not project a run-out time", () => {
   const stub = page();
   vm.runInNewContext(APP, stub.window);
   const accounts = [{ id: "one", kind: "codex", found: true, isDefault: true, seats: [{ seat: "one" }] }, { id: "two", kind: "codex", found: true, seats: [{ seat: "two" }] }];
-  for (const readings of [
-    [{ seat: "one", windows: [window(10, 100)] }, { seat: "two", windows: [window(20, 300, "2026-12-06T05:00:00Z")] }],
-    [{ seat: "one", usedSince: true, windows: [window(10, 100)] }, { seat: "two", windows: [window(20, 300)] }],
-  ]) {
-    stub.window.app.state = { accounts, limits: { codex: { kind: "actual", windows: readings[0].windows, bySeat: readings } } };
-    stub.window.app.render();
-    const summary = stub.get("limit-list").children[0].children.find(node => String(node.textContent).includes("Pooled quota unavailable"));
-    assert.match(summary.textContent, /outdated.*different reset windows/);
-  }
+  const readings = [{ seat: "one", usedSince: true, windows: [{ ...window(), usedPercent: 90, runOutAt: end }] },
+    { seat: "two", windows: [{ ...window(), usedPercent: 20 }] }];
+  stub.window.app.state = { accounts, limits: { codex: { kind: "actual", windows: readings[0].windows, bySeat: readings } } };
+  stub.window.app.render();
+  const summary = stub.get("limit-list").children[0].children.find(node => String(node.textContent).includes("Tightest known"));
+  assert.match(summary.textContent, /90% used at last reading.*Run-out time unavailable/);
+  assert.doesNotMatch(summary.textContent, /pooled/i);
 });
-
 
 test("actual cache readings do not supply capacities for an account pool", t => {
   const folder = fs.mkdtempSync(join(tmpdir(), "harbor-pace-cache-"));
@@ -129,5 +128,5 @@ test("actual cache readings do not supply capacities for an account pool", t => 
     return readClaudeCache(file);
   });
   assert.deepEqual(readings.map(reading => reading.windows[0].usedPercent), [20, 60]);
-  assert.deepEqual(pool(readings, 2), []);
+  assert.ok(readings.every(reading => reading.windows[0].entitlement === undefined));
 });
