@@ -1,0 +1,589 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const os = require("node:os");
+const path = require("node:path");
+const { spawnSync } = require("node:child_process");
+const guard = require("../desktop/spend-guard.cjs");
+function fixture(t) {
+  const root = fs.mkdtempSync(path.join(os.tmpdir(), "warning-"));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const claudeDir = path.join(root, "config");
+  const dataDir = path.join(root, "data");
+  fs.mkdirSync(claudeDir);
+  return { root, claudeDir, dataDir, executable: process.execPath, script: path.resolve(__dirname, "../desktop/spend-guard.cjs"), amount: 5, platform: "linux" };
+}
+test("install is idempotent and undo preserves other hooks and later changes", t => {
+  const f = fixture(t);
+  const settings = path.join(f.claudeDir, "settings.json");
+  fs.writeFileSync(settings, JSON.stringify({ hooks: { PreToolUse: [{ matcher: "Read", hooks: [{ type: "command", command: "printf other" }] }] }, theme: "light" }));
+  guard.install(f);
+  guard.install(f);
+  const value = JSON.parse(fs.readFileSync(settings));
+  assert.equal(value.hooks.PreToolUse.length, 1);
+  assert.equal(value.hooks.PostToolUse.length, 1);
+  assert.equal(value.hooks.PostToolUseFailure.length, 1);
+  assert.ok(fs.existsSync(settings + ".usage-harbor-spend-warning-backup"));
+  value.theme = "dark";
+  value.hooks.PostToolUse[0].hooks.push({ type: "command", command: "printf later" });
+  fs.writeFileSync(settings, JSON.stringify(value));
+  guard.uninstall(f);
+  const restored = JSON.parse(fs.readFileSync(settings));
+  assert.equal(restored.theme, "dark");
+  assert.deepEqual(restored.hooks.PreToolUse.map(x => x.hooks[0].command), ["printf other"]);
+  assert.deepEqual(restored.hooks.PostToolUse.map(x => x.hooks[0].command), ["printf later"]);
+});
+test("broken settings are untouched", t => {
+  const f = fixture(t);
+  const file = path.join(f.claudeDir, "settings.json");
+  fs.writeFileSync(file, "{broken");
+  assert.throws(() => guard.install(f), /not valid JSON/);
+  assert.equal(fs.readFileSync(file, "utf8"), "{broken");
+  assert.equal(fs.existsSync(f.dataDir), false);
+});
+test("warnings use only the matching folder and session and fail open", t => {
+  const f = fixture(t);
+  guard.install(f);
+  const at = "2026-01-01T00:00:00.000Z";
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample-one", costUsd: 7, at });
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample-two", costUsd: 1, at });
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const configData = JSON.parse(fs.readFileSync(config));
+  assert.match(guard.warning(configData, { session_id: "sample-one" }), /7\.00/);
+  assert.equal(guard.warning(configData, { session_id: "sample-two" }), null);
+  assert.equal(guard.warning(configData, { session_id: "unknown" }), null);
+  assert.equal(guard.warning({ ...configData, folder: "a".repeat(64) }, { session_id: "sample-one" }), null);
+  const run = input => spawnSync(process.execPath, [f.script, config], { input, encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  assert.equal(JSON.parse(run('{"session_id":"sample-one"}').stdout).hookSpecificOutput.hookEventName, "PostToolUse");
+  const bad = run("broken");
+  assert.equal(bad.status, 0);
+  assert.equal(bad.stdout, "");
+});
+
+test("installed shell command sends only a matching warning and succeeds when runtime is missing", t => {
+  const f = fixture(t);
+  guard.install(f);
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
+  const command = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PostToolUse[0].hooks[0].command;
+  const run = text => spawnSync("sh", ["-c", text], { input: '{"session_id":"sample"}', encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  assert.match(JSON.parse(run(command).stdout).hookSpecificOutput.additionalContext, /8\.00/);
+  guard.install({ ...f, executable: path.join(f.root, "missing executable") });
+  const missing = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PostToolUse[0].hooks[0].command;
+  assert.equal(run(missing).status, 0);
+});
+
+test("an older reading cannot replace a newer reading", t => {
+  const f = fixture(t);
+  guard.install(f);
+  for (const [at, costUsd] of [["2026-01-02T00:00:00.000Z", 8], ["2026-01-01T00:00:00.000Z", 1]]) guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", at, costUsd });
+  const file = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  assert.match(guard.warning(JSON.parse(fs.readFileSync(file)), { session_id: "sample" }), /8\.00/);
+});
+
+test("undo restores untouched settings bytes or removes the file it created", t => {
+  const f = fixture(t);
+  const file = path.join(f.claudeDir, "settings.json");
+  guard.install(f);
+  guard.uninstall(f);
+  assert.equal(fs.existsSync(file), false);
+  const original = '{ "model": "sample", "number": 1.0 }';
+  fs.writeFileSync(file, original);
+  guard.install(f);
+  guard.uninstall(f);
+  assert.equal(fs.readFileSync(file, "utf8"), original);
+});
+
+test("Windows hook launcher uses a fail-open command accepted by both shells", t => {
+  const f = fixture(t);
+  guard.install({ ...f, platform: "win32" });
+  const command = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PostToolUse[0].hooks[0].command;
+  assert.match(command, /^powershell .*; exit 0 # usage-harbor-spend-warning [a-f0-9]{32}$/);
+  assert.doesNotMatch(command, /\|\|/);
+  assert.match(fs.readFileSync(path.join(f.dataDir, "spend-warning", `usage-harbor-spend-warning-${guard.folderKey(f.claudeDir)}.ps1`), "utf8"), /exit 0/);
+});
+
+test("bridge captures concurrent sessions before the folder snapshot is replaced", t => {
+  const f = { ...fixture(t), platform: process.platform };
+  const bridge = require("../desktop/statusline.cjs");
+  bridge.install(f);
+  guard.install(f);
+  const command = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).statusLine.command;
+  const run = (id, cost, folder = f.claudeDir) => spawnSync("sh", ["-c", command], {
+    input: JSON.stringify({ session_id: id, cost: { total_cost_usd: cost }, transcript_path: path.join(folder, "projects", "sample", `${id}.jsonl`) }),
+    encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root },
+  });
+  assert.equal(run("one", 10).status, 0);
+  assert.equal(run("two", 1).status, 0);
+  assert.equal(run("three", 20, path.join(f.root, "other")).status, 0);
+  const config = JSON.parse(fs.readFileSync(path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json")));
+  assert.match(guard.warning(config, { session_id: "one" }), /10\.00/);
+  assert.equal(guard.warning(config, { session_id: "two" }), null);
+  assert.equal(guard.warning(config, { session_id: "three" }), null);
+});
+
+test("undoing the bridge also removes the warning and preserves other settings", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  const original = { statusLine: { type: "command", command: "printf existing" }, hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "printf other" }] }] } };
+  fs.writeFileSync(file, JSON.stringify(original));
+  bridge.install(f);
+  guard.install(f);
+  guard.uninstallBridge(f);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), original);
+  assert.equal(guard.status(f).installed, false);
+});
+
+test("settings and backup symlinks cannot redirect writes to another file", t => {
+  const f = fixture(t);
+  const settings = path.join(f.claudeDir, "settings.json");
+  const sentinel = path.join(f.root, "sentinel");
+  fs.writeFileSync(settings, '{}');
+  fs.writeFileSync(sentinel, 'unchanged');
+  fs.symlinkSync(sentinel, settings + '.usage-harbor-spend-warning-backup');
+  fs.symlinkSync(sentinel, settings + `.${process.pid}.tmp`);
+  assert.throws(() => guard.install(f), /Cannot replace/);
+  assert.equal(fs.readFileSync(sentinel, 'utf8'), 'unchanged');
+  assert.equal(fs.lstatSync(settings + '.usage-harbor-spend-warning-backup').isSymbolicLink(), true);
+  assert.equal(fs.lstatSync(settings).isSymbolicLink(), false);
+});
+
+test("disable prevents an in-flight sample from recreating its active generation", t => {
+  const f = fixture(t);
+  guard.install(f);
+  const configPath = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const config = JSON.parse(fs.readFileSync(configPath));
+  const active = path.join(config.dataDir, `samples-${config.folder}-${config.generation}`);
+  const readdir = fs.readdirSync;
+  fs.readdirSync = (dir, ...args) => {
+    const files = readdir(dir, ...args);
+    if (dir === active) guard.uninstall(f);
+    return files;
+  };
+  try {
+    assert.throws(() => guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" }), { code: "ENOENT" });
+  } finally { fs.readdirSync = readdir; }
+  assert.equal(fs.existsSync(active), false);
+  assert.equal(fs.existsSync(configPath), false);
+});
+
+test("settings changed before the atomic replacement are preserved", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  fs.writeFileSync(file, '{"model":"before"}');
+  assert.throws(() => bridge.writeAtomic(file, '{"model":"updated"}', undefined, () => {
+    fs.writeFileSync(file, '{"model":"concurrent"}');
+    if (fs.readFileSync(file, "utf8") !== '{"model":"before"}') throw new Error("Settings changed while saving. Try again.");
+  }), /Settings changed/);
+  assert.equal(fs.readFileSync(file, "utf8"), '{"model":"concurrent"}');
+});
+
+test("enabling a warning refreshes a bridge installed by an older version", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  bridge.install(f);
+  const script = path.join(f.dataDir, "statusline", "usage-harbor-statusline.sh");
+  fs.writeFileSync(script, "#!/bin/sh\nexit 0\n");
+  guard.install(f);
+  assert.match(fs.readFileSync(script, "utf8"), /spend-warning\/capture-/);
+});
+
+test("concurrent samples retain the newer reading", async t => {
+  const f = fixture(t);
+  guard.install(f);
+  const config = JSON.parse(fs.readFileSync(path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json")));
+  const { spawn } = require("node:child_process");
+  const code = 'require(process.argv[1]).record(process.argv[2], { folder: process.argv[3], session: "sample", at: process.argv[4], costUsd: Number(process.argv[5]) })';
+  const run = (at, cost) => {
+    const child = spawn(process.execPath, ["-e", code, f.script, f.dataDir, f.claudeDir, at, String(cost)], { env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+    return new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", code => code === 0 ? resolve() : reject(new Error(`exit ${code}`))); });
+  };
+  const older = run("2026-01-01T00:00:00.000Z", 1);
+  const newer = run("2026-01-02T00:00:00.000Z", 8);
+  await Promise.all([older, newer]);
+  assert.match(guard.warning(config, { session_id: "sample" }), /8\.00/);
+});
+
+
+test("an interrupted sample writer does not prevent the next reading", t => {
+  const f = fixture(t);
+  guard.install(f);
+  const config = JSON.parse(fs.readFileSync(path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json")));
+  const samples = path.join(config.dataDir, `samples-${config.folder}-${config.generation}`);
+  fs.writeFileSync(path.join(samples, "interrupted.tmp"), "partial");
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-02T00:00:00.000Z" });
+  assert.match(guard.warning(config, { session_id: "sample" }), /8\.00/);
+});
+
+
+test("a concurrent settings edit rolls back warning files and backup", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  const backup = file + ".usage-harbor-spend-warning-backup";
+  const dir = path.join(f.dataDir, "spend-warning");
+  const config = path.join(dir, guard.folderKey(f.claudeDir) + ".json");
+  fs.mkdirSync(dir, { recursive: true });
+  fs.writeFileSync(file, '{"model":"before"}');
+  fs.writeFileSync(backup, "old backup");
+  fs.writeFileSync(config, "old config");
+  const save = bridge.saveSettings;
+  bridge.saveSettings = (...args) => {
+    fs.writeFileSync(file, '{"model":"concurrent"}');
+    return save(...args);
+  };
+  try { assert.throws(() => guard.install(f), /Settings changed/); }
+  finally { bridge.saveSettings = save; }
+  assert.equal(fs.readFileSync(file, "utf8"), '{"model":"concurrent"}');
+  assert.equal(fs.readFileSync(backup, "utf8"), "old backup");
+  assert.equal(fs.readFileSync(config, "utf8"), "old config");
+  assert.equal(fs.existsSync(path.join(dir, `capture-${guard.folderKey(f.claudeDir).slice(0, 12)}.sh`)), false);
+});
+
+test("a predictable temporary settings symlink is not followed", t => {
+  const f = fixture(t);
+  const file = path.join(f.claudeDir, "settings.json");
+  const sentinel = path.join(f.root, "sentinel");
+  fs.writeFileSync(file, '{}');
+  fs.writeFileSync(sentinel, 'unchanged');
+  fs.symlinkSync(sentinel, file + `.${process.pid}.tmp`);
+  guard.install(f);
+  assert.equal(fs.readFileSync(sentinel, "utf8"), "unchanged");
+  assert.equal(fs.lstatSync(file).isSymbolicLink(), false);
+});
+
+test("a backup creation failure rolls back all earlier warning files", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  fs.writeFileSync(file, '{"model":"sample"}');
+  const original = bridge.writeAtomic;
+  bridge.writeAtomic = (target, ...args) => {
+    if (target.endsWith(".usage-harbor-spend-warning-backup")) throw Object.assign(new Error("synthetic backup failure"), { code: "EISDIR" });
+    return original(target, ...args);
+  };
+  try { assert.throws(() => guard.install(f), { code: "EISDIR" }); }
+  finally { bridge.writeAtomic = original; }
+  const dir = path.join(f.dataDir, "spend-warning");
+  const id = guard.folderKey(f.claudeDir);
+  assert.equal(fs.existsSync(path.join(dir, id + ".json")), false);
+  assert.equal(fs.existsSync(path.join(dir, `capture-${id.slice(0, 12)}.sh`)), false);
+  assert.equal(guard.status(f).installed, false);
+  assert.equal(fs.readFileSync(file, "utf8"), '{"model":"sample"}');
+  assert.equal(guard.install(f).installed, true);
+  assert.equal(guard.uninstall(f).installed, false);
+});
+
+test("a failed generation retirement leaves the hook on and undo can be retried", t => {
+  const f = fixture(t);
+  const file = path.join(f.claudeDir, "settings.json");
+  const other = { hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "printf other" }] }] } };
+  fs.writeFileSync(file, JSON.stringify(other));
+  guard.install(f);
+  const original = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    if (String(from).includes("samples-")) throw Object.assign(new Error("synthetic retirement failure"), { code: "EACCES" });
+    return original(from, to);
+  };
+  try { assert.throws(() => guard.uninstall(f), { code: "EACCES" }); }
+  finally { fs.renameSync = original; }
+  assert.equal(guard.status(f).installed, true);
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
+  assert.equal(guard.uninstall(f).installed, false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), other);
+});
+
+test("a concurrent edit before deleting created settings is preserved and undo can be retried", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  guard.install(f);
+  const original = bridge.removeSettings;
+  bridge.removeSettings = (...args) => {
+    const settings = JSON.parse(fs.readFileSync(file));
+    settings.model = "concurrent";
+    fs.writeFileSync(file, JSON.stringify(settings));
+    return original(...args);
+  };
+  try { assert.throws(() => guard.uninstall(f), /Settings changed/); }
+  finally { bridge.removeSettings = original; }
+  assert.equal(guard.status(f).installed, true);
+  assert.equal(JSON.parse(fs.readFileSync(file)).model, "concurrent");
+  assert.equal(guard.uninstall(f).installed, false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), { model: "concurrent" });
+});
+
+test("deleting created settings refuses a replacement symlink", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  const target = path.join(f.root, "other-settings");
+  fs.writeFileSync(target, '{"model":"sample"}');
+  fs.symlinkSync(target, file);
+  assert.throws(() => bridge.removeSettings(file, '{"model":"sample"}'), /Settings changed/);
+  assert.equal(fs.readFileSync(target, "utf8"), '{"model":"sample"}');
+});
+
+test("restore metadata exists before saving settings and no later settings read is needed", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const save = bridge.saveSettings;
+  const readFile = fs.readFileSync;
+  bridge.saveSettings = (...args) => {
+    assert.match(JSON.parse(readFile(config, "utf8")).wrote, /^[a-f0-9]{64}$/);
+    const result = save(...args);
+    fs.readFileSync = (target, ...options) => {
+      if (target === file) throw Object.assign(new Error("synthetic read failure"), { code: "EIO" });
+      return readFile(target, ...options);
+    };
+    return result;
+  };
+  try { assert.equal(guard.install(f).installed, true); }
+  finally { bridge.saveSettings = save; fs.readFileSync = readFile; }
+  assert.equal(guard.uninstall(f).installed, false);
+  assert.equal(fs.existsSync(file), false);
+});
+
+test("replacing settings with a symlink to identical bytes is refused", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  const other = path.join(f.root, "other-settings");
+  const original = '{"model":"sample"}';
+  fs.writeFileSync(file, original);
+  fs.writeFileSync(other, original);
+  const save = bridge.saveSettings;
+  bridge.saveSettings = (...args) => {
+    fs.rmSync(file);
+    fs.symlinkSync(other, file);
+    return save(...args);
+  };
+  try { assert.throws(() => guard.install(f), /Settings changed/); }
+  finally { bridge.saveSettings = save; }
+  assert.equal(fs.readFileSync(other, "utf8"), original);
+  assert.equal(fs.lstatSync(file).isSymbolicLink(), true);
+});
+
+test("an existing settings symlink is preserved during install and undo", t => {
+  const f = fixture(t);
+  const file = path.join(f.claudeDir, "settings.json");
+  const other = path.join(f.root, "other-settings");
+  const original = '{"model":"sample"}';
+  fs.writeFileSync(other, original);
+  fs.symlinkSync(other, file);
+  assert.equal(guard.install(f).installed, true);
+  assert.equal(fs.lstatSync(file).isSymbolicLink(), true);
+  assert.equal(guard.uninstall(f).installed, false);
+  assert.equal(fs.readFileSync(other, "utf8"), original);
+  assert.equal(fs.lstatSync(file).isSymbolicLink(), true);
+});
+
+test("config deletion failure leaves cleanup visible and retryable", t => {
+  const f = fixture(t);
+  guard.install(f);
+  const file = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const remove = fs.rmSync;
+  fs.rmSync = (target, ...options) => {
+    if (target === file) throw Object.assign(new Error("synthetic cleanup failure"), { code: "EACCES" });
+    return remove(target, ...options);
+  };
+  try { assert.throws(() => guard.uninstall(f), { code: "EACCES" }); }
+  finally { fs.rmSync = remove; }
+  assert.equal(guard.status(f).installed, false);
+  assert.equal(guard.status(f).cleanupPending, true);
+  assert.equal(guard.uninstall(f).cleanupPending, false);
+});
+
+test("both post-tool hooks continue on failure and keep unrelated hooks", t => {
+  const f = fixture(t);
+  const file = path.join(f.claudeDir, "settings.json");
+  const other = { hooks: {
+    PreToolUse: [{ hooks: [{ type: "command", command: "printf before" }] }],
+    PostToolUse: [{ hooks: [{ type: "command", command: "printf success" }] }],
+    PostToolUseFailure: [{ hooks: [{ type: "command", command: "printf failure" }] }],
+  } };
+  fs.writeFileSync(file, JSON.stringify(other));
+  guard.install(f);
+  const settings = JSON.parse(fs.readFileSync(file));
+  for (const event of ["PostToolUse", "PostToolUseFailure"]) {
+    const hook = settings.hooks[event][1].hooks[0];
+    assert.equal(hook.onFailure, "continue");
+    assert.equal(hook.async, true);
+  }
+  assert.deepEqual(settings.hooks.PreToolUse, other.hooks.PreToolUse);
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  for (const event of ["PostToolUse", "PostToolUseFailure"]) {
+    const run = spawnSync(process.execPath, [f.script, config], { input: JSON.stringify({ session_id: "sample", hook_event_name: event }), encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+    const output = JSON.parse(run.stdout);
+    assert.equal(run.status, 0);
+    assert.equal(output.hookSpecificOutput.hookEventName, event);
+    assert.match(output.systemMessage, /8\.00/);
+    assert.equal(Object.hasOwn(output, "decision"), false);
+    assert.notEqual(output.continue, false);
+  }
+  guard.uninstall(f);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), other);
+});
+
+test("an interrupted install cannot record from an uncommitted generation", t => {
+  const f = { ...fixture(t), platform: process.platform };
+  const bridge = require("../desktop/statusline.cjs");
+  bridge.install(f);
+  const command = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).statusLine.command;
+  const code = 'const bridge = require(process.argv[1]); bridge.saveSettings = () => process.exit(91); require(process.argv[2]).install(JSON.parse(process.argv[3]))';
+  const interrupted = spawnSync(process.execPath, ["-e", code, path.resolve(__dirname, "../desktop/statusline.cjs"), f.script, JSON.stringify(f)], { env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  assert.equal(interrupted.status, 91);
+  const config = JSON.parse(fs.readFileSync(path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json")));
+  const input = JSON.stringify({ session_id: "sample", cost: { total_cost_usd: 8 }, transcript_path: path.join(f.claudeDir, "projects", "sample", "sample.jsonl") });
+  const run = spawnSync("sh", ["-c", command], { input, encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  assert.equal(run.status, 0);
+  assert.doesNotMatch(run.stdout, /Usage Harbor:/);
+  const samples = path.join(config.dataDir, `samples-${config.folder}-${config.generation}`);
+  assert.deepEqual(fs.readdirSync(samples), []);
+  assert.equal(guard.status(f).cleanupPending, true);
+  assert.equal(guard.uninstall(f).cleanupPending, false);
+});
+
+test("statusline warns without a tool call and preserves the previous line", t => {
+  const f = { ...fixture(t), platform: process.platform };
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  fs.writeFileSync(file, JSON.stringify({ statusLine: { type: "command", command: "echo 'existing line'" } }));
+  bridge.install(f);
+  guard.install(f);
+  const command = JSON.parse(fs.readFileSync(file)).statusLine.command;
+  const run = cost => spawnSync("sh", ["-c", command], { input: JSON.stringify({ session_id: "sample", cost: { total_cost_usd: cost }, transcript_path: path.join(f.claudeDir, "projects", "sample", "sample.jsonl") }), encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  const below = run(1);
+  assert.match(below.stdout, /existing line/);
+  assert.doesNotMatch(below.stdout, /Usage Harbor:/);
+  const above = run(8);
+  assert.equal(above.status, 0);
+  assert.match(above.stdout, /existing line/);
+  assert.match(above.stdout, /Usage Harbor:.*8\.00/);
+});
+
+test("upgrading and undoing removes the old marked pre-tool hook without restoring it", t => {
+  const f = fixture(t);
+  const file = path.join(f.claudeDir, "settings.json");
+  const unrelated = { type: "command", command: "printf other" };
+  const legacy = { type: "command", command: "false # usage-harbor-spend-warning" };
+  fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ hooks: [unrelated, legacy] }] }, model: "sample" }));
+  guard.install(f);
+  const updated = JSON.parse(fs.readFileSync(file));
+  assert.deepEqual(updated.hooks.PreToolUse[0].hooks, [unrelated]);
+  for (const event of ["PostToolUse", "PostToolUseFailure"]) assert.equal(updated.hooks[event][0].hooks[0].onFailure, "continue");
+  guard.uninstall(f);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), { hooks: { PreToolUse: [{ hooks: [unrelated] }] }, model: "sample" });
+});
+
+test("an async hook with an unfinished input exits successfully on its own", async t => {
+  const f = fixture(t);
+  guard.install(f);
+  const { spawn } = require("node:child_process");
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const child = spawn(process.execPath, [f.script, config], { env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  const result = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", code => resolve(code)); });
+  assert.equal(result, 0);
+});
+
+test("the installed shell command quotes spaces, apostrophes and dollar signs", t => {
+  const f = fixture(t);
+  f.dataDir = path.join(f.root, "data ' $ name");
+  guard.install(f);
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
+  const command = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PostToolUse[0].hooks[0].command;
+  const run = spawnSync("sh", ["-c", command], { input: '{"session_id":"sample"}', encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  assert.equal(run.status, 0);
+  assert.match(JSON.parse(run.stdout).systemMessage, /8\.00/);
+});
+
+test("hook config path must be a matching regular app-data file", t => {
+  const f = fixture(t);
+  guard.install(f);
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const payload = '{"session_id":"sample"}';
+  const run = file => spawnSync(process.execPath, [f.script, file], { input: payload, encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  assert.match(JSON.parse(run(config).stdout).systemMessage, /8\.00/);
+  const validConfig = fs.readFileSync(config, "utf8");
+  fs.writeFileSync(config, JSON.stringify({ ...JSON.parse(validConfig), padding: "x".repeat(16384) }));
+  assert.equal(run(config).stdout, "");
+  fs.writeFileSync(config, validConfig);
+  const traversal = [path.dirname(config), "..", "spend-warning", path.basename(config)].join(path.sep);
+  assert.equal(run(traversal).stdout, "");
+  const saved = config + ".saved";
+  fs.renameSync(config, saved);
+  fs.symlinkSync(saved, config);
+  assert.equal(run(config).stdout, "");
+  fs.rmSync(config);
+  fs.renameSync(saved, config);
+  const unrelated = path.join(f.root, "config.json");
+  fs.writeFileSync(unrelated, fs.readFileSync(config));
+  assert.equal(run(unrelated).status, 0);
+  assert.equal(run(unrelated).stdout, "");
+  const data = JSON.parse(fs.readFileSync(config));
+  data.dataDir = f.root;
+  fs.writeFileSync(config, JSON.stringify(data));
+  assert.equal(run(config).stdout, "");
+  fs.writeFileSync(config, JSON.stringify({ ...data, dataDir: path.dirname(config), folder: "a".repeat(64) }));
+  assert.equal(run(config).stdout, "");
+});
+
+test("Windows launchers stay isolated across folders, rollback and undo", t => {
+  const first = { ...fixture(t), platform: "win32" };
+  const second = { ...first, claudeDir: path.join(first.root, "second config") };
+  fs.mkdirSync(second.claudeDir);
+  const firstFile = path.join(first.claudeDir, "settings.json");
+  const secondFile = path.join(second.claudeDir, "settings.json");
+  const other = { hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "echo other" }] }] } };
+  fs.writeFileSync(firstFile, JSON.stringify(other));
+  fs.writeFileSync(secondFile, JSON.stringify(other));
+  guard.install(first);
+  const folder = path.join(first.dataDir, "spend-warning");
+  const firstId = guard.folderKey(first.claudeDir);
+  const secondId = guard.folderKey(second.claudeDir);
+  const launcher = id => path.join(folder, `usage-harbor-spend-warning-${id}.ps1`);
+  const config = id => path.join(folder, `${id}.json`);
+  const firstScript = fs.readFileSync(launcher(firstId), "utf8");
+  assert.ok(firstScript.includes(config(firstId)));
+  const bridge = require("../desktop/statusline.cjs");
+  const save = bridge.saveSettings;
+  bridge.saveSettings = () => { throw Object.assign(new Error("synthetic install failure"), { code: "EIO" }); };
+  try { assert.throws(() => guard.install(second), { code: "EIO" }); }
+  finally { bridge.saveSettings = save; }
+  assert.equal(fs.readFileSync(launcher(firstId), "utf8"), firstScript);
+  assert.equal(fs.existsSync(launcher(secondId)), false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(secondFile)), other);
+  guard.install(second);
+  assert.equal(fs.readFileSync(launcher(firstId), "utf8"), firstScript);
+  const secondScript = fs.readFileSync(launcher(secondId), "utf8");
+  assert.ok(secondScript.includes(config(secondId)));
+  assert.notEqual(firstScript, secondScript);
+  const hook = file => JSON.parse(fs.readFileSync(file)).hooks.PostToolUse[0].hooks[0];
+  assert.ok(hook(firstFile).command.includes(path.basename(launcher(firstId))));
+  assert.ok(hook(secondFile).command.includes(path.basename(launcher(secondId))));
+  assert.equal(hook(firstFile).async, true);
+  assert.equal(hook(secondFile).onFailure, "continue");
+  const at = "2026-01-01T00:00:00.000Z";
+  guard.record(first.dataDir, { folder: first.claudeDir, session: "sample", costUsd: 8, at });
+  guard.record(second.dataDir, { folder: second.claudeDir, session: "sample", costUsd: 1, at });
+  assert.match(guard.warning(JSON.parse(fs.readFileSync(config(firstId))), { session_id: "sample" }), /8\.00/);
+  assert.equal(guard.warning(JSON.parse(fs.readFileSync(config(secondId))), { session_id: "sample" }), null);
+  if (process.platform === "win32") {
+    const run = script => spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", script], { input: '{"session_id":"sample"}', encoding: "utf8", env: { ...process.env, HOME: first.root, USERPROFILE: first.root } });
+    assert.match(JSON.parse(run(launcher(firstId)).stdout).systemMessage, /8\.00/);
+    assert.equal(run(launcher(secondId)).stdout.trim(), "");
+  }
+  guard.uninstall(second);
+  assert.equal(fs.existsSync(launcher(secondId)), false);
+  assert.equal(fs.readFileSync(launcher(firstId), "utf8"), firstScript);
+  assert.equal(guard.status(first).installed, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(secondFile)), other);
+  guard.uninstall(first);
+  assert.deepEqual(JSON.parse(fs.readFileSync(firstFile)), other);
+});

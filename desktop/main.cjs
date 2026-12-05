@@ -54,6 +54,7 @@ const STATE_PREFIXES = Object.fromEntries(SOURCE_LIST.map(({ id, prefix }) => [i
 // The source whose extra folders are a second home of each kind of account.
 const HOME_SOURCES = { claude: "claude-code", codex: "codex", gemini: "gemini" };
 const LIMIT_LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
+const spendWarning = require("./spend-guard.cjs");
 const index = join(__dirname, "index.html");
 const localPage = pathToFileURL(index).href;
 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -612,7 +613,8 @@ function statuslineView() {
   const folders = homes.filter(home => home.kind === "claude").map(({ id, label, dir, isDefault }) => {
     try {
       const current = statusline.status({ claudeDir: dir, dataDir: directory });
-      return { id, label, dir, isDefault, available: existsSync(dir), installed: current.installed, previous: current.previous ?? null, error: current.error ?? null };
+      const warning = spendWarning.status({ claudeDir: dir, dataDir: directory });
+      return { id, label, dir, isDefault, available: existsSync(dir), installed: current.installed, previous: current.previous ?? null, error: current.error ?? null, warning };
     } catch (error) {
       return { id, label, dir, isDefault, available: false, installed: false, previous: null, error: error.message };
     }
@@ -949,13 +951,22 @@ async function initialize() {
     ledger.exportCsv(filePath);
     return filePath;
   });
+  handler("set-spend-warning", (on, id, amount) => {
+    if (typeof on !== "boolean") throw new Error("Unknown warning choice.");
+    const home = bridgeHome(id);
+    const options = { claudeDir: home.dir, dataDir: directory, amount, executable: process.execPath, script: join(__dirname, "spend-guard.cjs") };
+    if (on && !statusline.status(options).installed) throw new Error("Turn on the limits line for this folder first.");
+    const result = on ? spendWarning.install(options) : spendWarning.uninstall(options);
+    notify();
+    return result;
+  });
   handler("show-data-folder", () => shell.openPath(directory).then(() => undefined));
   // The person asked for this in the window: it changes Claude Code's own settings, with a backup and an undo.
   handler("set-statusline", (on, id) => {
     if (typeof on !== "boolean") throw new Error("Unknown statusline choice.");
     // Only that folder's settings.json changes.
     const options = { claudeDir: bridgeHome(id).dir, dataDir: directory, platform: process.platform };
-    const result = on ? statusline.install(options) : statusline.uninstall(options);
+    const result = on ? statusline.install(options) : spendWarning.uninstallBridge(options);
     refreshSummary();
     notify();
     // The module reports a refused change instead of throwing, so the window must not show it as done.

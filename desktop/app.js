@@ -1826,6 +1826,7 @@ function renderSettings() {
   const enabled = settings.sources ?? {};
   const relay = state.relay ?? {};
   renderStatusline();
+  renderSpendWarning();
   renderThresholds();
   renderAccounts();
   renderFolderTools();
@@ -2115,7 +2116,7 @@ function renderStatusline() {
       const place = folder.isDefault ? "the default folder" : `the ${folder.label} folder`;
       button.addEventListener("click", () => void act(button, () => harbor.setStatusline(!folder.installed, folder.id), !folder.installed
         ? `Added the limits line to Claude Code in ${place}. Real numbers arrive the next time it runs.`
-        : `Removed the limits line from ${place}. Its statusline is back to how it was.`).then(() => refocus(button.dataset.key)));
+        : `Removed the limits line and any session warning from ${place}. Its statusline is back to how it was.`).then(() => refocus(button.dataset.key)));
       item.append(swatch("claude-code"), body, button);
       return item;
     }));
@@ -2133,6 +2134,44 @@ function renderStatusline() {
     : line.limitsSeenAt ? `Installed. Claude Code last shared its limits ${ago(line.limitsSeenAt)}.`
     : line.lastSeenAt ? `Installed. Claude Code last ran ${ago(line.lastSeenAt)} without sharing plan limits.`
     : "Installed. Limits appear after Claude Code next runs.";
+}
+
+let warningKey = null;
+function renderSpendWarning() {
+  const folders = state.statusline?.folders ?? [];
+  const key = JSON.stringify(folders);
+  if (key === warningKey) return;
+  warningKey = key;
+  get("spend-warning-list").replaceChildren(...folders.map(folder => {
+    const item = el("li");
+    const body = el("div", "body");
+    body.append(el("p", null, `Claude Code · ${homeName(folder)}`));
+    const form = el("form");
+    const label = el("label", null, "Warning amount in dollars ");
+    const amount = el("input");
+    amount.type = "number";
+    amount.min = "0.01";
+    amount.max = "1000000";
+    amount.step = "0.01";
+    amount.required = true;
+    amount.value = folder.warning?.amount ?? "";
+    label.append(amount);
+    const save = el("button", "btn small primary", folder.warning?.installed ? "Update" : "Turn on");
+    save.type = "submit";
+    save.disabled = !folder.installed;
+    form.append(label, save);
+    form.addEventListener("submit", event => { event.preventDefault(); void act(save, () => harbor.setSpendWarning(true, folder.id, Number(amount.value)), "Session warning saved."); });
+    body.append(form);
+    if (folder.warning?.installed || folder.warning?.cleanupPending) {
+      const undo = el("button", "btn small", folder.warning?.cleanupPending ? "Retry cleanup" : "Turn off");
+      undo.type = "button";
+      undo.addEventListener("click", () => void act(undo, () => harbor.setSpendWarning(false, folder.id, null), "Session warning turned off."));
+      body.append(undo);
+    }
+    if (folder.warning?.error) body.append(el("p", "error", tilde(folder.warning.error)));
+    item.append(body);
+    return item;
+  }));
 }
 
 const thresholdsOf = () => state.settings?.alertThresholds ?? [80, 95];
