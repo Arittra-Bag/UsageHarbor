@@ -21,6 +21,7 @@ const { readClaudeCache, readClaudeAppHistory } = require("./claude-cache.cjs");
 const { checkCodex } = require("./codex-check.cjs");
 const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
+const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
 const exporter = require("./export.cjs");
@@ -1125,10 +1126,20 @@ async function initialize() {
     const now = Date.now();
     const key = [ledger.changes(), catalog, settings.alertThresholds, settings.codexCheck, homes];
     if (suggestionsKept && now < suggestionsKept.value.until && key.every((part, i) => part === suggestionsKept.key[i])) return suggestionsKept.value;
-    const value = planner.suggestions({ ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString(), true),
+    const rows = ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString(), true);
+    const value = planner.suggestions({ ...rows,
       seats: plannerSeats(ledger.limits(new Date(now))), mark: settings.alertThresholds[0] ?? DEFAULTS.alertThresholds[0],
       prices: catalog.models, now, timeZone, locale: app.getLocale() || undefined,
       resets: { codex: ledger.resetCredits("codex") }, checking: Boolean(settings.codexCheck) });
+    value.logAdvice = logAdvice(rows.calls, catalog.models, now);
+    // The 14-day evidence window changes even when the ledger does not.
+    for (const row of rows.calls) {
+      const at = Date.parse(row.at);
+      if (Number.isFinite(at)) {
+        const changes = at > now ? at : at + 14 * 86400000 + 1;
+        if (changes > now) value.until = Math.min(value.until, changes);
+      }
+    }
     suggestionsKept = { key, value };
     return value;
   });

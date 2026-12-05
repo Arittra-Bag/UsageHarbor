@@ -1,0 +1,35 @@
+"use strict";
+
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { logAdvice } = require("../desktop/advice.cjs");
+
+const now = Date.parse("2026-01-20T12:00:00Z");
+const prices = { heavy: { input: 5, output: 20 }, light: { input: 1, output: 4 } };
+const call = (fields = {}) => ({ source: "tool", model: "heavy", session: "synthetic-session", project: "sample",
+  input: 2000, cached: 1500, output: 100, cost: 0.1, at: new Date(now).toISOString(), ...fields });
+
+test("finds priced heavy calls with tiny output and links distinct sessions", () => {
+  const findings = logAdvice([call({ output: 32 }), call({ output: 1, session: "other", cost: 0.2 }),
+    call({ output: 33 }), call({ model: "light", output: 1 }), call({ output: 0 })], prices, now);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].kind, "tiny-output");
+  assert.equal(findings[0].count, 2);
+  assert.ok(Math.abs(findings[0].cost - 0.3) < 1e-10);
+  assert.deepEqual(findings[0].sessions.map(row => row.id), ["synthetic-session", "other"]);
+});
+
+test("reports only evidenced low cache reuse and marks missing prices", () => {
+  const findings = logAdvice([call({ cached: 200, cost: null }), call({ cached: 0 }), call({ cached: 1000 }),
+    call({ input: 1000, cached: 50 }), call({ cached: 1200 })], prices, now);
+  assert.equal(findings.length, 1);
+  assert.equal(findings[0].kind, "low-cache");
+  assert.equal(findings[0].count, 1);
+  assert.equal(findings[0].unpriced, true);
+});
+
+test("ignores session totals, missing sessions, and calls outside the range", () => {
+  assert.deepEqual(logAdvice([call({ output: 1, granularity: "session" }), call({ output: 1, session: "" }),
+    call({ output: 1, at: new Date(now - 15 * 86400000).toISOString() }), call({ output: 1, at: "invalid" }),
+    call({ output: 1, at: new Date(now + 1).toISOString() }), call()], prices, now), []);
+});

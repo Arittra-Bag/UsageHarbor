@@ -1,0 +1,31 @@
+"use strict";
+
+const { lookup } = require("./pricing.cjs");
+
+// These thresholds describe measured usage, not the difficulty or quality of the work.
+function logAdvice(calls, prices, now) {
+  const groups = new Map();
+  for (const row of calls) {
+    const time = Date.parse(row.at);
+    if (!row.session || !row.source || row.granularity === "session" || !Number.isFinite(time)
+      || time < now - 14 * 86400000 || time > now) continue;
+    const price = lookup(prices, row.model);
+    const kinds = [];
+    if (price?.input >= 5 && row.output > 0 && row.output <= 32) kinds.push("tiny-output");
+    // A positive cached count proves the source reported cache reuse. Zero can also mean the field was absent.
+    if (row.input >= 1024 && row.cached > 0 && row.cached < row.input / 2) kinds.push("low-cache");
+    for (const kind of kinds) {
+      const list = groups.get(kind) ?? [];
+      list.push(row);
+      groups.set(kind, list);
+    }
+  }
+  return [...groups].map(([kind, rows]) => ({
+    kind, count: rows.length, cost: rows.reduce((sum, row) => sum + (row.cost ?? 0), 0),
+    unpriced: rows.some(row => row.cost == null),
+    sessions: [...new Map(rows.map(row => [JSON.stringify([row.source, row.session]),
+      { id: row.session, source: row.source, folder: row.project, input: 0, cached: 0, output: 0, cost: 0 }])).values()],
+  }));
+}
+
+module.exports = { logAdvice };
