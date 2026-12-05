@@ -1,0 +1,23 @@
+{
+  "name": "usage-harbor",
+  "version": "2.2.0",
+  "description": "Local usage reports for Usage Harbor",
+  "license": "MIT",
+  "repository": "github:Arittra-Bag/UsageHarbor",
+  "bin": {
+    "usage-harbor": "cli/usage-harbor.cjs"
+  },
+  "engines": {
+    "node": ">=22.12.0"
+  },
+  "files": [
+    "cli/usage-harbor.cjs",
+    "desktop/query.cjs",
+    "desktop/ledger.cjs",
+    "desktop/sources.cjs",
+    "LICENSE"
+  ],
+  "scripts": {
+    "prepack": "node prepare.cjs"
+  }
+}

@@ -1,0 +1,9 @@
+PackageIdentifier: ArittraBag.UsageHarbor
+PackageVersion: 0.0.0
+PackageLocale: en-US
+Publisher: Arittra Bag
+PackageName: Usage Harbor
+License: MIT
+ShortDescription: Local usage reports and limits
+ManifestType: defaultLocale
+ManifestVersion: 1.6.0

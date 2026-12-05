@@ -1,0 +1,13 @@
+PackageIdentifier: ArittraBag.UsageHarbor
+PackageVersion: 0.0.0
+InstallerType: nullsoft
+Scope: user
+Installers:
+  - Architecture: x64
+    InstallerUrl: https://github.com/Arittra-Bag/UsageHarbor/releases/download/v0.0.0/UsageHarbor-0.0.0-Windows-x64.exe
+    InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
+  - Architecture: arm64
+    InstallerUrl: https://github.com/Arittra-Bag/UsageHarbor/releases/download/v0.0.0/UsageHarbor-0.0.0-Windows-arm64.exe
+    InstallerSha256: 0000000000000000000000000000000000000000000000000000000000000000
+ManifestType: installer
+ManifestVersion: 1.6.0

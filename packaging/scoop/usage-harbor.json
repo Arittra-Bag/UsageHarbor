@@ -1,0 +1,22 @@
+{
+  "version": "0.0.0",
+  "description": "Local usage reports and limits",
+  "homepage": "https://github.com/Arittra-Bag/UsageHarbor",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/Arittra-Bag/UsageHarbor/releases/download/v0.0.0/UsageHarbor-0.0.0-Windows-x64.exe#/setup.exe",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "arm64": {
+      "url": "https://github.com/Arittra-Bag/UsageHarbor/releases/download/v0.0.0/UsageHarbor-0.0.0-Windows-arm64.exe#/setup.exe",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "installer": {
+    "script": "$process = Start-Process \"$dir\\setup.exe\" -ArgumentList \"/S\" -Wait -PassThru; if ($process.ExitCode -ne 0) { throw \"Installer exited with $($process.ExitCode)\" }"
+  },
+  "uninstaller": {
+    "script": "$process = Start-Process \"$env:LOCALAPPDATA\\Programs\\usage-harbor\\Uninstall Usage Harbor.exe\" -ArgumentList \"/S\" -Wait -PassThru; if ($process.ExitCode -ne 0) { throw \"Installer exited with $($process.ExitCode)\" }"
+  }
+}

@@ -93,6 +93,10 @@ With Node 22.13 or newer, run `node cli/usage-harbor.cjs daily` from the source 
 
 ## Install
 
+The repository includes prepared npm, Scoop, winget and Homebrew manifests under `packaging/`. They are not published channels yet. The npm package provides the CLI and needs Node 22.12 or newer. Before submitting the platform manifests, run `node scripts/fill-manifests.cjs <version> <path-to-SHA256SUMS.txt>` using the matching release checksums. The Homebrew cask installs the desktop app, not the CLI.
+
+macOS may warn that the app is not notarized. Follow the **First launch** instructions below to open it.
+
 ### One line, no prompt
 
 Paste one line into a terminal. It downloads the latest release from GitHub, checks it against the release's `SHA256SUMS.txt`, installs it, and on macOS and Windows opens it. A file fetched this way is not marked as a browser download, so macOS and Windows do not show the first launch prompt. Run the same line again to update the app. Your settings and history are kept.
