@@ -19,7 +19,7 @@ test("stdio lifecycle, tools and private fields", t => {
   const dir = mkdtempSync(join(tmpdir(), "mcp-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const ledger = openLedger(join(dir, "usage.sqlite"));
-  ledger.insert([{ source: "codex", at: new Date().toISOString(), project: "/private/project", session: "secret-session", model: "Qwen/Qwen2-1.5B-Instruct", input: 100, cached: 20, output: 10, knownCost: 2 }, { source: "codex", at: new Date().toISOString(), model: "private@example.test", input: 1, knownCost: 1 }, { source: "codex", at: new Date().toISOString(), model: "Qwen/Qwen2.5-14B-Instruct", input: 2, knownCost: 3 }, { source: "codex", at: new Date().toISOString(), model: "secret-session-id", input: 1 }, { source: "codex", at: new Date().toISOString(), model: "/private/notes", input: 1 }, { source: "codex", at: new Date().toISOString(), model: "confidential-prompt", input: 1 }]);
+  ledger.insert([{ source: "codex", at: new Date().toISOString(), project: "/private/project", session: "secret-session", model: "Qwen/Qwen2-1.5B-Instruct", input: 100, cached: 20, output: 10, knownCost: 2 }, { source: "codex", at: new Date().toISOString(), model: "private@example.test", input: 1, knownCost: 1 }, { source: "codex", at: new Date().toISOString(), model: "Qwen/Qwen2.5-14B-Instruct", input: 2, knownCost: 3 }, { source: "codex", at: new Date().toISOString(), model: "secret-session-id", input: 1 }, { source: "codex", at: new Date().toISOString(), model: "/private/notes", input: 1 }, { source: "codex", at: new Date().toISOString(), model: "confidential-prompt", input: 1 }, { source: "codex", at: new Date().toISOString(), model: null, input: 2, output: 3 }]);
   ledger.upsertSeat({ seat: "private-seat", source: "codex", label: "private@example.test" });
   ledger.setLimit("codex", { at: new Date().toISOString(), seat: "private-seat", windows: [{ name: "5 hour", windowMinutes: 300, usedPercent: 40, resetsAt: new Date(Date.now() + 3600000).toISOString() }] });
   ledger.setLimit("copilot", { at: new Date().toISOString(), windows: [{ name: "premium requests", used: 10, entitlement: 50, unlimited: true, resetsAt: new Date(Date.now() + 3600000).toISOString() }] });
@@ -35,9 +35,15 @@ test("stdio lifecycle, tools and private fields", t => {
   assert.equal(rows[0].find(x => x.window === "weekly").usedPercent, 30);
   assert.deepEqual([rows[0].find(x => x.window === "premium requests").used, rows[0].find(x => x.window === "premium requests").entitlement, rows[0].find(x => x.window === "premium requests").unlimited], [10, 50, true]);
   assert.equal(rows[1].rows.find(x => x.model === "Qwen/Qwen2-1.5B-Instruct").input, 100);
-  assert.equal(rows[2].rows.length, 2);
-  assert.equal(rows[2].omittedModelRows, 4);
-  assert.equal(rows[3].omittedModelRows, 4);
+  assert.equal(rows[2].rows.length, 3);
+  assert.equal(rows[2].unidentifiedModelRows, 5);
+  assert.equal(rows[3].unidentifiedModelRows, 5);
+  for (const report of rows.slice(1)) {
+    const anonymous = report.rows.find(x => x.model === null);
+    assert.deepEqual([anonymous.input, anonymous.output, anonymous.cost, anonymous.unpriced, anonymous.partial], [6, 3, 1, 4, true]);
+    assert.equal(report.rows.reduce((sum, row) => sum + row.input, 0), 108);
+    assert.equal(report.rows.reduce((sum, row) => sum + (row.cost ?? 0), 0), 6);
+  }
   assert.equal(rows[3].rows.find(x => x.model === "Qwen/Qwen2-1.5B-Instruct").cost, 2);
   assert.equal(rows[3].rows.find(x => x.model === "Qwen/Qwen2.5-14B-Instruct").cost, 3);
   assert.doesNotMatch(JSON.stringify(responses), /private@example|private-seat|secret-session|private.project|private.notes|confidential-prompt/);
@@ -77,4 +83,20 @@ test("stdio stops reading while output is blocked", async () => {
     await new Promise(resolve => setImmediate(resolve));
   }
   assert.equal(callbacks.length, 21);
+});
+
+test("anonymous unpriced usage keeps its unknown cost", t => {
+  const dir = mkdtempSync(join(tmpdir(), "mcp-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledger = openLedger(join(dir, "usage.sqlite"));
+  ledger.insert([{ source: "codex", at: new Date().toISOString(), model: "private-prompt", input: 7, output: 4 }]);
+  ledger.close();
+  const range = { since: "2020-01-01", until: "2099-12-31" };
+  const responses = run(dir, [initialize, initialized, request(2, "tools/call", { name: "usage_range", arguments: range }), request(3, "tools/call", { name: "top_models", arguments: range })]);
+  for (const response of responses.slice(1)) {
+    const report = JSON.parse(response.result.content[0].text);
+    assert.equal(report.unidentifiedModelRows, 1);
+    assert.deepEqual([report.rows[0].model, report.rows[0].input, report.rows[0].output, report.rows[0].cost, report.rows[0].unpriced, report.rows[0].partial], [null, 7, 4, null, 1, false]);
+  }
+  assert.doesNotMatch(JSON.stringify(responses), /private-prompt/);
 });

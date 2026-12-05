@@ -31,19 +31,19 @@ function report(name, args, db) {
   const rows = query.daily(db, name === "usage_today" ? { since: today, until: today } : args).map(row => ({
     day: validDate(row.day) ? row.day : null, tool: safeTool(row.tool), model: safeModel(row.model), input: number(row.input), cached: number(row.cached), output: number(row.output), cost: number(row.cost), unpriced: number(row.unpriced), partial: row.partial === true
   }));
-  const known = rows.filter(row => row.model !== null);
-  const omittedModelRows = rows.length - known.length;
-  if (name !== "top_models") return { rows: known, omittedModelRows };
+  const unidentifiedModelRows = rows.filter(row => row.model === null).length;
   const totals = new Map();
-  for (const row of known) {
-    const key = row.model;
-    const item = totals.get(key) ?? { model: key, input: 0, cached: 0, output: 0, cost: null, unpriced: 0, partial: false };
+  for (const row of rows) {
+    const key = name === "top_models" ? JSON.stringify(row.model) : JSON.stringify([row.day, row.tool, row.model]);
+    const item = totals.get(key) ?? { ...(name === "top_models" ? {} : { day: row.day, tool: row.tool }), model: row.model, input: 0, cached: 0, output: 0, cost: null, unpriced: 0, partial: false };
     for (const field of ["input", "cached", "output", "unpriced"]) item[field] += row[field] ?? 0;
     if (row.cost !== null) item.cost = (item.cost ?? 0) + row.cost;
     item.partial = item.cost !== null && item.unpriced > 0;
     totals.set(key, item);
   }
-  return { rows: [...totals.values()].sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1)), omittedModelRows };
+  const result = [...totals.values()];
+  if (name === "top_models") result.sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1));
+  return { rows: result, unidentifiedModelRows };
 }
 function serve(input = process.stdin, output = process.stdout) {
   let state = "new", buffer = Buffer.alloc(0), oversized = false, blocked = false;

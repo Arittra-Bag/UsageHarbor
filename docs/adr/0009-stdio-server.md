@@ -14,4 +14,4 @@ Expose four fixed tools through newline-delimited JSON-RPC over standard input a
 
 ## Consequences
 
-Clients launch a local process and must complete initialization before using tools. Account labels are omitted. Usage rows with models outside the bundled catalog are omitted and counted. No network listener or extra dependency is needed.
+Clients launch a local process and must complete initialization before using tools. Account labels are omitted. Usage for models outside the bundled catalog is combined into an anonymous bucket and the affected rows are counted. No network listener or extra dependency is needed.
