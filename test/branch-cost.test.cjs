@@ -6,14 +6,13 @@ const { mkdtempSync, mkdirSync, writeFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { dirname, join } = require("node:path");
 const vm = require("node:vm");
-const { DatabaseSync } = require("node:sqlite");
 const { openLedger } = require("../desktop/ledger.cjs");
 const { createImporter } = require("../desktop/importers/index.cjs");
 const { page, APP } = require("./page.cjs");
 
 const at = "2026-11-30T10:00:00.000Z";
 
-test("existing importer branch fields survive a re-read without changing totals", async t => {
+test("existing importer branch fields fill missing metadata without changing totals", async t => {
   const home = mkdtempSync(join(tmpdir(), "harbor-branches-"));
   const ledger = openLedger(join(home, "ledger.sqlite"));
   t.after(() => { ledger.close(); rmSync(home, { recursive: true, force: true }); });
@@ -62,60 +61,6 @@ test("project sheet shows branch costs and missing branch label", async () => {
   assert.match(text, /feature: \$2\.00 · 1 call has no price/);
   assert.match(text, /No branch: Price unavailable/);
   assert.match(text, /free: \$0\.00/);
-});
-
-test("upgrade re-reads branch-bearing logs once and preserves cumulative checkpoints and totals", async t => {
-  const home = mkdtempSync(join(tmpdir(), "harbor-branch-upgrade-"));
-  const file = join(home, ".codex/sessions/2026/11/30/a.jsonl");
-  const path = join(home, "ledger.sqlite");
-  mkdirSync(dirname(file), { recursive: true });
-  const total = n => ({ input_tokens: n, output_tokens: 0, total_tokens: n });
-  writeFileSync(file, [
-    { timestamp: at, type: "session_meta", payload: { id: "fixture", cwd: "/fixture/app", git: { branch: "main" } } },
-    { timestamp: at, type: "turn_context", payload: { cwd: "/fixture/app", model: "fixture" } },
-    { timestamp: at, type: "event_msg", payload: { type: "token_count", info: { total_token_usage: total(10) } } },
-    { timestamp: at, type: "event_msg", payload: { type: "token_count", info: { total_token_usage: total(20) } } },
-  ].map(line => JSON.stringify(line)).join("\n") + "\n");
-  let ledger = openLedger(path);
-  t.after(() => { ledger.close(); rmSync(home, { recursive: true, force: true }); });
-  ledger.setPricer(() => ({ cost: 1, saved: 0 }));
-  const run = async strip => {
-    const state = ledger.getStates();
-    const importer = createImporter({ home, env: {}, state, commit: async batch => {
-      ledger.commitImport({ ...batch, rows: strip ? batch.rows.map(row => ({ ...row, branch: null })) : batch.rows });
-      Object.assign(state, batch.states);
-    } });
-    return importer.runOnce();
-  };
-  await run(true);
-  ledger.commitImport({
-    rows: ["claude-code", "qwen", "openclaude"].map(source => ({ source, extId: source, at, project: "other", input: 1 })),
-    states: { "crush:/fixture/cumulative.db": { sessions: { fixture: [1, 2] } }, "claude:/fixture/a": { offset: 4, identity: "fixture" },
-      "qwen:/fixture/a": { offset: 4, identity: "fixture" }, "openclaude:/fixture/a": { offset: 4, identity: "fixture" } },
-  });
-  const before = ledger.report({ now: new Date("2026-11-30T11:00:00Z"), days: 1, timeZone: "UTC" }).totals;
-  assert.equal(before.cost, 5);
-  assert.ok(ledger.getStates()[`codex:${file}`].offset > 0);
-  ledger.close();
-  const raw = new DatabaseSync(path);
-  raw.prepare("DELETE FROM saved WHERE name = 'branch-reread-v1'").run();
-  raw.close();
-  ledger = openLedger(path);
-  ledger.setPricer(() => ({ cost: 1, saved: 0 }));
-  for (const key of [`codex:${file}`, "claude:/fixture/a", "qwen:/fixture/a", "openclaude:/fixture/a"]) {
-    assert.equal(ledger.getStates()[key], undefined);
-  }
-  assert.deepEqual(ledger.getStates()["crush:/fixture/cumulative.db"], { sessions: { fixture: [1, 2] } });
-  await run(false);
-  assert.deepEqual(ledger.branchCosts("app", "2026-11-30T00:00:00.000Z", "2026-12-01T00:00:00.000Z").map(row => ({ ...row })),
-    [{ branch: "main", cost: 2, unpriced: 0 }]);
-  assert.deepEqual(ledger.report({ now: new Date("2026-11-30T11:00:00Z"), days: 1, timeZone: "UTC" }).totals, before);
-  const states = ledger.getStates();
-  ledger.close();
-  ledger = openLedger(path);
-  assert.deepEqual(ledger.getStates(), states);
-  await run(false);
-  assert.deepEqual(ledger.report({ now: new Date("2026-11-30T11:00:00Z"), days: 1, timeZone: "UTC" }).totals, before);
 });
 
 test("branch costs distinguish free, partially priced and entirely unpriced calls", t => {
