@@ -104,7 +104,7 @@ test("Windows hook launcher uses a fail-open command accepted by both shells", t
 });
 
 test("bridge captures concurrent sessions before the folder snapshot is replaced", t => {
-  const f = fixture(t);
+  const f = { ...fixture(t), platform: process.platform };
   const bridge = require("../desktop/statusline.cjs");
   bridge.install(f);
   guard.install(f);
@@ -431,7 +431,7 @@ test("both post-tool hooks continue on failure and keep unrelated hooks", t => {
 });
 
 test("an interrupted install cannot record from an uncommitted generation", t => {
-  const f = fixture(t);
+  const f = { ...fixture(t), platform: process.platform };
   const bridge = require("../desktop/statusline.cjs");
   bridge.install(f);
   const command = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).statusLine.command;
@@ -450,10 +450,10 @@ test("an interrupted install cannot record from an uncommitted generation", t =>
 });
 
 test("statusline warns without a tool call and preserves the previous line", t => {
-  const f = fixture(t);
+  const f = { ...fixture(t), platform: process.platform };
   const bridge = require("../desktop/statusline.cjs");
   const file = path.join(f.claudeDir, "settings.json");
-  fs.writeFileSync(file, JSON.stringify({ statusLine: { type: "command", command: "printf 'existing line\\n'" } }));
+  fs.writeFileSync(file, JSON.stringify({ statusLine: { type: "command", command: "echo 'existing line'" } }));
   bridge.install(f);
   guard.install(f);
   const command = JSON.parse(fs.readFileSync(file)).statusLine.command;
@@ -489,4 +489,43 @@ test("an async hook with an unfinished input exits successfully on its own", asy
   const child = spawn(process.execPath, [f.script, config], { env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
   const result = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", code => resolve(code)); });
   assert.equal(result, 0);
+});
+
+test("the installed shell command quotes spaces, apostrophes and dollar signs", t => {
+  const f = fixture(t);
+  f.dataDir = path.join(f.root, "data ' $ name");
+  guard.install(f);
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
+  const command = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PostToolUse[0].hooks[0].command;
+  const run = spawnSync("sh", ["-c", command], { input: '{"session_id":"sample"}', encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  assert.equal(run.status, 0);
+  assert.match(JSON.parse(run.stdout).systemMessage, /8\.00/);
+});
+
+test("hook config path must be a matching regular app-data file", t => {
+  const f = fixture(t);
+  guard.install(f);
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const payload = '{"session_id":"sample"}';
+  const run = file => spawnSync(process.execPath, [f.script, file], { input: payload, encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  assert.match(JSON.parse(run(config).stdout).systemMessage, /8\.00/);
+  const traversal = [path.dirname(config), "..", "spend-warning", path.basename(config)].join(path.sep);
+  assert.equal(run(traversal).stdout, "");
+  const saved = config + ".saved";
+  fs.renameSync(config, saved);
+  fs.symlinkSync(saved, config);
+  assert.equal(run(config).stdout, "");
+  fs.rmSync(config);
+  fs.renameSync(saved, config);
+  const unrelated = path.join(f.root, "config.json");
+  fs.writeFileSync(unrelated, fs.readFileSync(config));
+  assert.equal(run(unrelated).status, 0);
+  assert.equal(run(unrelated).stdout, "");
+  const data = JSON.parse(fs.readFileSync(config));
+  data.dataDir = f.root;
+  fs.writeFileSync(config, JSON.stringify(data));
+  assert.equal(run(config).stdout, "");
+  fs.writeFileSync(config, JSON.stringify({ ...data, dataDir: path.dirname(config), folder: "a".repeat(64) }));
+  assert.equal(run(config).stdout, "");
 });

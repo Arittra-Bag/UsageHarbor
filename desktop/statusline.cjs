@@ -215,7 +215,10 @@ function paths({ claudeDir, dataDir }) {
 
 function settingsIdentity(file) {
   let entry;
-  try { entry = lstatSync(file); } catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  try { entry = lstatSync(file); } catch (error) {
+    if (error.code === "ENOENT") { return null; }
+    throw error;
+  }
   const target = realpathSync(file);
   const object = statSync(target);
   return { target, entryDev: entry.dev, entryIno: entry.ino, dev: object.dev, ino: object.ino };
@@ -266,7 +269,8 @@ function checkSettings(file, text, identity) {
 }
 
 // Follow a symlinked settings.json (dotfile managers) so the link itself survives.
-function saveSettings(settingsFile, settings, text, data = settingsText(settings, text), identity) {
+function saveSettings(settingsFile, settings, text, data, identity) {
+  if (data === undefined) data = settingsText(settings, text);
   checkSettings(settingsFile, text, identity);
   const target = identity?.target ?? settingsFile;
   const mode = identity ? statSync(target).mode & 0o777 : undefined;
