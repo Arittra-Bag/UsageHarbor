@@ -9,6 +9,15 @@ const { openLedger } = require('../desktop/ledger.cjs');
 const { createPricer } = require('../desktop/pricing.cjs');
 const query = require('../desktop/query.cjs');
 
+function pinnedTemporaryNative(file) {
+  if (!/^\/private\/tmp\/[^/]+\/cache\/npm\/_npx\/[a-f0-9]+\/node_modules\/@ccusage\/ccusage-darwin-(?:arm64|x64)\/bin\/ccusage$/.test(file)) return false;
+  const manifest = path.join(path.dirname(path.dirname(file)), 'package.json');
+  try {
+    if (fs.realpathSync(manifest) !== manifest) return false;
+    return JSON.parse(fs.readFileSync(manifest, 'utf8')).version === '20.1.2';
+  } catch { return false; }
+}
+
 function availability({ pathValue = process.env.PATH || '', platform = process.platform, sandbox = '/usr/bin/sandbox-exec' } = {}) {
   let tool = null;
   for (const dir of pathValue.split(path.delimiter).filter(Boolean)) {
@@ -23,7 +32,7 @@ function availability({ pathValue = process.env.PATH || '', platform = process.p
   if (platform !== 'darwin') return { reason: 'offline isolation is only supported on macOS' };
   try { fs.accessSync(sandbox, fs.constants.X_OK); }
   catch { return { reason: 'macOS sandbox-exec is unavailable' }; }
-  if (!['/usr/', '/opt/'].some(root => tool.startsWith(root))) {
+  if (!['/usr/', '/opt/'].some(root => tool.startsWith(root)) && !pinnedTemporaryNative(tool)) {
     return { reason: 'ccusage is outside supported system paths and cannot be isolated from the real home' };
   }
   return { tool };
@@ -128,10 +137,12 @@ async function run() {
     return null;
   }
   return withFixture(async ({ home, harbor }) => {
-    const profile = `(version 1) (deny default) (allow process*) (allow sysctl-read) (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/opt") (subpath "/bin") (literal "/private/etc/localtime") (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom") (subpath ${JSON.stringify(home)})) (allow file-write* (subpath ${JSON.stringify(home)}) (literal "/dev/null")) (deny file-read* (subpath ${JSON.stringify(os.userInfo().homedir)})) (deny network*)`;
-    const result = spawnSync('/usr/bin/sandbox-exec', ['-p', profile, tool, 'daily', '--json', '--offline'], {
+    const profile = `(version 1) (deny default) (allow process*) (allow sysctl-read) (allow file-read* (literal "/") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/System") (literal "/private/etc/localtime") (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom") (literal ${JSON.stringify(tool)}) (subpath ${JSON.stringify(home)})) (allow file-write* (subpath ${JSON.stringify(home)}) (literal "/dev/null")) (deny file-read* (subpath ${JSON.stringify(os.userInfo().homedir)})) (deny network*)`;
+    const result = spawnSync('/usr/bin/sandbox-exec', ['-p', profile, tool, 'daily', '--json', '--offline', '--timezone', 'UTC'], {
       cwd: home, encoding: 'utf8', timeout: 60000, maxBuffer: 4 * 1024 * 1024,
-      env: { HOME: home, USERPROFILE: home, TMPDIR: home, PATH: '/usr/bin:/bin:/usr/local/bin:/opt/homebrew/bin', TZ: 'UTC', NO_COLOR: '1' },
+      env: { HOME: home, USERPROFILE: home, TMPDIR: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_CACHE_HOME: path.join(home, 'cache'),
+        XDG_DATA_HOME: path.join(home, 'data'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CODEX_HOME: path.join(home, '.codex'),
+        DO_NOT_TRACK: '1', PATH: '/usr/bin:/bin', TZ: 'UTC', NO_COLOR: '1' },
     });
     if (result.error || result.status !== 0) throw new Error(`ccusage failed: ${result.error?.message || result.stderr || result.status}`);
     const report = JSON.parse(result.stdout);
