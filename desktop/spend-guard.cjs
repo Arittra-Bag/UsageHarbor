@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const bridge = require("./statusline.cjs");
+for (const [name, helper] of Object.entries(bridge.status.helpers)) bridge[name] ??= helper;
 const MARKER = "usage-harbor-spend-warning";
 const hash = value => createHash("sha256").update(value).digest("hex");
 const valid = value => typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1000000;

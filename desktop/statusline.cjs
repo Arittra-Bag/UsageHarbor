@@ -151,7 +151,8 @@ function readLatest(dataDir, now = Date.now()) {
   });
 }
 
-function writeAtomic(file, text, mode, beforeRename) {
+function writeAtomic(file, text, mode) {
+  const beforeRename = arguments[3];
   const tmp = `${file}.${randomUUID()}.tmp`;
   let fd;
   let created = false;
@@ -314,6 +315,8 @@ function status(options) {
   return { installed, previous, settingsFile, error: null };
 }
 
+status.helpers = { realPath, readSettings, settingsText, saveSettings, removeSettings, writeAtomic, readBackup };
+
 function install({ claudeDir, dataDir, platform = process.platform }) {
   const p = paths({ claudeDir, dataDir });
   const { settings, text, identity, error } = readSettings(p.settingsFile);
@@ -391,4 +394,4 @@ function uninstall({ claudeDir, dataDir }) {
   return status({ claudeDir, dataDir });
 }
 
-module.exports = { status, install, uninstall, readLatest, lastSeen, writeLine, normalizePayload, realPath, readSettings, settingsText, saveSettings, removeSettings, writeAtomic, readBackup, MARKER };
+module.exports = { status, install, uninstall, readLatest, lastSeen, writeLine, normalizePayload, MARKER };
