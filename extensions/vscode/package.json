@@ -1,0 +1,10 @@
+{
+  "name": "usage-harbor-status",
+  "displayName": "Usage Harbor Status",
+  "description": "Show the tightest local usage limit in the status bar.",
+  "version": "0.0.1",
+  "publisher": "usage-harbor",
+  "engines": { "vscode": "^1.85.0" },
+  "main": "./extension.cjs",
+  "activationEvents": ["onStartupFinished"]
+}
