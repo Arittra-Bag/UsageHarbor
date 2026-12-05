@@ -67,6 +67,16 @@ function sessions(db, options = {}) {
   }
   return [...result.values()].sort((a, b) => a.started.localeCompare(b.started));
 }
+function limitRow(provider, account, reading, window, now) {
+  return {
+    provider, account, window: window.name, usedPercent: window.usedPercent, resetsAt: window.resetsAt,
+    source: reading.origin, readAt: reading.observedAt, kind: reading.kind, start: window.start, end: window.resetsAt,
+    cost: reading.cost ?? null, calls: reading.calls ?? null, usedSince: reading.usedSince ?? false,
+    used: window.used ?? null, entitlement: window.entitlement ?? null, unlimited: window.unlimited ?? false,
+    ageMs: reading.observedAt ? Math.max(0, now.getTime() - Date.parse(reading.observedAt)) : null,
+    runOutAt: reading.usedSince ? null : window.runOutAt,
+  };
+}
 function limits(db, { now = new Date() } = {}) {
   const values = require("./ledger.cjs").openLedger(null, { database: db }).limits(now);
   const seats = db.prepare("SELECT seat, source, label, account FROM seats").all();
@@ -78,8 +88,7 @@ function limits(db, { now = new Date() } = {}) {
     for (const reading of readings) {
       const seat = seats.find(item => item.seat === reading.seat && item.source === provider);
       const account = seat?.label ?? seat?.account ?? (reading.seat ? reading.seat.slice(0, 8) : "Default");
-      for (const window of reading.windows) rows.push({ provider, account, window: window.name, usedPercent: window.usedPercent,
-        resetsAt: window.resetsAt, source: reading.origin, readAt: reading.observedAt, kind: reading.kind, start: window.start, end: window.resetsAt, cost: reading.cost ?? null, calls: reading.calls ?? null, usedSince: reading.usedSince ?? false, used: window.used ?? null, entitlement: window.entitlement ?? null, unlimited: window.unlimited ?? false, ageMs: reading.observedAt ? Math.max(0, now.getTime() - Date.parse(reading.observedAt)) : null, runOutAt: reading.usedSince ? null : window.runOutAt });
+      for (const window of reading.windows) rows.push(limitRow(provider, account, reading, window, now));
     }
   }
   return rows;
