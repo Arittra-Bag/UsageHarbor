@@ -66,7 +66,7 @@ For a local MCP client, configure the stdio server with the absolute path to the
 { "mcpServers": { "usage-harbor": { "command": "node", "args": ["/path/to/usage-harbor/cli/usage-harbor.cjs", "mcp"] } } }
 ```
 
-The four read-only tools report limits, today's usage, a date range and model totals. They omit account labels and private identifiers.
+The four read-only tools report limits, today's usage, a date range and model totals. They omit account labels and private identifiers. Usage reports include only models in the bundled price catalog and report the number of omitted rows.
 
 ## What you get
 

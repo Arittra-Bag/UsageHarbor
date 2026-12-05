@@ -9,7 +9,7 @@ const { openLedger } = require("../desktop/ledger.cjs");
 const cli = join(__dirname, "../cli/usage-harbor.cjs");
 const request = (id, method, params) => ({ jsonrpc: "2.0", id, method, params });
 const initialize = request(1, "initialize", { protocolVersion: "2025-11-25", capabilities: {}, clientInfo: { name: "test", version: "1" } });
-const initialized = { jsonrpc: "2.0", method: "notifications/initialized" };
+const initialized = { jsonrpc: "2.0", method: "notifications/initialized", params: { _meta: {} } };
 function run(dir, messages) {
   const result = spawnSync(process.execPath, [cli, "mcp"], { input: messages.map(x => typeof x === "string" ? x : JSON.stringify(x)).join("\n") + "\n", encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, USAGE_HARBOR_DATA: dir, NODE_NO_WARNINGS: "1" } });
   assert.equal(result.status, 0, result.stderr);
@@ -19,22 +19,28 @@ test("stdio lifecycle, tools and private fields", t => {
   const dir = mkdtempSync(join(tmpdir(), "mcp-test-"));
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const ledger = openLedger(join(dir, "usage.sqlite"));
-  ledger.insert([{ source: "codex", at: new Date().toISOString(), project: "/private/project", session: "secret-session", model: "model-a", input: 100, cached: 20, output: 10, knownCost: 2 }, { source: "codex", at: new Date().toISOString(), model: "private@example.test", input: 1, knownCost: 1 }]);
+  ledger.insert([{ source: "codex", at: new Date().toISOString(), project: "/private/project", session: "secret-session", model: "Qwen/Qwen2-1.5B-Instruct", input: 100, cached: 20, output: 10, knownCost: 2 }, { source: "codex", at: new Date().toISOString(), model: "private@example.test", input: 1, knownCost: 1 }, { source: "codex", at: new Date().toISOString(), model: "Qwen/Qwen2.5-14B-Instruct", input: 2, knownCost: 3 }, { source: "codex", at: new Date().toISOString(), model: "secret-session-id", input: 1 }, { source: "codex", at: new Date().toISOString(), model: "/private/notes", input: 1 }, { source: "codex", at: new Date().toISOString(), model: "confidential-prompt", input: 1 }]);
   ledger.upsertSeat({ seat: "private-seat", source: "codex", label: "private@example.test" });
   ledger.setLimit("codex", { at: new Date().toISOString(), seat: "private-seat", windows: [{ name: "5 hour", windowMinutes: 300, usedPercent: 40, resetsAt: new Date(Date.now() + 3600000).toISOString() }] });
+  ledger.setLimit("copilot", { at: new Date().toISOString(), windows: [{ name: "premium requests", used: 10, entitlement: 50, unlimited: true, resetsAt: new Date(Date.now() + 3600000).toISOString() }] });
+  ledger.setLimit("codex", { at: new Date().toISOString(), seat: "private-seat", windows: [{ name: "5 hour", windowMinutes: 300, usedPercent: 40, resetsAt: new Date(Date.now() + 3600000).toISOString() }, { name: "weekly", windowMinutes: 10080, usedPercent: 30, resetsAt: new Date(Date.now() + 3600000).toISOString() }] });
   ledger.close();
   const range = { since: "2020-01-01", until: "2099-12-31" };
-  const calls = ["limits", "usage_today", "usage_range", "top_models"].map((name, i) => request(i + 3, "tools/call", { name, arguments: i < 2 ? {} : range }));
-  const responses = run(dir, [request(0, "tools/list", {}), initialize, initialized, request(2, "tools/list", {}), ...calls]);
+  const calls = ["limits", "usage_today", "usage_range", "top_models"].map((name, i) => request(i + 3, "tools/call", { name, arguments: i < 2 ? {} : range, _meta: { trace: 1 } }));
+  const responses = run(dir, [request(0, "tools/list", {}), initialize, initialized, request(2, "tools/list", { cursor: "next", _meta: { trace: 1 } }), ...calls]);
   assert.equal(responses[0].error.code, -32002);
   assert.equal(responses[1].result.protocolVersion, "2025-11-25");
   assert.deepEqual(responses[2].result.tools.map(x => x.name), ["limits", "usage_today", "usage_range", "top_models"]);
   const rows = responses.slice(3).map(x => JSON.parse(x.result.content[0].text));
-  assert.equal(rows[0][0].usedPercent, 40);
-  assert.equal(rows[1].find(x => x.model === "model-a").input, 100);
-  assert.equal(rows[2].length, 2);
-  assert.equal(rows[3].find(x => x.model === "model-a").cost, 2);
-  assert.doesNotMatch(JSON.stringify(responses), /private@example|private-seat|secret-session|private.project/);
+  assert.equal(rows[0].find(x => x.window === "weekly").usedPercent, 30);
+  assert.deepEqual([rows[0].find(x => x.window === "premium requests").used, rows[0].find(x => x.window === "premium requests").entitlement, rows[0].find(x => x.window === "premium requests").unlimited], [10, 50, true]);
+  assert.equal(rows[1].rows.find(x => x.model === "Qwen/Qwen2-1.5B-Instruct").input, 100);
+  assert.equal(rows[2].rows.length, 2);
+  assert.equal(rows[2].omittedModelRows, 4);
+  assert.equal(rows[3].omittedModelRows, 4);
+  assert.equal(rows[3].rows.find(x => x.model === "Qwen/Qwen2-1.5B-Instruct").cost, 2);
+  assert.equal(rows[3].rows.find(x => x.model === "Qwen/Qwen2.5-14B-Instruct").cost, 3);
+  assert.doesNotMatch(JSON.stringify(responses), /private@example|private-seat|secret-session|private.project|private.notes|confidential-prompt/);
 });
 test("rejects invalid inputs and recovers after oversized lines", t => {
   const dir = mkdtempSync(join(tmpdir(), "mcp-test-"));
@@ -51,4 +57,24 @@ test("rejects invalid inputs and recovers after oversized lines", t => {
   assert.deepEqual(rows.slice(1, 6).map(x => x.error.code), [-32602, -32602, -32602, -32602, -32602]);
   assert.deepEqual(rows.slice(6, 8).map(x => x.error.code), [-32600, -32700]);
   assert.deepEqual(rows[8].result, {});
+});
+
+
+test("stdio stops reading while output is blocked", async () => {
+  const { PassThrough, Writable } = require("node:stream");
+  const { serve } = require("../cli/mcp.cjs");
+  const input = new PassThrough();
+  const callbacks = [];
+  const output = new Writable({ highWaterMark: 1, write(chunk, encoding, callback) { callbacks.push(callback); } });
+  serve(input, output);
+  const id = "x".repeat(30000);
+  input.end([initialize, initialized, ...Array.from({ length: 20 }, () => request(id, "ping", {}))].map(JSON.stringify).join("\n") + "\n");
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(callbacks.length, 1);
+  assert.ok(output.writableLength < 70000);
+  for (let i = 0; i < 21; i++) {
+    callbacks[i]();
+    await new Promise(resolve => setImmediate(resolve));
+  }
+  assert.equal(callbacks.length, 21);
 });
