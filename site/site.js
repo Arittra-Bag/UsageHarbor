@@ -51,8 +51,30 @@ const SHOTS = {
 const showcaseImg = document.getElementById("showcase-img");
 const showcaseCaption = document.getElementById("showcase-caption");
 const themeButtons = [...document.querySelectorAll("[data-shot-theme]")];
+const siteThemeButtons = [...document.querySelectorAll("[data-site-theme]")];
+const prefersDark = () => Boolean(window.matchMedia?.("(prefers-color-scheme: dark)")?.matches);
+function activeSiteTheme() {
+  const explicit = document.documentElement.dataset.theme;
+  if (explicit === "light" || explicit === "dark") return explicit;
+  return prefersDark() ? "dark" : "light";
+}
 let currentShot = "overview";
-let currentTheme = window.matchMedia?.("(prefers-color-scheme: dark)")?.matches ? "dark" : "light";
+let currentTheme = activeSiteTheme();
+
+function updateSiteThemeButtons() {
+  const mode = activeSiteTheme();
+  for (const btn of siteThemeButtons) {
+    btn.setAttribute("aria-pressed", String(btn.dataset.siteTheme === mode));
+  }
+}
+
+function setSiteTheme(mode) {
+  document.documentElement.dataset.theme = mode;
+  try { localStorage.setItem("uh-site-theme", mode); } catch {}
+  updateSiteThemeButtons();
+  currentTheme = mode;
+  updateShowcase();
+}
 
 function updateShowcase() {
   if (!showcaseImg) return;
@@ -65,12 +87,18 @@ function updateShowcase() {
   }
 }
 
+for (const btn of siteThemeButtons) {
+  btn.addEventListener("click", () => {
+    setSiteTheme(btn.dataset.siteTheme === "dark" ? "dark" : "light");
+  });
+}
 for (const btn of themeButtons) {
   btn.addEventListener("click", () => {
     currentTheme = btn.dataset.shotTheme === "dark" ? "dark" : "light";
     updateShowcase();
   });
 }
+updateSiteThemeButtons();
 updateShowcase();
 
 // Copy buttons: fixed string or nearest panel's active pre block.
