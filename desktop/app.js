@@ -618,7 +618,7 @@ function renderLimits() {
     const planAccounts = (state.planAccounts ?? []).filter(account => account.provider === provider);
     const knownSeats = new Set([...homes.flatMap(home => home.seats.map(seat => seat.seat)), ...readingList.map(reading => reading.seat)].filter(Boolean));
     const needsMapping = homes.length > 1 || knownSeats.size > 1 || planAccounts.length > 1
-      || planAccounts.some(account => (account.seat && !knownSeats.has(account.seat)) || (!account.seat && account.monthly != null));
+      || planAccounts.some(account => !account.seat || !knownSeats.has(account.seat));
     const mapped = !needsMapping || (homes.every(home => home.seats.length > 0) && knownSeats.size > 0
       && [...knownSeats].every(seat => planAccounts.some(account => account.seat === seat))
       && planAccounts.every(account => account.seat && knownSeats.has(account.seat)));

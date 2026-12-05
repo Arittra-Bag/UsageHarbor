@@ -95,9 +95,13 @@ test("an unseated price for an old folder cannot stand for the current account",
   const accounts = [{ id: "current", label: "Current", kind: "codex", found: true, isDefault: true, seats: [{ seat: "current" }] }];
   const reading = { seat: "current", windows: [{ name: "5 hour", usedPercent: 10 }] };
   const planAccounts = [{ provider: "openai", key: "openai:account:old", seat: null, monthly: 10 }];
-  stub.window.app.state = { accounts, planAccounts, limits: { codex: { kind: "actual", seat: "current", windows: reading.windows, bySeat: [reading] } } };
+  stub.window.app.state = { accounts, planAccounts, plans: { openai: { monthly: 20 } }, limits: { codex: { kind: "actual", seat: "current", windows: reading.windows, bySeat: [reading] } } };
   stub.window.app.render();
   let labels = stub.get("limit-list").children[0].children.map(node => String(node.textContent));
+  assert.ok(labels.some(label => /Plan spend: not set or account prices incomplete/.test(label)));
+  planAccounts[0].monthly = null;
+  stub.window.app.render();
+  labels = stub.get("limit-list").children[0].children.map(node => String(node.textContent));
   assert.ok(labels.some(label => /Plan spend: not set or account prices incomplete/.test(label)));
   planAccounts[0] = { provider: "openai", seat: "current", monthly: 10 };
   stub.window.app.render();
