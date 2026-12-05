@@ -14,6 +14,12 @@ const localDay = at => {
   const date = new Date(at);
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 };
+function addTokens(a, b) {
+  if (!Number.isSafeInteger(a) || a < 0 || !Number.isSafeInteger(b) || b < 0 || !Number.isSafeInteger(a + b)) {
+    throw new Error("Token count is invalid or exceeds the safe integer range.");
+  }
+  return a + b;
+}
 function* selected(db, { since, until, tool } = {}) {
   const from = since ? new Date(Date.parse(since) - 86400000).toISOString() : null;
   const to = until ? new Date(Date.parse(until) + 2 * 86400000).toISOString() : null;
@@ -21,12 +27,22 @@ function* selected(db, { since, until, tool } = {}) {
     .iterate(tool ?? null, tool ?? null, from, from, to, to);
   for (const row of rows) {
     const day = localDay(row.at);
-    if ((!since || day >= since) && (!until || day <= until)) yield row;
+    if ((!since || day >= since) && (!until || day <= until)) {
+      for (const field of ["input", "cached", "cache_write", "cache_write_1h", "output", "reasoning"]) {
+        if (row[field] !== null) addTokens(0, row[field]);
+      }
+      if (row.cost !== null && !Number.isFinite(row.cost)) throw new Error("Cost is not finite.");
+      yield row;
+    }
   }
 }
 
 function addCost(item, cost, unpriced = cost === null ? 1 : 0) {
-  if (cost !== null) item.cost = (item.cost ?? 0) + cost;
+  if (cost !== null) {
+    const sum = (item.cost ?? 0) + cost;
+    if (!Number.isFinite(sum)) throw new Error("Cost total is not finite.");
+    item.cost = sum;
+  }
   item.unpriced += unpriced;
   item.partial = item.cost !== null && item.unpriced > 0;
 }
@@ -39,11 +55,11 @@ function daily(db, options = {}) {
     for (const field of ["input", "cached", "output"]) {
       if (row[field] === null) {
         const missing = `missing${field[0].toUpperCase()}${field.slice(1)}`;
-        item[missing] = (item[missing] ?? 0) + 1;
-      } else item[field] += row[field];
+        item[missing] = addTokens(item[missing] ?? 0, 1);
+      } else item[field] = addTokens(item[field], row[field]);
     }
     for (const [column, field] of [["cache_write", "cacheWrite"], ["cache_write_1h", "cacheWrite1h"], ["reasoning", "reasoning"]]) {
-      if (row[column] > 0) item[field] = (item[field] ?? 0) + row[column];
+      if (row[column] > 0) item[field] = addTokens(item[field] ?? 0, row[column]);
     }
     addCost(item, row.cost);
     result.set(key, item);
@@ -56,9 +72,9 @@ function monthly(db, options = {}) {
     const month = row.day.slice(0, 7), key = JSON.stringify([month, row.tool]);
     const item = result.get(key) ?? { month, tool: row.tool, cost: null, tokens: 0, unpriced: 0, partial: false };
     addCost(item, row.cost, row.unpriced);
-    item.tokens += row.input + row.output;
+    item.tokens = addTokens(item.tokens, addTokens(row.input, row.output));
     for (const field of ["missingInput", "missingOutput", "cacheWrite", "cacheWrite1h", "reasoning"]) {
-      if (row[field]) item[field] = (item[field] ?? 0) + row[field];
+      if (row[field]) item[field] = addTokens(item[field] ?? 0, row[field]);
     }
     result.set(key, item);
   }
