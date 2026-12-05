@@ -108,6 +108,7 @@ function formatMarkdownSummary(report) {
   return lines.join("\n");
 }
 
+// Low-level renderer. File exports must pass its output through finalizeWeeklyDigest.
 function weeklyDigest(db, { now = new Date(), html = false } = {}) {
   const query = require("./query.cjs");
   const day = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
@@ -129,4 +130,14 @@ function weeklyDigest(db, { now = new Date(), html = false } = {}) {
   return `# ${lines[0]}\n\n${items}\n`;
 }
 
-module.exports = { buildSummary, formatMarkdownSummary, formatJsonSummary, weeklyDigest };
+function finalizeWeeklyDigest(text, { html = false } = {}) {
+  const note = "Token counts are known subtotals and may omit unreported counts.";
+  if (!html) return `${text}\n${note}\n`;
+  const closing = "</body></html>\n";
+  if (!text.startsWith('<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>')
+      || !text.includes("</title></head><body><h1>") || !text.includes("</h1><ul>")
+      || !text.endsWith(`</ul>${closing}`)) throw new Error("Invalid digest HTML.");
+  return `${text.slice(0, -closing.length)}<p>${note}</p>${closing}`;
+}
+
+module.exports = { buildSummary, formatMarkdownSummary, formatJsonSummary, weeklyDigest, finalizeWeeklyDigest };

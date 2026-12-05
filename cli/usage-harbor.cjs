@@ -3,7 +3,7 @@
 const { homedir } = require("node:os");
 const { join } = require("node:path");
 const { writeFileSync } = require("node:fs");
-const { weeklyDigest } = require("../desktop/export.cjs");
+const { weeklyDigest, finalizeWeeklyDigest } = require("../desktop/export.cjs");
 const query = require("../desktop/query.cjs");
 const { SOURCES } = require("../desktop/sources.cjs");
 
@@ -58,7 +58,7 @@ function digest(args) {
   try {
     const html = args.includes("--html");
     const file = `usage-harbor-weekly-digest.${html ? "html" : "md"}`;
-    writeFileSync(file, weeklyDigest(db, { html }), { encoding: "utf8", flag: "wx" });
+    writeFileSync(file, finalizeWeeklyDigest(weeklyDigest(db, { html }), { html }), { encoding: "utf8", flag: "wx" });
     console.log(`Saved ${file}.`);
   } finally { db.close(); }
 }

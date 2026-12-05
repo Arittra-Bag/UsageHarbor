@@ -14,4 +14,4 @@ The digest command saves seven local calendar days of aggregate usage in the cur
 
 ## Consequences
 
-The app must have created a ledger. Digests contain aggregate token and priced cost totals and an unpriced call count, without identifying fields.
+The app must have created a ledger. Digests contain aggregate token and priced cost totals and an unpriced call count, without identifying fields. A shared file finalizer explains that token counts are known subtotals.

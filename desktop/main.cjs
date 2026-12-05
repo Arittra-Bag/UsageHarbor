@@ -1157,7 +1157,8 @@ async function initialize() {
     if (canceled || !filePath) return null;
     const db = require("./query.cjs").open(directory);
     try {
-      writeFileSync(filePath, exporter.weeklyDigest(db, { html: filePath.toLowerCase().endsWith(".html") }), "utf8");
+      const html = filePath.toLowerCase().endsWith(".html");
+      writeFileSync(filePath, exporter.finalizeWeeklyDigest(exporter.weeklyDigest(db, { html }), { html }), "utf8");
     } finally { db.close(); }
     return filePath;
   });
