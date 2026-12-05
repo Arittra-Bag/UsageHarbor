@@ -460,9 +460,17 @@ function limitWindow(w, toolName, id, note) {
   if (!w.unlimited && used != null) roll(figure, name, used, shown);
   row.append(label, figure);
   const track = fillMeter(el("div", w.asOf ? "track behind" : "track"), w.unlimited ? 0 : used ?? 0, amount, tone);
+  const pace = w.unlimited ? null : limitPace.even(w);
+  if (pace != null) {
+    const mark = el("span", "pace-mark");
+    mark.style.left = `${pace}%`;
+    mark.setAttribute("aria-hidden", "true");
+    track.append(mark);
+  }
   track.style.viewTransitionName = name;
   track.setAttribute("aria-label", `${toolName} ${windowName(w).toLowerCase()}`);
   const parts = [];
+  if (pace != null) parts.push(`Even pace: ${Math.round(pace)}%.`);
   if (w.used != null && w.entitlement) parts.push(`${count(w.used)} of ${count(w.entitlement)} used.`);
   if (w.resetsAt) parts.push(`Resets ${when(w.resetsAt)}.`);
   if (note) parts.push(note);
@@ -579,8 +587,9 @@ function renderLimits() {
   get("limit-list").replaceChildren(...present.map(([key, sourceId, toolName]) => {
     const limit = limits[key];
     const seats = limit.bySeat ?? [];
-    // One row per seat once a tool has more than one, or when only another folder's seat has a reading.
-    const perSeat = seats.length > 1 || (seats.length > 0 && limit.kind !== "actual");
+    // Show account rows when a reading belongs to another folder or multiple folders exist.
+    const homes = (state.accounts ?? []).filter(account => account.kind === key);
+    const perSeat = seats.length > 1 || (seats.length > 0 && (limit.kind !== "actual" || homes.length > 1));
     const item = el("div", "limit");
     const head = el("div", "limit-head");
     const tag = el("span", "tag");
@@ -607,7 +616,14 @@ function renderLimits() {
       why.append(link, key === "claude" ? " in Sources and settings." : "");
       item.append(why);
     }
-    if (perSeat) item.append(...seats.map(reading => seatRow(key, reading, toolName)));
+    if (perSeat) {
+      const missing = homes.some(home => !seats.some(reading => seatHome(key, reading.seat) === home || home.seats.some(seat => seat.seat === reading.seat)));
+      const pooled = missing ? [] : limitPace.pool(seats, homes.length);
+      const summary = pooled.length ? pooled.map(w => `Pooled ${windowName(w).toLowerCase()}: ${count(w.used)} of ${count(w.entitlement)} used`).join(" · ")
+        : "Pooled quota unavailable because matching usage and capacity counts are not available for every account.";
+      item.append(el("p", "note", summary));
+      item.append(...seats.map(reading => seatRow(key, reading, toolName)));
+    }
 
     const peaks = dailyPeaks((state.limitHistory?.[key] ?? []).filter(p => p.name === limit.name && p.usedPercent != null));
     if (limit.kind !== "none" && peaks.filter(v => v != null).length > 1) {
