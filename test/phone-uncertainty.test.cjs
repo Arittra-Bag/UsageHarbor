@@ -12,21 +12,37 @@ const phone = require("../desktop/phone.cjs");
 
 test("phone monthly data preserves missing token counts and excludes private fields", async t => {
   const dir = mkdtempSync(join(tmpdir(), "harbor-phone-uncertainty-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  let ledger, writer, db, server;
+  t.after(async () => {
+    try {
+      if (server) await new Promise((resolve, reject) => server.close(error => error ? reject(error) : resolve()));
+    } finally {
+      try { db?.close(); }
+      finally {
+        try { writer?.close(); }
+        finally {
+          try { ledger?.close(); }
+          finally { rmSync(dir, { recursive: true, force: true }); }
+        }
+      }
+    }
+  });
   const file = join(dir, "usage.sqlite");
-  const ledger = openLedger(file);
+  ledger = openLedger(file);
   ledger.close();
-  const writer = new DatabaseSync(file);
+  ledger = null;
+  writer = new DatabaseSync(file);
   const insert = writer.prepare("INSERT INTO calls (source, at, endpoint, status, project, session, input, output, cost) VALUES (?, '2026-06-15T12:00:00.000Z', 'sample', 200, '/synthetic/private', 'synthetic-session', ?, ?, 1)");
   insert.run("codex", null, 4);
   insert.run("codex", 6, null);
   insert.run("codex", 2, 3);
   insert.run("copilot", 7, 8);
   writer.close();
-  const db = query.open(dir);
-  t.after(() => db.close());
-  const { server, token } = await phone.start({ data: () => phone.monthlyData(db) });
-  t.after(() => new Promise(resolve => server.close(resolve)));
+  writer = null;
+  db = query.open(dir);
+  const running = await phone.start({ data: () => phone.monthlyData(db) });
+  server = running.server;
+  const { token } = running;
   const response = await new Promise((resolve, reject) => {
     const req = http.get(`http://127.0.0.1:${server.address().port}/data.json?token=${token}`, res => {
       let body = "";
