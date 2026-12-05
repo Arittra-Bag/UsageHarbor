@@ -27,15 +27,7 @@ function safeUsage(row) {
   for (const field of missingFields) if (Number.isSafeInteger(row[field]) && row[field] > 0) result[field] = row[field];
   return result;
 }
-function report(name, args, db) {
-  if (name === "limits") return query.limits(db, {}).map(row => ({
-    provider: ["claude", "codex", "copilot"].includes(row.provider) ? row.provider : null,
-    window: typeof row.window === "string" && (/^\d+(?:\.\d+)? hour$/.test(row.window) || ["weekly", "premium requests"].includes(row.window)) ? row.window : null,
-    usedPercent: number(row.usedPercent), used: number(row.used), entitlement: number(row.entitlement), unlimited: row.unlimited === true, resetsAt: safeTime(row.resetsAt), readAt: safeTime(row.readAt), runOutAt: safeTime(row.runOutAt)
-  }));
-  const today = day(new Date());
-  const rows = query.daily(db, name === "usage_today" ? { since: today, until: today } : args).map(safeUsage);
-  const unidentifiedModelRows = rows.filter(row => row.model === null).length;
+function aggregateUsage(rows, name) {
   const totals = new Map();
   for (const row of rows) {
     const key = name === "top_models" ? JSON.stringify(row.model) : JSON.stringify([row.day, row.tool, row.model]);
@@ -46,7 +38,18 @@ function report(name, args, db) {
     item.partial = item.cost !== null && item.unpriced > 0;
     totals.set(key, item);
   }
-  const result = [...totals.values()];
+  return [...totals.values()];
+}
+function report(name, args, db) {
+  if (name === "limits") return query.limits(db, {}).map(row => ({
+    provider: ["claude", "codex", "copilot"].includes(row.provider) ? row.provider : null,
+    window: typeof row.window === "string" && (/^\d+(?:\.\d+)? hour$/.test(row.window) || ["weekly", "premium requests"].includes(row.window)) ? row.window : null,
+    usedPercent: number(row.usedPercent), used: number(row.used), entitlement: number(row.entitlement), unlimited: row.unlimited === true, resetsAt: safeTime(row.resetsAt), readAt: safeTime(row.readAt), runOutAt: safeTime(row.runOutAt)
+  }));
+  const today = day(new Date());
+  const rows = query.daily(db, name === "usage_today" ? { since: today, until: today } : args).map(safeUsage);
+  const unidentifiedModelRows = rows.filter(row => row.model === null).length;
+  const result = aggregateUsage(rows, name);
   if (name === "top_models") result.sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1));
   return { rows: result, unidentifiedModelRows };
 }
