@@ -34,10 +34,10 @@ async function comparisonForUi(days, ledger, catalog, now = Date.now()) {
     return await calculateComparison(days, ledger, catalog, now, row => {
       if (!tokenCount(row.input) || !tokenCount(row.output)
           || ![row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || tokenCount(value))) return false;
-      return row.input === 0
-        ? [row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || value === 0)
-        : tokenCount(row.cached) && tokenCount(row.cacheWrite) && row.cached + row.cacheWrite <= row.input
-          && (row.cacheWrite1h == null ? row.cacheWrite === 0 : row.cacheWrite1h <= row.cacheWrite);
+      if (row.input === 0) return [row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || value === 0);
+      if (!tokenCount(row.cached) || !tokenCount(row.cacheWrite) || row.cached + row.cacheWrite > row.input) return false;
+      if (row.cacheWrite1h == null) return row.cacheWrite === 0;
+      return row.cacheWrite1h <= row.cacheWrite;
     });
   } catch (error) {
     if (error.code === "ERR_OUT_OF_RANGE") throw new Error("A ledger value is too large to compare safely.");
