@@ -12,4 +12,4 @@ Offer an opt-in per-folder PreToolUse hook with a user-set amount. Keep the last
 
 ## Consequences
 
-The statusline bridge is needed to collect readings. Turning the bridge off also removes its warning hook. The hook edits settings with a backup and can be removed without changing other hooks. Hook errors do not block the session.
+The statusline bridge is needed to collect readings. Turning the bridge off also removes its warning hook. The hook edits settings with a backup and can be removed without changing other hooks. Hook errors do not block the session. Settings changes are checked immediately before replacement or deletion. An external editor can still change the file after the check because portable file operations do not provide compare-and-swap.

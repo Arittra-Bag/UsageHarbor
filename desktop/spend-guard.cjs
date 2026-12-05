@@ -49,39 +49,39 @@ function install(options) {
   if (hooks.PreToolUse !== undefined && !Array.isArray(hooks.PreToolUse)) throw new Error("PreToolUse hooks must be an array. Nothing was changed.");
   const quote = value => `'${value.replace(/'/g, "'\\''")}'`;
   let command;
-  if (platform === "win32") {
-    const launcher = path.join(p.dir, `${MARKER}.ps1`).replace(/\\/g, "/");
-    if (/["`$]/.test(launcher)) throw new Error("The data folder path cannot be quoted for the hook.");
-    const ps = value => `'${value.replace(/'/g, "''")}'`;
-    fs.mkdirSync(p.dir, { recursive: true });
-    atomic(launcher, `$env:ELECTRON_RUN_AS_NODE = '1'\ntry { & ${ps(executable)} ${ps(script)} ${ps(p.config)} } catch {}\nexit 0\n`);
-    command = `powershell -NoProfile -ExecutionPolicy Bypass -File "${launcher}"; exit 0`;
-  } else {
-    command = `ELECTRON_RUN_AS_NODE=1 ${quote(executable)} ${quote(script)} ${quote(p.config)} || true`;
-  }
-  const ps = value => `'${value.replace(/'/g, "''")}'`;
-  fs.mkdirSync(p.dir, { recursive: true });
-  atomic(`${p.capture}.sh`, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 ${quote(executable)} ${quote(script)} --record ${quote(p.config)} >/dev/null 2>&1\nexit 0\n`, 0o700);
-  atomic(`${p.capture}.ps1`, `$env:ELECTRON_RUN_AS_NODE = '1'\ntry { & ${ps(executable)} ${ps(script)} --record ${ps(p.config)} | Out-Null } catch {}\nexit 0\n`, 0o600);
-  // The marker is part of the command so undo removes only this entry.
-  command += ` # ${MARKER}`;
   const current = hooks.PreToolUse ?? [];
-  const next = current.flatMap(item => {
-    if (!ours(item)) return [item];
-    const kept = item.hooks.filter(h => !(h?.type === "command" && typeof h.command === "string" && h.command.endsWith(` # ${MARKER}`)));
-    return kept.length ? [{ ...item, hooks: kept }] : [];
-  });
-  next.push({ hooks: [{ type: "command", command, timeout: 10 }] });
-  settings.hooks = { ...hooks, PreToolUse: next };
-  fs.mkdirSync(p.dir, { recursive: true });
   const previous = read(p.config);
   const state = current.some(ours) && previous ? previous : { created: text === null, generation: randomUUID().replace(/-/g, "") };
   if (!/^[a-f0-9]{32}$/.test(state.generation ?? "")) throw new Error("The warning data is invalid. Turn it off and on again.");
-  fs.mkdirSync(path.join(p.dir, `samples-${p.id}-${state.generation}`), { recursive: true, mode: 0o700 });
-  atomic(p.config, JSON.stringify({ ...state, amount, folder: p.id, dataDir: p.dir }), 0o600);
-  if (!current.some(ours) && text !== null) bridge.writeAtomic(p.backup, Buffer.from(text), 0o600);
-  if (text === null) fs.mkdirSync(options.claudeDir, { recursive: true });
   try {
+    if (!current.some(ours) && text !== null) bridge.writeAtomic(p.backup, Buffer.from(text), 0o600);
+    if (platform === "win32") {
+      const launcher = path.join(p.dir, `${MARKER}.ps1`).replace(/\\/g, "/");
+      if (/["`$]/.test(launcher)) throw new Error("The data folder path cannot be quoted for the hook.");
+      const ps = value => `'${value.replace(/'/g, "''")}'`;
+      fs.mkdirSync(p.dir, { recursive: true });
+      atomic(launcher, `$env:ELECTRON_RUN_AS_NODE = '1'\ntry { & ${ps(executable)} ${ps(script)} ${ps(p.config)} } catch {}\nexit 0\n`);
+      command = `powershell -NoProfile -ExecutionPolicy Bypass -File "${launcher}"; exit 0`;
+    } else {
+      command = `ELECTRON_RUN_AS_NODE=1 ${quote(executable)} ${quote(script)} ${quote(p.config)} || true`;
+    }
+    const ps = value => `'${value.replace(/'/g, "''")}'`;
+    fs.mkdirSync(p.dir, { recursive: true });
+    atomic(`${p.capture}.sh`, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 ${quote(executable)} ${quote(script)} --record ${quote(p.config)} >/dev/null 2>&1\nexit 0\n`, 0o700);
+    atomic(`${p.capture}.ps1`, `$env:ELECTRON_RUN_AS_NODE = '1'\ntry { & ${ps(executable)} ${ps(script)} --record ${ps(p.config)} | Out-Null } catch {}\nexit 0\n`, 0o600);
+    // The marker is part of the command so undo removes only this entry.
+    command += ` # ${MARKER}`;
+    const next = current.flatMap(item => {
+      if (!ours(item)) return [item];
+      const kept = item.hooks.filter(h => !(h?.type === "command" && typeof h.command === "string" && h.command.endsWith(` # ${MARKER}`)));
+      return kept.length ? [{ ...item, hooks: kept }] : [];
+    });
+    next.push({ hooks: [{ type: "command", command, timeout: 10 }] });
+    settings.hooks = { ...hooks, PreToolUse: next };
+    fs.mkdirSync(p.dir, { recursive: true });
+    fs.mkdirSync(path.join(p.dir, `samples-${p.id}-${state.generation}`), { recursive: true, mode: 0o700 });
+    atomic(p.config, JSON.stringify({ ...state, amount, folder: p.id, dataDir: p.dir }), 0o600);
+    if (text === null) fs.mkdirSync(options.claudeDir, { recursive: true });
     bridge.saveSettings(p.settings, settings, text);
   } catch (failure) {
     const errors = [];
@@ -110,28 +110,40 @@ function uninstall(options) {
   const p = paths(options);
   const { settings, text, error } = bridge.readSettings(p.settings);
   if (error) throw new Error(error);
-  const hooks = settings.hooks;
-  if (hooks && typeof hooks === "object" && !Array.isArray(hooks) && Array.isArray(hooks.PreToolUse)) {
-    const current = hooks.PreToolUse;
-    const next = current.flatMap(item => {
-      if (!ours(item)) return [item];
-      const kept = item.hooks.filter(h => !(h?.type === "command" && typeof h.command === "string" && h.command.endsWith(` # ${MARKER}`)));
-      return kept.length ? [{ ...item, hooks: kept }] : [];
-    });
-    if (next.length !== current.length || current.some(ours)) {
-      if (next.length) hooks.PreToolUse = next;
-      else delete hooks.PreToolUse;
-      if (!Object.keys(hooks).length) delete settings.hooks;
-      const state = read(p.config);
-      if (state?.wrote === hash(text) && state.created) fs.rmSync(p.settings);
-      else if (state?.wrote === hash(text) && fs.existsSync(p.backup)) bridge.saveSettings(p.settings, settings, text, bridge.readBackup(p.backup));
-      else bridge.saveSettings(p.settings, settings, text);
-    }
-  }
   const config = read(p.config);
+  let retired = null;
+  let samples = null;
   if (/^[a-f0-9]{32}$/.test(config?.generation ?? "")) {
-    const samples = path.join(p.dir, `samples-${p.id}-${config.generation}`);
-    if (fs.existsSync(samples)) fs.renameSync(samples, path.join(p.dir, `retired-${p.id}-${config.generation}`));
+    samples = path.join(p.dir, `samples-${p.id}-${config.generation}`);
+    retired = path.join(p.dir, `retired-${p.id}-${config.generation}`);
+    try { fs.renameSync(samples, retired); }
+    catch (error) { if (error.code === "ENOENT") retired = null; else throw error; }
+  }
+  try {
+    const hooks = settings.hooks;
+    if (hooks && typeof hooks === "object" && !Array.isArray(hooks) && Array.isArray(hooks.PreToolUse)) {
+      const current = hooks.PreToolUse;
+      const next = current.flatMap(item => {
+        if (!ours(item)) return [item];
+        const kept = item.hooks.filter(h => !(h?.type === "command" && typeof h.command === "string" && h.command.endsWith(` # ${MARKER}`)));
+        return kept.length ? [{ ...item, hooks: kept }] : [];
+      });
+      if (next.length !== current.length || current.some(ours)) {
+        if (next.length) hooks.PreToolUse = next;
+        else delete hooks.PreToolUse;
+        if (!Object.keys(hooks).length) delete settings.hooks;
+        const state = read(p.config);
+        if (state?.wrote === hash(text) && state.created) bridge.removeSettings(p.settings, text);
+        else if (state?.wrote === hash(text) && fs.existsSync(p.backup)) bridge.saveSettings(p.settings, settings, text, bridge.readBackup(p.backup));
+        else bridge.saveSettings(p.settings, settings, text);
+      }
+    }
+  } catch (failure) {
+    if (retired) {
+      try { fs.renameSync(retired, samples); }
+      catch (error) { throw new Error(`${failure.message} Could not restore the warning data: ${error.message}`); }
+    }
+    throw failure;
   }
   fs.rmSync(p.config, { force: true });
   fs.rmSync(`${p.capture}.sh`, { force: true });

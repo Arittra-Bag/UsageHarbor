@@ -2,7 +2,7 @@
 // Opt-in bridge into the Claude Code status line: a tiny shell script saves the JSON Claude Code passes on stdin
 // for the app and prints one short line. Install and uninstall edit the user's settings.json with great care.
 const { createHash, randomUUID } = require("node:crypto");
-const { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
+const { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
 const { join, resolve, dirname, basename } = require("node:path");
 
 const MARKER = "usage-harbor-statusline";
@@ -237,15 +237,24 @@ function settingsText(settings, text) {
 
 const digest = text => createHash("sha256").update(text).digest("hex");
 
+function checkSettings(file, text) {
+  let current = null;
+  try { current = readFileSync(file, "utf8"); } catch (error) { if (error.code !== "ENOENT") throw error; }
+  if (current !== text) throw new Error("Settings changed while saving. Try again.");
+}
+
 // Follow a symlinked settings.json (dotfile managers) so the link itself survives.
 function saveSettings(settingsFile, settings, text, data = settingsText(settings, text)) {
   const target = text === null ? settingsFile : realpathSync(settingsFile);
   const mode = text === null ? undefined : statSync(target).mode & 0o777;
-  writeAtomic(target, data, mode, () => {
-    let current = null;
-    try { current = readFileSync(target, "utf8"); } catch (error) { if (error.code !== "ENOENT") throw error; }
-    if (current !== text) throw new Error("Settings changed while saving. Try again.");
-  });
+  writeAtomic(target, data, mode, () => checkSettings(target, text));
+}
+
+function removeSettings(settingsFile, text) {
+  if (!lstatSync(settingsFile).isFile()) throw new Error("Settings changed while saving. Try again.");
+  const target = realpathSync(settingsFile);
+  checkSettings(target, text);
+  rmSync(target);
 }
 
 const isOurs = statusLine => typeof statusLine?.command === "string" && statusLine.command.includes(MARKER);
@@ -349,7 +358,7 @@ function uninstall({ claudeDir, dataDir }) {
     if (state.had) settings.statusLine = state.previous;
     else delete settings.statusLine;
     // Nothing else changed since the install: the file it made goes, and an older file comes back byte for byte.
-    if (untouched && state.created) rmSync(realpathSync(p.settingsFile));
+    if (untouched && state.created) removeSettings(p.settingsFile, text);
     else if (untouched && existsSync(backupFile) && !state.created) saveSettings(p.settingsFile, settings, text, readBackup(backupFile));
     else saveSettings(p.settingsFile, settings, text);
   }
@@ -361,4 +370,4 @@ function uninstall({ claudeDir, dataDir }) {
   return status({ claudeDir, dataDir });
 }
 
-module.exports = { status, install, uninstall, readLatest, lastSeen, writeLine, normalizePayload, realPath, readSettings, saveSettings, writeAtomic, readBackup, MARKER };
+module.exports = { status, install, uninstall, readLatest, lastSeen, writeLine, normalizePayload, realPath, readSettings, saveSettings, removeSettings, writeAtomic, readBackup, MARKER };

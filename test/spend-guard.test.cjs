@@ -250,3 +250,75 @@ test("a predictable temporary settings symlink is not followed", t => {
   assert.equal(fs.readFileSync(sentinel, "utf8"), "unchanged");
   assert.equal(fs.lstatSync(file).isSymbolicLink(), false);
 });
+
+test("a backup creation failure rolls back all earlier warning files", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  fs.writeFileSync(file, '{"model":"sample"}');
+  const original = bridge.writeAtomic;
+  bridge.writeAtomic = (target, ...args) => {
+    if (target.endsWith(".usage-harbor-spend-warning-backup")) throw Object.assign(new Error("synthetic backup failure"), { code: "EISDIR" });
+    return original(target, ...args);
+  };
+  try { assert.throws(() => guard.install(f), { code: "EISDIR" }); }
+  finally { bridge.writeAtomic = original; }
+  const dir = path.join(f.dataDir, "spend-warning");
+  const id = guard.folderKey(f.claudeDir);
+  assert.equal(fs.existsSync(path.join(dir, id + ".json")), false);
+  assert.equal(fs.existsSync(path.join(dir, `capture-${id.slice(0, 12)}.sh`)), false);
+  assert.equal(guard.status(f).installed, false);
+  assert.equal(fs.readFileSync(file, "utf8"), '{"model":"sample"}');
+  assert.equal(guard.install(f).installed, true);
+  assert.equal(guard.uninstall(f).installed, false);
+});
+
+test("a failed generation retirement leaves the hook on and undo can be retried", t => {
+  const f = fixture(t);
+  const file = path.join(f.claudeDir, "settings.json");
+  const other = { hooks: { PreToolUse: [{ hooks: [{ type: "command", command: "printf other" }] }] } };
+  fs.writeFileSync(file, JSON.stringify(other));
+  guard.install(f);
+  const original = fs.renameSync;
+  fs.renameSync = (from, to) => {
+    if (String(from).includes("samples-")) throw Object.assign(new Error("synthetic retirement failure"), { code: "EACCES" });
+    return original(from, to);
+  };
+  try { assert.throws(() => guard.uninstall(f), { code: "EACCES" }); }
+  finally { fs.renameSync = original; }
+  assert.equal(guard.status(f).installed, true);
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
+  assert.equal(guard.uninstall(f).installed, false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), other);
+});
+
+test("a concurrent edit before deleting created settings is preserved and undo can be retried", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  guard.install(f);
+  const original = bridge.removeSettings;
+  bridge.removeSettings = (...args) => {
+    const settings = JSON.parse(fs.readFileSync(file));
+    settings.model = "concurrent";
+    fs.writeFileSync(file, JSON.stringify(settings));
+    return original(...args);
+  };
+  try { assert.throws(() => guard.uninstall(f), /Settings changed/); }
+  finally { bridge.removeSettings = original; }
+  assert.equal(guard.status(f).installed, true);
+  assert.equal(JSON.parse(fs.readFileSync(file)).model, "concurrent");
+  assert.equal(guard.uninstall(f).installed, false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), { model: "concurrent" });
+});
+
+test("deleting created settings refuses a replacement symlink", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  const target = path.join(f.root, "other-settings");
+  fs.writeFileSync(target, '{"model":"sample"}');
+  fs.symlinkSync(target, file);
+  assert.throws(() => bridge.removeSettings(file, '{"model":"sample"}'), /Settings changed/);
+  assert.equal(fs.readFileSync(target, "utf8"), '{"model":"sample"}');
+});
