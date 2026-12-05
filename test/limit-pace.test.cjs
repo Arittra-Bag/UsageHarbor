@@ -116,7 +116,7 @@ test("snapshot summaries do not project a run-out time", () => {
   stub.window.app.state = { accounts, limits: { codex: { kind: "actual", windows: readings[0].windows, bySeat: readings } } };
   stub.window.app.render();
   const summary = stub.get("limit-list").children[0].children.find(node => String(node.textContent).includes("Tightest known"));
-  assert.match(summary.textContent, /90% used at last reading.*Run-out time unavailable/);
+  assert.match(summary.textContent, /90% of limit used at last reading.*Run-out time unavailable/);
   assert.doesNotMatch(summary.textContent, /pooled/i);
 });
 

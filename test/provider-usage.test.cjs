@@ -38,9 +38,11 @@ test("provider summary names the tightest account and never pools percentages", 
   stub.window.app.render();
   const provider = stub.get("limit-list").children[0];
   const labels = provider.children.map(node => String(node.textContent));
-  assert.ok(labels.some(label => /Tightest known: Two.*70% used.*Runs out/.test(label)));
+  assert.ok(labels.some(label => /Tightest known: Two.*70% of limit used.*Runs out/.test(label)));
   assert.ok(labels.some(label => /Logged tokens.*1,200.*API-equivalent cost.*\$1.25.*Plan spend.*\$20.00\/month/.test(label)));
   assert.ok(!labels.some(label => /pooled.*%|%.*pooled/i.test(label)));
+  const textNodes = node => typeof node === "string" ? [node] : [node.textContent, ...node.children.flatMap(textNodes)];
+  assert.equal(textNodes(provider).filter(text => typeof text === "string" && text.includes("70% used")).length, 1);
   assert.equal(provider.children.filter(node => node.className === "seat").length, 2);
   stub.window.app.state = { accounts, plans: { openai: { monthly: 20 } }, planAccounts: [{ provider: "openai", seat: "one", monthly: 10 }],
     limits: { codex: { kind: "actual", windows: [], bySeat: [reading("one", 10), reading("two", 70)] } } };

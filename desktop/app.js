@@ -600,9 +600,16 @@ function renderLimits() {
     head.append(tag, el("span", "note", planLabel(key, limit)));
     item.append(head);
 
-    const readingList = seats.length ? seats : limit.kind === "actual" ? [limit] : [];
+    const readingList = seats.length ? seats : [];
+    if (!seats.length && limit.kind === "actual") readingList.push(limit);
     const tightest = limitPace.tightest(readingList);
-    const summary = tightest ? `Tightest known: ${seatName(key, tightest.reading.seat)}, ${windowName(tightest.window).toLowerCase()}, ${Math.round(tightest.window.usedPercent)}% used${tightest.reading.usedSince ? " at last reading" : ""}. ${!tightest.reading.usedSince && tightest.window.runOutAt ? `Runs out ${when(tightest.window.runOutAt)}.` : "Run-out time unavailable."}` : "Tightest known: no limit reading.";
+    let summary = "Tightest known: no limit reading.";
+    if (tightest) {
+      const snapshot = tightest.reading.usedSince ? " at last reading" : "";
+      let forecast = "Run-out time unavailable.";
+      if (!tightest.reading.usedSince && tightest.window.runOutAt) forecast = `Runs out ${when(tightest.window.runOutAt)}.`;
+      summary = `Tightest known: ${seatName(key, tightest.reading.seat)}, ${windowName(tightest.window).toLowerCase()}, ${Math.round(tightest.window.usedPercent)}% of limit used${snapshot}. ${forecast}`;
+    }
     item.append(el("p", "note", summary));
     const missingReading = homes.some(home => home.seats.length
       ? home.seats.some(seat => !readingList.some(reading => reading.seat === seat.seat
@@ -623,7 +630,8 @@ function renderLimits() {
       && [...knownSeats].every(seat => planAccounts.some(account => account.seat === seat))
       && planAccounts.every(account => account.seat && knownSeats.has(account.seat)));
     const monthly = provider && mapped ? limitPace.monthly(state.plans?.[provider]?.monthly, planAccounts) : null;
-    item.append(el("p", "note", `Logged tokens (${period}): ${tokens} · API-equivalent cost (${period}): ${cost} · Plan spend: ${monthly == null ? "not set or account prices incomplete" : `${money(monthly)}/month`}.`));
+    const planSpend = monthly == null ? "not set or account prices incomplete" : money(monthly) + "/month";
+    item.append(el("p", "note", `Logged tokens (${period}): ${tokens} · API-equivalent cost (${period}): ${cost} · Plan spend: ${planSpend}.`));
 
     // With a row per seat the default account's reading is one of them, so only an estimate shows on its own.
     if (!perSeat || limit.kind === "estimate") {
