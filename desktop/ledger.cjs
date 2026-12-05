@@ -295,13 +295,7 @@ function openLedger(filename, { database = null } = {}) {
         DROP TABLE calls_103;`);
       migrated = true;
     }
-    if (!existing.has("caps")) {
-      db.exec("CREATE TABLE caps (client TEXT PRIMARY KEY, daily REAL NOT NULL)");
-      // The token clients table stays for a downgrade, but its caps now live under the client name.
-      if (existing.has("clients") && columns("clients").includes("daily_cap")) {
-        db.exec("INSERT OR IGNORE INTO caps (client, daily) SELECT name, daily_cap FROM clients WHERE daily_cap IS NOT NULL");
-      }
-    }
+    createCaps(existing);
     db.exec(`
       CREATE TABLE IF NOT EXISTS calls (${COLUMNS});
       CREATE TABLE IF NOT EXISTS saved (name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -356,6 +350,15 @@ function openLedger(filename, { database = null } = {}) {
     db.close();
     throw error;
   }
+  }
+
+  function createCaps(existing) {
+    if (existing.has("caps")) return;
+    db.exec("CREATE TABLE caps (client TEXT PRIMARY KEY, daily REAL NOT NULL)");
+    // The token clients table stays for a downgrade, but its caps now live under the client name.
+    if (existing.has("clients") && columns("clients").includes("daily_cap")) {
+      db.exec("INSERT OR IGNORE INTO caps (client, daily) SELECT name, daily_cap FROM clients WHERE daily_cap IS NOT NULL");
+    }
   }
 
   function rebuildRollup() {
