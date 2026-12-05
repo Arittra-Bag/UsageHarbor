@@ -202,3 +202,16 @@ test("cached provider totals respect writes, time boundaries and range changes",
   db.prepare("INSERT INTO calls VALUES ('relay', 'relay', 'gpt-4o-mini', 1, 0, 0, 0, 0, NULL, NULL, NULL, ?)").run("2026-11-30T12:30:00.000Z");
   assert.equal(providerUsage(db, [start, "2026-11-30T13:00:00.000Z"]).codex.tokens, null);
 });
+
+
+test("unknown speed and location multipliers do not become zero-price factors", t => {
+  const dir = fs.mkdtempSync(join(tmpdir(), "harbor-provider-multiplier-"));
+  const ledger = openLedger(join(dir, "ledger.sqlite"));
+  t.after(() => { ledger.close(); fs.rmSync(dir, { recursive: true, force: true }); });
+  ledger.setPricer(createPricer());
+  const row = { at: "2026-11-30T12:00:00Z", model: "gpt-4o-mini", input: 100, cached: 0, cacheWrite: 0, cacheWrite1h: 0, output: 20 };
+  ledger.insert([{ ...row, source: "codex", extId: "fast", speed: "fast" }, { ...row, source: "claude-code", extId: "us", geo: "us" }]);
+  const usage = ledger.report({ now: new Date("2026-11-30T13:00:00Z"), days: 1, timeZone: "UTC" }).providerUsage;
+  assert.equal(usage.codex.cost, null);
+  assert.equal(usage["claude-code"].cost, null);
+});
