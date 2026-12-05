@@ -44,15 +44,19 @@ function start({ address = "127.0.0.1", netmask, port = 0, data }) {
   if (address !== "127.0.0.1" && (!privateAddress(address) || !subnet(address, netmask))) throw new Error("Invalid local network address.");
   const token = randomBytes(32).toString("hex");
   const clients = new Map();
+  function rateLimited(client) {
+    const now = Date.now();
+    for (const [key, times] of clients) if (now - times[times.length - 1] >= 60000) clients.delete(key);
+    if (!clients.has(client) && clients.size >= 1024) return true;
+    const recent = (clients.get(client) ?? []).filter(at => now - at < 60000);
+    if (recent.length >= 120) return true;
+    recent.push(now); clients.set(client, recent);
+    return false;
+  }
   function route(req, res, reply) {
     const client = req.socket.remoteAddress;
     if (!peerAllowed(client, address, netmask)) return reply(403);
-    const now = Date.now();
-    for (const [key, times] of clients) if (now - times[times.length - 1] >= 60000) clients.delete(key);
-    if (!clients.has(client) && clients.size >= 1024) return reply(429);
-    const recent = (clients.get(client) ?? []).filter(at => now - at < 60000);
-    if (recent.length >= 120) return reply(429);
-    recent.push(now); clients.set(client, recent);
+    if (rateLimited(client)) return reply(429);
     if (req.headers.host !== `${address}:${server.address().port}`) return reply(421);
     if (req.method !== "GET" && req.method !== "HEAD") { res.setHeader("Allow", "GET, HEAD"); return reply(405); }
     let url;

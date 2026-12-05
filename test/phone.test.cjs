@@ -30,6 +30,17 @@ test("phone server checks host, method, path and token on a real socket", async 
   const head = await request(server, "/data.json" + suffix, "HEAD");
   assert.equal(head.status, 200); assert.equal(head.body, "");
 });
+test("phone server applies rate, host, method, path and token checks in order", async t => {
+  const { server } = await start({ data: () => ({}) });
+  t.after(() => server.close());
+  assert.equal((await request(server, "/unknown", "POST", "bad.example")).status, 421);
+  assert.equal((await request(server, "/unknown", "POST")).status, 405);
+  assert.equal((await request(server, "/unknown")).status, 404);
+  assert.equal((await request(server, "/")).status, 403);
+  for (let i = 0; i < 116; i++) await request(server, "/");
+  assert.equal((await request(server, "/unknown", "POST", "bad.example")).status, 429);
+});
+
 test("phone server rotates tokens and stops listening", async () => {
   const first = await start({ data: () => ({}) });
   const token = first.token;
