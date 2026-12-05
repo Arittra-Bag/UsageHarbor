@@ -632,6 +632,7 @@ function renderLimits() {
     const monthly = provider && mapped ? limitPace.monthly(state.plans?.[provider]?.monthly, planAccounts) : null;
     const planSpend = monthly == null ? "not set or account prices incomplete" : money(monthly) + "/month";
     item.append(el("p", "note", `Logged tokens (${period}): ${tokens} · API-equivalent cost (${period}, bundled prices): ${cost} · Plan spend: ${planSpend}.`));
+    item.append(el("p", "note", "Some sources record unreported cache counts as zero, so API-equivalent cost is an estimate."));
 
     // With a row per seat the default account's reading is one of them, so only an estimate shows on its own.
     if (!perSeat || limit.kind === "estimate") {
