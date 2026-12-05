@@ -2,7 +2,8 @@
 
 const assert = require("node:assert/strict");
 const { test } = require("node:test");
-const { copyFileSync, mkdirSync, mkdtempSync, rmSync, statSync, writeFileSync } = require("node:fs");
+const { createHash } = require("node:crypto");
+const { copyFileSync, mkdirSync, mkdtempSync, readFileSync, rmSync, statSync, writeFileSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { dirname, join } = require("node:path");
 const { DatabaseSync } = require("node:sqlite");
@@ -35,7 +36,7 @@ function snapshot(file) {
 function syntheticLogs(home) {
   const files = {
     claude: join(home, ".claude", "projects", "fixture-worktrees-feature-a", "session-1.jsonl"),
-    codex: join(home, ".codex", "sessions", "worktrees", "session-3.jsonl"),
+    codex: join(home, ".codex", "sessions", "2026", "12", "02", "session-3.jsonl"),
     unrelated: join(home, ".claude", "projects", "fixture-main", "session-2.jsonl"),
   };
   const claude = (id, cwd, session, at, model) => ({ type: "assistant", timestamp: at, cwd, sessionId: session,
@@ -62,10 +63,16 @@ function relocateCheckpoints(file, files) {
   move.run(`claude:${files.claude}`, "claude:/synthetic/sample-repo/.claude/worktrees/feature-a/session-1.jsonl");
   move.run(`codex:${files.codex}`, "codex:/synthetic/sample-repo/.codex/worktrees/feature-b/session-3.jsonl");
   move.run(`claude:${files.unrelated}`, "claude:/synthetic/sample-repo/session-2.jsonl");
-  const stat = statSync(files.unrelated);
-  const big = statSync(files.unrelated, { bigint: true });
-  const checkpoint = { offset: stat.size, size: stat.size, mtimeMs: stat.mtimeMs, identity: `${big.dev}:${big.ino}` };
-  db.prepare("UPDATE states SET value = ? WHERE key = ?").run(JSON.stringify(checkpoint), `claude:${files.unrelated}`);
+  const update = db.prepare("UPDATE states SET value = ? WHERE key = ?");
+  for (const [name, key] of [["unrelated", `claude:${files.unrelated}`], ["codex", `codex:${files.codex}`]]) {
+    const stat = statSync(files[name]);
+    const big = statSync(files[name], { bigint: true });
+    const checkpoint = { offset: stat.size, size: stat.size, mtimeMs: stat.mtimeMs, identity: `${big.dev}:${big.ino}`,
+      tail: createHash("sha256").update(readFileSync(files[name])).digest("base64") };
+    if (name === "codex") checkpoint.ctx = { session: "session-3", cwd: "/synthetic/sample-repo/.codex/worktrees/feature-b",
+      rootCwd: "/synthetic/sample-repo/.codex/worktrees/feature-b", model: "model-a", turns: true, mode: "record", meta: true };
+    update.run(JSON.stringify(checkpoint), key);
+  }
   db.close();
 }
 
