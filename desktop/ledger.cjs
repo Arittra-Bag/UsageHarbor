@@ -1191,6 +1191,10 @@ function openLedger(filename) {
           FROM limit_history WHERE at >= ? ${every ? "" : `AND ${DEFAULT_ACCOUNT}`} AND origin IS NOT 'claude-app' ORDER BY at`).all(since),
       };
     },
+    comparisonRows(since, until) {
+      return db.prepare(`SELECT input, cached, cache_write AS cacheWrite, cache_write_1h AS cacheWrite1h,
+        output, speed, geo, granularity FROM calls WHERE at >= ? AND at < ? ORDER BY at`).all(since, until);
+    },
     // Rows this connection has written, deleted or changed since it opened. Every write goes through it, so a reader can
     // tell the ledger has not changed without reading it again.
     changes() {

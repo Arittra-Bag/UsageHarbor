@@ -1414,6 +1414,43 @@ async function loadSuggestions() {
   if (state) renderSuggestions();
 }
 
+get("comparison-run").addEventListener("click", async () => {
+  const button = get("comparison-run");
+  const results = get("comparison-results");
+  button.disabled = true;
+  results.replaceChildren(el("p", "note", "Calculating price comparison…"));
+  try {
+    const data = await harbor.modelComparison(Number(get("comparison-range").value));
+    if (!data.calls) {
+      results.replaceChildren(el("p", "note", data.omitted ? "No rows have complete input and output token counts in this range." : "No calls in this range."));
+    } else {
+      const table = el("table", "roles");
+      const head = el("tr");
+      for (const name of ["Model", "Estimated price"]) {
+        const th = el("th", null, name);
+        th.scope = "col";
+        head.append(th);
+      }
+      const thead = el("thead");
+      thead.append(head);
+      const body = el("tbody");
+      for (const item of data.models) {
+        const row = el("tr");
+        row.append(el("td", null, item.model), el("td", "num", item.cost == null ? "No price" : money(item.cost)));
+        body.append(row);
+      }
+      table.append(thead, body);
+      const scroll = el("div", "scroll");
+      scroll.append(table);
+      results.replaceChildren(el("p", "note", `${count(data.calls)} recorded rows${data.omitted ? ` · ${count(data.omitted)} excluded with incomplete token counts` : ""}`), scroll);
+    }
+  } catch (error) {
+    results.replaceChildren(el("p", "note", errorText(error)));
+  } finally {
+    button.disabled = false;
+  }
+});
+
 // Where each copied line goes, in each tool's own terms. {dir} is the folder of the seat the card plans for.
 const WHERE = {
   "claude-code": { main: "Type it in Claude Code. It switches this session and becomes the default for new ones.",
