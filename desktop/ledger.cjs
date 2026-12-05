@@ -526,6 +526,8 @@ function openLedger(filename) {
     const seat = seatHash(value.seat);
     const old = storedLimit(source, seat);
     const stored = toIso(old?.at);
+    // The same bridge payload can lose expired windows between reads, so never replace its original snapshot.
+    if (source === "claude" && stored === at && old?.origin === "statusline" && (value.origin ?? origin) === "statusline") return;
     // Saved with the time it was compared by, so a reading without one cannot slip past this check next time.
     const reading = { origin: LIMIT_ORIGINS.includes(value.origin) ? value.origin : origin, observedAt: past(toIso(value.observedAt)) ?? at,
       seat };
@@ -1163,6 +1165,17 @@ function openLedger(filename) {
     // Only the limits, for alerts and the menu bar, without building a whole report.
     limits(now = new Date()) {
       return allLimits(now.getTime());
+    },
+    // Old readings are shown separately and never enter the live limits used by alerts and forecasts.
+    staleLimits(now = new Date()) {
+      const nowMs = now.getTime();
+      return Object.fromEntries(Object.keys(LIMIT_SOURCES).map(source => [source, storedLimits(source).flatMap(({ value }) => {
+        const at = toIso(value.at) ?? toIso(value.observedAt);
+        if (!at) return [];
+        const windows = limitWindows(source, value).filter(window => (window.resetsAt && Date.parse(window.resetsAt) <= nowMs)
+          || (window.windowMinutes !== null && nowMs - Date.parse(at) > window.windowMinutes * MINUTE)).map(window => window.name);
+        return windows.length ? [{ seat: value.seat ?? null, origin: value.origin ?? (source === "claude" ? "statusline" : "log"), observedAt: at, windows }] : [];
+      })]));
     },
     // When the newest stored reading of a source was taken, even after its windows have ended. With an origin, when
     // that origin last gave a reading. History rows from 1.x name no origin and count for any.

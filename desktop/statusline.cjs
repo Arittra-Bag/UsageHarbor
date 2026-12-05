@@ -141,6 +141,28 @@ function readLatest(dataDir, now = Date.now()) {
   });
 }
 
+
+// Read only the age and window names of expired bridge payloads, without storing their percentages.
+function readStale(dataDir, homes, now = Date.now()) {
+  return pending(dataDir).flatMap(({ file, at }) => {
+    try {
+      const payload = JSON.parse(readFileSync(file, "utf8"));
+      const folder = folderOf(payload?.transcript_path);
+      const home = homes.find(home => home.dir === resolve(folder ?? home.dir) && (folder || home.isDefault));
+      if (!home || !status({ claudeDir: home.dir, dataDir }).installed) return [];
+      const id = paths({ claudeDir: home.dir, dataDir }).id;
+      if (basename(file) !== `latest-${id}.json` && basename(file) !== "latest.json") return [];
+      const windows = WINDOWS.flatMap(([key, name, minutes]) => {
+        const window = payload?.rate_limits?.[key];
+        if (!finite(window?.used_percentage)) return [];
+        const expired = finite(window.resets_at) && window.resets_at * 1000 <= now;
+        return expired || now - Date.parse(at) > minutes * 60000 ? [name] : [];
+      });
+      return windows.length ? [{ folder: home.dir, observedAt: at, windows }] : [];
+    } catch { return []; }
+  });
+}
+
 function writeAtomic(file, text, mode) {
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, text, mode === undefined ? undefined : { mode });
@@ -328,4 +350,4 @@ function uninstall({ claudeDir, dataDir }) {
   return status({ claudeDir, dataDir });
 }
 
-module.exports = { status, install, uninstall, readLatest, lastSeen, writeLine, normalizePayload, MARKER };
+module.exports = { status, install, uninstall, readLatest, readStale, lastSeen, writeLine, normalizePayload, MARKER };

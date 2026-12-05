@@ -574,10 +574,10 @@ function seatRow(kind, reading, toolName, prefix = "", notes = null) {
 
 function renderLimits() {
   const limits = state.limits ?? {};
-  const present = LIMIT_TOOLS.filter(([key]) => limits[key]);
+  const present = LIMIT_TOOLS.filter(([key]) => limits[key] || state.staleLimits?.[key]?.length);
   get("limits").hidden = !present.length;
   get("limit-list").replaceChildren(...present.map(([key, sourceId, toolName]) => {
-    const limit = limits[key];
+    const limit = limits[key] ?? { kind: "none", windows: [] };
     const seats = limit.bySeat ?? [];
     // One row per seat once a tool has more than one, or when only another folder's seat has a reading.
     const perSeat = seats.length > 1 || (seats.length > 0 && limit.kind !== "actual");
@@ -585,7 +585,7 @@ function renderLimits() {
     const head = el("div", "limit-head");
     const tag = el("span", "tag");
     const actual = limit.kind !== "estimate";
-    const statusLabel = !actual ? "Estimated" : limit.usedSince ? "Snapshot" : "Live";
+    const statusLabel = limit.kind === "none" && !seats.length ? "Stale" : !actual ? "Estimated" : limit.usedSince ? "Snapshot" : "Live";
     tag.append(swatch(sourceId), logo(sourceId, toolName), toolName, el("span", actual ? "chip" : "chip off", statusLabel));
     if (limit.kind === "actual" && !perSeat) tag.append(sourceChip(limit));
     head.append(tag, el("span", "note", planLabel(key, limit)));
@@ -608,6 +608,10 @@ function renderLimits() {
       item.append(why);
     }
     if (perSeat) item.append(...seats.map(reading => seatRow(key, reading, toolName)));
+    for (const reading of state.staleLimits?.[key] ?? []) {
+      const names = reading.windows.map(name => windowName({ name })).join(", ");
+      item.append(el("p", "note", `${seatName(key, reading.seat)}: ${names} reading from ${ORIGINS[reading.origin] ?? "Logs"}, ${age(reading.observedAt)} is stale.`));
+    }
 
     const peaks = dailyPeaks((state.limitHistory?.[key] ?? []).filter(p => p.name === limit.name && p.usedPercent != null));
     if (limit.kind !== "none" && peaks.filter(v => v != null).length > 1) {

@@ -773,12 +773,37 @@ function accountsView() {
     seats: seats.filter(seat => seat.seat === homeSeats.get(dir)?.seat) }));
 }
 
+
+function staleLimitView(now, limits) {
+  const stale = ledger.staleLimits(now);
+  const claudeHomes = homes.filter(home => home.kind === "claude" && (home.isDefault || homeSeats.has(home.dir)));
+  for (const reading of statusline.readStale(directory, claudeHomes, now.getTime())) {
+    const seat = homeSeats.get(reading.folder)?.seat ?? null;
+    stale.claude.push({ seat, origin: "statusline", observedAt: reading.observedAt, windows: reading.windows });
+  }
+  for (const [source, readings] of Object.entries(stale)) {
+    const seen = new Set();
+    stale[source] = readings.flatMap(reading => {
+      const live = limits[source]?.bySeat?.find(row => row.seat === reading.seat);
+      const windows = reading.windows.filter(name => {
+        const key = `${reading.seat}|${reading.observedAt}|${name}`;
+        if (seen.has(key) || (live && live.observedAt >= reading.observedAt && live.windows.some(window => window.name === name))) return false;
+        seen.add(key);
+        return true;
+      });
+      return windows.length ? [{ ...reading, windows }] : [];
+    });
+  }
+  return stale;
+}
+
 function state(range) {
   const days = [1, 7, 30, 90].includes(range) ? range : 30;
   const now = new Date();
   const report = ledger.report({ now, days, timeZone });
   return {
     ...report,
+    staleLimits: staleLimitView(now, report.limits),
     version,
     firstRun: !settings.onboarded,
     range: days,
