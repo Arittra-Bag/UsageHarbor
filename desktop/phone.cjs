@@ -44,6 +44,36 @@ function start({ address = "127.0.0.1", netmask, port = 0, data }) {
   if (address !== "127.0.0.1" && (!privateAddress(address) || !subnet(address, netmask))) throw new Error("Invalid local network address.");
   const token = randomBytes(32).toString("hex");
   const clients = new Map();
+  function route(req, res, reply) {
+    const client = req.socket.remoteAddress;
+    if (!peerAllowed(client, address, netmask)) return reply(403);
+    const now = Date.now();
+    for (const [key, times] of clients) if (now - times[times.length - 1] >= 60000) clients.delete(key);
+    if (!clients.has(client) && clients.size >= 1024) return reply(429);
+    const recent = (clients.get(client) ?? []).filter(at => now - at < 60000);
+    if (recent.length >= 120) return reply(429);
+    recent.push(now); clients.set(client, recent);
+    if (req.headers.host !== `${address}:${server.address().port}`) return reply(421);
+    if (req.method !== "GET" && req.method !== "HEAD") { res.setHeader("Allow", "GET, HEAD"); return reply(405); }
+    let url;
+    const rawPath = req.url.split("?")[0];
+    if (!Object.hasOwn(assets, rawPath) && rawPath !== "/data.json") return reply(404);
+    try { url = new URL(req.url, "http://localhost"); } catch { return reply(404); }
+    if (!Object.hasOwn(assets, url.pathname) && url.pathname !== "/data.json") return reply(404);
+    {
+      const supplied = url.searchParams.get("token") ?? "";
+      const actual = Buffer.from(supplied);
+      const expected = Buffer.from(token);
+      if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return reply(403);
+    }
+    if (url.pathname === "/data.json") {
+      try { res.setHeader("Content-Type", "application/json; charset=utf-8"); return reply(200, JSON.stringify(data())); }
+      catch { return reply(500); }
+    }
+    const [type, body] = assets[url.pathname];
+    res.setHeader("Content-Type", type);
+    return reply(200, body.replaceAll("TOKEN", token));
+  }
   const server = http.createServer((req, res) => {
     for (const [key, value] of Object.entries(headers)) res.setHeader(key, value);
     const reply = (status, body = "") => { res.statusCode = status; res.end(req.method === "HEAD" ? undefined : body); };
@@ -51,35 +81,7 @@ function start({ address = "127.0.0.1", netmask, port = 0, data }) {
     req.on("data", chunk => { bytes += chunk.length; if (bytes > 1024 && !res.headersSent) { req.pause(); res.setHeader("Connection", "close"); res.once("finish", () => req.socket.destroy()); reply(413); } });
     req.on("error", () => res.destroy());
     req.on("end", () => {
-      if (bytes > 1024) return;
-      const client = req.socket.remoteAddress;
-      if (!peerAllowed(client, address, netmask)) return reply(403);
-      const now = Date.now();
-      for (const [key, times] of clients) if (now - times[times.length - 1] >= 60000) clients.delete(key);
-      if (!clients.has(client) && clients.size >= 1024) return reply(429);
-      const recent = (clients.get(client) ?? []).filter(at => now - at < 60000);
-      if (recent.length >= 120) return reply(429);
-      recent.push(now); clients.set(client, recent);
-      if (req.headers.host !== `${address}:${server.address().port}`) return reply(421);
-      if (req.method !== "GET" && req.method !== "HEAD") { res.setHeader("Allow", "GET, HEAD"); return reply(405); }
-      let url;
-      const rawPath = req.url.split("?")[0];
-      if (!Object.hasOwn(assets, rawPath) && rawPath !== "/data.json") return reply(404);
-      try { url = new URL(req.url, "http://localhost"); } catch { return reply(404); }
-      if (!Object.hasOwn(assets, url.pathname) && url.pathname !== "/data.json") return reply(404);
-      {
-        const supplied = url.searchParams.get("token") ?? "";
-        const actual = Buffer.from(supplied);
-        const expected = Buffer.from(token);
-        if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return reply(403);
-      }
-      if (url.pathname === "/data.json") {
-        try { res.setHeader("Content-Type", "application/json; charset=utf-8"); return reply(200, JSON.stringify(data())); }
-        catch { return reply(500); }
-      }
-      const [type, body] = assets[url.pathname];
-      res.setHeader("Content-Type", type);
-      return reply(200, body.replaceAll("TOKEN", token));
+      if (bytes <= 1024) route(req, res, reply);
     });
     req.resume();
   });
