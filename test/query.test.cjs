@@ -9,10 +9,22 @@ const { DatabaseSync } = require("node:sqlite");
 const { openLedger } = require("../desktop/ledger.cjs");
 const query = require("../desktop/query.cjs");
 
+function track(t, resource) {
+  t.handles.add(resource);
+  return resource;
+}
+function close(t, resource) {
+  resource.close();
+  t.handles.delete(resource);
+}
 function fixture(t) {
   const dir = mkdtempSync(join(tmpdir(), "harbor-query-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
-  const ledger = openLedger(join(dir, "usage.sqlite"));
+  t.handles = new Set();
+  t.after(() => {
+    for (const resource of t.handles) resource.close();
+    rmSync(dir, { recursive: true, force: true });
+  });
+  const ledger = track(t, openLedger(join(dir, "usage.sqlite")));
   ledger.insert([{ source: "codex", at: "2026-12-01T00:15:00.000Z", project: "/synthetic/work/project", session: "session-a", model: "model-a", input: 100, cached: 20, output: 10, knownCost: 2 }]);
   const now = new Date();
   const reset = new Date(now.getTime() + 3600000).toISOString();
@@ -21,7 +33,7 @@ function fixture(t) {
   ledger.upsertSeat({ seat: "second-seat", source: "codex", label: "Other" });
   ledger.setLimit("codex", { at: now.toISOString(), seat: "second-seat", isDefault: false, windows: [{ name: "5 hour", windowMinutes: 300, usedPercent: 25, resetsAt: reset }] });
   const expected = ledger.limits(now).codex;
-  ledger.close();
+  close(t, ledger);
   return { dir, now, expected };
 }
 const cli = join(__dirname, "../cli/usage-harbor.cjs");
@@ -30,8 +42,7 @@ function run(dir, args) {
 }
 test("queries return local dates and read-only usage reports", t => {
   const { dir } = fixture(t);
-  const db = query.open(dir);
-  t.after(() => db.close());
+  const db = track(t, query.open(dir));
   assert.throws(() => db.exec("DELETE FROM calls"), /readonly/i);
   const day = new Date("2026-12-01T00:15:00Z");
   const local = `${day.getFullYear()}-${String(day.getMonth() + 1).padStart(2, "0")}-${String(day.getDate()).padStart(2, "0")}`;
@@ -42,8 +53,7 @@ test("queries return local dates and read-only usage reports", t => {
 });
 test("limits match the Overview window and seat", t => {
   const { dir, now, expected } = fixture(t);
-  const db = query.open(dir);
-  t.after(() => db.close());
+  const db = track(t, query.open(dir));
   const row = query.limits(db, { now }).find(item => item.account === "Work");
   assert.deepEqual([row.account, row.usedPercent, row.resetsAt, row.source, row.readAt, row.runOutAt],
     ["Work", expected.usedPercent, expected.resetsAt, expected.origin, expected.observedAt, expected.runOutAt]);
@@ -71,14 +81,13 @@ test("CLI JSON commands, date filters and argument errors", t => {
 
 test("unpriced and mixed costs remain visible in queries and CLI", t => {
   const { dir } = fixture(t);
-  const ledger = openLedger(join(dir, "usage.sqlite"));
+  const ledger = track(t, openLedger(join(dir, "usage.sqlite")));
   ledger.insert([
     { source: "codex", at: "2026-12-01T00:20:00Z", session: "session-a", model: "model-a", input: 5 },
     { source: "claude-code", at: "2026-12-01T00:20:00Z", session: "session-b", model: "model-b", input: 5 },
   ]);
-  ledger.close();
-  const db = query.open(dir);
-  t.after(() => db.close());
+  close(t, ledger);
+  const db = track(t, query.open(dir));
   for (const report of [query.daily, query.monthly, query.sessions]) {
     const rows = report(db, {});
     const mixed = rows.find(row => row.tool === "codex");
@@ -98,27 +107,26 @@ test("unpriced and mixed costs remain visible in queries and CLI", t => {
 
 test("limits retain stale reading and unlimited plan details", t => {
   const { dir, now } = fixture(t);
-  const ledger = openLedger(join(dir, "usage.sqlite"));
+  const ledger = track(t, openLedger(join(dir, "usage.sqlite")));
   const at = new Date(now.getTime() - 30 * 60000).toISOString();
   const reset = new Date(now.getTime() + 3600000).toISOString();
   ledger.setLimit("copilot", { at, windows: [{ name: "monthly", usedPercent: null, used: 42, entitlement: 300, unlimited: true, resetsAt: reset }] });
   ledger.insert([{ source: "copilot", at: new Date(now.getTime() - 5 * 60000).toISOString(), input: 1, knownCost: 0 }]);
   const expected = ledger.limits(now).copilot;
-  ledger.close();
-  const db = query.open(dir);
-  t.after(() => db.close());
+  close(t, ledger);
+  const db = track(t, query.open(dir));
   const row = query.limits(db, { now }).find(item => item.provider === "copilot");
   assert.equal(expected.usedSince, true);
   assert.deepEqual([row.usedSince, row.used, row.entitlement, row.unlimited], [true, 42, 300, true]);
 });
 test("CLI renders a large session report without argument overflow", t => {
   const { dir } = fixture(t);
-  const db = new DatabaseSync(join(dir, "usage.sqlite"));
+  const db = track(t, new DatabaseSync(join(dir, "usage.sqlite")));
   db.exec("BEGIN");
   const insert = db.prepare("INSERT INTO calls (source, at, endpoint, status, session, input, cost) VALUES ('codex', '2026-12-01T00:15:00.000Z', 'codex', 200, ?, 1, 0)");
   for (let i = 0; i < 130000; i++) insert.run(`synthetic-${i}`);
   db.exec("COMMIT");
-  db.close();
+  close(t, db);
   const result = run(dir, ["session"]);
   assert.equal(result.status, 0, result.stderr);
   assert.match(result.stdout, /synthetic-129999/);
@@ -126,22 +134,20 @@ test("CLI renders a large session report without argument overflow", t => {
 
 test("session fills a missing project from a later call", t => {
   const { dir } = fixture(t);
-  const ledger = openLedger(join(dir, "usage.sqlite"));
+  const ledger = track(t, openLedger(join(dir, "usage.sqlite")));
   ledger.insert([{ source: "codex", at: "2026-12-01T00:21:00Z", session: "session-c", input: 1 },
     { source: "codex", at: "2026-12-01T00:22:00Z", session: "session-c", project: "/synthetic/later", input: 1 }]);
-  ledger.close();
-  const db = query.open(dir);
-  t.after(() => db.close());
+  close(t, ledger);
+  const db = track(t, query.open(dir));
   assert.equal(query.sessions(db, {}).find(row => row.session === "session-c").project, "later");
 });
 test("estimated limits retain block details and match date filters", t => {
   const { dir, now } = fixture(t);
-  const ledger = openLedger(join(dir, "usage.sqlite"));
+  const ledger = track(t, openLedger(join(dir, "usage.sqlite")));
   ledger.insert([{ source: "claude-code", at: now.toISOString(), input: 1, knownCost: 3 }]);
   const expected = ledger.limits(now).claude;
-  ledger.close();
-  const db = query.open(dir);
-  t.after(() => db.close());
+  close(t, ledger);
+  const db = track(t, query.open(dir));
   const row = query.limits(db, { now }).find(item => item.provider === "claude");
   assert.deepEqual([row.kind, row.cost, row.calls, row.start, row.end], ["estimate", expected.cost, expected.calls, expected.start, expected.end]);
   const day = new Intl.DateTimeFormat("en-CA", { timeZone: "America/Los_Angeles" }).format(now);
@@ -152,17 +158,16 @@ test("estimated limits retain block details and match date filters", t => {
 
 test("stale readings do not present a run-out forecast as current", t => {
   const { dir, now } = fixture(t);
-  const ledger = openLedger(join(dir, "usage.sqlite"));
+  const ledger = track(t, openLedger(join(dir, "usage.sqlite")));
   const at = new Date(now.getTime() - 20 * 60000).toISOString();
   const resetsAt = new Date(now.getTime() + 3600000).toISOString();
   ledger.setLimit("claude", { at, windows: [{ name: "5 hour", windowMinutes: 300, usedPercent: 85, resetsAt }] });
   ledger.insert([{ source: "claude-code", at: new Date(now.getTime() - 5 * 60000).toISOString(), input: 1, knownCost: 0 }]);
   const expected = ledger.limits(now).claude;
-  ledger.close();
+  close(t, ledger);
   assert.equal(expected.usedSince, true);
   assert.ok(Date.parse(expected.runOutAt) > now.getTime());
-  const db = query.open(dir);
-  t.after(() => db.close());
+  const db = track(t, query.open(dir));
   const row = query.limits(db, { now }).find(item => item.provider === "claude");
   assert.equal(row.usedSince, true);
   assert.equal(row.runOutAt, null);
