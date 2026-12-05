@@ -18,6 +18,41 @@ function pinnedTemporaryNative(file) {
   } catch { return false; }
 }
 
+function pinnedManifest(folder, name) {
+  const manifest = path.join(folder, 'package.json');
+  try {
+    if (fs.realpathSync(manifest) !== manifest) return false;
+    const data = JSON.parse(fs.readFileSync(manifest, 'utf8'));
+    return data.name === name && data.version === '20.1.2';
+  } catch { return false; }
+}
+
+function resolveNpmNative(file) {
+  const suffix = '/node_modules/ccusage/src/cli.js';
+  if (!file.endsWith(suffix)) return undefined;
+  const modules = file.slice(0, -'/ccusage/src/cli.js'.length);
+  const temporary = /^\/private\/tmp\/[^/]+\/cache\/npm\/_npx\/[a-f0-9]+\/node_modules$/.test(modules);
+  if (!['/usr/', '/opt/'].some(root => file.startsWith(root)) && !temporary) return null;
+  const name = `@ccusage/ccusage-darwin-${process.arch}`;
+  const native = path.join(modules, name);
+  const binary = path.join(native, 'bin', 'ccusage');
+  try {
+    if (!pinnedManifest(path.join(modules, 'ccusage'), 'ccusage') || !pinnedManifest(native, name) || fs.realpathSync(binary) !== binary) return null;
+    fs.accessSync(binary, fs.constants.X_OK);
+    return binary;
+  } catch { return null; }
+}
+
+function validateVersion(result) {
+  if (result.error || result.status !== 0) throw new Error('Could not verify ccusage version in the offline sandbox.');
+  if (result.stdout.trim() !== 'ccusage 20.1.2') throw new Error('Expected ccusage version 20.1.2.');
+}
+
+function pinnedDaily(execute) {
+  validateVersion(execute(['--version']));
+  return execute(['daily', '--json', '--offline', '--timezone', 'UTC']);
+}
+
 function availability({ pathValue = process.env.PATH || '', platform = process.platform, sandbox = '/usr/bin/sandbox-exec' } = {}) {
   let tool = null;
   for (const dir of pathValue.split(path.delimiter).filter(Boolean)) {
@@ -32,6 +67,9 @@ function availability({ pathValue = process.env.PATH || '', platform = process.p
   if (platform !== 'darwin') return { reason: 'offline isolation is only supported on macOS' };
   try { fs.accessSync(sandbox, fs.constants.X_OK); }
   catch { return { reason: 'macOS sandbox-exec is unavailable' }; }
+  const native = resolveNpmNative(tool);
+  if (native === null) return { reason: 'ccusage npm launcher has no matching pinned native executable' };
+  if (native) tool = native;
   if (!['/usr/', '/opt/'].some(root => tool.startsWith(root)) && !pinnedTemporaryNative(tool)) {
     return { reason: 'ccusage is outside supported system paths and cannot be isolated from the real home' };
   }
@@ -138,12 +176,13 @@ async function run() {
   }
   return withFixture(async ({ home, harbor }) => {
     const profile = `(version 1) (deny default) (allow process*) (allow sysctl-read) (allow file-read* (literal "/") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/System") (literal "/private/etc/localtime") (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom") (literal ${JSON.stringify(tool)}) (subpath ${JSON.stringify(home)})) (allow file-write* (subpath ${JSON.stringify(home)}) (literal "/dev/null")) (deny file-read* (subpath ${JSON.stringify(os.userInfo().homedir)})) (deny network*)`;
-    const result = spawnSync('/usr/bin/sandbox-exec', ['-p', profile, tool, 'daily', '--json', '--offline', '--timezone', 'UTC'], {
+    const execute = args => spawnSync('/usr/bin/sandbox-exec', ['-p', profile, tool, ...args], {
       cwd: home, encoding: 'utf8', timeout: 60000, maxBuffer: 4 * 1024 * 1024,
       env: { HOME: home, USERPROFILE: home, TMPDIR: home, XDG_CONFIG_HOME: path.join(home, 'config'), XDG_CACHE_HOME: path.join(home, 'cache'),
         XDG_DATA_HOME: path.join(home, 'data'), CLAUDE_CONFIG_DIR: path.join(home, '.claude'), CODEX_HOME: path.join(home, '.codex'),
         DO_NOT_TRACK: '1', PATH: '/usr/bin:/bin', TZ: 'UTC', NO_COLOR: '1' },
     });
+    const result = pinnedDaily(execute);
     if (result.error || result.status !== 0) throw new Error(`ccusage failed: ${result.error?.message || result.stderr || result.status}`);
     const report = JSON.parse(result.stdout);
     const daily = normalizeDaily(report.daily);
@@ -155,4 +194,4 @@ async function run() {
 }
 
 if (require.main === module) run().then(diff => { if (diff?.length) process.exitCode = 1; }).catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { availability, differences, normalizeDaily, harborDaily, validateFixture, withFixture, run };
+module.exports = { availability, validateVersion, pinnedDaily, differences, normalizeDaily, harborDaily, validateFixture, withFixture, run };
