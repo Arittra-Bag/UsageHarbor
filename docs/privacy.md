@@ -168,3 +168,13 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 - It never spends tokens. It does not call a model. The project plans and **Suggestions** are arithmetic on your own history. The Codex check asks Codex for limits only and starts no session. The relay only forwards calls your tools already make.
 - It never runs a coding agent for you. **Continue in another folder** gives you a command, and you run it yourself.
 - It never downloads or installs an update by itself. **Update and restart** does both only when you click it, on Windows and on a Mac where the app sits in a folder you can write to, such as Applications. On Linux and in the Microsoft Store copy, updates stay with `apt-get` and the Store.
+
+## This website
+
+The website at [usage-harbor.vercel.app](https://usage-harbor.vercel.app/) is separate from the app. It loads [Vercel Web Analytics](https://vercel.com/docs/analytics/privacy-policy) and [Vercel Speed Insights](https://vercel.com/docs/speed-insights/privacy-policy) to count page views and measure how fast pages load. Per Vercel's docs:
+
+- They set no third-party cookies. A visitor is counted by a hash of the request, and that hash is dropped after 24 hours.
+- Each record holds the page path, referrer, country (Web Analytics may add region and city), browser, operating system and device type. Speed Insights adds page load timings (Web Vitals) and network speed.
+- The data is shown only as totals. It is not tied to a person or an IP address.
+
+The site never sees your usage logs. The app sends nothing to Vercel or anyone else.
