@@ -65,15 +65,22 @@ function serve(input = process.stdin, output = process.stdout) {
       return send({ jsonrpc: "2.0", id, result: { protocolVersion: supported.includes(request.params.protocolVersion) ? request.params.protocolVersion : supported[0], capabilities: { tools: {} }, serverInfo: { name: "usage-harbor", version: "2.2.0" } } });
     }
     if (state !== "ready") return error(id, -32002, "Server not initialized");
-    if (request.method === "ping") return keys(Object.hasOwn(request, "params") ? request.params : {}, ["_meta"]) && (!Object.hasOwn(request.params ?? {}, "_meta") || object(request.params._meta)) ? send({ jsonrpc: "2.0", id, result: {} }) : error(id, -32602, "Invalid parameters");
-    if (request.method === "tools/list") return keys(Object.hasOwn(request, "params") ? request.params : {}, ["_meta", "cursor"]) && (!Object.hasOwn(request.params ?? {}, "_meta") || object(request.params._meta)) && (!Object.hasOwn(request.params ?? {}, "cursor") || typeof request.params.cursor === "string") ? send({ jsonrpc: "2.0", id, result: { tools } }) : error(id, -32602, "Invalid parameters");
+    if (request.method === "ping" || request.method === "tools/list") {
+      const params = Object.hasOwn(request, "params") ? request.params : {};
+      const listing = request.method === "tools/list";
+      if (!keys(params, listing ? ["_meta", "cursor"] : ["_meta"]) || (Object.hasOwn(params, "_meta") && !object(params._meta)) || (Object.hasOwn(params, "cursor") && typeof params.cursor !== "string")) return error(id, -32602, "Invalid parameters");
+      return send({ jsonrpc: "2.0", id, result: listing ? { tools } : {} });
+    }
     if (request.method !== "tools/call") return error(id, -32601, "Method not found");
     if (!keys(request.params, ["name", "arguments", "_meta"]) || (Object.hasOwn(request.params ?? {}, "_meta") && !object(request.params._meta)) || typeof request.params.name !== "string" || !tools.some(tool => tool.name === request.params.name)) return error(id, -32602, "Invalid tool");
     const { name } = request.params, args = Object.hasOwn(request.params, "arguments") ? request.params.arguments : {};
     const range = name === "usage_range" || name === "top_models";
     if (!keys(args, range ? ["since", "until"] : []) || (range && (!validDate(args.since) || !validDate(args.until) || args.since > args.until))) return error(id, -32602, "Invalid arguments");
     try {
-      const base = process.env.USAGE_HARBOR_DATA || process.env.USAGE_HARBOR_HOME || (process.platform === "darwin" ? join(homedir(), "Library", "Application Support", "Usage Harbor") : process.platform === "win32" ? join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "Usage Harbor") : join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "Usage Harbor"));
+      let base = process.env.USAGE_HARBOR_DATA || process.env.USAGE_HARBOR_HOME;
+      if (!base && process.platform === "darwin") base = join(homedir(), "Library", "Application Support", "Usage Harbor");
+      else if (!base && process.platform === "win32") base = join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "Usage Harbor");
+      else if (!base) base = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "Usage Harbor");
       const db = query.open(base);
       let result;
       try { result = report(name, args, db); } finally { db.close(); }
