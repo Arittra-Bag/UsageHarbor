@@ -348,6 +348,16 @@ function openLedger(filename) {
     if (!db.prepare("SELECT value FROM saved WHERE name = 'worktree-project-v2'").get()) {
       migrateWorktreeProjects(db);
     }
+    // Re-read branch-bearing logs once without disturbing other importers' cumulative checkpoints.
+    if (!db.prepare("SELECT 1 FROM saved WHERE name = 'branch-reread-v1'").get()) {
+      // Checkpoints without an identity already trigger a full re-read.
+      const clear = db.prepare("DELETE FROM states WHERE key LIKE ? AND json_extract(value, '$.identity') IS NOT NULL");
+      const hasMissing = db.prepare("SELECT 1 FROM calls WHERE source = ? AND branch IS NULL LIMIT 1");
+      for (const [source, prefix] of [["claude-code", "claude:"], ["codex", "codex:"], ["qwen", "qwen:"], ["openclaude", "openclaude:"]]) {
+        if (hasMissing.get(source)) clear.run(prefix + "%");
+      }
+      db.prepare("INSERT INTO saved (name, value) VALUES ('branch-reread-v1', 'done')").run();
+    }
     db.exec("COMMIT");
   } catch (error) {
     db.exec("ROLLBACK");
@@ -1192,7 +1202,7 @@ function openLedger(filename) {
       };
     },
     branchCosts(project, since, until) {
-      return db.prepare(`SELECT branch, coalesce(sum(cost), 0) AS cost FROM calls
+      return db.prepare(`SELECT branch, sum(cost) AS cost, sum(cost IS NULL) AS unpriced FROM calls
         WHERE project = ? AND at >= ? AND at <= ? AND ${HAS_USAGE}
         GROUP BY branch ORDER BY cost DESC, branch`).all(project, since, until);
     },

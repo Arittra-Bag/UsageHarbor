@@ -1101,7 +1101,10 @@ async function showProject(name) {
     };
     get("sheet-body").replaceChildren(
       ...(pick ? [planCard("", pick.lines, pick.tone, el("span", pick.tone === "quiet" ? "chip off" : "chip", pick.title ?? "Suggested"))] : []),
-      planCard("Branch costs, last 30 days", (plan.branches ?? []).map(branch => `${branch.branch || "No branch"}: ${money(branch.cost)}`)),
+      planCard("Branch costs, last 30 days", (plan.branches ?? []).map(branch => {
+        const cost = branch.cost == null ? "Price unavailable" : money(branch.cost);
+        return `${branch.branch || "No branch"}: ${cost}${branch.unpriced && branch.cost != null ? ` · ${plural(branch.unpriced, "call has", "calls have")} no price` : ""}`;
+      })),
       ...PLAN_CARDS.map(renderCard));
   } catch (error) {
     if (wait.isConnected) get("sheet-body").replaceChildren(el("p", "error", errorText(error)));
