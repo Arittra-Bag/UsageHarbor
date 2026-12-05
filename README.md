@@ -56,6 +56,10 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 </p>
 <p align="center"><sub>The overview, running on made-up sample data. It follows your light or dark setting.</sub></p>
 
+## Command line
+
+With Node 22.12 or newer, run `node cli/usage-harbor.cjs daily` from the source checkout. The commands are `daily`, `monthly`, `session` and `limits`. Add `--json` for JSON, `--since YYYY-MM-DD` and `--until YYYY-MM-DD` for inclusive local dates, or `--tool <id>` to select a source. The app must have created its ledger first. Set `USAGE_HARBOR_DATA` to use another data folder.
+
 ## What you get
 
 | Feature | What it does |
