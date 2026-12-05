@@ -95,43 +95,49 @@ function serve(input = process.stdin, output = process.stdout) {
       return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });
     } catch { return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "Unable to read the ledger." }], isError: true } }); }
   }
+  function validRequest(request) {
+    return keys(request, ["jsonrpc", "id", "method", "params"]) && request.jsonrpc === "2.0" && typeof request.method === "string" && (!Object.hasOwn(request, "id") || request.id === null || typeof request.id === "string" || (typeof request.id === "number" && Number.isFinite(request.id)));
+  }
+  function notify(request) {
+    if (request.method === "notifications/initialized" && state === "initializing" && (!Object.hasOwn(request, "params") || keys(request.params, ["_meta"]) && (!Object.hasOwn(request.params, "_meta") || object(request.params._meta)))) state = "ready";
+  }
+  function simpleRequest(request) {
+    const { id } = request;
+    const params = Object.hasOwn(request, "params") ? request.params : {};
+    const listing = request.method === "tools/list";
+    if (!keys(params, listing ? ["_meta", "cursor"] : ["_meta"]) || (Object.hasOwn(params, "_meta") && !object(params._meta)) || (Object.hasOwn(params, "cursor") && typeof params.cursor !== "string")) return error(id, -32602, "Invalid parameters");
+    return send({ jsonrpc: "2.0", id, result: listing ? { tools } : {} });
+  }
   function handle(line) {
     let request;
     try { request = JSON.parse(line.toString("utf8")); } catch { return error(null, -32700, "Parse error"); }
-    if (!keys(request, ["jsonrpc", "id", "method", "params"]) || request.jsonrpc !== "2.0" || typeof request.method !== "string" || (Object.hasOwn(request, "id") && !(request.id === null || typeof request.id === "string" || (typeof request.id === "number" && Number.isFinite(request.id))))) return error(null, -32600, "Invalid request");
-    const hasId = Object.hasOwn(request, "id"), id = request.id;
-    if (!hasId) {
-      if (request.method === "notifications/initialized" && state === "initializing" && (!Object.hasOwn(request, "params") || keys(request.params, ["_meta"]) && (!Object.hasOwn(request.params, "_meta") || object(request.params._meta)))) state = "ready";
-      return;
-    }
+    if (!validRequest(request)) return error(null, -32600, "Invalid request");
+    const { id } = request;
+    if (!Object.hasOwn(request, "id")) return notify(request);
     if (request.method === "initialize") return initialize(request);
     if (state !== "ready") return error(id, -32002, "Server not initialized");
-    if (request.method === "ping" || request.method === "tools/list") {
-      const params = Object.hasOwn(request, "params") ? request.params : {};
-      const listing = request.method === "tools/list";
-      if (!keys(params, listing ? ["_meta", "cursor"] : ["_meta"]) || (Object.hasOwn(params, "_meta") && !object(params._meta)) || (Object.hasOwn(params, "cursor") && typeof params.cursor !== "string")) return error(id, -32602, "Invalid parameters");
-      return send({ jsonrpc: "2.0", id, result: listing ? { tools } : {} });
-    }
+    if (request.method === "ping" || request.method === "tools/list") return simpleRequest(request);
     if (request.method !== "tools/call") return error(id, -32601, "Method not found");
     return callTool(request);
   }
-  async function read() {
-    for await (const chunk of input) {
-      let start = 0;
-      for (let i = 0; i < chunk.length; i++) if (chunk[i] === 10) {
-        const part = chunk.subarray(start, i);
-        if (oversized || buffer.length + part.length > 65536) error(null, -32600, "Input too large");
-        else handle(Buffer.concat([buffer, part]));
-        buffer = Buffer.alloc(0); oversized = false; start = i + 1;
-        if (blocked) {
-          await new Promise(resolve => output.once("drain", resolve));
-          blocked = false;
-        }
+  async function readChunk(chunk) {
+    let start = 0;
+    for (let end = chunk.indexOf(10); end !== -1; end = chunk.indexOf(10, start)) {
+      const part = chunk.subarray(start, end);
+      if (oversized || buffer.length + part.length > 65536) error(null, -32600, "Input too large");
+      else handle(Buffer.concat([buffer, part]));
+      buffer = Buffer.alloc(0); oversized = false; start = end + 1;
+      if (blocked) {
+        await new Promise(resolve => output.once("drain", resolve));
+        blocked = false;
       }
-      const rest = chunk.subarray(start);
-      if (!oversized && buffer.length + rest.length <= 65536) buffer = Buffer.concat([buffer, rest]);
-      else { buffer = Buffer.alloc(0); oversized = true; }
     }
+    const rest = chunk.subarray(start);
+    if (!oversized && buffer.length + rest.length <= 65536) buffer = Buffer.concat([buffer, rest]);
+    else { buffer = Buffer.alloc(0); oversized = true; }
+  }
+  async function read() {
+    for await (const chunk of input) await readChunk(chunk);
     if (buffer.length || oversized) error(null, -32600, "Incomplete input");
   }
   read().catch(() => { process.exitCode = 1; });
