@@ -80,7 +80,7 @@ With Node 22.13 or newer, run `node cli/usage-harbor.cjs daily` from the source 
 | **Suggestions** | Plans your next Claude Code, Codex or Copilot CLI session (accounts, main model, subagent value, role table with doc links and copyable prompts), plus observed model breakdowns across active non-metered tools like Antigravity, Gemini CLI and OpenCode. |
 | **Export summary & local folder sync** | Copy or save an anonymized **Markdown or JSON summary** (no file paths, session IDs or emails) or full **Export CSV**. Optionally sync aggregate device summaries through a synced folder you pick (iCloud Drive, Syncthing, Dropbox). |
 | **Optional daily caps** | A local HTTP relay (`127.0.0.1:8766`) that forwards each tool's own API key and enforces hard daily spend caps per app. |
-| **Update notice & on-demand check** | Automatic startup/hourly release check plus a **Check for updates** button in **Sources and settings** with checksum-verified in-app swap on macOS and Windows. |
+| **Update notice & on-demand check** | Automatic startup/hourly release check plus a **Check for updates** button in **Sources and settings** with checksum-verified in-app updates on writable macOS installs and Windows outside Scoop and the Microsoft Store. Scoop uses `scoop update usage-harbor`. |
 | **Looks at home** | System, Light and Dark appearance, native window chrome, accessible switches and radio groups, subtle ambient motion (off under Reduced Motion), and 24×24 crisp tool/maker icons. |
 
 <p align="center">
@@ -349,7 +349,7 @@ No. Cost is what the tokens would cost at public API prices. On a subscription, 
 <details>
 <summary><b>Why does macOS or Windows warn me when I open it?</b></summary>
 <br>
-macOS builds are ad hoc signed without notarization, and Windows builds are unsigned, so each system asks once. <b>Update and restart</b> and the one-line installers update without asking again. If macOS ever says Usage Harbor was prevented from modifying apps, allow it under <b>Privacy & Security → App Management</b>, or run the one-line installer. The steps are under <a href="#first-launch">First launch</a>. Check the file against <code>SHA256SUMS.txt</code> first.
+macOS builds are ad hoc signed without notarization, and Windows builds are unsigned, so each system asks once. <b>Update and restart</b> and the one-line installers update without asking again. Scoop copies do not offer <b>Update and restart</b>. Use <code>scoop update usage-harbor</code> instead. If macOS ever says Usage Harbor was prevented from modifying apps, allow it under <b>Privacy & Security → App Management</b>, or run the one-line installer. The steps are under <a href="#first-launch">First launch</a>. Check the file against <code>SHA256SUMS.txt</code> first.
 </details>
 
 <details>
