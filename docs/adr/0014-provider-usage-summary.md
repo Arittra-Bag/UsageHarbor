@@ -14,4 +14,4 @@ Add per-source logged token and API-equivalent cost totals for the selected rang
 
 ## Consequences
 
-The report computes catalog prices for calls with provider-reported charges. Totals describe stored log entries, not a shared quota or a bill.
+The report computes bundled catalog prices per call without overrides or provider-reported charges. Totals describe stored log entries at current bundled rates, not a shared quota or a bill.

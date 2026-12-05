@@ -954,7 +954,7 @@ function openLedger(filename) {
       },
       plans,
       planAccounts,
-      providerUsage: providerUsage(db, range, price),
+      providerUsage: providerUsage(db, range),
       limits,
       limitHistory: limitHistory(midnight(addDays(today, 1 - HISTORY_DAYS)), nowMs, localDay, midnight),
       // The Claude app's numbers carry no reset time, so its window falls back to the 5 hour block of your activity.
