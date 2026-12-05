@@ -1152,6 +1152,7 @@ async function initialize() {
     const { canceled, filePath } = await dialog.showSaveDialog(window, {
       defaultPath: join(app.getPath("downloads"), "usage-harbor-weekly-digest.md"),
       filters: [{ name: "Markdown", extensions: ["md"] }, { name: "HTML", extensions: ["html"] }],
+      properties: ["showOverwriteConfirmation"],
     });
     if (canceled || !filePath) return null;
     const db = require("./query.cjs").open(directory);

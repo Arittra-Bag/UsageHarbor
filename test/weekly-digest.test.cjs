@@ -41,3 +41,27 @@ test("weekly digest aggregates only the selected local week and omits identifier
   assert.equal(run(['digest']).status, 2);
   assert.equal(run(['digest', '--week', '--json']).status, 2);
 });
+
+
+test("weekly digest uses inclusive local calendar boundaries across daylight saving", t => {
+  const previousZone = process.env.TZ;
+  process.env.TZ = "America/New_York";
+  t.after(() => { if (previousZone === undefined) delete process.env.TZ; else process.env.TZ = previousZone; });
+  const dir = mkdtempSync(join(tmpdir(), "harbor-digest-boundary-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledger = openLedger(join(dir, "usage.sqlite"));
+  const rows = [
+    ["2026-03-05T04:59:59.999Z", 1000],
+    ["2026-03-05T05:00:00.000Z", 1],
+    ["2026-03-12T03:59:59.999Z", 10],
+    ["2026-03-12T04:00:00.000Z", 10000],
+  ];
+  ledger.insert(rows.map(([at, input]) => ({ source: "codex", at, input, knownCost: 1 })));
+  ledger.close();
+  const db = query.open(dir);
+  t.after(() => db.close());
+  const text = weeklyDigest(db, { now: new Date("2026-03-11T04:30:00.000Z") });
+  assert.match(text, /2026-03-05 to 2026-03-11/);
+  assert.match(text, /Input tokens: 11(?:\n|$)/);
+  assert.match(text, /Priced cost at API rates \(USD\): 2(?:\n|$)/);
+});
