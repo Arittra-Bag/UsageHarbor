@@ -347,7 +347,7 @@ macOS builds are ad hoc signed without notarization, and Windows builds are unsi
 <details>
 <summary><b>Does it send my data anywhere?</b></summary>
 <br>
-No. Your usage stays on your computer, and prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and an hourly release check, and you can turn both off. The relay, the OpenAI Admin key and the Codex check only talk to the providers you already use, and only when you set them up. A server you add under Remote servers is reached with your own ssh, and only to copy its usage logs to this computer. Those copies are whole log files that can hold the prompts the tool saved, and Remove deletes them. <a href="docs/privacy.md">docs/privacy.md</a> has the full list.
+No. Your usage stays on your computer, and prompts and answers are never stored. By default, it requests the daily price list from GitHub and checks for releases, and you can turn both off. When you turn on <b>Check provider status</b>, it requests public status from Claude and GitHub at most every 15 minutes per service. Those requests send nothing about your usage. The relay, the OpenAI Admin key and the Codex check only talk to the providers you already use, and only when you set them up. A server you add under Remote servers is reached with your own ssh, and only to copy its usage logs to this computer. Those copies are whole log files that can hold the prompts the tool saved, and Remove deletes them. <a href="docs/privacy.md">docs/privacy.md</a> has the full list.
 </details>
 
 <details>
