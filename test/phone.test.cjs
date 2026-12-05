@@ -100,6 +100,19 @@ test("phone view offers valid private interfaces and restricts peers to the subn
   assert.throws(() => start({ address: "8.8.8.8", netmask: "255.255.255.0", data: () => ({}) }), /Invalid local/);
 });
 
+test("phone view accepts subnet masks from /8 to /30 only", () => {
+  const { localInterfaces, peerAllowed } = require("../desktop/phone.cjs");
+  const item = netmask => ({ address: "10.1.2.3", netmask, family: "IPv4", internal: false });
+  for (const mask of ["0.0.0.0", "254.0.0.0", "255.255.255.254", "255.255.255.255"]) {
+    assert.deepEqual(localInterfaces({ test: [item(mask)] }), []);
+    assert.equal(peerAllowed("10.2.3.4", "10.1.2.3", mask), false);
+    assert.throws(() => start({ address: "10.1.2.3", netmask: mask, data: () => ({}) }), /Invalid local/);
+  }
+  assert.equal(localInterfaces({ test: [item("255.0.0.0")] }).length, 1);
+  assert.equal(localInterfaces({ test: [item("255.255.255.252")] }).length, 1);
+  assert.equal(peerAllowed("10.2.3.4", "10.1.2.3", "255.0.0.0"), true);
+});
+
 test("phone view rejects a peer outside its allowed subnet on a socket", async t => {
   const { server, token } = await start({ data: () => ({}) });
   t.after(() => server.close());

@@ -23,7 +23,7 @@ function privateAddress(address) {
 }
 function subnet(address, mask) {
   const ip = ipv4(address), bits = ipv4(mask);
-  if (ip === null || bits === null || ((~bits >>> 0) & ((~bits >>> 0) + 1)) !== 0) return null;
+  if (ip === null || bits === null || bits < 0xff000000 || bits > 0xfffffffc || ((~bits >>> 0) & ((~bits >>> 0) + 1)) !== 0) return null;
   return { network: (ip & bits) >>> 0, mask: bits };
 }
 function localInterfaces(interfaces) {
