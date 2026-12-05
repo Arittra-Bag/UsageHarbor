@@ -23,12 +23,14 @@ if [ -n "$input" ]; then
   if printf '%s' "$input" > "$tmp"; then mv -f "$tmp" "$dir/latest$key.json" || rm -f "$tmp"; fi
 fi
 capture="$dir/../spend-warning/capture-$1.sh"
-if [ -n "$1" ] && [ -f "$capture" ]; then printf '%s' "$input" | sh "$capture" >/dev/null 2>&1; fi
+warning=""
+if [ -n "$1" ] && [ -f "$capture" ]; then warning=$(printf '%s' "$input" | sh "$capture" 2>/dev/null); fi
 prev="$dir/previous-$1.txt"
 if [ -n "$1" ] && [ -s "$prev" ]; then
   if command -v bash >/dev/null; then run=bash; else run=sh; fi
   printf '%s' "$input" | "$run" "$prev"
 fi
+[ -n "$warning" ] && printf '%s\\n' "$warning"
 line="$dir/line$key.txt"
 if [ -n "$(find "$line" -mmin -${FRESH_MINUTES})" ]; then
   printf '%s\\n' "$(cat "$line")"
@@ -63,9 +65,10 @@ try {
     if (Test-Path -LiteralPath $dest) { [IO.File]::Replace($tmp, $dest, $null) } else { [IO.File]::Move($tmp, $dest) }
   }
 } catch {}
+$warning = $null
 try {
   $capture = Join-Path $dir ('../spend-warning/capture-' + $args[0] + '.ps1')
-  if ($args[0] -and (Test-Path -LiteralPath $capture)) { $raw | & powershell -NoProfile -ExecutionPolicy Bypass -File $capture | Out-Null }
+  if ($args[0] -and (Test-Path -LiteralPath $capture)) { $warning = $raw | & powershell -NoProfile -ExecutionPolicy Bypass -File $capture }
 } catch {}
 try {
   $prev = Join-Path $dir ('previous-' + $args[0] + '.txt')
@@ -82,6 +85,7 @@ try {
     }
   }
 } catch {}
+if ($warning) { Write-Output $warning }
 try {
   $line = Join-Path $dir ('line' + $key + '.txt')
   $item = Get-Item -LiteralPath $line

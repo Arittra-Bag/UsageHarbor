@@ -21,15 +21,18 @@ test("install is idempotent and undo preserves other hooks and later changes", t
   guard.install(f);
   guard.install(f);
   const value = JSON.parse(fs.readFileSync(settings));
-  assert.equal(value.hooks.PreToolUse.length, 2);
+  assert.equal(value.hooks.PreToolUse.length, 1);
+  assert.equal(value.hooks.PostToolUse.length, 1);
+  assert.equal(value.hooks.PostToolUseFailure.length, 1);
   assert.ok(fs.existsSync(settings + ".usage-harbor-spend-warning-backup"));
   value.theme = "dark";
-  value.hooks.PreToolUse[1].hooks.push({ type: "command", command: "printf later" });
+  value.hooks.PostToolUse[0].hooks.push({ type: "command", command: "printf later" });
   fs.writeFileSync(settings, JSON.stringify(value));
   guard.uninstall(f);
   const restored = JSON.parse(fs.readFileSync(settings));
   assert.equal(restored.theme, "dark");
-  assert.deepEqual(restored.hooks.PreToolUse.map(x => x.hooks[0].command), ["printf other", "printf later"]);
+  assert.deepEqual(restored.hooks.PreToolUse.map(x => x.hooks[0].command), ["printf other"]);
+  assert.deepEqual(restored.hooks.PostToolUse.map(x => x.hooks[0].command), ["printf later"]);
 });
 test("broken settings are untouched", t => {
   const f = fixture(t);
@@ -52,7 +55,7 @@ test("warnings use only the matching folder and session and fail open", t => {
   assert.equal(guard.warning(configData, { session_id: "unknown" }), null);
   assert.equal(guard.warning({ ...configData, folder: "a".repeat(64) }, { session_id: "sample-one" }), null);
   const run = input => spawnSync(process.execPath, [f.script, config], { input, encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
-  assert.equal(JSON.parse(run('{"session_id":"sample-one"}').stdout).hookSpecificOutput.hookEventName, "PreToolUse");
+  assert.equal(JSON.parse(run('{"session_id":"sample-one"}').stdout).hookSpecificOutput.hookEventName, "PostToolUse");
   const bad = run("broken");
   assert.equal(bad.status, 0);
   assert.equal(bad.stdout, "");
@@ -62,11 +65,11 @@ test("installed shell command sends only a matching warning and succeeds when ru
   const f = fixture(t);
   guard.install(f);
   guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
-  const command = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PreToolUse[0].hooks[0].command;
+  const command = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PostToolUse[0].hooks[0].command;
   const run = text => spawnSync("sh", ["-c", text], { input: '{"session_id":"sample"}', encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
   assert.match(JSON.parse(run(command).stdout).hookSpecificOutput.additionalContext, /8\.00/);
   guard.install({ ...f, executable: path.join(f.root, "missing executable") });
-  const missing = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PreToolUse[0].hooks[0].command;
+  const missing = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PostToolUse[0].hooks[0].command;
   assert.equal(run(missing).status, 0);
 });
 
@@ -94,8 +97,8 @@ test("undo restores untouched settings bytes or removes the file it created", t 
 test("Windows hook launcher uses a fail-open command accepted by both shells", t => {
   const f = fixture(t);
   guard.install({ ...f, platform: "win32" });
-  const command = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PreToolUse[0].hooks[0].command;
-  assert.match(command, /^powershell .*; exit 0 # usage-harbor-spend-warning$/);
+  const command = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PostToolUse[0].hooks[0].command;
+  assert.match(command, /^powershell .*; exit 0 # usage-harbor-spend-warning [a-f0-9]{32}$/);
   assert.doesNotMatch(command, /\|\|/);
   assert.match(fs.readFileSync(path.join(f.dataDir, "spend-warning", "usage-harbor-spend-warning.ps1"), "utf8"), /exit 0/);
 });
@@ -393,4 +396,97 @@ test("config deletion failure leaves cleanup visible and retryable", t => {
   assert.equal(guard.status(f).installed, false);
   assert.equal(guard.status(f).cleanupPending, true);
   assert.equal(guard.uninstall(f).cleanupPending, false);
+});
+
+test("both post-tool hooks continue on failure and keep unrelated hooks", t => {
+  const f = fixture(t);
+  const file = path.join(f.claudeDir, "settings.json");
+  const other = { hooks: {
+    PreToolUse: [{ hooks: [{ type: "command", command: "printf before" }] }],
+    PostToolUse: [{ hooks: [{ type: "command", command: "printf success" }] }],
+    PostToolUseFailure: [{ hooks: [{ type: "command", command: "printf failure" }] }],
+  } };
+  fs.writeFileSync(file, JSON.stringify(other));
+  guard.install(f);
+  const settings = JSON.parse(fs.readFileSync(file));
+  for (const event of ["PostToolUse", "PostToolUseFailure"]) {
+    const hook = settings.hooks[event][1].hooks[0];
+    assert.equal(hook.onFailure, "continue");
+    assert.equal(hook.async, true);
+  }
+  assert.deepEqual(settings.hooks.PreToolUse, other.hooks.PreToolUse);
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  for (const event of ["PostToolUse", "PostToolUseFailure"]) {
+    const run = spawnSync(process.execPath, [f.script, config], { input: JSON.stringify({ session_id: "sample", hook_event_name: event }), encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+    const output = JSON.parse(run.stdout);
+    assert.equal(run.status, 0);
+    assert.equal(output.hookSpecificOutput.hookEventName, event);
+    assert.match(output.systemMessage, /8\.00/);
+    assert.equal(Object.hasOwn(output, "decision"), false);
+    assert.notEqual(output.continue, false);
+  }
+  guard.uninstall(f);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), other);
+});
+
+test("an interrupted install cannot record from an uncommitted generation", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  bridge.install(f);
+  const command = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).statusLine.command;
+  const code = 'const bridge = require(process.argv[1]); bridge.saveSettings = () => process.exit(91); require(process.argv[2]).install(JSON.parse(process.argv[3]))';
+  const interrupted = spawnSync(process.execPath, ["-e", code, path.resolve(__dirname, "../desktop/statusline.cjs"), f.script, JSON.stringify(f)], { env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  assert.equal(interrupted.status, 91);
+  const config = JSON.parse(fs.readFileSync(path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json")));
+  const input = JSON.stringify({ session_id: "sample", cost: { total_cost_usd: 8 }, transcript_path: path.join(f.claudeDir, "projects", "sample", "sample.jsonl") });
+  const run = spawnSync("sh", ["-c", command], { input, encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  assert.equal(run.status, 0);
+  assert.doesNotMatch(run.stdout, /Usage Harbor:/);
+  const samples = path.join(config.dataDir, `samples-${config.folder}-${config.generation}`);
+  assert.deepEqual(fs.readdirSync(samples), []);
+  assert.equal(guard.status(f).cleanupPending, true);
+  assert.equal(guard.uninstall(f).cleanupPending, false);
+});
+
+test("statusline warns without a tool call and preserves the previous line", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const file = path.join(f.claudeDir, "settings.json");
+  fs.writeFileSync(file, JSON.stringify({ statusLine: { type: "command", command: "printf 'existing line\\n'" } }));
+  bridge.install(f);
+  guard.install(f);
+  const command = JSON.parse(fs.readFileSync(file)).statusLine.command;
+  const run = cost => spawnSync("sh", ["-c", command], { input: JSON.stringify({ session_id: "sample", cost: { total_cost_usd: cost }, transcript_path: path.join(f.claudeDir, "projects", "sample", "sample.jsonl") }), encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  const below = run(1);
+  assert.match(below.stdout, /existing line/);
+  assert.doesNotMatch(below.stdout, /Usage Harbor:/);
+  const above = run(8);
+  assert.equal(above.status, 0);
+  assert.match(above.stdout, /existing line/);
+  assert.match(above.stdout, /Usage Harbor:.*8\.00/);
+});
+
+test("upgrading and undoing removes the old marked pre-tool hook without restoring it", t => {
+  const f = fixture(t);
+  const file = path.join(f.claudeDir, "settings.json");
+  const unrelated = { type: "command", command: "printf other" };
+  const legacy = { type: "command", command: "false # usage-harbor-spend-warning" };
+  fs.writeFileSync(file, JSON.stringify({ hooks: { PreToolUse: [{ hooks: [unrelated, legacy] }] }, model: "sample" }));
+  guard.install(f);
+  const updated = JSON.parse(fs.readFileSync(file));
+  assert.deepEqual(updated.hooks.PreToolUse[0].hooks, [unrelated]);
+  for (const event of ["PostToolUse", "PostToolUseFailure"]) assert.equal(updated.hooks[event][0].hooks[0].onFailure, "continue");
+  guard.uninstall(f);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), { hooks: { PreToolUse: [{ hooks: [unrelated] }] }, model: "sample" });
+});
+
+test("an async hook with an unfinished input exits successfully on its own", async t => {
+  const f = fixture(t);
+  guard.install(f);
+  const { spawn } = require("node:child_process");
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const child = spawn(process.execPath, [f.script, config], { env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  const result = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", code => resolve(code)); });
+  assert.equal(result, 0);
 });
