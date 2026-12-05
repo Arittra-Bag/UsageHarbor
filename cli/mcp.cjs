@@ -22,9 +22,11 @@ function day(date) {
   return `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
 }
 const missingFields = ["missingInput", "missingCached", "missingOutput"];
+const componentFields = ["cacheWrite", "cacheWrite1h", "reasoning"];
 function safeUsage(row) {
   const result = { day: validDate(row.day) ? row.day : null, tool: safeTool(row.tool), model: safeModel(row.model), input: number(row.input), cached: number(row.cached), output: number(row.output), cost: number(row.cost), unpriced: number(row.unpriced), partial: row.partial === true };
   for (const field of missingFields) if (Number.isSafeInteger(row[field]) && row[field] > 0) result[field] = row[field];
+  for (const field of componentFields) if (number(row[field]) !== null && row[field] > 0) result[field] = row[field];
   return result;
 }
 function aggregateUsage(rows, name) {
@@ -33,7 +35,7 @@ function aggregateUsage(rows, name) {
     const key = name === "top_models" ? JSON.stringify(row.model) : JSON.stringify([row.day, row.tool, row.model]);
     const item = totals.get(key) ?? { ...(name === "top_models" ? {} : { day: row.day, tool: row.tool }), model: row.model, input: 0, cached: 0, output: 0, cost: null, unpriced: 0, partial: false };
     for (const field of ["input", "cached", "output", "unpriced"]) item[field] += row[field] ?? 0;
-    for (const field of missingFields) if (row[field]) item[field] = (item[field] ?? 0) + row[field];
+    for (const field of [...missingFields, ...componentFields]) if (row[field]) item[field] = (item[field] ?? 0) + row[field];
     if (row.cost !== null) item.cost = (item.cost ?? 0) + row.cost;
     item.partial = item.cost !== null && item.unpriced > 0;
     totals.set(key, item);
