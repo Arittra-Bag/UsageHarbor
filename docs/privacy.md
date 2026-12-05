@@ -138,7 +138,7 @@ Usage Harbor sends two requests on its own. The price list goes at most once a d
 | Release check | `api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest` | A plain request with the user agent `UsageHarbor`. Nothing about your usage. It shows a notice, a menu item and one notification per version. It downloads and installs nothing by itself. | **Check for updates** under General in **Sources and settings** |
 | Update and restart | `github.com/Arittra-Bag/UsageHarbor/releases/download/`, the release on offer, which GitHub serves from its own file host | Two plain downloads with the user agent `UsageHarbor`: the installer for your computer and the release's `SHA256SUMS.txt`. Nothing about your usage. Only when you click **Update and restart**. A file whose checksum does not match is deleted and nothing is installed. | None. It runs only on your click. Where it is not offered, **Download** opens the installer in your browser instead. |
 
-Five more features can reach the network, and only after you set them up.
+Optional features can reach the network after you set them up.
 
 | Feature | Where it goes | What it sends | Setting |
 | --- | --- | --- | --- |

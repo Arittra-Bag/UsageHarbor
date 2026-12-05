@@ -46,7 +46,7 @@ Usage Harbor is a free desktop app for macOS, Windows and Linux. It reads the us
 4. **It analyzes cost locally.** As it reads, Overview shows active sessions (**Active now**), Pareto 80/20 + Gini concentration across models and worktree-rolled-up projects, and spend across 45 AI coding tools at public API prices.
 5. **It stays out of the way.** Close the window and it keeps running in the menu bar or tray, displaying today's spend, binding limit %, or both.
 
-Everything stays on your computer. It stores token counts, never prompts or answers. [docs/privacy.md](docs/privacy.md) lists every file it reads and every request it can make.
+Usage stays on your computer unless you turn on phone view. That optional view shares monthly tool totals on a private network you select. It stores token counts, never prompts or answers. [docs/privacy.md](docs/privacy.md) lists every file it reads and every request it can make.
 
 <p align="center">
   <picture>
@@ -284,6 +284,7 @@ Tools that keep a database instead of log files, such as OpenCode, are not synce
 - Logs and databases are opened read only. Only token counts, model, time, folder name, branch and session id are stored, never prompts, answers, tool output or keys. The organization or account id a call was billed to is kept only as a short hash. The relay keeps the last four characters of a key to tell keys apart.
 - No account, no telemetry and no keychain prompts. Usage Harbor never uses the OS keychain and never opens a tool's `auth.json` or other login file. A key that sits inside `.claude.json` is dropped in memory and never stored or sent.
 - The relay listens on 127.0.0.1 only, refuses other host names and any browser origin, and blocks OpenAI organization endpoints. Do not expose its port on a network or through a tunnel.
+- Phone view is off by default. If you turn it on and select a private network, a session link lets devices on that subnet read monthly tool totals. The connection is unencrypted, and private networks can include VPNs or routed networks. Use it only on a network you trust.
 - The window loads only local files under a strict content policy, with the spellchecker off so it never downloads dictionaries.
 - Two requests go out on their own: the daily price list from GitHub, and a check of the latest release through the GitHub API when the app starts, every hour and when the computer wakes. The check only shows a notice. The new installer and its `SHA256SUMS.txt` are downloaded from the GitHub release only when you click **Update and restart**. **Update daily** and **Check for updates** turn the two checks off.
 - **Remote servers** is off until you add a server. Then Usage Harbor runs your own `ssh` to that server only, copies usage logs from it to this computer and sends your usage to no one. See [Remote servers over SSH](#remote-servers-over-ssh).
@@ -351,7 +352,7 @@ macOS builds are ad hoc signed without notarization, and Windows builds are unsi
 <details>
 <summary><b>Does it send my data anywhere?</b></summary>
 <br>
-No. Your usage stays on your computer, and prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and an hourly release check, and you can turn both off. The relay, the OpenAI Admin key and the Codex check only talk to the providers you already use, and only when you set them up. A server you add under Remote servers is reached with your own ssh, and only to copy its usage logs to this computer. Those copies are whole log files that can hold the prompts the tool saved, and Remove deletes them. <a href="docs/privacy.md">docs/privacy.md</a> has the full list.
+Your usage stays on your computer unless you turn on phone view and select a private network. Then devices on that subnet with the session link can read monthly tool totals. Phone view is off by default and its connection is unencrypted. Prompts and answers are never stored. The only requests it makes on its own are the daily price list from GitHub and an hourly release check, and you can turn both off. The relay, the OpenAI Admin key and the Codex check only talk to the providers you already use, and only when you set them up. A server you add under Remote servers is reached with your own ssh, and only to copy its usage logs to this computer. Those copies are whole log files that can hold the prompts the tool saved, and Remove deletes them. <a href="docs/privacy.md">docs/privacy.md</a> has the full list.
 </details>
 
 <details>
