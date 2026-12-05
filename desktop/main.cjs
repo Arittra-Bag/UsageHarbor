@@ -461,9 +461,6 @@ function readStatusline() {
   const key = JSON.stringify(waiting);
   if (key === statuslineSeen) return;
   statuslineSeen = key;
-  for (const reading of waiting) {
-    try { spendWarning.record(directory, reading); } catch {}
-  }
   const latest = waiting.at(-1);
   statuslineNote = latest.hasRateLimits === false && latest.costUsd > 0
     ? "Your latest Claude Code session reported no plan limits, so it may be billed to an API key. Check whether ANTHROPIC_API_KEY is set where you start Claude Code."
@@ -960,7 +957,7 @@ async function initialize() {
     if (typeof on !== "boolean") throw new Error("Unknown statusline choice.");
     // Only that folder's settings.json changes.
     const options = { claudeDir: bridgeHome(id).dir, dataDir: directory, platform: process.platform };
-    const result = on ? statusline.install(options) : statusline.uninstall(options);
+    const result = on ? statusline.install(options) : spendWarning.uninstallBridge(options);
     refreshSummary();
     notify();
     // The module reports a refused change instead of throwing, so the window must not show it as done.

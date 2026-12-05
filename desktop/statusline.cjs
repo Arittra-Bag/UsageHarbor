@@ -1,8 +1,8 @@
 "use strict";
 // Opt-in bridge into the Claude Code status line: a tiny shell script saves the JSON Claude Code passes on stdin
 // for the app and prints one short line. Install and uninstall edit the user's settings.json with great care.
-const { createHash } = require("node:crypto");
-const { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
+const { createHash, randomUUID } = require("node:crypto");
+const { closeSync, constants, existsSync, fstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
 const { join, resolve, dirname, basename } = require("node:path");
 
 const MARKER = "usage-harbor-statusline";
@@ -22,6 +22,8 @@ if [ -n "$input" ]; then
   tmp="$dir/latest$key.json.$$"
   if printf '%s' "$input" > "$tmp"; then mv -f "$tmp" "$dir/latest$key.json" || rm -f "$tmp"; fi
 fi
+capture="$dir/../spend-warning/capture-$1.sh"
+if [ -n "$1" ] && [ -f "$capture" ]; then printf '%s' "$input" | sh "$capture" >/dev/null 2>&1; fi
 prev="$dir/previous-$1.txt"
 if [ -n "$1" ] && [ -s "$prev" ]; then
   if command -v bash >/dev/null; then run=bash; else run=sh; fi
@@ -60,6 +62,10 @@ try {
     [IO.File]::WriteAllText($tmp, $raw, $utf8)
     if (Test-Path -LiteralPath $dest) { [IO.File]::Replace($tmp, $dest, $null) } else { [IO.File]::Move($tmp, $dest) }
   }
+} catch {}
+try {
+  $capture = Join-Path $dir ('../spend-warning/capture-' + $args[0] + '.ps1')
+  if ($args[0] -and (Test-Path -LiteralPath $capture)) { $raw | & powershell -NoProfile -ExecutionPolicy Bypass -File $capture | Out-Null }
 } catch {}
 try {
   $prev = Join-Path $dir ('previous-' + $args[0] + '.txt')
@@ -141,15 +147,30 @@ function readLatest(dataDir, now = Date.now()) {
   });
 }
 
-function writeAtomic(file, text, mode) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, text, mode === undefined ? undefined : { mode });
+function writeAtomic(file, text, mode, beforeRename) {
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  let fd;
+  let created = false;
   try {
+    fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), mode ?? 0o600);
+    created = true;
+    writeFileSync(fd, text);
+    closeSync(fd);
+    fd = undefined;
+    if (beforeRename) beforeRename();
     renameSync(tmp, file);
-  } catch (error) {
-    rmSync(tmp, { force: true });
-    throw error;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+    if (created) rmSync(tmp, { force: true });
   }
+}
+
+function readBackup(file) {
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+  try {
+    if (!fstatSync(fd).isFile()) throw new Error("The backup is not a regular file.");
+    return readFileSync(fd);
+  } finally { closeSync(fd); }
 }
 
 // The line the script prints while it is fresh. With claudeDir it is that folder's own line, named by the id its
@@ -220,7 +241,11 @@ const digest = text => createHash("sha256").update(text).digest("hex");
 function saveSettings(settingsFile, settings, text, data = settingsText(settings, text)) {
   const target = text === null ? settingsFile : realpathSync(settingsFile);
   const mode = text === null ? undefined : statSync(target).mode & 0o777;
-  writeAtomic(target, data, mode);
+  writeAtomic(target, data, mode, () => {
+    let current = null;
+    try { current = readFileSync(target, "utf8"); } catch (error) { if (error.code !== "ENOENT") throw error; }
+    if (current !== text) throw new Error("Settings changed while saving. Try again.");
+  });
 }
 
 const isOurs = statusLine => typeof statusLine?.command === "string" && statusLine.command.includes(MARKER);
@@ -239,6 +264,14 @@ function readState(file) {
     return JSON.parse(readFileSync(file, "utf8"));
   } catch {
     return null;
+  }
+}
+
+function readBackupState(file) {
+  try { return JSON.parse(readBackup(file).toString("utf8")); }
+  catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return null;
+    throw error;
   }
 }
 
@@ -269,7 +302,7 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
     // statusline from the backup when this folder has none, so undo and chaining still work.
     if (settings.statusLine.command !== ours) {
       if (!existsSync(p.state)) {
-        const backup = readState(p.settingsFile + ".usage-harbor-backup");
+        const backup = readBackupState(p.settingsFile + ".usage-harbor-backup");
         const previous = backup && Object.hasOwn(backup, "statusLine") && !isOurs(backup.statusLine) ? backup.statusLine : null;
         writeAtomic(p.state, JSON.stringify({ settingsFile: p.settingsFile, had: previous !== null, previous }));
         if (typeof previous?.command === "string" && previous.command.trim()) writeAtomic(p.previous, previous.command);
@@ -294,7 +327,7 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
   else rmSync(p.previous, { force: true });
 
   // A fresh backup on every fresh install, so undo never falls back to a statusline from an older install.
-  if (text !== null) copyFileSync(p.settingsFile, backup);
+  if (text !== null) writeAtomic(backup, Buffer.from(text), 0o600);
   else mkdirSync(claudeDir, { recursive: true });
   saveSettings(p.settingsFile, settings, text, data);
   return status({ claudeDir, dataDir });
@@ -310,14 +343,14 @@ function uninstall({ claudeDir, dataDir }) {
   if (text !== null && isOurs(settings.statusLine)) {
     const untouched = state?.wrote === digest(text);
     if (!state) {
-      const backup = readState(backupFile);
+      const backup = readBackupState(backupFile);
       state = backup && Object.hasOwn(backup, "statusLine") && !isOurs(backup.statusLine) ? { had: true, previous: backup.statusLine } : { had: false };
     }
     if (state.had) settings.statusLine = state.previous;
     else delete settings.statusLine;
     // Nothing else changed since the install: the file it made goes, and an older file comes back byte for byte.
     if (untouched && state.created) rmSync(realpathSync(p.settingsFile));
-    else if (untouched && existsSync(backupFile) && !state.created) saveSettings(p.settingsFile, settings, text, readFileSync(backupFile));
+    else if (untouched && existsSync(backupFile) && !state.created) saveSettings(p.settingsFile, settings, text, readBackup(backupFile));
     else saveSettings(p.settingsFile, settings, text);
   }
   rmSync(p.state, { force: true });
@@ -328,4 +361,4 @@ function uninstall({ claudeDir, dataDir }) {
   return status({ claudeDir, dataDir });
 }
 
-module.exports = { status, install, uninstall, readLatest, lastSeen, writeLine, normalizePayload, realPath, readSettings, saveSettings, MARKER };
+module.exports = { status, install, uninstall, readLatest, lastSeen, writeLine, normalizePayload, realPath, readSettings, saveSettings, writeAtomic, readBackup, MARKER };

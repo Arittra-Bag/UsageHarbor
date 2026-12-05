@@ -2116,7 +2116,7 @@ function renderStatusline() {
       const place = folder.isDefault ? "the default folder" : `the ${folder.label} folder`;
       button.addEventListener("click", () => void act(button, () => harbor.setStatusline(!folder.installed, folder.id), !folder.installed
         ? `Added the limits line to Claude Code in ${place}. Real numbers arrive the next time it runs.`
-        : `Removed the limits line from ${place}. Its statusline is back to how it was.`).then(() => refocus(button.dataset.key)));
+        : `Removed the limits line and any session warning from ${place}. Its statusline is back to how it was.`).then(() => refocus(button.dataset.key)));
       item.append(swatch("claude-code"), body, button);
       return item;
     }));
