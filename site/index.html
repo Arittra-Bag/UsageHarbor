@@ -11,7 +11,8 @@
     />
     <title>Usage Harbor: one local cockpit for every AI coding tool</title>
     <link rel="canonical" href="https://usage-harbor.vercel.app/" />
-    <link rel="icon" href="/favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="icon" href="favicon.ico" sizes="16x16 32x32 48x48" />
+    <link rel="icon" href="usage-harbor.png" type="image/png" />
     <meta property="og:type" content="website" />
     <meta property="og:site_name" content="Usage Harbor" />
     <meta property="og:url" content="https://usage-harbor.vercel.app/" />
@@ -44,10 +45,11 @@
   </head>
   <body>
     <div class="ambient-flow" aria-hidden="true"></div>
+    <canvas class="wave-flow" id="wave-flow" aria-hidden="true"></canvas>
     <header class="site-header">
       <div class="wrap header-inner">
         <a class="brand" href="#top" aria-label="Usage Harbor home">
-          <svg class="brand-mark" width="28" height="28" viewBox="0 0 26 26" aria-hidden="true"><rect class="brand-tile" width="26" height="26" rx="6" /><circle class="brand-dot" cx="18.5" cy="7.5" r="2.8" /><path d="M5 15.5c2.2-2 4.3-2 6.5 0s4.3 2 6.5 0" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" /><path d="M5 20c2.2-2 4.3-2 6.5 0s4.3 2 6.5 0" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="1.9" stroke-linecap="round" /></svg>
+          <img class="brand-mark" src="usage-harbor.png" width="28" height="28" alt="" />
           Usage Harbor
         </a>
         <span class="tag">v2.2.0</span>
@@ -59,16 +61,15 @@
           <a href="#install">Install</a>
         </nav>
         <div class="header-actions">
-          <div class="site-theme" id="site-theme-toggle" role="group" aria-label="Site appearance">
-            <button type="button" data-site-theme="light" aria-label="Light mode" aria-pressed="false">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-15.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2m-15.07 7.07 1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
-              <span class="theme-opt-label">Light</span>
-            </button>
-            <button type="button" data-site-theme="dark" aria-label="Dark mode" aria-pressed="false">
-              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
-              <span class="theme-opt-label">Dark</span>
-            </button>
-          </div>
+          <button class="theme-pill" id="site-theme-toggle" type="button" role="switch" aria-checked="false" aria-label="Toggle dark mode">
+            <span class="theme-thumb" aria-hidden="true"></span>
+            <span class="theme-slot theme-slot-sun" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><circle cx="12" cy="12" r="4"/><path d="M12 2v2M12 20v2m-7.07-15.07 1.41 1.41m11.32 11.32 1.41 1.41M2 12h2m16 0h2m-15.07 7.07 1.41-1.41m11.32-11.32 1.41-1.41"/></svg>
+            </span>
+            <span class="theme-slot theme-slot-moon" aria-hidden="true">
+              <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.1" stroke-linecap="round" stroke-linejoin="round"><path d="M12 3a6 6 0 0 0 9 9 9 9 0 1 1-9-9Z"/></svg>
+            </span>
+          </button>
           <a class="nav-gh" href="https://github.com/Arittra-Bag/UsageHarbor">
             <!-- GitHub's own mark, unchanged: Primer Octicons mark-github-16 at commit ea8e6bb, MIT License, Copyright (c) GitHub Inc. -->
             <svg width="16" height="16" viewBox="0 0 16 16" aria-hidden="true"><path d="M6.766 11.328c-2.063-.25-3.516-1.734-3.516-3.656 0-.781.281-1.625.75-2.188-.203-.515-.172-1.609.063-2.062.625-.078 1.468.25 1.968.703.594-.187 1.219-.281 1.985-.281.765 0 1.39.094 1.953.265.484-.437 1.344-.765 1.969-.687.218.422.25 1.515.046 2.047.5.593.766 1.39.766 2.203 0 1.922-1.453 3.375-3.547 3.64.531.344.89 1.094.89 1.954v1.625c0 .468.391.734.86.547C13.781 14.359 16 11.53 16 8.03 16 3.61 12.406 0 7.984 0 3.563 0 0 3.61 0 8.031a7.88 7.88 0 0 0 5.172 7.422c.422.156.828-.125.828-.547v-1.25c-.219.094-.5.156-.75.156-1.031 0-1.64-.562-2.078-1.609-.172-.422-.36-.672-.719-.719-.187-.015-.25-.093-.25-.187 0-.188.313-.328.625-.328.453 0 .844.281 1.25.86.313.452.64.655 1.031.655s.641-.14 1-.5c.266-.265.47-.5.657-.656" /></svg>
@@ -125,10 +126,6 @@
                 <button type="button" role="tab" id="shot-tab-overview" aria-selected="true" data-shot="overview">Overview</button>
                 <button type="button" role="tab" id="shot-tab-limits" aria-selected="false" tabindex="-1" data-shot="limits">Plan limits</button>
                 <button type="button" role="tab" id="shot-tab-suggestions" aria-selected="false" tabindex="-1" data-shot="suggestions">Suggestions</button>
-              </div>
-              <div class="theme-toggle" role="group" aria-label="Preview appearance">
-                <button type="button" data-shot-theme="light" aria-pressed="true">Light</button>
-                <button type="button" data-shot-theme="dark" aria-pressed="false">Dark</button>
               </div>
             </div>
             <div class="window">
@@ -424,7 +421,7 @@ x-usage-harbor-client: <span class="c-acc">old-client-name</span></pre>
     <footer class="site-footer">
       <div class="wrap footer-inner">
         <a class="brand" href="#top">
-          <svg class="brand-mark" width="26" height="26" viewBox="0 0 26 26" aria-hidden="true"><rect class="brand-tile" width="26" height="26" rx="6" /><circle class="brand-dot" cx="18.5" cy="7.5" r="2.8" /><path d="M5 15.5c2.2-2 4.3-2 6.5 0s4.3 2 6.5 0" fill="none" stroke="#fff" stroke-width="1.9" stroke-linecap="round" /><path d="M5 20c2.2-2 4.3-2 6.5 0s4.3 2 6.5 0" fill="none" stroke="#fff" stroke-opacity=".75" stroke-width="1.9" stroke-linecap="round" /></svg>
+          <img class="brand-mark" src="usage-harbor.png" width="26" height="26" alt="" />
           Usage Harbor
         </a>
         <p class="footer-tagline">One lightweight local cockpit for AI coding usage. MIT licensed.</p>
