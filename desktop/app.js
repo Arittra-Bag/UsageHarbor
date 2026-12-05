@@ -2516,6 +2516,10 @@ async function openExportSheet() {
   }
 }
 get("export-summary-btn").addEventListener("click", () => void openExportSheet());
+get("settings-export-weekly").addEventListener("click", event => void act(event.currentTarget, async () => {
+  const file = await harbor.exportWeeklyDigest();
+  if (file) say(`Saved weekly digest to ${tilde(file)}.`);
+}));
 get("settings-export-summary").addEventListener("click", () => void openExportSheet());
 get("export-copy-md").addEventListener("click", event => {
   const button = event.currentTarget;

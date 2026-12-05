@@ -2,6 +2,8 @@
 "use strict";
 const { homedir } = require("node:os");
 const { join } = require("node:path");
+const { writeFileSync } = require("node:fs");
+const { weeklyDigest } = require("../desktop/export.cjs");
 const query = require("../desktop/query.cjs");
 const { SOURCES } = require("../desktop/sources.cjs");
 
@@ -32,6 +34,17 @@ function dataDirectory() {
 function main(args) {
   const commands = { daily: query.daily, monthly: query.monthly, session: query.sessions, limits: query.limits };
   const command = args.shift();
+  if (command === "digest") {
+    if (!args.includes("--week") || args.some(arg => !["--week", "--html"].includes(arg)) || new Set(args).size !== args.length) throw new TypeError("Invalid arguments.");
+    const db = query.open(dataDirectory());
+    try {
+      const html = args.includes("--html");
+      const file = `usage-harbor-weekly-digest.${html ? "html" : "md"}`;
+      writeFileSync(file, weeklyDigest(db, { html }), { encoding: "utf8", flag: "wx" });
+      console.log(`Saved ${file}.`);
+    } finally { db.close(); }
+    return;
+  }
   if (!Object.hasOwn(commands, command)) throw new TypeError("Unknown command.");
   const { options, seen } = parseOptions(args);
   const db = query.open(dataDirectory());

@@ -108,4 +108,21 @@ function formatMarkdownSummary(report) {
   return lines.join("\n");
 }
 
-module.exports = { buildSummary, formatMarkdownSummary, formatJsonSummary };
+function weeklyDigest(db, { now = new Date(), html = false } = {}) {
+  const query = require("./query.cjs");
+  const day = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  const start = new Date(now);
+  start.setDate(start.getDate() - 6);
+  const since = day(start), until = day(now);
+  const rows = query.daily(db, { since, until });
+  const total = rows.reduce((sum, row) => ({ input: sum.input + row.input, cached: sum.cached + row.cached,
+    output: sum.output + row.output, cost: sum.cost + (row.cost ?? 0), unpriced: sum.unpriced + row.unpriced }),
+  { input: 0, cached: 0, output: 0, cost: 0, unpriced: 0 });
+  const lines = [`Usage Harbor weekly digest (${since} to ${until})`, `Input tokens: ${total.input}`,
+    `Cached tokens: ${total.cached}`, `Output tokens: ${total.output}`,
+    `Priced cost at API rates (USD): ${total.cost}`, `Unpriced calls: ${total.unpriced}`];
+  if (html) return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>${lines[0]}</title></head><body><h1>${lines[0]}</h1><ul>${lines.slice(1).map(line => `<li>${line}</li>`).join("")}</ul></body></html>\n`;
+  return `# ${lines[0]}\n\n${lines.slice(1).map(line => `- ${line}`).join("\n")}\n`;
+}
+
+module.exports = { buildSummary, formatMarkdownSummary, formatJsonSummary, weeklyDigest };

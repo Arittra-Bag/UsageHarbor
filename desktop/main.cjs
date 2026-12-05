@@ -1148,6 +1148,18 @@ async function initialize() {
   handler("install-update", () => installUpdate());
   handler("check-updates-now", () => checkForUpdate(0, { force: true }));
   handler("session-detail", (sessionId, source) => ledger.sessionDetail(sessionId, source));
+  handler("export-weekly-digest", async () => {
+    const { canceled, filePath } = await dialog.showSaveDialog(window, {
+      defaultPath: join(app.getPath("downloads"), "usage-harbor-weekly-digest.md"),
+      filters: [{ name: "Markdown", extensions: ["md"] }, { name: "HTML", extensions: ["html"] }],
+    });
+    if (canceled || !filePath) return null;
+    const db = require("./query.cjs").open(directory);
+    try {
+      writeFileSync(filePath, exporter.weeklyDigest(db, { html: filePath.toLowerCase().endsWith(".html") }), "utf8");
+    } finally { db.close(); }
+    return filePath;
+  });
   handler("export-summary", async (format = "markdown", span = 30, save = true) => {
     const kind = format === "json" ? "json" : "markdown";
     const days = [1, 7, 30, 90].includes(span) ? span : 30;
