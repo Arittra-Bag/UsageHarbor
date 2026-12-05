@@ -1,6 +1,7 @@
 "use strict";
 const http = require("node:http");
 const { randomBytes, timingSafeEqual } = require("node:crypto");
+const query = require("./query.cjs");
 
 const headers = {
   "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -39,6 +40,13 @@ function peerAllowed(peer, address, netmask) {
   if (address === "127.0.0.1") return peer === "127.0.0.1";
   const range = subnet(address, netmask), ip = ipv4(peer);
   return !!range && privateAddress(peer) && ip !== null && ((ip & range.mask) >>> 0) === range.network;
+}
+function monthlyData(db) {
+  return { monthly: query.monthly(db).map(({ month, tool, cost, tokens, unpriced, partial, missingInput, missingOutput }) => ({
+    month, tool, cost, tokens, unpriced, partial,
+    ...(missingInput !== undefined ? { missingInput } : {}),
+    ...(missingOutput !== undefined ? { missingOutput } : {})
+  })) };
 }
 function start({ address = "127.0.0.1", netmask, port = 0, data }) {
   if (address !== "127.0.0.1" && (!privateAddress(address) || !subnet(address, netmask))) throw new Error("Invalid local network address.");
@@ -98,4 +106,4 @@ function start({ address = "127.0.0.1", netmask, port = 0, data }) {
     server.listen(port, address, () => { server.removeListener("error", reject); resolve({ server, token, url: `http://${address}:${server.address().port}/?token=${token}` }); });
   });
 }
-module.exports = { start, headers, localInterfaces, peerAllowed };
+module.exports = { start, headers, localInterfaces, peerAllowed, monthlyData };
