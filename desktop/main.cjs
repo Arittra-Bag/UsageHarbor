@@ -1116,7 +1116,8 @@ async function initialize() {
       .map(m => ({ ...m, share: totalCost > 0 ? m.cost / totalCost : 0 }));
     return { cards: [planner.planHeadroom, planner.runway, planner.modelMix, planner.handoff, planner.cacheWaste]
       .map(card => card(opts)).filter(Boolean), pick: planner.autoPick(opts), models,
-      subagentSummary: { mainCost, subagentCost } };
+      subagentSummary: { mainCost, subagentCost },
+      branches: ledger.branchCosts(project, new Date(now - PLAN_DAYS * 86400000).toISOString(), new Date(now).toISOString()) };
   });
   // The Suggestions tab asks when it opens and again while it stays open, never on the refresh path. Local rows only.
   // Working them out reads 30 days of calls, so the answer is kept until the ledger, the prices, the alert marks, the

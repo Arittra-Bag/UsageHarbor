@@ -1101,6 +1101,7 @@ async function showProject(name) {
     };
     get("sheet-body").replaceChildren(
       ...(pick ? [planCard("", pick.lines, pick.tone, el("span", pick.tone === "quiet" ? "chip off" : "chip", pick.title ?? "Suggested"))] : []),
+      planCard("Branch costs, last 30 days", (plan.branches ?? []).map(branch => `${branch.branch || "No branch"}: ${money(branch.cost)}`)),
       ...PLAN_CARDS.map(renderCard));
   } catch (error) {
     if (wait.isConnected) get("sheet-body").replaceChildren(el("p", "error", errorText(error)));
