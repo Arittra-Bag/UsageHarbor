@@ -28,15 +28,19 @@ function report(name, args, db) {
     usedPercent: number(row.usedPercent), used: number(row.used), entitlement: number(row.entitlement), unlimited: row.unlimited === true, resetsAt: safeTime(row.resetsAt), readAt: safeTime(row.readAt), runOutAt: safeTime(row.runOutAt)
   }));
   const today = day(new Date());
-  const rows = query.daily(db, name === "usage_today" ? { since: today, until: today } : args).map(row => ({
-    day: validDate(row.day) ? row.day : null, tool: safeTool(row.tool), model: safeModel(row.model), input: number(row.input), cached: number(row.cached), output: number(row.output), cost: number(row.cost), unpriced: number(row.unpriced), partial: row.partial === true
-  }));
+  const missingFields = ["missingInput", "missingCached", "missingOutput"];
+  const rows = query.daily(db, name === "usage_today" ? { since: today, until: today } : args).map(row => {
+    const result = { day: validDate(row.day) ? row.day : null, tool: safeTool(row.tool), model: safeModel(row.model), input: number(row.input), cached: number(row.cached), output: number(row.output), cost: number(row.cost), unpriced: number(row.unpriced), partial: row.partial === true };
+    for (const field of missingFields) if (Number.isSafeInteger(row[field]) && row[field] > 0) result[field] = row[field];
+    return result;
+  });
   const unidentifiedModelRows = rows.filter(row => row.model === null).length;
   const totals = new Map();
   for (const row of rows) {
     const key = name === "top_models" ? JSON.stringify(row.model) : JSON.stringify([row.day, row.tool, row.model]);
     const item = totals.get(key) ?? { ...(name === "top_models" ? {} : { day: row.day, tool: row.tool }), model: row.model, input: 0, cached: 0, output: 0, cost: null, unpriced: 0, partial: false };
     for (const field of ["input", "cached", "output", "unpriced"]) item[field] += row[field] ?? 0;
+    for (const field of missingFields) if (row[field]) item[field] = (item[field] ?? 0) + row[field];
     if (row.cost !== null) item.cost = (item.cost ?? 0) + row.cost;
     item.partial = item.cost !== null && item.unpriced > 0;
     totals.set(key, item);
