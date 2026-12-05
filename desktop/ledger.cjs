@@ -538,13 +538,18 @@ function openLedger(filename) {
       const banked = !old?.revokedCheck && !("resetCredits" in value) && old?.resetCredits ? { resetCredits: old.resetCredits, resetsCheckedAt: old.resetsCheckedAt ?? old.observedAt } : {};
       const extraCheck = source === "codex" && reading.origin === "codex-check" && value.isDefault === false && value.account;
       const fallbackLog = extraCheck ? (old?.origin === "log" ? old : old?.fallbackLog) : null;
+      const defaultCheck = source === "codex" && reading.origin === "codex-check" && value.isDefault !== false
+        ? { ...value, at, ...reading } : old?.defaultCheck ?? (extraCheck && old?.origin === "codex-check" && old?.isDefault !== false
+          ? { origin: old.origin, at: old.at, observedAt: old.observedAt, seat: old.seat, plan: old.plan, windows: old.windows,
+            resetCredits: old.resetCredits } : null);
       const previousChecks = old?.extraChecks ?? (old?.extraCheckAccount && old?.origin === "codex-check"
         ? [{ account: old.extraCheckAccount, reading: old }] : []);
       const extraChecks = extraCheck ? [...previousChecks.filter(check => check.account !== value.account),
         { account: value.account, reading: { ...value, at, ...reading } }] : previousChecks;
       const revokedCheck = source === "codex" && reading.origin !== "codex-check" && old?.revokedCheck === true;
       const json = JSON.stringify({ ...banked, ...value, at, ...reading, ...(fallbackLog && { fallbackLog }),
-        ...(extraChecks.length && { extraChecks }), ...(revokedCheck && { revokedCheck }) });
+        ...(extraChecks.length && { extraChecks }), ...(defaultCheck && { defaultCheck }),
+        ...(old?.revokedExtraChecks?.length && { revokedExtraChecks: old.revokedExtraChecks }), ...(revokedCheck && { revokedCheck }) });
       // An added folder signed in to the default account's seat leaves that seat the default.
       const isDefault = value.isDefault !== false || Boolean(value.account && getSeatLimit.get(source, seat)?.isDefault);
       if (seat) putSeatLimit.run(source, seat, isDefault ? 1 : 0, json);
@@ -660,12 +665,19 @@ function openLedger(filename) {
   // One source's limit in its 1.x shape for the default account, plus bySeat with one live reading per account.
   function sourceLimit(source, nowMs) {
     const stored = storedLimits(source);
-    let live = stored.map(row => ({ ...row, limit: liveLimit(source, nowMs, row.value) })).filter(row => row.limit)
+    let live = stored.map(row => {
+      const values = source === "codex" && !row.value.revokedCheck
+        ? [row.value, ...(row.value.extraChecks ?? []).map(check => check.reading), ...(row.value.defaultCheck ? [row.value.defaultCheck] : [])] : [row.value];
+      const limit = values.map(value => liveLimit(source, nowMs, value)).filter(Boolean)
+        .reduce((best, item) => !best || item.at > best.at ? item : best, null);
+      return { ...row, limit };
+    }).filter(row => row.limit)
       .map(row => ({ ...row, limit: { ...row.limit, usedSince: usedSince(source, row, nowMs),
         ...(source === "codex" && row.value.account && row.value.seat === seatHash(`codex-folder:${row.value.account}`) ? { unverified: true } : {}) } }));
     if (source === "codex") {
+      const visibleSeats = new Set(live.map(row => row.value.seat));
       const checked = new Set(stored.flatMap(row => {
-        if (row.value.revokedCheck) return [];
+        if (row.value.revokedCheck || !visibleSeats.has(row.value.seat)) return [];
         const checks = row.value.extraChecks ?? (row.value.extraCheckAccount && row.value.origin === "codex-check"
           ? [{ account: row.value.extraCheckAccount, reading: row.value }] : []);
         return checks.filter(check => liveLimit(source, nowMs, check.reading)).map(check => check.account);
@@ -1211,20 +1223,27 @@ function openLedger(filename) {
       })]));
     },
     // A shared seat remains valid, but a revoked folder must no longer supply its anonymous log alias.
-    rebindCodexCheck(seat, oldAccount, newAccount) {
+    rebindCodexCheck(seat, oldAccount, newAccount, allowDefault = false) {
       const hash = seatHash(seat);
       const stored = hash && getSeatLimit.get("codex", hash);
       const value = stored && JSON.parse(stored.value);
-      if (!value) return;
+      if (!value) return false;
       const checks = value.extraChecks ?? (value.extraCheckAccount && value.origin === "codex-check"
         ? [{ account: value.extraCheckAccount, reading: value }] : []);
-      if (!checks.some(check => check.account === oldAccount)) return;
-      value.extraChecks = checks.filter(check => check.account !== oldAccount);
-      delete value.extraCheckAccount;
-      delete value.extraCheckAccounts;
-      delete value.lastExtraCheck;
-      if (value.account === oldAccount) value.account = newAccount ?? null;
-      putSeatLimit.run("codex", hash, stored.isDefault, JSON.stringify(value));
+      const remaining = checks.filter(check => check.account !== oldAccount);
+      const candidates = [...remaining.map(check => check.reading), ...(allowDefault && value.defaultCheck ? [value.defaultCheck] : [])];
+      const now = Date.now();
+      const selected = candidates.sort((a, b) => Number(Boolean(liveLimit("codex", now, b))) - Number(Boolean(liveLimit("codex", now, a)))
+        || String(b.at).localeCompare(String(a.at)))[0];
+      if (!selected) return false;
+      const { extraChecks, extraCheckAccount, extraCheckAccounts, lastExtraCheck, resetCredits, resetsCheckedAt, ...rest } = value;
+      const removed = checks.find(check => check.account === oldAccount)?.reading;
+      const next = { ...rest, ...selected, extraChecks: remaining,
+        ...(removed ? { revokedExtraChecks: [...(value.revokedExtraChecks ?? []), removed] } : {}) };
+      if (!allowDefault) delete next.defaultCheck;
+      if (next.account === oldAccount) next.account = newAccount ?? null;
+      putSeatLimit.run("codex", hash, stored.isDefault, JSON.stringify(next));
+      return true;
     },
     // Revoke only this folder's own check, retaining its earlier log and all historical rows.
     revokeCodexCheck(seat) {
@@ -1234,11 +1253,13 @@ function openLedger(filename) {
       const value = stored && JSON.parse(stored.value);
       if (!(value?.extraChecks?.length || value?.extraCheckAccount || value?.extraCheckAccounts?.length)) return;
       const { extraChecks, extraCheckAccounts, extraCheckAccount, lastExtraCheck, fallbackLog, resetCredits, resetsCheckedAt, ...rest } = value;
-      const next = { ...(value.origin === "codex-check" && fallbackLog ? fallbackLog : rest), revokedCheck: true };
+      const next = { ...(value.origin === "codex-check" && fallbackLog ? fallbackLog : rest),
+        ...(value.revokedExtraChecks?.length && { revokedExtraChecks: value.revokedExtraChecks }), revokedCheck: true };
       delete next.extraChecks;
       delete next.extraCheckAccounts;
       delete next.extraCheckAccount;
       delete next.lastExtraCheck;
+      delete next.defaultCheck;
       delete next.fallbackLog;
       delete next.resetCredits;
       delete next.resetsCheckedAt;
@@ -1270,9 +1291,12 @@ function openLedger(filename) {
         readings: (() => {
           const stored = storedLimits("codex");
           const revoked = new Set(stored.filter(row => row.value.revokedCheck).map(row => row.value.seat));
+          const revokedReadings = new Set(stored.flatMap(row => (row.value.revokedExtraChecks ?? []).flatMap(reading =>
+            limitWindows("codex", reading).map(window => JSON.stringify([row.value.seat, reading.at, window.name, window.usedPercent, window.resetsAt])))));
           return db.prepare(`SELECT source, name, used_percent AS usedPercent, resets_at AS resetsAt, seat, ${DEFAULT_ACCOUNT} AS mine, at, origin
             FROM limit_history WHERE at >= ? AND origin IS NOT 'claude-app' ORDER BY at`).all(since).flatMap(({ origin, ...row }) => {
-            if (row.source === "codex" && origin === "codex-check" && revoked.has(row.seat)) return [];
+            if (row.source === "codex" && origin === "codex-check" && (revoked.has(row.seat)
+              || revokedReadings.has(JSON.stringify([row.seat, row.at, row.name, row.usedPercent, row.resetsAt])))) return [];
             return every || row.mine ? [row] : [];
           });
         })(),

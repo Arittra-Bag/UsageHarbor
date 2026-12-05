@@ -693,8 +693,7 @@ function revokeExtraCodexCheck(folder) {
     || homes.some(home => home.kind === "codex" && home.isDefault && homeSeats.get(home.dir)?.seat === seat));
   const other = settings.extraFolders.find(item => item.id !== folder.id && item.source === "codex"
     && item.codexCheck === true && item.codexCheckBlocked !== true && item.codexCheckSeat === seat);
-  if (own || other) ledger.rebindCodexCheck(seat, folder.label, other?.label);
-  else ledger.revokeCodexCheck(seat);
+  if (!(own || other) || !ledger.rebindCodexCheck(seat, folder.label, other?.label, Boolean(own))) ledger.revokeCodexCheck(seat);
 }
 
 function runExtraCodexChecks() {

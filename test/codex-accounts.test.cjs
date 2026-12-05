@@ -236,7 +236,7 @@ test("an expired check leaves a fresh anonymous folder log unverified", t => {
   const limits = ledger.limits(new Date(now));
   assert.deepEqual(limits.codex.bySeat.map(row => [row.seat, row.windows[0].usedPercent, row.unverified]), [[synthetic, 60, true]]);
   assert.deepEqual([...new Set(ledger.plannerRows(new Date(now - 8 * 3600000).toISOString(), true).readings.map(row => row.seat))].sort(), [hash("fixture-first"), synthetic].sort());
-  assert.deepEqual(alertsToSend(limits, [50], {}, [["codex", "Codex"]]).send, []);
+  assert.deepEqual(alertsToSend(ledger.limits(new Date(now)), [50], {}, [["codex", "Codex"]]).send, []);
 });
 
 test("revocation keeps a newer same-seat log without check credits or history", t => {
@@ -277,7 +277,7 @@ test("two authorized folders sharing one seat suppress anonymous readings withou
   ledger.rebindCodexCheck(verified, "first", "second");
   const after = ledger.limits(new Date(now));
   assert.deepEqual(after.codex.bySeat.map(row => row.seat).sort(), [a, verified].sort());
-  assert.deepEqual(alertsToSend(after, [80], {}, [["codex", "Codex"]]).send, []);
+  assert.deepEqual(alertsToSend(ledger.limits(new Date(now)), [80], {}, [["codex", "Codex"]]).send, []);
 });
 
 test("an anonymous folder reading names the folder and says the account is unknown", () => {
@@ -307,7 +307,7 @@ test("a shared seat does not borrow freshness from another folder", t => {
   const limits = ledger.limits(new Date(now));
   assert.deepEqual(limits.codex.bySeat.map(row => row.seat).sort(), [seat, unknownA].sort());
   assert.equal(limits.codex.bySeat.find(row => row.seat === unknownA).unverified, true);
-  assert.deepEqual(alertsToSend(limits, [80], {}, [["codex", "Codex"]]).send, []);
+  assert.deepEqual(alertsToSend(ledger.limits(new Date(now)), [80], {}, [["codex", "Codex"]]).send, []);
 });
 
 test("a same-seat log does not erase a still-current folder check", t => {
@@ -382,4 +382,60 @@ test("verified planning and snapshot status exclude calls without a matching sea
   const rows = seatRows(data, "codex", "codex", { seat, account: "first", isDefault: false, verified: true });
   assert.equal(rows.calls.length, 2);
   assert.deepEqual(Array.from(rows.calls, row => row.seat), [seat, seat]);
+});
+
+test("revoking or blocking the latest shared check restores the other authorized value", t => {
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const runner = main.slice(main.indexOf("function blockExtraCodexFolder("), main.indexOf("\n// A symlinked folder"));
+  for (const blocked of [false, true]) {
+    const dir = mkdtempSync(join(tmpdir(), "harbor-shared-revocation-"));
+    const ledger = openLedger(join(dir, "ledger.sqlite"));
+    t.after(() => { ledger.close(); rmSync(dir, { recursive: true, force: true }); });
+    const now = Date.now(), seat = hash("fixture-shared");
+    const windows = usedPercent => [{ name: "5 hour", usedPercent, windowMinutes: 300, resetsAt: new Date(now + 3600000).toISOString() }];
+    const first = { id: "first", source: "codex", label: "first", path: join(dir, "first"), codexCheck: true, codexCheckSeat: seat };
+    const second = { id: "second", source: "codex", label: "second", path: join(dir, "second"), codexCheck: true, codexCheckSeat: seat };
+    ledger.setLimit("codex", { at: new Date(now - 120000).toISOString(), origin: "codex-check", seat: "fixture-shared", account: "second", isDefault: false, plan: "second-plan", windows: windows(20) });
+    ledger.setLimit("codex", { at: new Date(now - 60000).toISOString(), origin: "codex-check", seat: "fixture-shared", account: "first", isDefault: false, plan: "first-plan", windows: windows(90) });
+    assert.equal(ledger.limits(new Date(now)).codex.bySeat[0].windows[0].usedPercent, 90);
+    const context = { ledger, Date, resolve, homes: [], homeSeats: new Map(), settings: { codexCheck: false, extraFolders: [first, second] },
+      extraCodexRuns: new Map(), extraCodexStatus: new Map(), notify() {} };
+    context.saveSettings = change => { context.settings = { ...context.settings, ...change }; };
+    vm.runInNewContext(runner, context);
+    if (blocked) context.blockExtraCodexFolder(first, "codex-account-changed");
+    else context.revokeExtraCodexCheck(first);
+    const limit = ledger.limits(new Date(now)).codex.bySeat[0];
+    assert.equal(limit.windows[0].usedPercent, 20);
+    assert.deepEqual(alertsToSend(ledger.limits(new Date(now)), [80], {}, [["codex", "Codex"]]).send, []);
+    assert.deepEqual(ledger.plannerRows(new Date(now - 3600000).toISOString(), true).readings.map(row => row.usedPercent), [20]);
+  }
+});
+
+test("an expired latest check does not hide a shared live weekly check", t => {
+  const dir = mkdtempSync(join(tmpdir(), "harbor-shared-windows-"));
+  const ledger = openLedger(join(dir, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(dir, { recursive: true, force: true }); });
+  const now = Date.now(), seat = hash("fixture-shared"), anonymous = hash("codex-folder:second");
+  ledger.setLimit("codex", { at: new Date(now - 3 * 3600000).toISOString(), origin: "codex-check", seat: "fixture-shared", account: "second", isDefault: false,
+    windows: [{ name: "weekly", usedPercent: 20, windowMinutes: 10080, resetsAt: new Date(now + 86400000).toISOString() }] });
+  ledger.setLimit("codex", { at: new Date(now - 2 * 3600000).toISOString(), origin: "codex-check", seat: "fixture-shared", account: "first", isDefault: false,
+    windows: [{ name: "5 hour", usedPercent: 90, windowMinutes: 300, resetsAt: new Date(now - 3600000).toISOString() }] });
+  ledger.setLimit("codex", { at: new Date(now - 60000).toISOString(), origin: "log", seat: anonymous, account: "second", isDefault: false,
+    windows: [{ name: "weekly", usedPercent: 95, windowMinutes: 10080, resetsAt: new Date(now + 86400000).toISOString() }] });
+  const limits = ledger.limits(new Date(now));
+  assert.deepEqual(limits.codex.bySeat.map(row => [row.seat, row.windows[0].name, row.windows[0].usedPercent]), [[seat, "weekly", 20]]);
+  assert.deepEqual(alertsToSend(ledger.limits(new Date(now)), [80], {}, [["codex", "Codex"]]).send, []);
+});
+
+test("revoking an extra check restores a separately authorized default check", t => {
+  const dir = mkdtempSync(join(tmpdir(), "harbor-default-restore-"));
+  const ledger = openLedger(join(dir, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(dir, { recursive: true, force: true }); });
+  const now = Date.now(), seat = hash("fixture-shared");
+  const windows = usedPercent => [{ name: "5 hour", usedPercent, windowMinutes: 300, resetsAt: new Date(now + 3600000).toISOString() }];
+  ledger.setLimit("codex", { at: new Date(now - 120000).toISOString(), origin: "codex-check", seat: "fixture-shared", windows: windows(20) });
+  ledger.setLimit("codex", { at: new Date(now - 60000).toISOString(), origin: "codex-check", seat: "fixture-shared", account: "first", isDefault: false, windows: windows(90) });
+  assert.equal(ledger.rebindCodexCheck(seat, "first", null, true), true);
+  assert.equal(ledger.limits(new Date(now)).codex.bySeat[0].windows[0].usedPercent, 20);
+  assert.deepEqual(alertsToSend(ledger.limits(new Date(now)), [80], {}, [["codex", "Codex"]]).send, []);
 });
