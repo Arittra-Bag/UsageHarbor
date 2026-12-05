@@ -1421,8 +1421,9 @@ get("comparison-run").addEventListener("click", async () => {
   results.replaceChildren(el("p", "note", "Calculating price comparison…"));
   try {
     const data = await harbor.modelComparison(Number(get("comparison-range").value));
+    const coverage = `${count(data.calls)} eligible calls · ${count(data.snapshots)} session snapshots excluded · ${count(data.incomplete)} incomplete rows excluded`;
     if (!data.calls) {
-      results.replaceChildren(el("p", "note", data.omitted ? "No rows have complete input and output token counts in this range." : "No calls in this range."));
+      results.replaceChildren(el("p", "note", coverage));
     } else {
       const table = el("table", "roles");
       const head = el("tr");
@@ -1434,15 +1435,28 @@ get("comparison-run").addEventListener("click", async () => {
       const thead = el("thead");
       thead.append(head);
       const body = el("tbody");
-      for (const item of data.models) {
-        const row = el("tr");
-        row.append(el("td", null, item.model), el("td", "num", item.cost == null ? "No price" : money(item.cost)));
-        body.append(row);
-      }
+      let page = 0;
+      const previous = el("button", null, "Previous");
+      const next = el("button", null, "Next");
+      const pageLabel = el("span", "note");
+      const showPage = () => {
+        body.replaceChildren();
+        for (const item of data.models.slice(page * 50, (page + 1) * 50)) {
+          const row = el("tr");
+          row.append(el("td", null, item.model), el("td", "num", item.cost == null ? "No price" : money(item.cost)));
+          body.append(row);
+        }
+        previous.disabled = page === 0;
+        next.disabled = (page + 1) * 50 >= data.models.length;
+        pageLabel.textContent = `Page ${page + 1} of ${Math.max(1, Math.ceil(data.models.length / 50))}`;
+      };
+      previous.addEventListener("click", () => { page--; showPage(); });
+      next.addEventListener("click", () => { page++; showPage(); });
+      showPage();
       table.append(thead, body);
       const scroll = el("div", "scroll");
       scroll.append(table);
-      results.replaceChildren(el("p", "note", `${count(data.calls)} recorded rows${data.omitted ? ` · ${count(data.omitted)} excluded with incomplete token counts` : ""}`), scroll);
+      results.replaceChildren(el("p", "note", coverage), scroll, previous, pageLabel, next);
     }
   } catch (error) {
     results.replaceChildren(el("p", "note", errorText(error)));

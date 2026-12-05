@@ -1132,13 +1132,7 @@ async function initialize() {
     suggestionsKept = { key, value };
     return value;
   });
-  handler("model-comparison", days => {
-    if (![1, 7, 30, 90].includes(days)) throw new Error("Invalid comparison range.");
-    const now = Date.now();
-    const rows = ledger.comparisonRows(new Date(now - days * 86400000).toISOString(), new Date(now).toISOString());
-    const complete = rows.filter(row => Number.isFinite(row.input) && Number.isFinite(row.output));
-    return { calls: complete.length, omitted: rows.length - complete.length, models: require("./model-compare.cjs").compare(complete, catalog, ledger.prices()) };
-  });
+  handler("model-comparison", days => require("./model-compare.cjs").comparison(days, ledger, catalog));
   // A role table row's source page. Only those fixed addresses open, whatever the window passes.
   handler("open-source", url => {
     if (!ROLE_PAGES.has(url)) throw new Error("Unknown page.");
