@@ -6,6 +6,7 @@ const path = require('node:path');
 const { spawnSync } = require('node:child_process');
 const { importClaude } = require('../desktop/importers/claude.cjs');
 const { openLedger } = require('../desktop/ledger.cjs');
+const { createPricer } = require('../desktop/pricing.cjs');
 const query = require('../desktop/query.cjs');
 
 function availability({ pathValue = process.env.PATH || '', platform = process.platform, sandbox = '/usr/bin/sandbox-exec' } = {}) {
@@ -44,12 +45,21 @@ function differences(harbor, other) {
   });
 }
 
-async function run() {
-  const { tool, reason } = availability();
-  if (reason) {
-    console.log(`Skipped: ${reason}.`);
-    return null;
-  }
+function normalizeDaily(rows) {
+  if (!Array.isArray(rows)) throw new Error('Invalid daily report.');
+  const days = new Set();
+  return rows.map(row => {
+    const day = row?.date ?? row?.period;
+    if (row?.date !== undefined && row?.period !== undefined && row.date !== row.period) throw new Error('Conflicting daily dates.');
+    const parsed = typeof day === 'string' && /^\d{4}-\d{2}-\d{2}$/.test(day) ? Date.parse(`${day}T00:00:00.000Z`) : NaN;
+    if (!Number.isFinite(parsed) || new Date(parsed).toISOString().slice(0, 10) !== day) throw new Error('Invalid daily date.');
+    if (days.has(day)) throw new Error('Duplicate daily date.');
+    days.add(day);
+    return { ...row, date: day };
+  });
+}
+
+async function withFixture(compare) {
   const home = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harbor-parity-')));
   try {
     const folder = path.join(home, '.claude', 'projects', 'fixture');
@@ -63,7 +73,10 @@ async function run() {
     })).join('\n') + '\n';
     fs.writeFileSync(path.join(folder, 'fixture.jsonl'), lines);
     const ledger = openLedger(path.join(home, 'usage.sqlite'));
-    try { await importClaude({ home, env: {}, state: {}, commit: batch => ledger.commitImport(batch) }); }
+    try {
+      ledger.setPricer(createPricer());
+      await importClaude({ home, env: {}, state: {}, commit: batch => ledger.commitImport(batch) });
+    }
     finally { ledger.close(); }
     const db = query.open(home);
     let harbor;
@@ -81,6 +94,17 @@ async function run() {
       db.close();
       if (previousZone === undefined) delete process.env.TZ; else process.env.TZ = previousZone;
     }
+    return await compare({ home, harbor });
+  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+}
+
+async function run() {
+  const { tool, reason } = availability();
+  if (reason) {
+    console.log(`Skipped: ${reason}.`);
+    return null;
+  }
+  return withFixture(async ({ home, harbor }) => {
     const profile = `(version 1) (deny default) (allow process*) (allow sysctl-read) (allow file-read* (subpath "/usr") (subpath "/System") (subpath "/opt") (subpath "/bin") (literal "/private/etc/localtime") (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom") (subpath ${JSON.stringify(home)})) (allow file-write* (subpath ${JSON.stringify(home)}) (literal "/dev/null")) (deny file-read* (subpath ${JSON.stringify(os.userInfo().homedir)})) (deny network*)`;
     const result = spawnSync('/usr/bin/sandbox-exec', ['-p', profile, tool, 'daily', '--json', '--offline'], {
       cwd: home, encoding: 'utf8', timeout: 60000, maxBuffer: 4 * 1024 * 1024,
@@ -88,13 +112,13 @@ async function run() {
     });
     if (result.error || result.status !== 0) throw new Error(`ccusage failed: ${result.error?.message || result.stderr || result.status}`);
     const report = JSON.parse(result.stdout);
-    if (!Array.isArray(report.daily) || report.daily.length !== 2 || harbor.length !== 2 ||
-        new Set(report.daily.map(row => row.date)).size !== 2) throw new Error('Expected two daily reports.');
-    const diff = differences(harbor, report.daily);
+    const daily = normalizeDaily(report.daily);
+    if (daily.length !== 2 || harbor.length !== 2) throw new Error('Expected two daily reports.');
+    const diff = differences(harbor, daily);
     console.log(diff.length ? JSON.stringify(diff, null, 2) : 'Synthetic daily totals match.');
     return diff;
-  } finally { fs.rmSync(home, { recursive: true, force: true }); }
+  });
 }
 
 if (require.main === module) run().then(diff => { if (diff?.length) process.exitCode = 1; }).catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { availability, differences, run };
+module.exports = { availability, differences, normalizeDaily, withFixture, run };
