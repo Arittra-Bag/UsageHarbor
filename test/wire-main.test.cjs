@@ -249,6 +249,7 @@ test("the main process wiring", async t => {
   const handlers = new Map();
   const events = new Map();
   const notices = [];
+  const noticeBodies = [];
   const checks = [];
   const options = [];
   const opened = [];
@@ -265,7 +266,7 @@ test("the main process wiring", async t => {
       isDestroyed() { return false; } isMinimized() { return false; } once() {} on() {} loadFile() {} show() {} focus() {} setBackgroundColor() {}
     },
     Menu: { setApplicationMenu() {}, buildFromTemplate: items => items },
-    Notification: class { static isSupported() { return true; } constructor(given) { this.given = given; } on() {} show() { notices.push(this.given.title); } },
+    Notification: class { static isSupported() { return true; } constructor(given) { this.given = given; } on() {} show() { notices.push(this.given.title); noticeBodies.push(this.given.body); } },
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on() {} },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); },
@@ -332,6 +333,19 @@ test("the main process wiring", async t => {
     // Only the usage key and the approved account fields are kept. Raw ids are stored as hashes.
     for (const secret of ["sk-never-kept", "org-home", "org-work", "acct-org-home"]) assert.ok(!stored().includes(secret), secret);
     assert.ok(!JSON.stringify(state).includes("org-home"));
+  });
+
+  await t.test("simultaneous forecast and threshold alerts share one notification per seat", async () => {
+    assert.equal(notices.length, 2);
+    assert.ok(noticeBodies.every(body => body.includes("At this pace it runs out") && body.includes("before it resets")));
+    const saved = JSON.parse(readFileSync(join(profile, "settings.json"), "utf8"));
+    assert.equal(Object.values(saved.alerted).filter(Boolean).length, 2);
+    assert.equal(Object.values(saved.runOutAlerted).filter(Boolean).length, 2);
+    assert.equal(state.settings.runOutAlert, true);
+    await call("set-setting", "runOutAlert", false);
+    assert.equal((await call("state", 30)).settings.runOutAlert, false);
+    await assert.rejects(call("set-setting", "runOutAlert", "no"), /Unknown setting/);
+    await call("set-setting", "runOutAlert", true);
   });
 
   await t.test("desktop app samples go to the seat with their org and keep its reset times, and an unknown org's never land", async () => {

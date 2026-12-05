@@ -80,3 +80,28 @@ test("run-out alerts are independent, once per window and respect the setting", 
   assert.equal(result.send.length, 1);
   assert.equal(alertsToSend(before, [], {}, LABELS, true, false).send.length, 0);
 });
+
+
+test("disabled run-out alerts track reset drift without marking unsent alerts", () => {
+  const limits = reset => ({ codex: { windows: [{ name: "weekly", usedPercent: 40,
+    resetsAt: `2026-12-04T${reset}:00.000Z`, runOutAt: "2026-12-04T14:00:00.000Z" }] } });
+  let sent = alertsToSend(limits("15:00"), [], {}, LABELS, true);
+  let unsent = { alerted: {} };
+  for (const reset of ["15:40", "16:20"]) {
+    sent = alertsToSend(limits(reset), [], sent.alerted, LABELS, true, false);
+    unsent = alertsToSend(limits(reset), [], unsent.alerted, LABELS, true, false);
+    assert.equal(sent.send.length, 0);
+    assert.equal(unsent.send.length, 0);
+  }
+  assert.equal(alertsToSend(limits("16:20"), [], sent.alerted, LABELS, true).send.length, 0);
+  assert.equal(alertsToSend(limits("16:20"), [], unsent.alerted, LABELS, true).send.length, 1);
+});
+
+
+test("run-out alerts track each seat separately", () => {
+  const window = { name: "weekly", usedPercent: 40, resetsAt: "2026-12-04T15:00:00.000Z", runOutAt: "2026-12-04T14:00:00.000Z" };
+  const limits = { codex: { seat: "first", bySeat: [{ seat: "first", windows: [window] }, { seat: "second", windows: [window] }] } };
+  const first = alertsToSend(limits, [], {}, LABELS, true);
+  assert.deepEqual(first.send.map(item => item.seat), ["first", "second"]);
+  assert.equal(alertsToSend(limits, [], first.alerted, LABELS, true).send.length, 0);
+});

@@ -639,7 +639,7 @@ function checkAlerts() {
       ? `At this pace it runs out ${when.format(new Date(limit.runOutAt))}, before it resets ${when.format(new Date(limit.resetsAt))}.`
       : `It resets ${when.format(new Date(limit.resetsAt))}.`);
   }
-  const runOutAlerted = settings.runOutAlert ? runOut.alerted : settings.runOutAlerted;
+  const runOutAlerted = runOut.alerted;
   if (JSON.stringify(alerted) !== JSON.stringify(settings.alerted) || JSON.stringify(runOutAlerted) !== JSON.stringify(settings.runOutAlerted)) {
     saveSettings({ alerted, runOutAlerted });
   }
