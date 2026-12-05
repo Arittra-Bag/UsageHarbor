@@ -148,3 +148,26 @@ test("By model keeps a model with no price, marked No price, and the empty state
   assert.match(js, /const calls = buckets\.reduce\(\(sum, b\) => sum \+ \(b\.calls \?\? 0\), 0\);/);
   assert.match(js, /const used = days\.filter\(d => d\.calls > 0\)\.length;/);
 });
+
+test("run-out switch exposes its checked state on render and change", () => {
+  assert.match(html, /<input type="checkbox" role="switch" checked aria-checked="true" id="run-out-alert">/);
+  const attributes = {};
+  const control = { checked: false, setAttribute(name, value) { attributes[name] = value; }, addEventListener(name, fn) { this.listener = fn; } };
+  const state = { settings: { runOutAlert: false }, limits: {} };
+  const calls = [];
+  const context = { state, get: () => control, document: { querySelectorAll: () => [] }, text() {},
+    harbor: { setSetting: (...args) => calls.push(args) }, act: (button, fn) => fn() };
+  const render = js.match(/const thresholdsOf = .*;\nfunction renderThresholds\(\) \{[\s\S]*?\n\}/)[0];
+  const listener = js.match(/get\("run-out-alert"\)\.addEventListener\("change", event => \{[\s\S]*?\n\}\);/)[0];
+  vm.runInNewContext(render + "\nrenderThresholds();\n" + listener, context);
+  assert.equal(control.checked, false);
+  assert.equal(attributes["aria-checked"], "false");
+  control.checked = true;
+  control.listener({ target: control });
+  assert.equal(attributes["aria-checked"], "true");
+  assert.deepStrictEqual(calls, [["runOutAlert", true]]);
+  state.settings.runOutAlert = false;
+  vm.runInNewContext("renderThresholds();", context);
+  assert.equal(control.checked, false);
+  assert.equal(attributes["aria-checked"], "false");
+});

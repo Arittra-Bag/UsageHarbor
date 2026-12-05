@@ -16,23 +16,27 @@ function alertsToSend(limits, thresholds, alerted, labels, runOut = false, enabl
     // bySeat holds one reading per account, the default account's among them. A limit without it is one reading.
     for (const { seat = null, windows, usedSince } of limit?.bySeat?.length ? limit.bySeat : [{ windows: limit?.windows ?? [], usedSince: limit?.usedSince }]) {
       for (const window of windows) {
-        if (window.usedPercent == null || !window.resetsAt) continue;
-        const resets = Date.parse(window.resetsAt);
-        if (!Number.isFinite(resets)) continue;
-        // The default account keeps the 1.x key whether or not its reading names a seat, so an upgrade does not
-        // repeat its alerts. The limit's own seat is the default account's.
-        const prefix = `${source}|${seat && seat !== limit.seat ? seat + "|" : ""}${window.name}|`;
-        const same = Object.keys(alerted ?? {}).find(key => key.startsWith(prefix) && Math.abs(Number(key.slice(prefix.length)) - resets) < SAME_WINDOW);
-        const level = !enabled ? 0 : runOut ? (!usedSince && Date.parse(window.runOutAt) < resets ? 1 : 0)
-          : levels.filter(threshold => window.usedPercent >= threshold).at(-1) ?? 0;
-        const before = same ? alerted[same] : 0;
-        // Saved under the newest reset time, so slow drift never adds up to a new window.
-        next[prefix + resets] = Math.max(before, level);
-        if (level > before) send.push({ source, label, seat, window, level, usedSince });
+        recordWindow({ source, label, seat, window, usedSince, defaultSeat: limit.seat }, { levels, alerted, next, send, runOut, enabled });
       }
     }
   }
   return { send, alerted: next };
+}
+
+function recordWindow({ source, label, seat, window, usedSince, defaultSeat }, { levels, alerted, next, send, runOut, enabled }) {
+  if (window.usedPercent == null || !window.resetsAt) return;
+  const resets = Date.parse(window.resetsAt);
+  if (!Number.isFinite(resets)) return;
+  // The default seat keeps the old key, so its alerts are not repeated after an upgrade.
+  const prefix = `${source}|${seat && seat !== defaultSeat ? seat + "|" : ""}${window.name}|`;
+  const same = Object.keys(alerted ?? {}).find(key => key.startsWith(prefix) && Math.abs(Number(key.slice(prefix.length)) - resets) < SAME_WINDOW);
+  let level = 0;
+  if (enabled && runOut && !usedSince && Date.parse(window.runOutAt) < resets) level = 1;
+  if (enabled && !runOut) level = levels.findLast(threshold => window.usedPercent >= threshold) ?? 0;
+  const before = same ? alerted[same] : 0;
+  // Saved under the newest reset time, so slow drift never adds up to a new window.
+  next[prefix + resets] = Math.max(before, level);
+  if (level > before) send.push({ source, label, seat, window, level, usedSince });
 }
 
 function alertBody({ window, usedSince }, when) {

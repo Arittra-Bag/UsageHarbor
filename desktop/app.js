@@ -2138,7 +2138,9 @@ function renderStatusline() {
 const thresholdsOf = () => state.settings?.alertThresholds ?? [80, 95];
 function renderThresholds() {
   const on = thresholdsOf();
-  get("run-out-alert").checked = state.settings?.runOutAlert ?? true;
+  const runOutAlert = get("run-out-alert");
+  runOutAlert.checked = state.settings?.runOutAlert ?? true;
+  runOutAlert.setAttribute("aria-checked", String(runOutAlert.checked));
   for (const chip of document.querySelectorAll("[data-threshold]")) chip.setAttribute("aria-pressed", String(on.includes(Number(chip.dataset.threshold))));
   const line = state.statusline ?? {};
   // An estimate has no percent, so it cannot cross a mark. A cached or statusline reading can.
@@ -2379,7 +2381,10 @@ get("open-release-notes").addEventListener("click", event => void act(event.curr
 get("install-update").addEventListener("click", () => void harbor.installUpdate().catch(() => {}).finally(refresh));
 for (const id of ["survey-answer", "settings-survey"]) get(id).addEventListener("click", event => void act(event.currentTarget, () => harbor.openSurvey()));
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
-get("run-out-alert").addEventListener("change", event => void act(null, () => harbor.setSetting("runOutAlert", event.target.checked)));
+get("run-out-alert").addEventListener("change", event => {
+  event.target.setAttribute("aria-checked", String(event.target.checked));
+  void act(null, () => harbor.setSetting("runOutAlert", event.target.checked));
+});
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {
     const value = Number(chip.dataset.threshold);

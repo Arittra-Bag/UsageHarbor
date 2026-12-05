@@ -636,7 +636,8 @@ function checkAlerts() {
     // An added Codex folder's seat has no organization label, so it goes by the folder's name.
     const found = seats.find(one => one.seat === seat);
     const name = found?.label ?? found?.account;
-    tell(`${label}${name && name !== "default" ? ` (${name})` : ""} ${limitName(limit.name)} limit at ${Math.round(limit.usedPercent)}%`, alertBody(alert, when));
+    const account = name && name !== "default" ? ` (${name})` : "";
+    tell(`${label}${account} ${limitName(limit.name)} limit at ${Math.round(limit.usedPercent)}%`, alertBody(alert, when));
   }
   const runOutAlerted = runOut.alerted;
   if (JSON.stringify(alerted) !== JSON.stringify(settings.alerted) || JSON.stringify(runOutAlerted) !== JSON.stringify(settings.runOutAlerted)) {
