@@ -51,10 +51,13 @@ test("existing importer branch fields fill missing metadata without changing tot
 
 test("project sheet shows branch costs and missing branch label", async () => {
   const stub = page();
-  stub.harbor.projectPlan = async () => ({ branches: [{ branch: "feature", cost: 2, unpriced: 1 }, { branch: null, cost: null, unpriced: 1 }, { branch: "free", cost: 0, unpriced: 0 }] });
+  stub.harbor.projectPlan = async () => ({ pick: { title: "Suggested", lines: ["Use this plan."] }, branches: [{ branch: "feature", cost: 2, unpriced: 1 }, { branch: null, cost: null, unpriced: 1 }, { branch: "free", cost: 0, unpriced: 0 }] });
   vm.runInNewContext(APP + "\n;globalThis.app.showProject = showProject;", stub.window);
   await stub.window.app.showProject("app");
   const textOf = node => [node.textContent || "", ...(node.children ?? []).map(textOf)].join(" ");
+  const cards = stub.get("sheet-body").children;
+  assert.equal(cards.filter(card => card.className === "plan-card").length, 6);
+  assert.equal(cards.filter(card => card.className === "branch-cost-card").length, 1);
   const text = textOf(stub.get("sheet-body"));
   assert.match(text, /Branch costs/);
   assert.match(text, /feature: \$2\.00/);

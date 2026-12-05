@@ -580,8 +580,8 @@ label.line { cursor: pointer; }
 .chip.via { margin-left: 2px; padding: 1px 8px; font-size: 11px; font-weight: 600; }
 .rank button.name { padding: 0; border: 0; background: none; text-align: left; }
 .rank button.name:hover > span:first-of-type { text-decoration: underline; }
-.plan-card { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
+:is(.plan-card, .branch-cost-card) { display: flex; flex-direction: column; gap: 6px; padding: 14px 16px; border: 1px solid var(--line); border-radius: 12px; background: var(--surface); }
 .plan-card.amber { box-shadow: inset 3px 0 0 var(--amber); }
-.plan-card h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink); }
+:is(.plan-card, .branch-cost-card) h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink); }
 .plan-card.amber h3 { color: var(--amber); }
-.plan-card p:not(.note) { font-size: 13px; }
+:is(.plan-card, .branch-cost-card) p:not(.note) { font-size: 13px; }
