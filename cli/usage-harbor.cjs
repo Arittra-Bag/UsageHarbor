@@ -5,10 +5,7 @@ const { join } = require("node:path");
 const query = require("../desktop/query.cjs");
 const { SOURCES } = require("../desktop/sources.cjs");
 
-function main(args) {
-  const commands = { daily: query.daily, monthly: query.monthly, session: query.sessions, limits: query.limits };
-  const command = args.shift();
-  if (!Object.hasOwn(commands, command)) throw new TypeError("Unknown command.");
+function parseOptions(args) {
   const options = {}, seen = new Set();
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
@@ -24,8 +21,20 @@ function main(args) {
     options[name] = value;
   }
   if (options.since && options.until && options.since > options.until) throw new TypeError("Invalid date range.");
-  const base = process.env.USAGE_HARBOR_DATA || process.env.USAGE_HARBOR_HOME || (process.platform === "darwin" ? join(homedir(), "Library", "Application Support", "Usage Harbor") : process.platform === "win32" ? join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "Usage Harbor") : join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "Usage Harbor"));
-  const db = query.open(base);
+  return { options, seen };
+}
+function dataDirectory() {
+  if (process.env.USAGE_HARBOR_DATA || process.env.USAGE_HARBOR_HOME) return process.env.USAGE_HARBOR_DATA || process.env.USAGE_HARBOR_HOME;
+  if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", "Usage Harbor");
+  if (process.platform === "win32") return join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "Usage Harbor");
+  return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "Usage Harbor");
+}
+function main(args) {
+  const commands = { daily: query.daily, monthly: query.monthly, session: query.sessions, limits: query.limits };
+  const command = args.shift();
+  if (!Object.hasOwn(commands, command)) throw new TypeError("Unknown command.");
+  const { options, seen } = parseOptions(args);
+  const db = query.open(dataDirectory());
   try {
     let rows = commands[command](db, options);
     if (command === "limits") rows = rows.filter(row => (!options.tool || ({ claude: "claude-code", codex: "codex", copilot: "copilot" })[row.provider] === options.tool) && (!options.since || localDay(row.readAt ?? row.end) >= options.since) && (!options.until || localDay(row.readAt ?? row.start) <= options.until));

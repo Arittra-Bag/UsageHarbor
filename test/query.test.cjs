@@ -175,3 +175,11 @@ test("stale readings do not present a run-out forecast as current", t => {
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).find(item => item.provider === "claude").runOutAt, null);
 });
+
+test("data directory override takes precedence over the application home", t => {
+  const { dir } = fixture(t);
+  const env = { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, USAGE_HARBOR_HOME: dir, NODE_NO_WARNINGS: "1" };
+  const args = [cli, "daily", "--json"];
+  assert.equal(spawnSync(process.execPath, args, { env }).status, 0);
+  assert.equal(spawnSync(process.execPath, args, { env: { ...env, USAGE_HARBOR_DATA: join(dir, "missing") } }).status, 1);
+});
