@@ -1,9 +1,8 @@
 "use strict";
 // Version 6-L holds the longest IPv4 pairing URL, with two equal Reed-Solomon blocks.
-function phoneQr(value) {
-  const bytes = new TextEncoder().encode(value);
-  if (bytes.length > 134) throw new Error("Phone link is too long.");
-  function pack() {
+let phoneQr;
+{
+  function pack(bytes) {
     const bits = [];
     const add = (n, count) => { for (let i = count - 1; i >= 0; i--) bits.push((n >>> i) & 1); };
     add(4, 4); add(bytes.length, 8); for (const byte of bytes) add(byte, 8);
@@ -14,27 +13,27 @@ function phoneQr(value) {
     for (let i = 0; data.length < 136; i++) data.push(i % 2 ? 17 : 236);
     return data;
   }
-  function addParity(data) {
-    function multiply(a, b) {
-      let result = 0;
-      while (b) {
-        if (b & 1) result ^= a;
-        b >>>= 1;
-        a <<= 1;
-        if (a & 256) a ^= 285;
-      }
-      return result;
+  function multiply(a, b) {
+    let result = 0;
+    while (b) {
+      if (b & 1) result ^= a;
+      b >>>= 1;
+      a <<= 1;
+      if (a & 256) a ^= 285;
     }
+    return result;
+  }
+  function addParity(data) {
     let polynomial = [1];
     let root = 1;
     for (let i = 0; i < 18; i++) {
-      const next = Array(polynomial.length + 1).fill(0);
+      const next = new Array(polynomial.length + 1).fill(0);
       for (let j = 0; j < polynomial.length; j++) { next[j] ^= polynomial[j]; next[j + 1] ^= multiply(polynomial[j], root); }
       polynomial = next; root = multiply(root, 2);
     }
     const blocks = [data.slice(0, 68), data.slice(68)];
     const checks = blocks.map(block => {
-      const remainder = Array(18).fill(0);
+      const remainder = new Array(18).fill(0);
       for (const byte of block) {
         const factor = byte ^ remainder.shift(); remainder.push(0);
         for (let i = 0; i < 18; i++) remainder[i] ^= multiply(polynomial[i + 1], factor);
@@ -47,7 +46,7 @@ function phoneQr(value) {
     return encoded;
   }
   function layout(encoded) {
-    const size = 41, matrix = Array.from({ length: size }, () => Array(size).fill(null));
+    const size = 41, matrix = Array.from({ length: size }, () => new Array(size).fill(null));
     function drawPatterns() {
       function set(x, y, on) { if (x >= 0 && y >= 0 && x < size && y < size) matrix[y][x] = on; }
       function finder(cx, cy) { for (let y = -4; y <= 4; y++) for (let x = -4; x <= 4; x++) { const d = Math.max(Math.abs(x), Math.abs(y)); set(cx + x, cy + y, d !== 2 && d !== 4); } }
@@ -62,19 +61,23 @@ function phoneQr(value) {
       }
       set(8, size - 8, true);
     }
+    function placeColumn(right, up, index) {
+      for (let step = 0; step < size; step++) {
+        const y = up ? size - 1 - step : step;
+        for (let dx = 0; dx < 2; dx++) {
+          const x = right - dx;
+          if (matrix[y][x] !== null) continue;
+          const bit = index < encoded.length * 8 ? (encoded[index >>> 3] >>> (7 - index % 8)) & 1 : 0;
+          matrix[y][x] = !!(bit ^ ((x + y) % 2 === 0)); index++;
+        }
+      }
+      return index;
+    }
     function placeData() {
       let index = 0, up = true;
       for (let right = size - 1; right >= 1; right -= 2) {
         if (right === 6) right--;
-        for (let step = 0; step < size; step++) {
-          const y = up ? size - 1 - step : step;
-          for (let dx = 0; dx < 2; dx++) {
-            const x = right - dx;
-            if (matrix[y][x] !== null) continue;
-            const bit = index < encoded.length * 8 ? (encoded[index >>> 3] >>> (7 - index % 8)) & 1 : 0;
-            matrix[y][x] = !!(bit ^ ((x + y) % 2 === 0)); index++;
-          }
-        }
+        index = placeColumn(right, up, index);
         up = !up;
       }
     }
@@ -82,6 +85,10 @@ function phoneQr(value) {
     placeData();
     return matrix;
   }
-  return layout(addParity(pack()));
+  phoneQr = value => {
+    const bytes = new TextEncoder().encode(value);
+    if (bytes.length > 134) throw new Error("Phone link is too long.");
+    return layout(addParity(pack(bytes)));
+  };
 }
 if (typeof module !== "undefined") module.exports = { phoneQr };
