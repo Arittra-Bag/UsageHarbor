@@ -6,7 +6,7 @@ if (!/^\d+\.\d+\.\d+$/.test(version || "") || !sumsFile || process.argv.length !
 const sums = new Map();
 for (const line of readFileSync(sumsFile, "utf8").split(/\r?\n/)) {
   if (!line) continue;
-  const match = /^([a-fA-F0-9]{64})  ([^/\\]+)$/.exec(line);
+  const match = /^([a-fA-F0-9]{64}) {2}([^/\\]+)$/.exec(line);
   if (!match || sums.has(match[2])) throw new Error("Invalid or duplicate checksum.");
   sums.set(match[2], match[1].toLowerCase());
 }
@@ -34,7 +34,7 @@ const caskPath = "packaging/homebrew/usage-harbor.rb";
 let cask = readFileSync(join(root, caskPath), "utf8").replace(/version "[^"]+"/, `version "${version}"`);
 for (const [block, asset] of [["on_arm", "macOS-arm64.dmg"], ["on_intel", "macOS-x64.dmg"]]) {
   let replaced = false;
-  cask = cask.replace(new RegExp(`(${block} do\\n\\s+sha256 ")[a-fA-F0-9]{64}`), (_, prefix) => { replaced = true; return `${prefix}${hashes[asset]}`; });
+  cask = cask.replace(new RegExp(String.raw`(${block} do\n\s+sha256 ")[a-fA-F0-9]{64}`), (_, prefix) => { replaced = true; return `${prefix}${hashes[asset]}`; });
   if (!replaced) throw new Error(`Invalid Homebrew ${block} hash.`);
 }
 files.set(caskPath, cask);
