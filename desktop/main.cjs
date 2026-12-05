@@ -1,6 +1,6 @@
 "use strict";
 const { join, dirname, resolve, delimiter } = require("node:path");
-const { homedir, hostname, tmpdir } = require("node:os");
+const { homedir, hostname, tmpdir, networkInterfaces } = require("node:os");
 const { randomUUID, createHash } = require("node:crypto");
 const { accessSync, chmodSync, constants: fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch, writeFileSync, renameSync } = require("node:fs");
 const { mkdtemp, rm } = require("node:fs/promises");
@@ -25,6 +25,8 @@ const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
 const exporter = require("./export.cjs");
 const sync = require("./sync.cjs");
+const phone = require("./phone.cjs");
+const query = require("./query.cjs");
 
 // Tests point these at a temporary profile, a free port and a fixture home folder.
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
@@ -80,6 +82,8 @@ let directory;
 let window;
 let tray;
 let relay;
+let phoneView = null;
+let phoneChanging = false;
 let relayError = null;
 let ledger;
 let secrets;
@@ -810,6 +814,7 @@ function state(range) {
       alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
       theme: settings.theme, syncFolder: settings.syncFolder,
     },
+    phone: phoneView ? { url: phoneView.url } : null,
     sync: syncStatus,
     issue: ledgerIssue || importError,
   };
@@ -922,6 +927,29 @@ async function initialize() {
     notify();
   });
   handler("set-setting", setSetting);
+  handler("set-phone-view", async enabled => {
+    if (typeof enabled !== "boolean" || phoneChanging) throw new Error("Invalid phone view request.");
+    phoneChanging = true;
+    try {
+      if (enabled && !phoneView) {
+        const address = Object.values(networkInterfaces()).flat().find(item => item && item.family === "IPv4" && !item.internal)?.address;
+        if (!address) throw new Error("No local network address found.");
+        phoneView = await phone.start({ address, data: () => {
+          const db = query.open(directory);
+          try { return { monthly: query.monthly(db).map(({ month, tool, cost, tokens, unpriced, partial }) => ({ month, tool, cost, tokens, unpriced, partial })) }; }
+          finally { db.close(); }
+        } });
+      } else if (!enabled && phoneView) {
+        const current = phoneView;
+        phoneView = null;
+        await new Promise((resolve, reject) => {
+          current.server.close(error => error ? reject(error) : resolve());
+          current.server.closeAllConnections();
+        });
+      }
+      notify();
+    } finally { phoneChanging = false; }
+  });
   handler("save-admin-key", value => {
     if (reportRequest) throw new Error("Wait for the current report to finish.");
     secrets.saveAdminKey(value);
@@ -1255,6 +1283,8 @@ else {
   app.on("will-quit", () => {
     quitting.abort();
     for (const watcher of watchers.values()) watcher.close();
+    phoneView?.server.close();
+    phoneView?.server.closeAllConnections();
     relay?.close();
     relay?.closeAllConnections();
     tray?.destroy();

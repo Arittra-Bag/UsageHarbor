@@ -6,6 +6,7 @@ contextBridge.exposeInMainWorld("harbor", {
   setCap: (client, dollarsOrNull) => ipcRenderer.invoke("harbor:set-cap", client, dollarsOrNull),
   setPlan: (provider, monthlyOrNull) => ipcRenderer.invoke("harbor:set-plan", provider, monthlyOrNull),
   savePrice: (model, input, cached, output) => ipcRenderer.invoke("harbor:save-price", model, input, cached, output),
+  setPhoneView: enabled => ipcRenderer.invoke("harbor:set-phone-view", enabled),
   setSetting: (name, value) => ipcRenderer.invoke("harbor:set-setting", name, value),
   saveAdminKey: value => ipcRenderer.invoke("harbor:save-admin-key", value),
   readReport: projectId => ipcRenderer.invoke("harbor:read-report", projectId),

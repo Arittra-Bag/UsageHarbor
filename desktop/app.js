@@ -1931,6 +1931,20 @@ function renderGeneral(settings) {
   get("tray-title").checked = !!settings.trayTitle;
   const trayMode = settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off");
   for (const radio of document.querySelectorAll("[name=tray-title-mode]")) radio.checked = radio.value === trayMode;
+  get("phone-view").checked = !!state.phone;
+  text("phone-link", state.phone?.url ?? "Phone view is off.");
+  const qr = get("phone-qr");
+  qr.toggleAttribute("hidden", !state.phone);
+  qr.replaceChildren();
+  if (state.phone) {
+    qr.setAttribute("viewBox", "0 0 49 49");
+    const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+    bg.setAttribute("width", 49); bg.setAttribute("height", 49); bg.setAttribute("fill", "white"); qr.append(bg);
+    const matrix = phoneQr(state.phone.url);
+    const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+    path.setAttribute("d", matrix.flatMap((row, y) => row.flatMap((on, x) => on ? [`M${x + 4} ${y + 4}h1v1h-1z`] : [])).join(""));
+    path.setAttribute("fill", "black"); qr.append(path);
+  }
   const syncDir = settings.syncFolder;
   text("sync-folder-path", syncDir ? tilde(syncDir) : "Not configured.");
   get("sync-now").hidden = get("sync-clear").hidden = !syncDir;
@@ -2333,6 +2347,7 @@ document.addEventListener("click", event => {
   harbor.openSource(link.getAttribute("href")).catch(error => say(errorText(error), true));
 });
 for (const radio of document.querySelectorAll("[name=shell]")) radio.addEventListener("change", () => { shell = radio.value; renderBudgets(); renderSwitch(); });
+get("phone-view").addEventListener("change", event => void act(null, () => harbor.setPhoneView(event.target.checked)));
 get("relay-on").addEventListener("change", event => void act(null, () => harbor.setSetting("relayPaused", !event.target.checked),
   event.target.checked ? "The relay is on." : "The relay is paused."));
 get("plans-form").addEventListener("submit", event => {

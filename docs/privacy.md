@@ -91,6 +91,10 @@ The **Continue in another folder** card names the session to resume by listing t
 
 For Gemini CLI the copy also reads the `.project_root` file beside the chat's folder, which holds the project's path, and the `.project_root` files under `tmp` and `history` in the other folder, to find the name that folder uses for the same project. When the folder has no name for it, the copy makes a new folder under `tmp` and writes a `.project_root` file with the project's path into it, as Gemini CLI does itself. It never opens `oauth_creds.json`, `google_accounts.json` or `projects.json`.
 
+### Phone view
+
+Phone view is off until you turn it on in Settings. It listens on one local network address and serves monthly tool totals to anyone with its random session link. The link is created anew each time and is not saved. Turn the view off to close the listener. It does not include prompts, paths, session IDs or email addresses. The connection is unencrypted, so use it only on a network you trust.
+
 ## What it never reads
 
 - Login files. It never opens `auth.json`, `.credentials.json`, Gemini CLI's `oauth_creds.json`, Amp's `secrets.json` or Augment's `session.json`, even in a folder you add.
@@ -134,10 +138,11 @@ Usage Harbor sends two requests on its own. The price list goes at most once a d
 | Release check | `api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest` | A plain request with the user agent `UsageHarbor`. Nothing about your usage. It shows a notice, a menu item and one notification per version. It downloads and installs nothing by itself. | **Check for updates** under General in **Sources and settings** |
 | Update and restart | `github.com/Arittra-Bag/UsageHarbor/releases/download/`, the release on offer, which GitHub serves from its own file host | Two plain downloads with the user agent `UsageHarbor`: the installer for your computer and the release's `SHA256SUMS.txt`. Nothing about your usage. Only when you click **Update and restart**. A file whose checksum does not match is deleted and nothing is installed. | None. It runs only on your click. Where it is not offered, **Download** opens the installer in your browser instead. |
 
-Four more features can reach the network, and only after you set them up.
+Five more features can reach the network, and only after you set them up.
 
 | Feature | Where it goes | What it sends | Setting |
 | --- | --- | --- | --- |
+| Phone view | No outbound request. Listens on one local network IPv4 address. | Monthly tool totals to clients holding the session link. | **Phone view on this network** in **Sources and settings**, off by default. |
 | Relay | `api.openai.com` or `api.anthropic.com` | The calls your own tools send through it, with their own keys. It listens on 127.0.0.1 only and makes no request of its own. Nothing goes through it until you point a tool's base URL at it. | **Relay on** under Local relay in **Budgets** |
 | OpenAI report | `api.openai.com` | Your OpenAI Admin key, to read your organization's usage and cost for the last seven days. | **Match your OpenAI bill** in **Sources and settings**, or `OPENAI_ADMIN_KEY` |
 | Codex check | None from Usage Harbor. It starts your own `codex app-server` and talks to it over a local pipe. Codex may contact OpenAI with its own login to answer. | Nothing. Codex gets the app's environment without `OPENAI_ADMIN_KEY`. | **Codex check** in **Sources and settings**, off by default |
