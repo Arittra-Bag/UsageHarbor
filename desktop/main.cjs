@@ -356,7 +356,10 @@ function runImporter(only) {
       const batch = { ...given, limits: remote.localLimits(given.limits, settings.servers) };
       ledger.commitImport(batch);
       // An added Codex folder's reading names its folder, so readAccounts can find that folder's seat after a restart.
-      for (const reading of [batch.limits?.codex ?? []].flat()) if (reading.account) ledger.upsertSeat({ seat: reading.seat, source: "codex", account: reading.account });
+      const defaultSeat = ledger.limits(new Date()).codex?.seat ?? homeSeats.get(homes.find(home => home.kind === "codex" && home.isDefault)?.dir)?.seat;
+      for (const reading of [batch.limits?.codex ?? []].flat()) if (reading.account) {
+        ledger.upsertSeat({ seat: reading.seat, source: "codex", ...(reading.seat === defaultSeat ? {} : { account: reading.account }) });
+      }
       if (batch.rows.length) lastUpdate = new Date().toISOString();
       notify();
     },
@@ -505,7 +508,9 @@ function listHomes() {
 function readAccounts() {
   homes = listHomes();
   const seats = ledger.seats();
-  const checked = new Set((ledger.limits(new Date()).codex?.bySeat ?? []).filter(row => row.origin === "codex-check").map(row => row.seat));
+  const limits = ledger.limits(new Date()).codex?.bySeat ?? [];
+  const checked = new Set(limits.filter(row => row.origin === "codex-check").map(row => row.seat));
+  const visible = new Set(limits.map(row => row.seat));
   // The default folder is read last, so a seat that another folder shares keeps the default folder's name.
   for (const home of [...homes].sort((a, b) => a.isDefault - b.isDefault)) {
     // An added Codex folder has the seat its newest reading came from. The default one's comes from the Codex check.
@@ -513,7 +518,8 @@ function readAccounts() {
       const bound = settings.extraFolders.find(folder => folder.source === "codex" && resolve(folder.path) === home.dir && folder.codexCheck === true)?.codexCheckSeat;
       const seat = seats.find(seat => seat.source === "codex" && seat.seat === bound)?.seat
         ?? seats.filter(seat => seat.source === "codex" && seat.account === home.label)
-          .sort((a, b) => Number(checked.has(b.seat)) - Number(checked.has(a.seat)) || b.updatedAt.localeCompare(a.updatedAt))[0]?.seat;
+          .sort((a, b) => Number(visible.has(b.seat)) - Number(visible.has(a.seat))
+            || Number(checked.has(b.seat)) - Number(checked.has(a.seat)) || b.updatedAt.localeCompare(a.updatedAt))[0]?.seat;
       if (seat) homeSeats.set(home.dir, { id: seat, seat });
       else homeSeats.delete(home.dir);
     }
@@ -637,6 +643,7 @@ function runExtraCodexCheck(folder) {
     const { account, planType, windows, origin, observedAt, resetCredits } = result;
     const hash = /^[0-9a-f]{16}$/.test(account.id) ? account.id : createHash("sha256").update(account.id).digest("hex").slice(0, 16);
     if (current.codexCheckSeat && current.codexCheckSeat !== hash) {
+      revokeExtraCodexCheck(current);
       saveSettings({ extraFolders: settings.extraFolders.map(item => item.id === current.id ? { ...item, codexCheckBlocked: true } : item) });
       run.error = "codex-account-changed";
       return;
@@ -662,6 +669,18 @@ function stopExtraCodexCheck(id) {
   const run = extraCodexRuns.get(id);
   if (run) { extraCodexRuns.delete(id); run.controller.abort(); }
   extraCodexStatus.delete(id);
+}
+
+// A shared seat keeps its check while another switch still authorizes it.
+function revokeExtraCodexCheck(folder) {
+  const seat = folder?.codexCheckSeat;
+  if (!seat) return;
+  const own = settings.codexCheck && (ledger.limits(new Date()).codex?.seat === seat
+    || homes.some(home => home.kind === "codex" && home.isDefault && homeSeats.get(home.dir)?.seat === seat));
+  const other = settings.extraFolders.find(item => item.id !== folder.id && item.source === "codex"
+    && item.codexCheck === true && item.codexCheckBlocked !== true && item.codexCheckSeat === seat);
+  if (own || other) ledger.rebindCodexCheck(seat, folder.label, other?.label);
+  else ledger.revokeCodexCheck(seat);
 }
 
 function runExtraCodexChecks() {
@@ -1081,12 +1100,12 @@ async function initialize() {
     const identity = on ? codexFolderIdentity(folder.path) : null;
     if (on && !identity) throw new Error("The folder is not available.");
     if (on && folder.codexCheck === true && !sameCodexFolder(folder)) stopExtraCodexCheck(folder.id);
+    if (!on) { stopExtraCodexCheck(folder.id); revokeExtraCodexCheck(folder); }
     const choice = { ...folder, codexCheck: on, codexCheckIdentity: identity,
       codexCheckSeat: on && folder.codexCheck === true ? folder.codexCheckSeat ?? null : null,
       codexCheckBlocked: on && folder.codexCheck === true && folder.codexCheckBlocked === true };
     saveSettings({ extraFolders: settings.extraFolders.map(item => item.id === folder.id ? choice : item) });
     if (on) runExtraCodexCheck(choice);
-    else stopExtraCodexCheck(folder.id);
     notify();
   });
   handler("add-folder", async (source, label) => {
@@ -1136,7 +1155,9 @@ async function initialize() {
     return folder;
   });
   handler("remove-folder", id => {
+    const folder = settings.extraFolders.find(item => item.id === id && item.source === "codex");
     stopExtraCodexCheck(id);
+    if (folder) revokeExtraCodexCheck(folder);
     saveSettings({ extraFolders: settings.extraFolders.filter(folder => folder.id !== id) });
     readAccounts();
     notify();

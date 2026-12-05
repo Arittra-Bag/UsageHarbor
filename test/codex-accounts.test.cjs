@@ -7,6 +7,7 @@ const { join, resolve } = require("node:path");
 const { tmpdir } = require("node:os");
 const vm = require("node:vm");
 const { openLedger } = require("../desktop/ledger.cjs");
+const { alertsToSend } = require("../desktop/alerts.cjs");
 
 const hash = id => createHash("sha256").update(id).digest("hex").slice(0, 16);
 const tick = () => new Promise(done => setImmediate(done));
@@ -75,6 +76,11 @@ test("extra account checks require independent consent and discard revoked answe
   assert.equal(pending.length, 4);
   assert.ok(!ledger.seats().some(row => row.seat === hash("fixture-other")));
   set(false, "home-first");
+  const afterRevoke = ledger.limits(new Date()).codex.bySeat;
+  assert.ok(afterRevoke.some(row => row.seat === hash("codex-folder:first") && row.origin === "log"));
+  assert.ok(!afterRevoke.some(row => row.seat === hash("fixture-first")));
+  assert.ok(!ledger.plannerRows(new Date(now - 3600000).toISOString(), true).readings.some(row => row.seat === hash("fixture-first")));
+  assert.ok(afterRevoke.some(row => row.seat === hash("fixture-second")));
   assert.deepEqual(JSON.parse(JSON.stringify(context.settings.extraFolders)).map(folder => folder.codexCheck), [false, true]);
   assert.deepEqual(JSON.parse(JSON.stringify(context.readSettings().extraFolders)).map(folder => folder.codexCheck), [false, true]);
   set(true, "home-first");
@@ -87,7 +93,7 @@ test("extra account checks require independent consent and discard revoked answe
   pending[5].done(answer(null, 90));
   await tick();
   assert.equal(context.extraCodexStatus.get("id-second").error, "codex-no-account");
-  assert.equal(ledger.limits(new Date()).codex.bySeat.find(row => row.seat === hash("fixture-second")).windows[0].usedPercent, 50);
+  assert.ok(!ledger.limits(new Date()).codex.bySeat.some(row => row.seat === hash("fixture-second")));
   context.runExtraCodexChecks();
   assert.equal(pending.length, 6);
   handlers["remove-folder"]("id-second");
@@ -123,14 +129,16 @@ test("account controls name the chosen folder and leave other folders off", asyn
   const nodes = node => [node, ...node.children.flatMap(child => typeof child === "object" ? nodes(child) : [])];
   const buttons = nodes(stub.get("account-list")).filter(node => node.textContent === "Check limits");
   assert.equal(buttons.length, 2);
-  assert.match(nodes(stub.get("account-list")).map(node => node.textContent).join(" "), /account currently signed in to this folder/);
+  const disclosure = nodes(stub.get("account-list")).map(node => node.textContent).join(" ");
+  assert.match(disclosure, /account currently signed in to this folder/);
+  assert.match(disclosure, /may use a changed login before the app detects it/);
   buttons[0].listeners.click[0]();
   await tick();
   assert.deepEqual(calls, [[true, "home-first"]]);
 });
 
 
-test("a newer anonymous folder log is not hidden by an older account check", t => {
+test("a newer anonymous folder log replaces the check for the same folder", t => {
   const dir = mkdtempSync(join(tmpdir(), "harbor-folder-limits-"));
   const ledger = openLedger(join(dir, "ledger.sqlite"));
   t.after(() => { ledger.close(); rmSync(dir, { recursive: true, force: true }); });
@@ -140,8 +148,11 @@ test("a newer anonymous folder log is not hidden by an older account check", t =
   ledger.setLimit("codex", { at: new Date(now - 3600000).toISOString(), origin: "log", seat: synthetic, account: "first", isDefault: false, windows: windows(30) });
   ledger.setLimit("codex", { at: new Date(now - 1800000).toISOString(), origin: "codex-check", seat: "fixture-first", account: "first", isDefault: false, windows: windows(40) });
   assert.deepEqual(ledger.limits(new Date(now)).codex.bySeat.map(row => row.seat), [hash("fixture-first")]);
-  ledger.setLimit("codex", { at: new Date(now - 600000).toISOString(), origin: "log", seat: synthetic, account: "first", isDefault: false, windows: windows(60) });
-  assert.deepEqual(ledger.limits(new Date(now)).codex.bySeat.map(row => row.seat).sort(), [synthetic, hash("fixture-first")].sort());
+  ledger.setLimit("codex", { at: new Date(now - 600000).toISOString(), origin: "log", seat: synthetic, account: "first", isDefault: false, windows: windows(90) });
+  const limits = ledger.limits(new Date(now));
+  assert.deepEqual(limits.codex.bySeat.map(row => [row.seat, row.windows[0].usedPercent]), [[hash("fixture-first"), 90]]);
+  assert.equal(alertsToSend(limits, [80], {}, [["codex", "Codex"]]).send.length, 1);
+  assert.deepEqual([...new Set(ledger.plannerRows(new Date(now - 7200000).toISOString(), true).readings.map(row => row.seat))], [hash("fixture-first")]);
 });
 
 
@@ -157,4 +168,78 @@ test("a bound folder keeps its shared default seat after account refresh", () =>
       limits: () => ({ codex: { bySeat: [{ seat, origin: "codex-check" }] } }) } };
   vm.runInNewContext(code + "\nreadAccounts()", context);
   assert.equal(homeSeats.get(home.dir).seat, seat);
+});
+
+
+test("revocation restores a same-seat log and keeps another authorized shared seat", t => {
+  const dir = mkdtempSync(join(tmpdir(), "harbor-revoke-check-"));
+  const ledger = openLedger(join(dir, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(dir, { recursive: true, force: true }); });
+  const now = Date.now();
+  const windows = usedPercent => [{ name: "5 hour", usedPercent, windowMinutes: 300, resetsAt: new Date(now + 3600000).toISOString() }];
+  ledger.setLimit("codex", { at: new Date(now - 20000).toISOString(), origin: "log", seat: "fixture-shared", account: "first", isDefault: false, windows: windows(35) });
+  ledger.setLimit("codex", { at: new Date(now - 10000).toISOString(), origin: "codex-check", seat: "fixture-shared", account: "first", isDefault: false, windows: windows(90) });
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const code = main.slice(main.indexOf("function revokeExtraCodexCheck("), main.indexOf("\nfunction runExtraCodexChecks()"));
+  const seat = hash("fixture-shared");
+  const folder = { id: "first", label: "first", codexCheckSeat: seat, codexCheck: true, source: "codex" };
+  const other = { id: "second", label: "second", codexCheckSeat: seat, codexCheck: true, source: "codex" };
+  const context = { ledger, Date, homes: [], homeSeats: new Map(), settings: { codexCheck: false, extraFolders: [folder, other] } };
+  vm.runInNewContext(code, context);
+  context.revokeExtraCodexCheck(folder);
+  assert.equal(ledger.limits(new Date()).codex.bySeat[0].windows[0].usedPercent, 90);
+  context.settings.extraFolders = [other];
+  context.revokeExtraCodexCheck(other);
+  const restored = ledger.limits(new Date()).codex.bySeat;
+  assert.deepEqual(restored.map(row => [row.origin, row.windows[0].usedPercent]), [["log", 35]]);
+  assert.deepEqual(ledger.plannerRows(new Date(now - 3600000).toISOString(), true).readings.map(row => row.usedPercent), [35]);
+  assert.deepEqual(alertsToSend(ledger.limits(new Date()), [80], {}, [["codex", "Codex"]]).send, []);
+});
+
+test("a log imported after a check cannot rename the default seat", t => {
+  const dir = mkdtempSync(join(tmpdir(), "harbor-import-seat-"));
+  const ledger = openLedger(join(dir, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(dir, { recursive: true, force: true }); });
+  const now = Date.now();
+  const seat = hash("fixture-default");
+  const windows = [{ name: "5 hour", usedPercent: 20, windowMinutes: 300, resetsAt: new Date(now + 3600000).toISOString() }];
+  ledger.upsertSeat({ seat, source: "codex", account: null, label: "default" });
+  ledger.setLimit("codex", { origin: "codex-check", seat, windows });
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const code = main.slice(main.indexOf("    onBatch: given => {"), main.indexOf("    onProgress: progress =>"));
+  const context = { ledger, Date, settings: { servers: [] }, homes: [{ kind: "codex", isDefault: true, dir: "/fixture/default" }],
+    homeSeats: new Map([["/fixture/default", { seat }]]), remote: { localLimits: value => value }, notify() {}, lastUpdate: null };
+  const callback = vm.runInNewContext(`({ ${code} })`, context).onBatch;
+  callback({ rows: [], states: {}, limits: { codex: { at: new Date(now + 100).toISOString(), origin: "log", seat,
+    account: "first", isDefault: false, windows } } });
+  assert.equal(ledger.seats().find(row => row.seat === seat).account, null);
+  assert.equal(ledger.limits(new Date(now + 200)).codex.seat, seat);
+});
+
+test("an expired check still groups a fresh anonymous folder log", t => {
+  const dir = mkdtempSync(join(tmpdir(), "harbor-expired-alias-"));
+  const ledger = openLedger(join(dir, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(dir, { recursive: true, force: true }); });
+  const now = Date.now();
+  const windows = usedPercent => [{ name: "5 hour", usedPercent, windowMinutes: 300, resetsAt: new Date(now + 3600000).toISOString() }];
+  const synthetic = hash("codex-folder:first");
+  ledger.setLimit("codex", { at: new Date(now - 6 * 3600000).toISOString(), origin: "codex-check", seat: "fixture-first", account: "first", isDefault: false, windows: windows(40) });
+  ledger.setLimit("codex", { at: new Date(now - 60000).toISOString(), origin: "log", seat: synthetic, account: "first", isDefault: false, windows: windows(60) });
+  assert.deepEqual(ledger.limits(new Date(now)).codex.bySeat.map(row => [row.seat, row.windows[0].usedPercent]), [[hash("fixture-first"), 60]]);
+  assert.deepEqual([...new Set(ledger.plannerRows(new Date(now - 8 * 3600000).toISOString(), true).readings.map(row => row.seat))], [hash("fixture-first")]);
+});
+
+test("revocation keeps a newer same-seat log without check credits or history", t => {
+  const dir = mkdtempSync(join(tmpdir(), "harbor-revoke-log-"));
+  const ledger = openLedger(join(dir, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(dir, { recursive: true, force: true }); });
+  const now = Date.now();
+  const windows = usedPercent => [{ name: "5 hour", usedPercent, windowMinutes: 300, resetsAt: new Date(now + 3600000).toISOString() }];
+  const seat = "fixture-first";
+  ledger.setLimit("codex", { at: new Date(now - 120000).toISOString(), origin: "codex-check", seat, account: "first", isDefault: false, windows: windows(90), resetCredits: { count: 1 } });
+  ledger.setLimit("codex", { at: new Date(now - 60000).toISOString(), origin: "log", seat, account: "first", isDefault: false, windows: windows(40) });
+  ledger.revokeCodexCheck(seat);
+  assert.deepEqual(ledger.limits(new Date(now)).codex.bySeat.map(row => [row.origin, row.windows[0].usedPercent]), [["log", 40]]);
+  assert.deepEqual(ledger.plannerRows(new Date(now - 3600000).toISOString(), true).readings.map(row => row.usedPercent), [40]);
+  assert.deepEqual(alertsToSend(ledger.limits(new Date(now)), [80], {}, [["codex", "Codex"]]).send, []);
 });

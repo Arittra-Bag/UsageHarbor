@@ -1993,7 +1993,7 @@ function renderAccounts() {
       button.type = "button";
       button.setAttribute("aria-label", `${home.codexCheck ? "Stop" : "Enable"} limit checks for the ${home.label} Codex folder`);
       button.dataset.key = "codex-check:" + home.id;
-      body.append(el("p", "note", home.codexCheck ? "Limit checks are on for this folder. If the login changes, stop checks and enable them again." : "Enabling checks authorizes the account currently signed in to this folder. Codex may use its login and contact its service. If the login changes, stop checks and enable them again."));
+      body.append(el("p", "note", home.codexCheck ? "Limit checks are on for this folder. If the login changes, stop checks and enable them again. Codex may use a changed login before the app detects it." : "Enabling checks authorizes the account currently signed in to this folder. Codex may use its login and contact its service. If the login changes, stop checks and enable them again. Codex may use a changed login before the app detects it."));
       if (home.codexCheck && home.codexCheckStatus?.error) body.append(el("p", "error", CODEX_ERRORS[home.codexCheckStatus.error] ?? CODEX_ERRORS["codex-error"]));
       button.addEventListener("click", () => void act(button, () => harbor.setCodexFolderCheck(!home.codexCheck, home.id),
         home.codexCheck ? `Stopped limit checks for ${home.label}.` : `Enabled limit checks for ${home.label}.`).then(() => refocus(button.dataset.key)));

@@ -14,4 +14,4 @@ Keep the default switch and add a separate, off-by-default check permission to e
 
 ## Consequences
 
-The app does not read login files. The child can use its own login and contact its provider. Results without an account ID are not attributed. Bind the first returned account ID by hash and reject a changed ID until re-enabled. Existing logs remain available when checks are off.
+The app does not read login files. The child can use its own login and contact its provider. Results without an account ID are not attributed. Bind the first returned account ID by hash and reject a changed ID until re-enabled. Keep the previous log snapshot for revocation and hide revoked check readings from live limits and planning. Existing logs remain available when checks are off.
