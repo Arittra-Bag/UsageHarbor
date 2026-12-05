@@ -1,6 +1,6 @@
 # Usage Harbor panel indicator
 
-This extension uses the MIT license in the repository root. It uses the GNOME Shell extension APIs and contains no third-party logos.
+This extension uses the MIT license included in this directory. It uses the GNOME Shell extension APIs and contains no third-party logos.
 
 Install the Usage Harbor CLI on the desktop session's PATH first. Copy this directory to `~/.local/share/gnome-shell/extensions/usage-harbor@local`, then enable the extension with the GNOME Extensions app. Restart the shell session if the extension is not listed. The indicator calls `usage-harbor limits --json` at startup and every five minutes. It makes no network requests.
 

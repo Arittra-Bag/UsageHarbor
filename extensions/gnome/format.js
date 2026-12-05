@@ -1,7 +1,14 @@
 // SPDX-License-Identifier: MIT
 export function parseLimits(text) {
   const rows = JSON.parse(text);
-  if (!Array.isArray(rows) || rows.some(row => !row || typeof row !== 'object' || Array.isArray(row))) throw new Error('Invalid limits');
+  if (!Array.isArray(rows) || rows.some(row => {
+    if (!row || typeof row !== 'object' || Array.isArray(row)) return true;
+    if (['provider', 'account', 'window'].some(key => typeof row[key] !== 'string' || !row[key])) return true;
+    if (typeof row.unlimited !== 'boolean' || typeof row.usedSince !== 'boolean') return true;
+    if (row.usedPercent !== null && (typeof row.usedPercent !== 'number' || !Number.isFinite(row.usedPercent) || row.usedPercent < 0)) return true;
+    if (row.resetsAt !== null && (typeof row.resetsAt !== 'string' || !Number.isFinite(Date.parse(row.resetsAt)))) return true;
+    return !['actual', 'estimate'].includes(row.kind);
+  })) throw new Error('Invalid limits');
   return rows;
 }
 
