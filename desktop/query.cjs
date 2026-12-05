@@ -20,6 +20,12 @@ function addTokens(a, b) {
   }
   return a + b;
 }
+function validateRow(row) {
+  for (const field of ["input", "cached", "cache_write", "cache_write_1h", "output", "reasoning"]) {
+    if (row[field] !== null) addTokens(0, row[field]);
+  }
+  if (row.cost !== null && !Number.isFinite(row.cost)) throw new Error("Cost is not finite.");
+}
 function* selected(db, { since, until, tool } = {}) {
   const from = since ? new Date(Date.parse(since) - 86400000).toISOString() : null;
   const to = until ? new Date(Date.parse(until) + 2 * 86400000).toISOString() : null;
@@ -28,10 +34,7 @@ function* selected(db, { since, until, tool } = {}) {
   for (const row of rows) {
     const day = localDay(row.at);
     if ((!since || day >= since) && (!until || day <= until)) {
-      for (const field of ["input", "cached", "cache_write", "cache_write_1h", "output", "reasoning"]) {
-        if (row[field] !== null) addTokens(0, row[field]);
-      }
-      if (row.cost !== null && !Number.isFinite(row.cost)) throw new Error("Cost is not finite.");
+      validateRow(row);
       yield row;
     }
   }
