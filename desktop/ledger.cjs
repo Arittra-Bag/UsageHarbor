@@ -2,6 +2,7 @@
 const { DatabaseSync } = require("node:sqlite");
 const { openSync, writeSync, closeSync } = require("node:fs");
 const { createHash } = require("node:crypto");
+const { project: projectOfPath } = require("./importers/jsonl.cjs");
 
 const HOUR = 3600000;
 const DAY = 86400000;
@@ -182,6 +183,121 @@ const QUARTER_SQL = `substr(at, 1, 14) || CASE WHEN substr(at, 15, 2) < '15' THE
   WHEN substr(at, 15, 2) < '45' THEN '30' ELSE '45' END || ':00.000Z'`;
 const HAS_USAGE = "(input IS NOT NULL OR output IS NOT NULL OR cost IS NOT NULL)";
 const COUNTED_ENDPOINT = "endpoint != '/v1/models' AND endpoint NOT LIKE '/v1/models/%'";
+const PLAN_KEY_RE = /^(anthropic|openai):([0-9a-f]{16}|default|account:([^\r\n]{1,64}))$/;
+const CUMULATIVE_STATE_SQL = `(key LIKE 'crush:%' OR key LIKE 'droid:%' OR key LIKE 'goose:%' OR key LIKE 'hermes:%'
+  OR key LIKE 'fx:%' OR key LIKE 'mistral-vibe:%' OR key LIKE 'zed:%' OR key LIKE 'copilot:%' OR key LIKE 'cline%')`;
+
+function crushProjectFromKey(key) {
+  const normFile = key.slice(6).replaceAll("\\", "/").replace(/\/+$/, "");
+  const parent = normFile.slice(0, Math.max(0, normFile.lastIndexOf("/")));
+  const parentName = parent.slice(parent.lastIndexOf("/") + 1);
+  const dir = parentName === ".crush" ? parent.slice(0, Math.max(0, parent.lastIndexOf("/"))) : parent;
+  return projectOfPath(dir);
+}
+
+function repairCrushWorktrees(db) {
+  let updated = 0;
+  const updateCrush = db.prepare("UPDATE calls SET project = ? WHERE source = 'crush' AND session = ? AND (project IS NULL OR project != ?)");
+  for (const { key, value } of db.prepare("SELECT key, value FROM states WHERE key LIKE 'crush:%'").all()) {
+    const norm = crushProjectFromKey(key);
+    if (!norm) continue;
+    let sessions = null;
+    try { sessions = JSON.parse(value)?.sessions; } catch { continue; }
+    if (!sessions || typeof sessions !== "object") continue;
+    for (const sessionId of Object.keys(sessions)) {
+      updated += updateCrush.run(norm, sessionId, norm).changes;
+    }
+  }
+  return updated;
+}
+
+function migrateWorktreeProjects(db, rebuildRollup) {
+  const worktreeMatch = `(lower(key) LIKE '%worktree%' OR lower(value) LIKE '%worktree%'
+    OR lower(key) LIKE '%-wt-%' OR lower(key) LIKE '%/wt/%' OR lower(key) LIKE '%\\wt\\%'
+    OR lower(key) LIKE '%/.wt/%' OR lower(key) LIKE '%\\.wt\\%'
+    OR lower(value) LIKE '%/wt/%' OR lower(value) LIKE '%\\wt\\%'
+    OR lower(value) LIKE '%/.wt/%' OR lower(value) LIKE '%\\.wt\\%'
+    OR lower(key) LIKE '%conductor%workspaces%' OR lower(value) LIKE '%conductor%workspaces%')`;
+  let cleared = db.prepare(`DELETE FROM states WHERE NOT ${CUMULATIVE_STATE_SQL} AND ${worktreeMatch}`).run().changes;
+  const multiProjectSessions = db.prepare(`SELECT DISTINCT session FROM calls
+    WHERE session IS NOT NULL AND project IS NOT NULL GROUP BY session HAVING count(DISTINCT project) > 1`).all();
+  if (multiProjectSessions.length) {
+    const dropSessionState = db.prepare(`DELETE FROM states WHERE NOT ${CUMULATIVE_STATE_SQL} AND instr(key, ?) > 0`);
+    for (const { session } of multiProjectSessions) {
+      if (session) cleared += dropSessionState.run(session).changes;
+    }
+  }
+  if (repairCrushWorktrees(db) > 0) rebuildRollup();
+  db.prepare("DELETE FROM saved WHERE name = 'worktree-project-v1'").run();
+  db.prepare("INSERT INTO saved (name, value) VALUES ('worktree-project-v2', ?)").run(cleared > 0 ? "pending" : "done");
+}
+
+function planKeyForRow(provider, seat, account) {
+  if (seat) return `${provider}:${seat}`;
+  if (account) return `${provider}:account:${account}`;
+  return `${provider}:default`;
+}
+
+function fallbackPlanLabel(folderAccount, seat) {
+  if (folderAccount) return folderAccount;
+  if (seat) return seat.slice(0, 8);
+  return "Default";
+}
+
+function mergeUnseatedPlanAccounts(seatSpend, seatMeta, planRows) {
+  for (const entry of [...seatSpend.values()]) {
+    if (entry.seat || planRows.has(entry.key)) continue;
+    const limitSrc = entry.provider === "anthropic" ? "claude" : "codex";
+    const prefix = `${entry.provider}:account:`;
+    const folderAccount = entry.key.startsWith(prefix) ? entry.key.slice(prefix.length) : null;
+    const target = [...seatSpend.values()].find(other => {
+      if (other.provider !== entry.provider || !other.seat) return false;
+      const meta = seatMeta.get(`${limitSrc}\n${other.seat}`);
+      return Boolean(meta) && (meta.account ?? null) === folderAccount;
+    });
+    if (target) {
+      target.value += entry.value;
+      seatSpend.delete(entry.key);
+    }
+  }
+}
+
+function buildPlanAccounts(db, thirty, planRows) {
+  const providerOfSource = { "claude-code": "anthropic", codex: "openai" };
+  const sourceToLimit = { "claude-code": "claude", codex: "codex" };
+  const seatMeta = new Map(db.prepare("SELECT seat, source, account, label, org_name AS orgName, seat_tier AS seatTier FROM seats").all()
+    .map(row => [row.source + "\n" + row.seat, row]));
+  const seatSpend = new Map();
+  for (const row of db.prepare(`SELECT source, coalesce(seat, '') AS seat,
+      CASE WHEN coalesce(seat, '') = '' THEN coalesce(account, '') ELSE coalesce(max(account), '') END AS account,
+      coalesce(sum(cost), 0) AS value
+    FROM calls WHERE source IN ('claude-code', 'codex') AND at >= ? AND at <= ? AND ${HAS_USAGE}
+    GROUP BY source, coalesce(seat, ''), CASE WHEN coalesce(seat, '') = '' THEN coalesce(account, '') ELSE '' END`).all(...thirty)) {
+    const provider = providerOfSource[row.source];
+    const key = planKeyForRow(provider, row.seat, row.account);
+    const meta = row.seat ? seatMeta.get(`${sourceToLimit[row.source]}\n${row.seat}`) : null;
+    seatSpend.set(key, {
+      key, provider, source: row.source, seat: row.seat || null,
+      label: meta?.label ?? (row.account || "Default"), orgName: meta?.orgName ?? null,
+      seatTier: meta?.seatTier ?? null, monthly: planRows.get(key) ?? null, value: row.value,
+    });
+  }
+  for (const [key, monthly] of planRows) {
+    const match = PLAN_KEY_RE.exec(key);
+    if (!match || seatSpend.has(key)) continue;
+    const provider = match[1];
+    const folderAccount = match[3] ?? null;
+    const seat = !folderAccount && match[2] !== "default" ? match[2] : null;
+    const source = SUBSCRIPTION[provider];
+    const meta = seat ? seatMeta.get(`${sourceToLimit[source]}\n${seat}`) : null;
+    seatSpend.set(key, {
+      key, provider, source, seat, label: meta?.label ?? fallbackPlanLabel(folderAccount, seat),
+      orgName: meta?.orgName ?? null, seatTier: meta?.seatTier ?? null, monthly, value: 0,
+    });
+  }
+  mergeUnseatedPlanAccounts(seatSpend, seatMeta, planRows);
+  return [...seatSpend.values()].sort((a, b) => a.provider.localeCompare(b.provider) || b.value - a.value);
+}
 
 function openLedger(filename) {
   const db = new DatabaseSync(filename);
@@ -255,23 +371,7 @@ function openLedger(filename) {
     }
     // One-time migration: re-read previously imported worktree files and multi-project sessions so calls roll up to the parent repository.
     if (!db.prepare("SELECT value FROM saved WHERE name = 'worktree-project-v2'").get()) {
-      const worktreeMatch = `lower(key) LIKE '%worktree%' OR lower(value) LIKE '%worktree%'
-        OR lower(key) LIKE '%-wt-%' OR lower(key) LIKE '%/wt/%' OR lower(key) LIKE '%\\wt\\%'
-        OR lower(key) LIKE '%/.wt/%' OR lower(key) LIKE '%\\.wt\\%'
-        OR lower(value) LIKE '%/wt/%' OR lower(value) LIKE '%\\wt\\%'
-        OR lower(value) LIKE '%/.wt/%' OR lower(value) LIKE '%\\.wt\\%'
-        OR lower(key) LIKE '%conductor%workspaces%' OR lower(value) LIKE '%conductor%workspaces%'`;
-      let cleared = db.prepare(`DELETE FROM states WHERE ${worktreeMatch}`).run().changes;
-      const multiProjectSessions = db.prepare(`SELECT DISTINCT session FROM calls
-        WHERE session IS NOT NULL AND project IS NOT NULL GROUP BY session HAVING count(DISTINCT project) > 1`).all();
-      if (multiProjectSessions.length) {
-        const dropSessionState = db.prepare("DELETE FROM states WHERE instr(key, ?) > 0");
-        for (const { session } of multiProjectSessions) {
-          if (session) cleared += dropSessionState.run(session).changes;
-        }
-      }
-      db.prepare("DELETE FROM saved WHERE name = 'worktree-project-v1'").run();
-      db.prepare("INSERT INTO saved (name, value) VALUES ('worktree-project-v2', ?)").run(cleared > 0 ? "pending" : "done");
+      migrateWorktreeProjects(db, rebuildRollup);
     }
     db.exec("COMMIT");
   } catch (error) {
@@ -794,50 +894,7 @@ function openLedger(filename) {
       value: db.prepare("SELECT coalesce(sum(cost), 0) AS value FROM rollup WHERE source = ? AND at >= ? AND at <= ?")
         .get(source, ...thirty).value,
     }]));
-    // Per-account subscription plan prices and 30-day API values, keyed by "<provider>:<seat|default>".
-    const providerOfSource = { "claude-code": "anthropic", codex: "openai" };
-    const sourceToLimit = { "claude-code": "claude", codex: "codex" };
-    const seatMeta = new Map(db.prepare("SELECT seat, source, account, label, org_name AS orgName, seat_tier AS seatTier FROM seats").all()
-      .map(row => [row.source + "\n" + row.seat, row]));
-    const seatSpend = new Map();
-    for (const row of db.prepare(`SELECT source, coalesce(seat, '') AS seat, max(account) AS account, coalesce(sum(cost), 0) AS value
-      FROM calls WHERE source IN ('claude-code', 'codex') AND at >= ? AND at <= ? AND ${HAS_USAGE}
-      GROUP BY source, coalesce(seat, '')`).all(...thirty)) {
-      const provider = providerOfSource[row.source];
-      const key = `${provider}:${row.seat || "default"}`;
-      const meta = seatMeta.get(`${sourceToLimit[row.source]}\n${row.seat}`);
-      seatSpend.set(key, {
-        key, provider, source: row.source, seat: row.seat || null,
-        label: meta?.label ?? (row.account || "Default"), orgName: meta?.orgName ?? null,
-        seatTier: meta?.seatTier ?? null, monthly: planRows.get(key) ?? null, value: row.value,
-      });
-    }
-    for (const [key, monthly] of planRows) {
-      const match = /^(anthropic|openai):([0-9a-f]{16}|default)$/.exec(key);
-      if (!match || seatSpend.has(key)) continue;
-      const provider = match[1];
-      const seat = match[2] === "default" ? null : match[2];
-      const source = SUBSCRIPTION[provider];
-      const meta = seat ? seatMeta.get(`${sourceToLimit[source]}\n${seat}`) : null;
-      seatSpend.set(key, {
-        key, provider, source, seat, label: meta?.label ?? (seat ? seat.slice(0, 8) : "Default"),
-        orgName: meta?.orgName ?? null, seatTier: meta?.seatTier ?? null, monthly, value: 0,
-      });
-    }
-    // Merge seatless "<provider>:default" calls into the provider's default seat (account IS NULL) when present and no override is set on :default.
-    for (const provider of ["anthropic", "openai"]) {
-      const defKey = `${provider}:default`;
-      const defEntry = seatSpend.get(defKey);
-      if (!defEntry || planRows.has(defKey)) continue;
-      const limitSrc = provider === "anthropic" ? "claude" : "codex";
-      const target = [...seatSpend.values()].find(entry => entry.provider === provider && entry.seat
-        && seatMeta.get(`${limitSrc}\n${entry.seat}`)?.account == null);
-      if (target) {
-        target.value += defEntry.value;
-        seatSpend.delete(defKey);
-      }
-    }
-    const planAccounts = [...seatSpend.values()].sort((a, b) => a.provider.localeCompare(b.provider) || b.value - a.value);
+    const planAccounts = buildPlanAccounts(db, thirty, planRows);
 
     // Active sessions: any session with logged calls in the last 15 minutes.
     const activeSessions = db.prepare(`SELECT session, source, max(client) AS tool, max(account) AS account,
@@ -1042,7 +1099,9 @@ function openLedger(filename) {
       budgets.clear();
     },
     setPlan(provider, monthly) {
-      const validKey = provider in SUBSCRIPTION || /^(anthropic|openai):([0-9a-f]{16}|default)$/.test(String(provider ?? ""));
+      const raw = String(provider ?? "");
+      const match = PLAN_KEY_RE.exec(raw);
+      const validKey = provider in SUBSCRIPTION || (Boolean(match) && (!match[3] || match[3].trim() === match[3]));
       if (!validKey) throw new Error("Unknown provider.");
       if (monthly === null) db.prepare("DELETE FROM plans WHERE provider = ?").run(provider);
       else if (typeof monthly === "number" && Number.isFinite(monthly) && monthly >= 0 && monthly <= 100000) {

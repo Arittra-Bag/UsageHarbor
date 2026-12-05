@@ -534,11 +534,18 @@ test("worktree-project-v2 migration clears worktree states and multi-project ses
       sampleRow("msg_wt_1", "release-prep", "s-wt-1"),
       sampleRow("msg_multi_1", "OpenAI Usage Tracker", "sess-multi-1"),
       sampleRow("msg_multi_2", "v2 planning", "sess-multi-1"),
+      {
+        source: "crush", extId: "crush:ses-c1:0", at: "2026-12-04T10:00:00.000Z", provider: null,
+        model: "claude-sonnet-5-5", client: "Crush", project: "feat-branch", branch: null,
+        session: "ses-c1", endpoint: "crush", status: 200, input: null, cached: null, cacheWrite: null,
+        cacheWrite1h: 0, output: null, knownCost: 0.6, granularity: "session",
+      },
     ],
     states: {
       "claude:/Users/alice/.claude/projects/foo--claude-worktrees-release-prep/s.jsonl": { offset: 42 },
       "claude:/Users/alice/.claude/projects/main-repo/sess-multi-1.jsonl": { offset: 88 },
       "claude:/Users/alice/.claude/projects/foo/other.jsonl": { offset: 99 },
+      "crush:/Users/alice/UsageHarbor/.claude/worktrees/feat-branch/.crush/crush.db": { sessions: { "ses-c1": [1796000100, 600000] } },
     },
   });
   // Simulate a ledger that ran v1 migration already (with worktree-project-v1 done) before v2 landed.
@@ -554,6 +561,10 @@ test("worktree-project-v2 migration clears worktree states and multi-project ses
   assert.equal("claude:/Users/alice/.claude/projects/foo--claude-worktrees-release-prep/s.jsonl" in states, false);
   assert.equal("claude:/Users/alice/.claude/projects/main-repo/sess-multi-1.jsonl" in states, false);
   assert.equal(states["claude:/Users/alice/.claude/projects/foo/other.jsonl"].offset, 99);
+  // Cumulative Crush state checkpoint must be preserved while its project metadata is repaired in place.
+  assert.deepEqual(states["crush:/Users/alice/UsageHarbor/.claude/worktrees/feat-branch/.crush/crush.db"], {
+    sessions: { "ses-c1": [1796000100, 600000] },
+  });
 
   // Re-importing with normalized project updates calls + rollup cleanly.
   migrated.commitImport({
@@ -562,16 +573,56 @@ test("worktree-project-v2 migration clears worktree states and multi-project ses
       sampleRow("msg_multi_2", "OpenAI Usage Tracker", "sess-multi-1"),
     ],
   });
-  const now = Date.parse("2026-12-04T12:00:00.000Z");
-  const until = new Date(now).toISOString();
-  const since = new Date(now - 7 * 86400000).toISOString();
-  const projects = migrated.report({ since, until }).projects.map(p => p.name).sort();
+  const now = new Date("2026-12-04T12:00:00.000Z");
+  const firstRep = migrated.report({ now, days: 7, timeZone: "UTC" });
+  const projects = firstRep.projects.map(p => p.name).sort((a, b) => a.localeCompare(b));
   assert.deepEqual(projects, ["OpenAI Usage Tracker", "UsageHarbor"]);
+  assert.equal(firstRep.projects.find(p => p.name === "UsageHarbor").cost, 5.6);
 
   // After finishing repair, normal duplicate insertion must not overwrite existing project.
   migrated.finishProjectRepair();
   migrated.commitImport({ rows: [sampleRow("msg_wt_1", "other-proj", "s-wt-1")] });
-  const afterFinish = migrated.report({ since, until }).projects.map(p => p.name).sort();
+  const afterFinish = migrated.report({ now, days: 7, timeZone: "UTC" }).projects.map(p => p.name).sort((a, b) => a.localeCompare(b));
   assert.deepEqual(afterFinish, ["OpenAI Usage Tracker", "UsageHarbor"]);
   migrated.close();
+});
+
+test("planAccounts keeps seatless added folders separate from default and never merges into seats lacking metadata", t => {
+  const { mkdtempSync, rmSync } = require("node:fs");
+  const { tmpdir } = require("node:os");
+  const { openLedger } = require("../desktop/ledger.cjs");
+  const dir = mkdtempSync(join(tmpdir(), "harbor-plans-"));
+  const ledger = openLedger(join(dir, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(dir, { recursive: true, force: true }); });
+
+  const now = new Date("2026-12-04T12:00:00.000Z");
+  ledger.insert([
+    { source: "claude-code", extId: "p-def", at: "2026-12-04T09:00:00.000Z", provider: "anthropic",
+      model: "claude-sonnet-5-5", client: "Claude Code", endpoint: "claude-code", status: 200,
+      input: 1000, cached: 0, output: 100, knownCost: 10, account: null, seat: null },
+    { source: "claude-code", extId: "p-work-seatless", at: "2026-12-04T09:10:00.000Z", provider: "anthropic",
+      model: "claude-sonnet-5-5", client: "Claude Code", endpoint: "claude-code", status: 200,
+      input: 1000, cached: 0, output: 100, knownCost: 15, account: "work", seat: null },
+    { source: "codex", extId: "o-def", at: "2026-12-04T09:20:00.000Z", provider: "openai",
+      model: "gpt-5", client: "Codex", endpoint: "codex", status: 200,
+      input: 1000, cached: 0, output: 100, knownCost: 10, account: null, seat: null },
+    { source: "codex", extId: "o-work-orphan-seat", at: "2026-12-04T09:30:00.000Z", provider: "openai",
+      model: "gpt-5", client: "Codex", endpoint: "codex", status: 200,
+      input: 1000, cached: 0, output: 100, knownCost: 20, account: "work", seat: "aaaaaaaaaaaaaaaa" },
+  ]);
+  ledger.setPlan("anthropic:account:work", 30);
+
+  const accounts = ledger.report({ now, days: 30, timeZone: "UTC" }).planAccounts;
+  const anthWork = accounts.find(a => a.key === "anthropic:account:work");
+  const anthDef = accounts.find(a => a.key === "anthropic:default");
+  const openWork = accounts.find(a => a.key === "openai:aaaaaaaaaaaaaaaa");
+  const openDef = accounts.find(a => a.key === "openai:default");
+
+  assert.equal(anthWork?.label, "work");
+  assert.equal(anthWork?.value, 15);
+  assert.equal(anthWork?.monthly, 30);
+  assert.equal(anthDef?.label, "Default");
+  assert.equal(anthDef?.value, 10);
+  assert.equal(openWork?.value, 20);
+  assert.equal(openDef?.value, 10);
 });
