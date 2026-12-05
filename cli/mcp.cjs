@@ -67,6 +67,9 @@ function report(name, args, db) {
   if (name === "top_models") result.sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1));
   return { rows: result, unidentifiedModelRows };
 }
+function validRequest(request) {
+  return keys(request, ["jsonrpc", "id", "method", "params"]) && request.jsonrpc === "2.0" && typeof request.method === "string" && (!Object.hasOwn(request, "id") || request.id === null || typeof request.id === "string" || (typeof request.id === "number" && Number.isFinite(request.id)));
+}
 function serve(input = process.stdin, output = process.stdout) {
   let state = "new", buffer = Buffer.alloc(0), oversized = false, blocked = false;
   const send = value => { blocked = !output.write(JSON.stringify(value) + "\n"); };
@@ -94,9 +97,6 @@ function serve(input = process.stdin, output = process.stdout) {
       try { result = report(name, args, db); } finally { db.close(); }
       return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });
     } catch { return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "Unable to read the ledger." }], isError: true } }); }
-  }
-  function validRequest(request) {
-    return keys(request, ["jsonrpc", "id", "method", "params"]) && request.jsonrpc === "2.0" && typeof request.method === "string" && (!Object.hasOwn(request, "id") || request.id === null || typeof request.id === "string" || (typeof request.id === "number" && Number.isFinite(request.id)));
   }
   function notify(request) {
     if (request.method === "notifications/initialized" && state === "initializing" && (!Object.hasOwn(request, "params") || keys(request.params, ["_meta"]) && (!Object.hasOwn(request.params, "_meta") || object(request.params._meta)))) state = "ready";
