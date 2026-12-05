@@ -6,7 +6,7 @@ const { logAdvice } = require("../desktop/advice.cjs");
 
 const now = Date.parse("2026-01-20T12:00:00Z");
 const prices = { heavy: { input: 5, output: 20 }, light: { input: 1, output: 4 } };
-const call = (fields = {}) => ({ source: "tool", model: "heavy", session: "synthetic-session", project: "sample",
+const call = (fields = {}) => ({ source: "claude-code", model: "heavy", session: "synthetic-session", project: "sample",
   input: 2000, cached: 1500, output: 100, cost: 0.1, at: new Date(now).toISOString(), ...fields });
 
 test("finds priced heavy calls with tiny output and links distinct sessions", () => {

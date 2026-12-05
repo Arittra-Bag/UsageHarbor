@@ -7,7 +7,7 @@ function logAdvice(calls, prices, now) {
   const groups = new Map();
   for (const row of calls) {
     const time = Date.parse(row.at);
-    if (!row.session || !row.source || row.granularity === "session" || !Number.isFinite(time)
+    if (!row.session || row.source !== "claude-code" || row.granularity === "session" || !Number.isFinite(time)
       || time < now - 14 * 86400000 || time > now) continue;
     const price = lookup(prices, row.model);
     const kinds = [];
@@ -21,7 +21,7 @@ function logAdvice(calls, prices, now) {
     }
   }
   return [...groups].map(([kind, rows]) => ({
-    kind, count: rows.length, cost: rows.reduce((sum, row) => sum + (row.cost ?? 0), 0),
+    kind, count: rows.length, cost: rows.some(row => row.cost != null) ? rows.reduce((sum, row) => sum + (row.cost ?? 0), 0) : null,
     unpriced: rows.some(row => row.cost == null),
     sessions: [...new Map(rows.map(row => [JSON.stringify([row.source, row.session]),
       { id: row.session, source: row.source, folder: row.project, input: 0, cached: 0, output: 0, cost: 0 }])).values()],
