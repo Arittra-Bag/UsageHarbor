@@ -102,3 +102,24 @@ test("rate-limit and error responses abort and cancel their streaming bodies", a
     assert.equal(cancelled, true);
   }
 });
+
+test("the setting saves the choice, starts checks and clears readings when disabled", () => {
+  const vm = require("node:vm");
+  const source = require("node:fs").readFileSync(require.resolve("../desktop/main.cjs"), "utf8");
+  const setting = source.match(/function setSetting\(name, value\) \{[\s\S]*?\n\}/)[0];
+  let starts = 0;
+  let saved;
+  const context = {
+    statusReadings: { claude: true }, saveSettings: value => { saved = value; },
+    refreshProviderStatus: () => { starts++; }, notify: () => {}, refreshSummary: () => {},
+  };
+  const setSetting = vm.runInNewContext(`${setting}; setSetting`, context);
+  assert.throws(() => setSetting("providerStatus", "yes"), /Unknown setting/);
+  setSetting("providerStatus", true);
+  assert.equal(saved.providerStatus, true);
+  assert.equal(starts, 1);
+  setSetting("providerStatus", false);
+  assert.equal(saved.providerStatus, false);
+  assert.equal(Object.keys(context.statusReadings).length, 0);
+  assert.equal(starts, 1);
+});

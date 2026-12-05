@@ -138,10 +138,10 @@ Optional features can reach the network after you set them up.
 
 | Feature | Where it goes | What it sends | Setting |
 | --- | --- | --- | --- |
-| Provider status | `status.claude.com` and `www.githubstatus.com` | A plain request with the user agent `UsageHarbor` at most every 15 minutes per service. Nothing about your usage is sent. Only the relevant service component status is used. | **Check provider status** under General in **Sources and settings**, off by default |
 | Relay | `api.openai.com` or `api.anthropic.com` | The calls your own tools send through it, with their own keys. It listens on 127.0.0.1 only and makes no request of its own. Nothing goes through it until you point a tool's base URL at it. | **Relay on** under Local relay in **Budgets** |
 | OpenAI report | `api.openai.com` | Your OpenAI Admin key, to read your organization's usage and cost for the last seven days. | **Match your OpenAI bill** in **Sources and settings**, or `OPENAI_ADMIN_KEY` |
 | Codex check | None from Usage Harbor. It starts your own `codex app-server` and talks to it over a local pipe. Codex may contact OpenAI with its own login to answer. | Nothing. Codex gets the app's environment without `OPENAI_ADMIN_KEY`. | **Codex check** in **Sources and settings**, off by default |
+| Provider status | `status.claude.com` and `www.githubstatus.com` | A plain request with the user agent `UsageHarbor` at most every 15 minutes per service. Nothing about your usage is sent. Only the relevant service component status is used. | **Check provider status** under General in **Sources and settings**, off by default |
 | Remote servers | None from Usage Harbor. It starts your own `ssh`, which connects to the server you added and to no other host, apart from a jump host your own ssh config names. | The fixed command described under [Remote servers over SSH](#remote-servers-over-ssh). Nothing about your usage on this computer. | **Add a server** under Remote servers in **Sources and settings**. **Remove** stops it. |
 
 The Codex check looks for `codex` on your `PATH` and in `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. It runs when you turn it on, when you click **Check now**, and about every 15 minutes while the window is open.

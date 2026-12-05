@@ -11,6 +11,7 @@ const { startRelay } = require("./relay.cjs");
 const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
 const { createTray } = require("./tray.cjs");
+const providerStatus = require("./provider-status.cjs");
 const statusline = require("./statusline.cjs");
 const { alertsToSend, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
 const updater = require("./updater.cjs");
@@ -25,7 +26,6 @@ const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
 const exporter = require("./export.cjs");
 const sync = require("./sync.cjs");
-const providerStatus = require("./provider-status.cjs");
 
 // Tests point these at a temporary profile, a free port and a fixture home folder.
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
@@ -827,11 +827,12 @@ function state(range) {
       ? { ...settings.latestRelease, restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
     survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
+      providerStatus: settings.providerStatus,
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
       trayTitleMode: settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off"), autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
       alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
-      theme: settings.theme, syncFolder: settings.syncFolder, providerStatus: settings.providerStatus,
+      theme: settings.theme, syncFolder: settings.syncFolder,
     },
     sync: syncStatus,
     issue: ledgerIssue || importError,
@@ -852,12 +853,19 @@ function setSetting(name, value) {
     return refreshSummary();
   }
   if (typeof value !== "boolean") throw new Error("Unknown setting.");
+  if (name === "providerStatus") {
+    saveSettings({ providerStatus: value });
+    if (value) void refreshProviderStatus();
+    else statusReadings = {};
+    notify();
+    return refreshSummary();
+  }
   if (name.startsWith("source:")) {
     const id = name.slice(7);
     if (!(id in DEFAULTS.sources)) throw new Error("Unknown source.");
     saveSettings({ sources: { ...settings.sources, [id]: value } });
     if (value) void importNow();
-  } else if (["openAtLogin", "trayTitle", "autoPrices", "relayPaused", "checkUpdates", "codexCheck", "surveyDismissed", "providerStatus"].includes(name)) {
+  } else if (["openAtLogin", "trayTitle", "autoPrices", "relayPaused", "checkUpdates", "codexCheck", "surveyDismissed"].includes(name)) {
     const extra = name === "trayTitle" ? { trayTitleMode: value ? "cost" : "off" } : {};
     saveSettings({ [name]: value, ...extra });
     if (name === "openAtLogin" && settings.onboarded) applyLoginItem();
@@ -866,10 +874,6 @@ function setSetting(name, value) {
     if (name === "checkUpdates" && value) void checkForUpdate();
     if (name === "relayPaused") capped.clear();
     if (name === "codexCheck" && value) void runCodexCheck();
-    if (name === "providerStatus") {
-      if (value) void refreshProviderStatus();
-      else statusReadings = {};
-    }
   } else {
     throw new Error("Unknown setting.");
   }
