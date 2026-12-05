@@ -25,8 +25,8 @@ for (const file of ["ArittraBag.UsageHarbor.yaml", "ArittraBag.UsageHarbor.local
   const path = `packaging/winget/${file}`;
   let text = readFileSync(join(root, path), "utf8").replace(/^PackageVersion: .+$/m, `PackageVersion: ${version}`);
   let replaced = 0;
-  text = text.replace(/(InstallerUrl: https:\/\/github\.com\/Arittra-Bag\/UsageHarbor\/releases\/download\/)v[^/]+\/UsageHarbor-[^/]+-(Windows-(?:x64|arm64)\.exe)\n(\s+InstallerSha256:) [a-fA-F0-9]{64}/g,
-    (_, prefix, asset, label) => { replaced++; return `${prefix}v${version}/UsageHarbor-${version}-${asset}\n${label} ${hashes[asset]}`; });
+  text = text.replace(/(InstallerUrl: https:\/\/github\.com\/Arittra-Bag\/UsageHarbor\/releases\/download\/)v[^/]+\/UsageHarbor-[^/]+-(Windows-(?:x64|arm64)\.exe)(\r?\n)(\s+InstallerSha256:) [a-fA-F0-9]{64}/g,
+    (_, prefix, asset, newline, label) => { replaced++; return `${prefix}v${version}/UsageHarbor-${version}-${asset}${newline}${label} ${hashes[asset]}`; });
   if (file.endsWith("installer.yaml") && replaced !== 2) throw new Error("Invalid winget installer manifest.");
   files.set(path, text);
 }
@@ -34,7 +34,7 @@ const caskPath = "packaging/homebrew/usage-harbor.rb";
 let cask = readFileSync(join(root, caskPath), "utf8").replace(/version "[^"]+"/, `version "${version}"`);
 for (const [block, asset] of [["on_arm", "macOS-arm64.dmg"], ["on_intel", "macOS-x64.dmg"]]) {
   let replaced = false;
-  cask = cask.replace(new RegExp(String.raw`(${block} do\n\s+sha256 ")[a-fA-F0-9]{64}`), (_, prefix) => { replaced = true; return `${prefix}${hashes[asset]}`; });
+  cask = cask.replace(new RegExp(String.raw`(${block} do\r?\n\s+sha256 ")[a-fA-F0-9]{64}`), (_, prefix) => { replaced = true; return `${prefix}${hashes[asset]}`; });
   if (!replaced) throw new Error(`Invalid Homebrew ${block} hash.`);
 }
 files.set(caskPath, cask);
