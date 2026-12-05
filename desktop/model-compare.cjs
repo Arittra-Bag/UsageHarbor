@@ -19,12 +19,19 @@ async function compare(rows, catalog, overrides = []) {
   return models;
 }
 
-async function comparison(days, ledger, catalog, now = Date.now()) {
+async function calculateComparison(days, ledger, catalog, now, cacheComplete) {
   if (![1, 7, 30, 90].includes(days)) throw new Error("Invalid comparison range.");
   const rows = await ledger.comparisonRows(new Date(now - days * 86400000).toISOString(), new Date(now).toISOString());
-  const calls = rows.filter(row => row.granularity !== "session" && Number.isFinite(row.input) && Number.isFinite(row.output));
+  const calls = rows.filter(row => row.granularity !== "session" && Number.isFinite(row.input) && Number.isFinite(row.output) && cacheComplete(row));
   const snapshots = rows.filter(row => row.granularity === "session").length;
   return { calls: calls.length, snapshots, incomplete: rows.length - calls.length - snapshots, models: await compare(calls, catalog, ledger.prices()) };
 }
 
-module.exports = { compare, comparison };
+const comparison = (days, ledger, catalog, now = Date.now()) => calculateComparison(days, ledger, catalog, now, () => true);
+const comparisonForUi = (days, ledger, catalog, now = Date.now()) => calculateComparison(days, ledger, catalog, now,
+  row => row.input === 0
+    ? [row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || value === 0)
+    : Number.isFinite(row.cached) && Number.isFinite(row.cacheWrite) && row.cached + row.cacheWrite <= row.input
+      && (row.cacheWrite1h == null ? row.cacheWrite === 0 : Number.isFinite(row.cacheWrite1h) && row.cacheWrite1h <= row.cacheWrite));
+
+module.exports = { compare, comparison, comparisonForUi };

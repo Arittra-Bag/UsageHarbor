@@ -1132,7 +1132,7 @@ async function initialize() {
     suggestionsKept = { key, value };
     return value;
   });
-  handler("model-comparison", days => require("./model-compare.cjs").comparison(days, ledger, catalog));
+  handler("model-comparison", days => require("./model-compare.cjs").comparisonForUi(days, ledger, catalog));
   // A role table row's source page. Only those fixed addresses open, whatever the window passes.
   handler("open-source", url => {
     if (!ROLE_PAGES.has(url)) throw new Error("Unknown page.");
