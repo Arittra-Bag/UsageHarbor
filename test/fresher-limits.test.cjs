@@ -97,3 +97,42 @@ test("rereading a bridge snapshot cannot erase its original windows or add histo
   assert.deepEqual(ledger.limits(new Date(now)).claude.windows.map(w => w.name), ["5 hour", "weekly"]);
   assert.deepEqual(ledger.plannerRows(new Date(now - 3600000).toISOString(), true).readings.map(row => row.name), ["5 hour", "weekly"]);
 });
+
+test("bridge metadata stays with its authorized folder, yields to newer limits and never alerts", t => {
+  const statusline = require("../desktop/statusline.cjs");
+  const vm = require("node:vm");
+  const dir = mkdtempSync(join(tmpdir(), "harbor-bridge-seats-"));
+  const dataDir = join(dir, "app");
+  const ledger = openLedger(join(dir, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(dir, { recursive: true, force: true }); });
+  const now = Date.now();
+  const homes = ["first", "second"].map((name, index) => ({ kind: "claude", dir: join(dir, name), isDefault: index === 0 }));
+  const homeSeats = new Map();
+  for (const [index, home] of homes.entries()) {
+    const seat = ledger.upsertSeat({ seat: `fixture-${index}`, source: "claude", account: index ? "second" : null });
+    homeSeats.set(home.dir, { seat });
+    statusline.install({ claudeDir: home.dir, dataDir, platform: "darwin" });
+    const id = JSON.parse(readFileSync(join(home.dir, "settings.json"))).statusLine.command.split(" ").at(-1);
+    const file = join(dataDir, "statusline", `latest-${id}.json`);
+    writeFileSync(file, JSON.stringify({ transcript_path: join(home.dir, "projects", "fixture", "session.jsonl"), rate_limits: {
+      five_hour: { used_percentage: 99, resets_at: Math.floor((now + 3600000) / 1000) },
+    } }));
+    const at = new Date(now - 6 * 3600000);
+    utimesSync(file, at, at);
+  }
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const code = main.slice(main.indexOf("function staleLimitView("), main.indexOf("\nfunction state(range)"));
+  const view = vm.runInNewContext(code + "\nstaleLimitView", { ledger, statusline, directory: dataDir, homes, homeSeats });
+  const staleSeats = () => Array.from(view(new Date(now), ledger.limits(new Date(now))).claude, row => row.seat).sort();
+  assert.deepEqual(staleSeats(), [...homeSeats.values()].map(row => row.seat).sort());
+  assert.deepEqual(alertsToSend(ledger.limits(new Date(now)), [80], {}, [["claude", "Claude"]]).send, []);
+
+  statusline.uninstall({ claudeDir: homes[1].dir, dataDir });
+  assert.deepEqual(staleSeats(), [homeSeats.get(homes[0].dir).seat]);
+  statusline.install({ claudeDir: homes[1].dir, dataDir, platform: "darwin" });
+  ledger.setLimit("claude", { at: new Date(now - 60000).toISOString(), seat: "fixture-0", windows: [
+    { name: "5 hour", usedPercent: 10, resetsAt: new Date(now + 3600000).toISOString(), windowMinutes: 300 },
+  ] });
+  assert.deepEqual(staleSeats(), [homeSeats.get(homes[1].dir).seat]);
+  assert.deepEqual(alertsToSend(ledger.limits(new Date(now)), [80], {}, [["claude", "Claude"]]).send, []);
+});
