@@ -668,6 +668,26 @@ test("the main process wiring", async t => {
       globalThis.fetch = realFetch;
     }
   });
+
+  await t.test("model comparison IPC excludes calls with missing cache counts", async () => {
+    const before = await call("model-comparison", 7);
+    const db = new DatabaseSync(join(root, "v23", "usage.sqlite"));
+    try {
+      const insert = db.prepare(`INSERT INTO calls (source, ext_id, at, model, endpoint, status, input, output, cached, cache_write, cache_write_1h)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      const at = new Date().toISOString();
+      insert.run("claude-code", "compare-complete", at, "fixture", "claude-code", 200, 100, 10, 0, 0, 0);
+      insert.run("claude-code", "compare-incomplete", at, "fixture", "claude-code", 200, 100, 10, null, 0, 0);
+    } finally {
+      db.close();
+    }
+    const after = await call("model-comparison", 7);
+    assert.equal(after.calls, before.calls + 1);
+    assert.equal(after.incomplete, before.incomplete + 1);
+    await assert.rejects(call("model-comparison", "7"), /Invalid comparison range/);
+    const bad = { sender: {}, senderFrame: { url: page, parent: null } };
+    await assert.rejects(handlers.get("harbor:model-comparison")(bad, 7), /Invalid desktop caller/);
+  });
 });
 
 // main.cjs again, with the real remote.cjs except ssh: each sync waits until the test ends it, and so does each read.

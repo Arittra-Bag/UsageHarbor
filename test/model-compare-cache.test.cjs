@@ -42,9 +42,7 @@ test("desktop comparison excludes unknown cache data while retaining known zero 
   assert.equal(scroll.children[0].children[1].children[0].children[1].textContent, "$34.50");
 });
 
-test("named desktop handler uses strict comparison and the window explains source estimates", () => {
-  const main = readFileSync(join(__dirname, "../desktop/main.cjs"), "utf8");
+test("the window explains source estimates", () => {
   const html = readFileSync(join(__dirname, "../desktop/index.html"), "utf8");
-  assert.match(main, /handler\("model-comparison", days => require\("\.\/model-compare\.cjs"\)\.comparisonForUi\(days, ledger, catalog\)\)/);
   assert.match(html, /Some sources may record unreported cache counts as zero, so these prices are estimates/);
 });
