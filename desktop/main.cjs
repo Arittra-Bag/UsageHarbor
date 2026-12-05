@@ -504,6 +504,17 @@ function listHomes() {
     .map(home => ({ ...home, id: createHash("sha256").update(`${home.kind}\n${home.dir}`).digest("hex").slice(0, 16) }));
 }
 
+function codexHomeSeat(home, seats, visible, checked) {
+  const folder = settings.extraFolders.find(item => item.source === "codex" && resolve(item.path) === home.dir);
+  const bound = folder?.codexCheck === true && folder.codexCheckBlocked !== true ? folder.codexCheckSeat : null;
+  const unknown = createHash("sha256").update(`codex-folder:${home.label}`).digest("hex").slice(0, 16);
+  return seats.find(item => item.source === "codex" && item.seat === bound)?.seat
+    ?? seats.filter(item => item.source === "codex" && item.account === home.label
+      && (folder?.codexCheckBlocked !== true || item.seat === unknown))
+      .sort((a, b) => Number(visible.has(b.seat)) - Number(visible.has(a.seat))
+        || Number(checked.has(b.seat)) - Number(checked.has(a.seat)) || b.updatedAt.localeCompare(a.updatedAt))[0]?.seat;
+}
+
 // Which organization each Claude folder is signed in to. Only the fields accounts.cjs names are read.
 function readAccounts() {
   homes = listHomes();
@@ -515,14 +526,7 @@ function readAccounts() {
   for (const home of [...homes].sort((a, b) => a.isDefault - b.isDefault)) {
     // An added Codex folder has the seat its newest reading came from. The default one's comes from the Codex check.
     if (home.kind === "codex" && !home.isDefault) {
-      const folder = settings.extraFolders.find(item => item.source === "codex" && resolve(item.path) === home.dir);
-      const bound = folder?.codexCheck === true && folder.codexCheckBlocked !== true ? folder.codexCheckSeat : null;
-      const unknown = createHash("sha256").update(`codex-folder:${home.label}`).digest("hex").slice(0, 16);
-      const seat = seats.find(item => item.source === "codex" && item.seat === bound)?.seat
-        ?? seats.filter(item => item.source === "codex" && item.account === home.label
-          && (folder?.codexCheckBlocked !== true || item.seat === unknown))
-          .sort((a, b) => Number(visible.has(b.seat)) - Number(visible.has(a.seat))
-            || Number(checked.has(b.seat)) - Number(checked.has(a.seat)) || b.updatedAt.localeCompare(a.updatedAt))[0]?.seat;
+      const seat = codexHomeSeat(home, seats, visible, checked);
       if (seat) homeSeats.set(home.dir, { id: seat, seat });
       else homeSeats.delete(home.dir);
     }

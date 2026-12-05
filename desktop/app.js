@@ -1960,6 +1960,49 @@ const CODEX_ERRORS = { "codex-missing": `Codex was not found on this ${/Mac/.tes
   "codex-home-changed": "This folder changed or is unavailable. Turn checks off and enable them again after checking the folder.",
   "codex-account-changed": "This folder now reports a different account. Turn checks off and enable them again to check it." };
 
+function accountDescription(home, sourceId, seat) {
+  if (seat?.folderOnly) return "Account unknown. This reading is scoped to the folder.";
+  if (seat) return [seat.email, seat.orgName, tierName(seat), capital(seat.role)].filter(Boolean).join(" · ");
+  if (home.kind === "codex") return "The account shows after a Codex check.";
+  if (home.kind === "claude") return "No account found in this folder.";
+  return `Usage Harbor reads no account file for ${TOOL_NAMES[sourceId] ?? home.kind}, so no account shows here.`;
+}
+
+function accountRow(home) {
+  const item = el("li");
+  const body = el("div", "body");
+  const sourceId = SESSION_SOURCES[home.kind];
+  const title = el("p", null, `${TOOL_NAMES[sourceId] ?? home.kind} · ${homeName(home)}`);
+  title.append(el("span", home.added ? "chip" : "chip off", home.added ? "Read" : "Not added"));
+  const seat = home.seats[0];
+  body.append(title, el("p", null, accountDescription(home, sourceId, seat)));
+  const where = el("p");
+  where.append(el("code", null, tilde(home.dir)));
+  body.append(where);
+  item.append(swatch(sourceId), body);
+  if (home.kind === "codex" && !home.isDefault && home.added) {
+    const button = el("button", "btn small", home.codexCheck ? "Stop checks" : "Check limits");
+    button.type = "button";
+    button.setAttribute("aria-label", `${home.codexCheck ? "Stop" : "Enable"} limit checks for the ${home.label} Codex folder`);
+    button.dataset.key = "codex-check:" + home.id;
+    body.append(el("p", "note", home.codexCheck ? "Limit checks are on for this folder. If the login changes, stop checks and enable them again. Codex may use a changed login before the app detects it." : "Enabling checks authorizes the account currently signed in to this folder. Codex may use its login and contact its service. If the login changes, stop checks and enable them again. Codex may use a changed login before the app detects it."));
+    if (home.codexCheck && home.codexCheckStatus?.error) body.append(el("p", "error", CODEX_ERRORS[home.codexCheckStatus.error] ?? CODEX_ERRORS["codex-error"]));
+    button.addEventListener("click", () => void act(button, () => harbor.setCodexFolderCheck(!home.codexCheck, home.id),
+      home.codexCheck ? `Stopped limit checks for ${home.label}.` : `Enabled limit checks for ${home.label}.`).then(() => refocus(button.dataset.key)));
+    item.append(button);
+  }
+  if (!home.added) {
+    const add = el("button", "btn small", "Add");
+    add.type = "button";
+    add.setAttribute("aria-label", `Add the ${home.label} ${TOOL_NAMES[sourceId]} folder`);
+    add.dataset.key = "home:" + home.id;
+    add.addEventListener("click", () => void act(add, () => harbor.addHome(home.kind, home.id),
+      `Added the ${home.label} folder. Its calls are grouped under that name.`).then(() => refocus(add.dataset.key, "add-folder")));
+    item.append(add);
+  }
+  return item;
+}
+
 // Every Claude Code, Codex and Gemini CLI folder found, with the account it is signed in to. The email shows here and nowhere else.
 // Redrawn only when the accounts change, so a refresh never takes keyboard focus off Add.
 let accountsKey = null;
@@ -1971,49 +2014,14 @@ function renderAccounts() {
   get("codex-check-rows").hidden = !hasCodex && !check.enabled;
   get("codex-check").checked = !!check.enabled;
   get("codex-check-now").disabled = !check.enabled;
-  text("codex-check-state", !check.enabled ? "Off. Codex limits come from its logs."
-    : check.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"]
-    : check.lastAt ? `Codex answered ${ago(check.lastAt)}.` : "Checking soon.");
+  let checkState = "Off. Codex limits come from its logs.";
+  if (check.enabled && check.error) checkState = CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"];
+  else if (check.enabled) checkState = check.lastAt ? `Codex answered ${ago(check.lastAt)}.` : "Checking soon.";
+  text("codex-check-state", checkState);
   const key = JSON.stringify(accounts);
   if (key === accountsKey) return;
   accountsKey = key;
-  get("account-list").replaceChildren(...accounts.map(home => {
-    const item = el("li");
-    const body = el("div", "body");
-    const sourceId = SESSION_SOURCES[home.kind];
-    const title = el("p", null, `${TOOL_NAMES[sourceId] ?? home.kind} · ${homeName(home)}`);
-    title.append(el("span", home.added ? "chip" : "chip off", home.added ? "Read" : "Not added"));
-    const seat = home.seats[0];
-    body.append(title, el("p", null, seat?.folderOnly ? "Account unknown. This reading is scoped to the folder."
-      : seat ? [seat.email, seat.orgName, tierName(seat), capital(seat.role)].filter(Boolean).join(" · ")
-      : home.kind === "codex" ? "The account shows after a Codex check."
-      : home.kind === "claude" ? "No account found in this folder." : `Usage Harbor reads no account file for ${TOOL_NAMES[sourceId] ?? home.kind}, so no account shows here.`));
-    const where = el("p");
-    where.append(el("code", null, tilde(home.dir)));
-    body.append(where);
-    item.append(swatch(sourceId), body);
-    if (home.kind === "codex" && !home.isDefault && home.added) {
-      const button = el("button", "btn small", home.codexCheck ? "Stop checks" : "Check limits");
-      button.type = "button";
-      button.setAttribute("aria-label", `${home.codexCheck ? "Stop" : "Enable"} limit checks for the ${home.label} Codex folder`);
-      button.dataset.key = "codex-check:" + home.id;
-      body.append(el("p", "note", home.codexCheck ? "Limit checks are on for this folder. If the login changes, stop checks and enable them again. Codex may use a changed login before the app detects it." : "Enabling checks authorizes the account currently signed in to this folder. Codex may use its login and contact its service. If the login changes, stop checks and enable them again. Codex may use a changed login before the app detects it."));
-      if (home.codexCheck && home.codexCheckStatus?.error) body.append(el("p", "error", CODEX_ERRORS[home.codexCheckStatus.error] ?? CODEX_ERRORS["codex-error"]));
-      button.addEventListener("click", () => void act(button, () => harbor.setCodexFolderCheck(!home.codexCheck, home.id),
-        home.codexCheck ? `Stopped limit checks for ${home.label}.` : `Enabled limit checks for ${home.label}.`).then(() => refocus(button.dataset.key)));
-      item.append(button);
-    }
-    if (!home.added) {
-      const add = el("button", "btn small", "Add");
-      add.type = "button";
-      add.setAttribute("aria-label", `Add the ${home.label} ${TOOL_NAMES[sourceId]} folder`);
-      add.dataset.key = "home:" + home.id;
-      add.addEventListener("click", () => void act(add, () => harbor.addHome(home.kind, home.id),
-        `Added the ${home.label} folder. Its calls are grouped under that name.`).then(() => refocus(add.dataset.key, "add-folder")));
-      item.append(add);
-    }
-    return item;
-  }));
+  get("account-list").replaceChildren(...accounts.map(accountRow));
   if (!accounts.length) get("account-list").append(el("li", "note", "No Claude Code, Codex or Gemini CLI folder was found on this computer."));
 }
 

@@ -62,7 +62,7 @@ test("bridge consent exposes sanitized expired windows without changing the ledg
   assert.deepEqual(reading.windows.map(window => window.name), ["weekly"]);
   const stale = statusline.readStale(dataDir, [home], now);
   assert.deepEqual(stale.map(row => row.windows), [["5 hour"]]);
-  assert.ok(!JSON.stringify(stale).includes("99"));
+  assert.deepEqual(stale.map(({ folder, observedAt, ...metadata }) => metadata), [{ windows: ["5 hour"] }]);
   ledger.setLimit("claude", { ...reading, seat: "fixture-seat" });
   const live = ledger.limits(new Date(now));
   assert.deepEqual(live.claude.windows.map(window => window.name), ["weekly"]);

@@ -11,6 +11,12 @@ const { alertsToSend } = require("../desktop/alerts.cjs");
 
 const hash = id => createHash("sha256").update(id).digest("hex").slice(0, 16);
 const tick = () => new Promise(done => setImmediate(done));
+const between = (source, start, end) => {
+  const first = source.indexOf(start);
+  const last = source.indexOf(end, first);
+  assert.ok(first >= 0 && last > first, `Missing source boundary: ${start}`);
+  return source.slice(first, last);
+};
 
 test("extra account checks require independent consent and discard revoked answers", async t => {
   const dir = mkdtempSync(join(tmpdir(), "harbor-check-accounts-"));
@@ -27,10 +33,10 @@ test("extra account checks require independent consent and discard revoked answe
     ...folders.map(folder => ({ id: `home-${folder.label}`, kind: "codex", isDefault: false, added: true, dir: folder.path }))];
   const pending = [];
   const handlers = {};
-  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
-  const runner = main.slice(main.indexOf("function codexFolderIdentity("), main.indexOf("\n// A symlinked folder"));
-  const handler = main.slice(main.indexOf('  handler("set-codex-folder-check"'), main.indexOf('  handler("add-folder"'));
-  const remove = main.slice(main.indexOf('  handler("remove-folder"'), main.indexOf('  // The host is checked'));
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
+  const runner = between(main, "function codexFolderIdentity(", "\n// A symlinked folder");
+  const handler = between(main, '  handler("set-codex-folder-check"', '  handler("add-folder"');
+  const remove = between(main, '  handler("remove-folder"', '  // The host is checked');
   const context = { ledger, createHash, join, resolve, statSync, realpathSync, AbortController, AbortSignal, Date, Map, homes,
     settings: { extraFolders: folders }, extraCodexRuns: new Map(), extraCodexStatus: new Map(), quitting: new AbortController(),
     homeSeats: new Map([[homes[0].dir, { seat: hash("fixture-default") }]]),
@@ -38,7 +44,7 @@ test("extra account checks require independent consent and discard revoked answe
     CODEX_CHECK_EVERY: 900000, notify() {}, checkAlerts() {}, readAccounts() {}, handler: (name, fn) => { handlers[name] = fn; } };
   Object.assign(context, { directory: dir, readFileSync, writeFileSync, renameSync,
     DEFAULTS: { sources: {}, extraFolders: [] }, remote: {} });
-  const settingsCode = main.slice(main.indexOf("function readSettings()"), main.indexOf("\nfunction applyLoginItem()"));
+  const settingsCode = between(main, "function readSettings()", "\nfunction applyLoginItem()");
   vm.runInNewContext(settingsCode + "\n" + runner + "\n" + handler + "\n" + remove, context);
   const set = handlers["set-codex-folder-check"];
   assert.throws(() => set(true, "default"), /Unknown folder/);
@@ -161,9 +167,9 @@ test("a newer anonymous folder log stays separate from a current verified check"
 
 
 test("a bound folder keeps its shared default seat after account refresh", () => {
-  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
-  const code = main.slice(main.indexOf("function readAccounts()"), main.indexOf("\n// Claude Code and the Claude desktop app"));
-  const home = { kind: "codex", isDefault: false, dir: "/fixture/first", label: "first" };
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
+  const code = between(main, "function codexHomeSeat(", "\n// Claude Code and the Claude desktop app");
+  const home = { kind: "codex", isDefault: false, dir: resolve(tmpdir(), "fixture", "first"), label: "first" };
   const seat = hash("fixture-default");
   const homeSeats = new Map();
   const context = { homes: [], homeSeats, createHash, resolve, Date, listHomes: () => [home],
@@ -187,8 +193,8 @@ test("revocation restores a same-seat log and keeps another authorized shared se
   ledger.setLimit("codex", { at: new Date(now - 20000).toISOString(), origin: "log", seat: "fixture-shared", account: "first", isDefault: false, windows: windows(35) });
   ledger.setLimit("codex", { at: new Date(now - 10000).toISOString(), origin: "codex-check", seat: "fixture-shared", account: "first", isDefault: false, windows: windows(90) });
   ledger.setLimit("codex", { at: new Date(now - 5000).toISOString(), origin: "codex-check", seat: "fixture-shared", account: "second", isDefault: false, windows: windows(90) });
-  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
-  const code = main.slice(main.indexOf("function revokeExtraCodexCheck("), main.indexOf("\nfunction runExtraCodexChecks()"));
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
+  const code = between(main, "function revokeExtraCodexCheck(", "\nfunction runExtraCodexChecks()");
   const seat = hash("fixture-shared");
   const folder = { id: "first", label: "first", codexCheckSeat: seat, codexCheck: true, source: "codex" };
   const other = { id: "second", label: "second", codexCheckSeat: seat, codexCheck: true, source: "codex" };
@@ -213,8 +219,8 @@ test("a log imported after a check cannot rename the default seat", t => {
   const windows = [{ name: "5 hour", usedPercent: 20, windowMinutes: 300, resetsAt: new Date(now + 3600000).toISOString() }];
   ledger.upsertSeat({ seat, source: "codex", account: null, label: "default" });
   ledger.setLimit("codex", { origin: "codex-check", seat, windows });
-  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
-  const code = main.slice(main.indexOf("    onBatch: given => {"), main.indexOf("    onProgress: progress =>"));
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
+  const code = between(main, "    onBatch: given => {", "    onProgress: progress =>");
   const context = { ledger, Date, settings: { servers: [] }, homes: [{ kind: "codex", isDefault: true, dir: "/fixture/default" }],
     homeSeats: new Map([["/fixture/default", { seat }]]), remote: { localLimits: value => value }, notify() {}, lastUpdate: null };
   const callback = vm.runInNewContext(`({ ${code} })`, context).onBatch;
@@ -345,10 +351,10 @@ test("out-of-order shared-seat checks retain each folder's own binding", t => {
 });
 
 test("account and planner views keep anonymous seats tied to their folder", () => {
-  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
-  const code = main.slice(main.indexOf("function plannerSeats("), main.indexOf("\n\nfunction staleLimitView("));
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
+  const code = between(main, "function plannerSeats(", "\n\nfunction staleLimitView(");
   const real = hash("fixture-first"), unknown = hash("codex-folder:first");
-  const home = { id: "home-first", kind: "codex", label: "first", dir: "/fixture/first", isDefault: false, added: true, found: true };
+  const home = { id: "home-first", kind: "codex", label: "first", dir: resolve(tmpdir(), "fixture", "first"), isDefault: false, added: true, found: true };
   const context = { createHash, resolve, homes: [home], homeSeats: new Map([[home.dir, { seat: real }]]),
     settings: { extraFolders: [{ id: "id-first", source: "codex", path: home.dir, codexCheck: true }] }, extraCodexStatus: new Map(),
     ledger: { seats: () => [{ seat: unknown, source: "codex", account: "first" }, { seat: real, source: "codex", account: "first" }] } };
@@ -376,8 +382,8 @@ test("verified planning and snapshot status exclude calls without a matching sea
   ledger.insert([call("verified-call", id), { ...call("verified-other-folder", id), account: "second" }]);
   assert.equal(ledger.limits(new Date(now)).codex.bySeat[0].usedSince, true);
   const data = ledger.plannerRows(new Date(now - 3 * 3600000).toISOString(), true);
-  const planner = readFileSync(join(__dirname, "..", "desktop", "planner.cjs"), "utf8");
-  const code = planner.slice(planner.indexOf("function seatRows("), planner.indexOf("\nconst DEFAULT_SEAT"));
+  const planner = readFileSync(join(__dirname, "..", "desktop", "planner.cjs"), "utf8").replace(/\r\n/g, "\n");
+  const code = between(planner, "function seatRows(", "\nconst DEFAULT_SEAT");
   const seatRows = vm.runInNewContext(code + "\nseatRows", {});
   const rows = seatRows(data, "codex", "codex", { seat, account: "first", isDefault: false, verified: true });
   assert.equal(rows.calls.length, 2);
@@ -385,8 +391,8 @@ test("verified planning and snapshot status exclude calls without a matching sea
 });
 
 test("revoking or blocking the latest shared check restores the other authorized value", t => {
-  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
-  const runner = main.slice(main.indexOf("function blockExtraCodexFolder("), main.indexOf("\n// A symlinked folder"));
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
+  const runner = between(main, "function blockExtraCodexFolder(", "\n// A symlinked folder");
   for (const blocked of [false, true]) {
     const dir = mkdtempSync(join(tmpdir(), "harbor-shared-revocation-"));
     const ledger = openLedger(join(dir, "ledger.sqlite"));
@@ -438,4 +444,20 @@ test("revoking an extra check restores a separately authorized default check", t
   assert.equal(ledger.rebindCodexCheck(seat, "first", null, true), true);
   assert.equal(ledger.limits(new Date(now)).codex.bySeat[0].windows[0].usedPercent, 20);
   assert.deepEqual(alertsToSend(ledger.limits(new Date(now)), [80], {}, [["codex", "Codex"]]).send, []);
+});
+
+
+test("account seat lookup handles Windows-style absolute folder paths", () => {
+  const { win32 } = require("node:path");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
+  const code = between(main, "function codexHomeSeat(", "\n// Claude Code and the Claude desktop app");
+  const dir = win32.resolve("C:/fixture/first"), seat = hash("fixture-default");
+  const home = { kind: "codex", isDefault: false, dir, label: "first" };
+  const homeSeats = new Map();
+  const context = { homes: [], homeSeats, createHash, resolve: win32.resolve, Date, listHomes: () => [home],
+    settings: { extraFolders: [{ source: "codex", path: "C:/fixture/first", codexCheck: true, codexCheckSeat: seat }] },
+    ledger: { seats: () => [{ seat, source: "codex", account: null, updatedAt: new Date().toISOString() }],
+      limits: () => ({ codex: { bySeat: [{ seat, origin: "codex-check" }] } }) } };
+  vm.runInNewContext(code + "\nreadAccounts()", context);
+  assert.equal(homeSeats.get(dir).seat, seat);
 });

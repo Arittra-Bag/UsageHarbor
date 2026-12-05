@@ -544,8 +544,11 @@ function promptText(plan, rows, { hold, last, yes, now, zone }) {
 // readings and the calls of the folder added for it, when one is.
 function seatRows({ calls, readings }, source, tool, seat) {
   return {
-    calls: calls.filter(call => call.source === tool && (seat.verified ? call.seat === seat.seat
-      : seat.isDefault ? call.account == null : seat.account != null && call.account === seat.account)),
+    calls: calls.filter(call => {
+      if (call.source !== tool) return false;
+      if (seat.verified) return call.seat === seat.seat;
+      return seat.isDefault ? call.account == null : seat.account != null && call.account === seat.account;
+    }),
     readings: readings.filter(reading => reading.source === source && (seat.isDefault ? Boolean(reading.mine ?? !reading.seat) : reading.seat === seat.seat)),
   };
 }

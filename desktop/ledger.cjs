@@ -537,11 +537,14 @@ function openLedger(filename) {
       // A log reading on the Codex check's seat keeps the resets the check banked, with when the check saw them.
       const banked = !old?.revokedCheck && !("resetCredits" in value) && old?.resetCredits ? { resetCredits: old.resetCredits, resetsCheckedAt: old.resetsCheckedAt ?? old.observedAt } : {};
       const extraCheck = source === "codex" && reading.origin === "codex-check" && value.isDefault === false && value.account;
-      const fallbackLog = extraCheck ? (old?.origin === "log" ? old : old?.fallbackLog) : null;
-      const defaultCheck = source === "codex" && reading.origin === "codex-check" && value.isDefault !== false
-        ? { ...value, at, ...reading } : old?.defaultCheck ?? (extraCheck && old?.origin === "codex-check" && old?.isDefault !== false
-          ? { origin: old.origin, at: old.at, observedAt: old.observedAt, seat: old.seat, plan: old.plan, windows: old.windows,
-            resetCredits: old.resetCredits } : null);
+      let fallbackLog = null;
+      if (extraCheck) fallbackLog = old?.origin === "log" ? old : old?.fallbackLog;
+      let defaultCheck = old?.defaultCheck ?? null;
+      if (source === "codex" && reading.origin === "codex-check" && value.isDefault !== false) defaultCheck = { ...value, at, ...reading };
+      else if (defaultCheck == null && extraCheck && old?.origin === "codex-check" && old?.isDefault !== false) {
+        defaultCheck = { origin: old.origin, at: old.at, observedAt: old.observedAt, seat: old.seat, plan: old.plan, windows: old.windows,
+          resetCredits: old.resetCredits };
+      }
       const previousChecks = old?.extraChecks ?? (old?.extraCheckAccount && old?.origin === "codex-check"
         ? [{ account: old.extraCheckAccount, reading: old }] : []);
       const extraChecks = extraCheck ? [...previousChecks.filter(check => check.account !== value.account),
@@ -1013,6 +1016,23 @@ function openLedger(filename) {
     };
   }
 
+  function plannerReadings(since, every) {
+    const stored = storedLimits("codex");
+    const revoked = new Set(stored.filter(row => row.value.revokedCheck).map(row => row.value.seat));
+    const revokedReadings = new Set();
+    for (const row of stored) for (const reading of row.value.revokedExtraChecks ?? []) {
+      for (const window of limitWindows("codex", reading)) {
+        revokedReadings.add(JSON.stringify([row.value.seat, reading.at, window.name, window.usedPercent, window.resetsAt]));
+      }
+    }
+    return db.prepare(`SELECT source, name, used_percent AS usedPercent, resets_at AS resetsAt, seat, ${DEFAULT_ACCOUNT} AS mine, at, origin
+      FROM limit_history WHERE at >= ? AND origin IS NOT 'claude-app' ORDER BY at`).all(since).flatMap(({ origin, ...row }) => {
+      if (row.source === "codex" && origin === "codex-check" && (revoked.has(row.seat)
+        || revokedReadings.has(JSON.stringify([row.seat, row.at, row.name, row.usedPercent, row.resetsAt])))) return [];
+      return every || row.mine ? [row] : [];
+    });
+  }
+
   return {
     migrated,
     // Stores rows in one transaction and returns how many were new.
@@ -1233,8 +1253,12 @@ function openLedger(filename) {
       const remaining = checks.filter(check => check.account !== oldAccount);
       const candidates = [...remaining.map(check => check.reading), ...(allowDefault && value.defaultCheck ? [value.defaultCheck] : [])];
       const now = Date.now();
-      const selected = candidates.sort((a, b) => Number(Boolean(liveLimit("codex", now, b))) - Number(Boolean(liveLimit("codex", now, a)))
-        || String(b.at).localeCompare(String(a.at)))[0];
+      const selected = candidates.reduce((best, candidate) => {
+        if (!best) return candidate;
+        const live = Boolean(liveLimit("codex", now, candidate));
+        const bestLive = Boolean(liveLimit("codex", now, best));
+        return (live && !bestLive) || (live === bestLive && String(candidate.at).localeCompare(String(best.at)) > 0) ? candidate : best;
+      }, null);
       if (!selected) return false;
       const { extraChecks, extraCheckAccount, extraCheckAccounts, lastExtraCheck, resetCredits, resetsCheckedAt, ...rest } = value;
       const removed = checks.find(check => check.account === oldAccount)?.reading;
@@ -1288,18 +1312,7 @@ function openLedger(filename) {
         calls: db.prepare(`SELECT source, model, project, session, agent, input, cached, cache_write AS cacheWrite,
           cache_write_1h AS cacheWrite1h, output, cost, granularity, account, seat, at FROM calls WHERE at >= ?
           ${every ? "" : "AND account IS NULL"} ORDER BY at`).all(since),
-        readings: (() => {
-          const stored = storedLimits("codex");
-          const revoked = new Set(stored.filter(row => row.value.revokedCheck).map(row => row.value.seat));
-          const revokedReadings = new Set(stored.flatMap(row => (row.value.revokedExtraChecks ?? []).flatMap(reading =>
-            limitWindows("codex", reading).map(window => JSON.stringify([row.value.seat, reading.at, window.name, window.usedPercent, window.resetsAt])))));
-          return db.prepare(`SELECT source, name, used_percent AS usedPercent, resets_at AS resetsAt, seat, ${DEFAULT_ACCOUNT} AS mine, at, origin
-            FROM limit_history WHERE at >= ? AND origin IS NOT 'claude-app' ORDER BY at`).all(since).flatMap(({ origin, ...row }) => {
-            if (row.source === "codex" && origin === "codex-check" && (revoked.has(row.seat)
-              || revokedReadings.has(JSON.stringify([row.seat, row.at, row.name, row.usedPercent, row.resetsAt])))) return [];
-            return every || row.mine ? [row] : [];
-          });
-        })(),
+        readings: plannerReadings(since, every),
       };
     },
     // Rows this connection has written, deleted or changed since it opened. Every write goes through it, so a reader can
