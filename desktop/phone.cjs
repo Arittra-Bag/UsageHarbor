@@ -55,6 +55,7 @@ function start({ address = "127.0.0.1", netmask, port = 0, data }) {
   if (address !== "127.0.0.1" && (!privateAddress(address) || !subnet(address, netmask))) throw new Error("Invalid local network address.");
   const token = randomBytes(32).toString("hex");
   const clients = new Map();
+  const closing = new WeakSet();
   function rateLimited(client) {
     const now = Date.now();
     for (const [key, times] of clients) if (now - times[times.length - 1] >= 60000) clients.delete(key);
@@ -64,7 +65,7 @@ function start({ address = "127.0.0.1", netmask, port = 0, data }) {
     recent.push(now); clients.set(client, recent);
     return false;
   }
-  function route(req, res, reply) {
+  function route(req, res, reply, expectation = false) {
     const client = req.socket.remoteAddress;
     if (!peerAllowed(client, address, netmask)) return reply(403);
     if (rateLimited(client)) return reply(429);
@@ -81,6 +82,7 @@ function start({ address = "127.0.0.1", netmask, port = 0, data }) {
       const expected = Buffer.from(token);
       if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return reply(403);
     }
+    if (expectation) return reply(417);
     if (url.pathname === "/data.json") {
       try { res.setHeader("Content-Type", "application/json; charset=utf-8"); return reply(200, JSON.stringify(data())); }
       catch { return reply(500); }
@@ -89,9 +91,23 @@ function start({ address = "127.0.0.1", netmask, port = 0, data }) {
     res.setHeader("Content-Type", type);
     return reply(200, body.replaceAll("TOKEN", token));
   }
-  const server = http.createServer((req, res) => {
+  function handle(req, res, expectation = false) {
+    if (closing.has(req.socket)) {
+      req.pause();
+      req.on("error", () => req.socket?.destroy());
+      return;
+    }
     for (const [key, value] of Object.entries(headers)) res.setHeader(key, value);
     const reply = (status, body = "") => { res.statusCode = status; res.end(req.method === "HEAD" ? undefined : body); };
+    if (expectation) {
+      const socket = req.socket;
+      closing.add(socket);
+      res.setHeader("Connection", "close");
+      res.once("finish", () => socket.destroy());
+      req.on("error", () => res.destroy());
+      if (Number(req.headers["content-length"]) > 1024) return reply(413);
+      return route(req, res, reply, true);
+    }
     let bytes = 0;
     req.on("data", chunk => { bytes += chunk.length; if (bytes > 1024 && !res.headersSent) { req.pause(); res.setHeader("Connection", "close"); res.once("finish", () => req.socket.destroy()); reply(413); } });
     req.on("error", () => res.destroy());
@@ -99,7 +115,11 @@ function start({ address = "127.0.0.1", netmask, port = 0, data }) {
       if (bytes <= 1024) route(req, res, reply);
     });
     req.resume();
-  });
+  }
+  const server = http.createServer((req, res) => handle(req, res));
+  server.on("clientError", (error, socket) => socket.destroy());
+  server.on("checkContinue", (req, res) => handle(req, res, true));
+  server.on("checkExpectation", (req, res) => handle(req, res, true));
   server.requestTimeout = 10000;
   server.headersTimeout = 10000;
   server.keepAliveTimeout = 1000;
