@@ -1048,21 +1048,25 @@ function openLedger(filename, { database = null } = {}) {
   function plannerReadings(since, every) {
     const stored = storedLimits("codex");
     const revoked = new Set(stored.filter(row => row.value.revokedCheck).map(row => row.value.seat));
-    const revokedReadings = new Set();
-    // A revoked folder's readings on a seat, up to its last one. Readings stored before 2.3 name no folder and match exactly.
+    // Each revoked reading with the folders it came from. Another folder's equal reading stays, and rows stored before
+    // 2.3 name no folder and still match exactly.
+    const revokedReadings = new Map();
+    // A revoked folder's readings on a seat, up to its last one.
     const revokedUntil = new Map();
     for (const row of stored) for (const reading of row.value.revokedExtraChecks ?? []) {
       for (const window of limitWindows("codex", reading)) {
-        revokedReadings.add(JSON.stringify([row.value.seat, reading.at, window.name, window.usedPercent, window.resetsAt]));
+        const key = JSON.stringify([row.value.seat, reading.at, window.name, window.usedPercent, window.resetsAt]);
+        revokedReadings.set(key, (revokedReadings.get(key) ?? new Set()).add(reading.account ?? null));
       }
       const key = row.value.seat + "\n" + reading.account;
       if (reading.account && !(revokedUntil.get(key) >= reading.at)) revokedUntil.set(key, reading.at);
     }
     return db.prepare(`SELECT source, name, used_percent AS usedPercent, resets_at AS resetsAt, seat, ${DEFAULT_ACCOUNT} AS mine, at, origin, account
       FROM limit_history WHERE at >= ? AND origin IS NOT 'claude-app' ORDER BY at`).all(since).flatMap(({ origin, account, ...row }) => {
+      const owners = row.source === "codex" && revokedReadings.get(JSON.stringify([row.seat, row.at, row.name, row.usedPercent, row.resetsAt]));
       if (row.source === "codex" && origin === "codex-check" && (revoked.has(row.seat)
         || (account !== null && row.at <= revokedUntil.get(row.seat + "\n" + account))
-        || revokedReadings.has(JSON.stringify([row.seat, row.at, row.name, row.usedPercent, row.resetsAt])))) return [];
+        || (owners && (account === null || owners.has(account) || owners.has(null))))) return [];
       return every || row.mine ? [row] : [];
     });
   }

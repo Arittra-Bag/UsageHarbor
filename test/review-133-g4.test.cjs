@@ -215,16 +215,39 @@ test("a weekly digest cut off in a folder without hard links is finished on the 
   let saveWeeklyDigest;
   try { ({ saveWeeklyDigest } = require(id)); } finally { fs.linkSync = link; delete require.cache[id]; }
   const now = new Date(2026, 2, 11, 12), name = weeklyDigestFilename(now), file = join(folder, name), marker = join(folder, `.${name}.partial`);
-  // What a stop mid-write leaves: the marker and a truncated digest.
-  fs.writeFileSync(marker, "");
+  const owned = size => { const { dev, ino } = fs.lstatSync(file, { bigint: true }); fs.writeFileSync(marker, JSON.stringify({ dev: String(dev), ino: String(ino), size })); };
+  // What a stop mid-write leaves: a truncated digest and the marker that names it.
   fs.writeFileSync(file, "# Usage Harbor weekly");
+  owned(4096);
   assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), true);
   assert.match(fs.readFileSync(file, "utf8"), /Input tokens: 42/);
   assert.deepEqual(fs.readdirSync(folder), [name]);
   // A complete digest left with its marker stays as it is.
   const complete = fs.readFileSync(file, "utf8");
-  fs.writeFileSync(marker, "");
+  owned(Buffer.byteLength(complete));
   assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), false);
   assert.equal(fs.readFileSync(file, "utf8"), complete);
   assert.deepEqual(fs.readdirSync(folder), [name]);
+});
+
+test("a weekly digest marker never removes a file the save did not create", t => {
+  const dir = root(t), folder = join(dir, "reports");
+  fs.mkdirSync(folder);
+  const { saveWeeklyDigest } = require("../desktop/weekly-digest.cjs");
+  const now = new Date(2026, 2, 11, 12), name = weeklyDigestFilename(now), file = join(folder, name), marker = join(folder, `.${name}.partial`);
+  const unrelated = Buffer.from("someone else's notes\n");
+  // A stop right after the marker was made, then another writer takes the digest name.
+  fs.writeFileSync(marker, "");
+  fs.writeFileSync(file, unrelated);
+  assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), false);
+  assert.deepEqual(fs.readFileSync(file), unrelated);
+  assert.deepEqual(fs.readdirSync(folder), [name]);
+  // A marker that names a different file leaves this one alone too.
+  const other = join(folder, "other.md");
+  fs.writeFileSync(other, "x");
+  const { dev, ino } = fs.lstatSync(other, { bigint: true });
+  fs.writeFileSync(marker, JSON.stringify({ dev: String(dev), ino: String(ino), size: 4096 }));
+  assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), false);
+  assert.deepEqual(fs.readFileSync(file), unrelated);
+  assert.deepEqual(fs.readdirSync(folder).sort(), [name, "other.md"].sort());
 });

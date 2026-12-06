@@ -6,6 +6,7 @@ const { mkdtempSync, readFileSync, rmSync } = require("node:fs");
 const { join } = require("node:path");
 const { tmpdir } = require("node:os");
 const vm = require("node:vm");
+const { DatabaseSync } = require("node:sqlite");
 const { openLedger } = require("../desktop/ledger.cjs");
 const { cacheWaste } = require("../desktop/planner.cjs");
 const schedule = require("../desktop/codex-check-schedule.cjs");
@@ -110,6 +111,38 @@ test("a folder's rebind keeps another folder's reading that matched it within te
   assert.equal(ledger.rebindCodexCheck("fixture-shared", "first", "second"), true);
   const readings = ledger.plannerRows(new Date(now - HOUR).toISOString(), true).readings.filter(row => row.source === "codex");
   assert.deepEqual(readings.map(row => [row.name, row.usedPercent]), [["5 hour", 80]]);
+});
+
+test("a folder's rebind keeps another folder's reading taken at the same moment with the same values", t => {
+  const ledger = fresh(t);
+  const now = Date.now();
+  const check = account => ledger.setLimit("codex", { at: new Date(now - 20 * 60000).toISOString(), origin: "codex-check",
+    seat: "fixture-shared", account, isDefault: false, windows: fiveHour(now, 80) });
+  check("first");
+  check("second");
+  assert.equal(ledger.rebindCodexCheck("fixture-shared", "first", "second"), true);
+  const readings = ledger.plannerRows(new Date(now - HOUR).toISOString(), true).readings.filter(row => row.source === "codex");
+  assert.deepEqual(readings.map(row => [row.name, row.usedPercent]), [["5 hour", 80]]);
+});
+
+test("a rebind still drops a matching reading stored before 2.3 without a folder", t => {
+  const dir = mkdtempSync(join(tmpdir(), "harbor-review-133-g1-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const file = join(dir, "ledger.sqlite"), now = Date.now();
+  let ledger = openLedger(file);
+  ledger.setLimit("codex", { at: new Date(now - 20 * 60000).toISOString(), origin: "codex-check", seat: "fixture-shared",
+    account: "first", isDefault: false, windows: fiveHour(now, 80) });
+  ledger.close();
+  const db = new DatabaseSync(file);
+  db.exec("UPDATE limit_history SET account = NULL");
+  db.close();
+  ledger = openLedger(file);
+  t.after(() => ledger.close());
+  ledger.setLimit("codex", { at: new Date(now - 10 * 60000).toISOString(), origin: "codex-check", seat: "fixture-shared",
+    account: "second", isDefault: false, windows: weekly(now, 20) });
+  assert.equal(ledger.rebindCodexCheck("fixture-shared", "first", "second"), true);
+  const readings = ledger.plannerRows(new Date(now - HOUR).toISOString(), true).readings.filter(row => row.source === "codex");
+  assert.deepEqual(readings.map(row => [row.name, row.usedPercent]), [["weekly", 20]]);
 });
 
 test("cache waste stays finite for a price without an output rate", () => {

@@ -1,5 +1,5 @@
 "use strict";
-const { closeSync, existsSync, fsyncSync, linkSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync } = require("node:fs");
+const { closeSync, existsSync, fstatSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync } = require("node:fs");
 const { randomUUID } = require("node:crypto");
 const { join } = require("node:path");
 const query = require("./query.cjs");
@@ -12,8 +12,16 @@ function saveWeeklyDigest(directory, settings, now = new Date()) {
   // Present only while the no hard link path below writes this digest, so a run cut off there is finished now.
   const marker = join(settings.digestFolder, `.${name}.partial`);
   if (existsSync(marker)) {
-    // A digest that ends with its closing note is complete and stays, anything shorter is our own cut off write.
-    if (existsSync(file) && !readFileSync(file, "utf8").endsWith(exporter.finalizeWeeklyDigest(""))) unlinkSync(file);
+    // Only the exact file a save created, named by its identity in the marker, is ours to finish. A marker without
+    // one, or a file that does not match it, means any file at the digest name belongs to someone else and stays.
+    let owned = null;
+    try { owned = JSON.parse(readFileSync(marker, "utf8")); } catch { owned = null; }
+    const found = lstatSync(file, { bigint: true, throwIfNoEntry: false });
+    // Some Windows filesystems report inode 0, so an identity that cannot tell files apart never deletes.
+    const ours = found?.isFile() && typeof owned?.ino === "string" && owned.ino !== "0" && owned.ino === String(found.ino)
+      && owned.dev === String(found.dev) && Number.isSafeInteger(owned.size);
+    // Ours and complete stays, ours and cut off is removed and written again.
+    if (ours && !(found.size === BigInt(owned.size) && readFileSync(file, "utf8").endsWith(exporter.finalizeWeeklyDigest("")))) unlinkSync(file);
     unlinkSync(marker);
   }
   if (existsSync(file)) return false;
@@ -39,7 +47,12 @@ function saveWeeklyDigest(directory, settings, now = new Date()) {
           throw failure;
         }
         let written = false;
-        try { writeFileSync(out, text, "utf8"); fsyncSync(out); written = true; } finally {
+        try {
+          // The marker names this file, so the next save only ever finishes the digest this save created.
+          const { dev, ino } = fstatSync(out, { bigint: true });
+          writeFileSync(marker, JSON.stringify({ dev: String(dev), ino: String(ino), size: Buffer.byteLength(text, "utf8") }));
+          writeFileSync(out, text, "utf8"); fsyncSync(out); written = true;
+        } finally {
           closeSync(out);
           // The file was created just now, so a failed write removes only our own partial digest.
           if (!written) unlinkSync(file);
