@@ -202,3 +202,29 @@ test("the weekly digest still saves in a folder without hard links and never rep
   assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), false);
   assert.equal(fs.readFileSync(file, "utf8"), "preserve me");
 });
+
+test("a weekly digest cut off in a folder without hard links is finished on the next save", t => {
+  const dir = root(t), folder = join(dir, "reports");
+  fs.mkdirSync(folder);
+  const ledger = openLedger(join(dir, "usage.sqlite"));
+  ledger.insert([{ source: "codex", at: new Date(2026, 2, 4, 12).toISOString(), input: 42 }]);
+  ledger.close();
+  const id = require.resolve("../desktop/weekly-digest.cjs"), link = fs.linkSync;
+  delete require.cache[id];
+  fs.linkSync = () => { throw Object.assign(new Error("not supported"), { code: "ENOTSUP" }); };
+  let saveWeeklyDigest;
+  try { ({ saveWeeklyDigest } = require(id)); } finally { fs.linkSync = link; delete require.cache[id]; }
+  const now = new Date(2026, 2, 11, 12), name = weeklyDigestFilename(now), file = join(folder, name), marker = join(folder, `.${name}.partial`);
+  // What a stop mid-write leaves: the marker and a truncated digest.
+  fs.writeFileSync(marker, "");
+  fs.writeFileSync(file, "# Usage Harbor weekly");
+  assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), true);
+  assert.match(fs.readFileSync(file, "utf8"), /Input tokens: 42/);
+  assert.deepEqual(fs.readdirSync(folder), [name]);
+  // A complete digest left with its marker stays as it is.
+  const complete = fs.readFileSync(file, "utf8");
+  fs.writeFileSync(marker, "");
+  assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), false);
+  assert.equal(fs.readFileSync(file, "utf8"), complete);
+  assert.deepEqual(fs.readdirSync(folder), [name]);
+});

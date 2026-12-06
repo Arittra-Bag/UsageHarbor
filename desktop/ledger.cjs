@@ -514,7 +514,7 @@ function openLedger(filename, { database = null } = {}) {
     .filter(row => row.value).map(row => ({ isDefault: Boolean(row.isDefault), value: JSON.parse(row.value) }));
   // History rows of the default account: readings without a seat and those of seats stored as the default.
   const DEFAULT_ACCOUNT = "(seat IS NULL OR seat IN (SELECT seat FROM seat_limits WHERE source = limit_history.source AND is_default))";
-  const lastReading = db.prepare("SELECT at, used_percent AS usedPercent FROM limit_history WHERE source = ? AND name = ? AND seat IS ? ORDER BY at DESC LIMIT 1");
+  const lastReading = db.prepare("SELECT at, used_percent AS usedPercent FROM limit_history WHERE source = ? AND name = ? AND seat IS ? AND account IS ? ORDER BY at DESC LIMIT 1");
   const addReading = db.prepare(`INSERT INTO limit_history (source, name, at, used_percent, resets_at, origin, observed_at, seat, account)
     VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)`);
   const pruneReadings = db.prepare("DELETE FROM limit_history WHERE at < ?");
@@ -587,7 +587,8 @@ function openLedger(filename, { database = null } = {}) {
     }
     const folder = source === "codex" && value.isDefault === false && typeof value.account === "string" ? value.account : null;
     for (const window of limitWindows(source, value)) {
-      const last = lastReading.get(source, window.name, seat);
+      // Per folder, so revoking one folder's readings never takes another folder's only reading with them.
+      const last = lastReading.get(source, window.name, seat, folder);
       if (last && (at < last.at || (at < iso(Date.parse(last.at) + HISTORY_EVERY) && last.usedPercent === window.usedPercent))) continue;
       addReading.run(source, window.name, at, window.usedPercent, window.resetsAt, reading.origin, reading.observedAt, reading.seat, folder);
     }

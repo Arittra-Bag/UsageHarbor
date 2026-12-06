@@ -1,5 +1,5 @@
 "use strict";
-const { closeSync, existsSync, fsyncSync, linkSync, openSync, unlinkSync, writeFileSync } = require("node:fs");
+const { closeSync, existsSync, fsyncSync, linkSync, openSync, readFileSync, rmSync, unlinkSync, writeFileSync } = require("node:fs");
 const { randomUUID } = require("node:crypto");
 const { join } = require("node:path");
 const query = require("./query.cjs");
@@ -7,7 +7,15 @@ const exporter = require("./export.cjs");
 
 function saveWeeklyDigest(directory, settings, now = new Date()) {
   if (settings.digestAuto !== true || typeof settings.digestFolder !== "string" || !settings.digestFolder) return false;
-  const file = join(settings.digestFolder, exporter.weeklyDigestFilename(now));
+  const name = exporter.weeklyDigestFilename(now);
+  const file = join(settings.digestFolder, name);
+  // Present only while the no hard link path below writes this digest, so a run cut off there is finished now.
+  const marker = join(settings.digestFolder, `.${name}.partial`);
+  if (existsSync(marker)) {
+    // A digest that ends with its closing note is complete and stays, anything shorter is our own cut off write.
+    if (existsSync(file) && !readFileSync(file, "utf8").endsWith(exporter.finalizeWeeklyDigest(""))) unlinkSync(file);
+    unlinkSync(marker);
+  }
   if (existsSync(file)) return false;
   const db = query.open(directory);
   try {
@@ -19,9 +27,14 @@ function saveWeeklyDigest(directory, settings, now = new Date()) {
       try { linkSync(temporary, file); } catch (error) {
         if (error.code === "EEXIST") return false;
         // A folder without hard links (exFAT, FAT, some shares) gets the digest by exclusive create instead.
-        // shortcut: this write is not atomic, a crash mid-write of these few KB leaves a partial file, fine for a digest.
+        // This write is not atomic, so the marker stays until it is done and the next save finishes a cut off one.
+        try { writeFileSync(marker, "", { flag: "wx", mode: 0o600 }); } catch (failure) {
+          if (failure.code === "EEXIST") return false;
+          throw failure;
+        }
         let out;
         try { out = openSync(file, "wx", 0o600); } catch (failure) {
+          unlinkSync(marker);
           if (failure.code === "EEXIST") return false;
           throw failure;
         }
@@ -30,6 +43,7 @@ function saveWeeklyDigest(directory, settings, now = new Date()) {
           closeSync(out);
           // The file was created just now, so a failed write removes only our own partial digest.
           if (!written) unlinkSync(file);
+          rmSync(marker, { force: true });
         }
       }
       return true;

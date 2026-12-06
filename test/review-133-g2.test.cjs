@@ -142,7 +142,8 @@ test('a full and a resumed read of a session give the same project root', async 
   assert.deepEqual([...first.rows, ...next.rows].map((row) => row.project), ['Shop', 'Shop']);
 });
 
-test('an older Crush snapshot at the same time keeps the saved cost baseline', async (t) => {
+// Imports one Crush session after each [cost, updated_at] step and returns the cost each import added.
+async function crushSteps(t, steps) {
   const home = tempDir(t);
   const dir = join(home, 'work', 'proj');
   fs.mkdirSync(join(dir, '.crush'), { recursive: true });
@@ -162,12 +163,22 @@ test('an older Crush snapshot at the same time keeps the saved cost baseline', a
   };
   const state = {};
   const costs = [];
-  for (const [cost, time] of [[10, 1796000100], [8, 1796000100], [12, 1796000200]]) {
+  for (const [cost, time] of steps) {
     setCost(cost, time);
     const { rows } = await collect(importCrush, { home, state });
     costs.push(rows.reduce((sum, row) => sum + row.knownCost, 0));
   }
-  assert.deepEqual(costs, [10, 0, 2]);
+  return costs;
+}
+
+test('an older Crush snapshot at the same time keeps the saved cost baseline', async (t) => {
+  assert.deepEqual(await crushSteps(t, [[10, 1796000100], [8, 1796000100], [12, 1796000200]]), [10, 0, 2]);
+});
+
+test('a Crush snapshot older than a later read of the same cost keeps the baseline', async (t) => {
+  // $10 at 10:00, $10 again at 10:20, a stale $8 copy from 10:10, then $11. The total is $11, not $13.
+  const at = 1796000000;
+  assert.deepEqual(await crushSteps(t, [[10, at], [10, at + 1200], [8, at + 600], [11, at + 1800]]), [10, 0, 0, 1]);
 });
 
 function kiloDb(home, sessionSql) {

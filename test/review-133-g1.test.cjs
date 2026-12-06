@@ -99,6 +99,19 @@ for (const revoke of ["rebind", "revoke"]) {
   });
 }
 
+test("a folder's rebind keeps another folder's reading that matched it within ten minutes", t => {
+  const ledger = fresh(t);
+  const now = Date.now();
+  const check = (account, minutes, usedPercent) => ledger.setLimit("codex", { at: new Date(now - minutes * 60000).toISOString(), origin: "codex-check",
+    seat: "fixture-shared", account, isDefault: false, windows: fiveHour(now, usedPercent) });
+  check("first", 30, 80);
+  check("second", 25, 80);
+  check("first", 20, 90);
+  assert.equal(ledger.rebindCodexCheck("fixture-shared", "first", "second"), true);
+  const readings = ledger.plannerRows(new Date(now - HOUR).toISOString(), true).readings.filter(row => row.source === "codex");
+  assert.deepEqual(readings.map(row => [row.name, row.usedPercent]), [["5 hour", 80]]);
+});
+
 test("cache waste stays finite for a price without an output rate", () => {
   const now = Date.parse("2026-12-02T12:00:00.000Z");
   const prices = { "claude-sonnet-5": { provider: "anthropic", input: 3, cacheRead: 0.3 } };
