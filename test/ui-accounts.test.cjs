@@ -262,6 +262,8 @@ test("release notice gives add-on instructions and routes missing prerequisites 
   const css = readFileSync(join(__dirname, "..", "desktop", "app.css"), "utf8").replace(/\r\n/g, "\n");
   assert.match(html, /<section id="whats-new" class="card whats-new"[^>]*>[\s\S]*?<button type="button" class="btn small" id="whats-new-dismiss">Got it<\/button>/);
   assert.match(html, /Editor add-ons[\s\S]*?<a class="btn small" href="https:\/\/github\.com\/Arittra-Bag\/UsageHarbor#editor-add-ons" data-source aria-label="Setup guide for the VS Code and GNOME add-ons">Setup guide<\/a>/);
+  assert.ok(html.includes("Everything below is optional. Only the run-out warning starts on."));
+  assert.equal(html.includes("off until you turn it on"), false);
   for (const selector of [".whats-new-head", ".whats-new .list > li", ".whats-new .actions .btn", ".whats-new a.btn"]) {
     assert.ok(css.includes(selector), `Missing ${selector}`);
   }
