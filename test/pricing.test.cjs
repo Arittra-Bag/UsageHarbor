@@ -231,3 +231,11 @@ test('ids Anthropic has retired keep its last list price, and the price list win
   const price = createPricer({ catalog: { models: {} }, overrides: [{ model: 'other', input: 1, output: 1 }] });
   assert.equal(price({ model: 'claude-opus-4-20250514', input: 1e6, output: 0 }).cost, 15);
 });
+
+test('catalog trimming retains only valid cache minimums', () => {
+  const entry = { litellm_provider: 'openai', mode: 'chat', input_cost_per_token: 0.000001 };
+  const models = trimCatalog({ good: { ...entry, minCacheTokens: 2048 }, bad: { ...entry, minCacheTokens: -1 }, fractional: { ...entry, minCacheTokens: 1.5 } });
+  assert.equal(models.good.minCacheTokens, 2048);
+  assert.equal(models.bad.minCacheTokens, undefined);
+  assert.equal(models.fractional.minCacheTokens, undefined);
+});
