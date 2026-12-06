@@ -138,7 +138,7 @@ body.ambient-paused .ambient-flow::after { animation-play-state: paused; }
 
 /* Controls */
 button, input, select { font: inherit; color: inherit; }
-.btn { min-height: 40px; padding: 0 14px; border: 1px solid color-mix(in srgb, var(--line-strong) 45%, var(--line)); border-radius: 9px; background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 600; box-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 65%, transparent); cursor: pointer; }
+.btn { min-height: 40px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 600; box-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 65%, transparent); cursor: pointer; }
 .btn:hover { background: var(--well); }
 .btn:disabled { opacity: 0.55; cursor: default; }
 .btn.primary { min-height: 44px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--harbor); color: var(--on-harbor); font-size: 14px; font-weight: 650; box-shadow: none; }
@@ -198,7 +198,7 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 .segmented label:has(:focus-visible) { outline: 2px solid var(--harbor); outline-offset: 2px; }
 .segmented label:has(:disabled) { opacity: 0.5; cursor: default; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chips button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); color: var(--ink); font-size: 13px; cursor: pointer; }
+.chips button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 99px; background: var(--surface); color: var(--ink); font-size: 13px; cursor: pointer; }
 .chips button[aria-pressed="true"] { border-color: var(--harbor); background: var(--harbor); color: var(--on-harbor); font-weight: 600; }
 
 /* Cards */
@@ -497,9 +497,9 @@ label.line { cursor: pointer; }
 }
 
 @media (prefers-color-scheme: dark) {
-  .btn:not(.primary) { background: color-mix(in srgb, var(--ink) 8%, var(--raised)); border-color: color-mix(in srgb, var(--line-strong) 78%, var(--line)); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
-  .btn:not(.primary):hover { background: color-mix(in srgb, var(--ink) 14%, var(--raised)); border-color: var(--line-strong); }
-  .chips button:not([aria-pressed="true"]) { background: color-mix(in srgb, var(--ink) 7%, var(--raised)); border-color: color-mix(in srgb, var(--line-strong) 70%, var(--line)); }
+  .btn:not(.primary) { background: color-mix(in srgb, var(--ink) 8%, var(--raised)); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
+  .btn:not(.primary):hover { background: color-mix(in srgb, var(--ink) 14%, var(--raised)); }
+  .chips button:not([aria-pressed="true"]) { background: color-mix(in srgb, var(--ink) 7%, var(--raised)); }
   #status.toast:not(.error) { border: 1px solid var(--line-strong); background: color-mix(in srgb, var(--ink) 7%, var(--raised)); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); }
   #status.toast:not(.error)::before { background: #FFFFFF; }
 }
