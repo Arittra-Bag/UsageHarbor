@@ -2380,7 +2380,6 @@ get("install-update").addEventListener("click", () => void harbor.installUpdate(
 for (const id of ["survey-answer", "settings-survey"]) get(id).addEventListener("click", event => void act(event.currentTarget, () => harbor.openSurvey()));
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
 get("run-out-warning").addEventListener("change", event => void act(null, () => harbor.setSetting("runOutWarning", event.target.value)));
-get("run-out-default").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("runOutWarning", "auto")));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {
     const value = Number(chip.dataset.threshold);
