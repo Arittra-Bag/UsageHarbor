@@ -85,6 +85,8 @@ main { flex: 1; min-width: 0; }
   50% { transform: translate3d(6%, -4%, 0) scale(1.06); }
   100% { transform: translate3d(-3%, -6%, 0) scale(0.97); }
 }
+body.ambient-paused .ambient-flow::before,
+body.ambient-paused .ambient-flow::after { animation-play-state: paused; }
 .page { position: relative; z-index: 1; max-width: 1080px; margin: 0 auto; display: flex; flex-direction: column; gap: 20px; }
 .view { display: flex; flex-direction: column; gap: 20px; }
 .head { display: flex; flex-wrap: wrap; align-items: flex-end; justify-content: space-between; gap: 16px; }

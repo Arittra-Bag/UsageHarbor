@@ -31,3 +31,44 @@ test("the stylesheet uses the same curve and the motion tokens", () => {
   }
   assert.doesNotMatch(css.replace(/--ease: cubic-bezier\(0\.2, 0, 0, 1\)/, ""), /cubic-bezier|ease-(in|out)|\d+ms ease\b/);
 });
+
+test("ambient background animation pauses when unfocused or hidden", () => {
+  const { page, APP } = require("./page.cjs");
+  assert.match(css, /body\.ambient-paused \.ambient-flow::before,\s*body\.ambient-paused \.ambient-flow::after \{\s*animation-play-state: paused;\s*\}/);
+  assert.match(css, /@media \(prefers-reduced-motion: reduce\)/);
+
+  const stub = page();
+  const winListeners = {};
+  const docListeners = {};
+  const classes = new Set();
+  let focused = false;
+  stub.document.hidden = false;
+  stub.document.hasFocus = () => focused;
+  stub.document.body.classList = { toggle: (name, force) => (force ? classes.add(name) : classes.delete(name)) };
+  stub.document.addEventListener = (type, fn) => { (docListeners[type] ??= []).push(fn); };
+  stub.window.addEventListener = (type, fn) => { (winListeners[type] ??= []).push(fn); };
+
+  vm.runInNewContext(APP, stub.window);
+  assert.equal(classes.has("ambient-paused"), true);
+
+  focused = true;
+  for (const fn of winListeners.focus ?? []) fn();
+  assert.equal(classes.has("ambient-paused"), false);
+
+  focused = false;
+  for (const fn of winListeners.blur ?? []) fn();
+  assert.equal(classes.has("ambient-paused"), true);
+
+  focused = true;
+  for (const fn of winListeners.focus ?? []) fn();
+  stub.document.hidden = true;
+  for (const fn of docListeners.visibilitychange ?? []) fn();
+  assert.equal(classes.has("ambient-paused"), true);
+
+  for (const fn of winListeners.focus ?? []) fn();
+  assert.equal(classes.has("ambient-paused"), true);
+
+  stub.document.hidden = false;
+  for (const fn of docListeners.visibilitychange ?? []) fn();
+  assert.equal(classes.has("ambient-paused"), false);
+});

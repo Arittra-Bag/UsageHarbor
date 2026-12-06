@@ -177,6 +177,13 @@ function updateWords({ version: next, restart, error }, platform) {
 
 // Motion. Only a scope change the person makes morphs. Background redraws, a hidden window and reduced motion land at once.
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+function syncAmbient(focused = typeof document.hasFocus === "function" ? document.hasFocus() : true) {
+  document.body.classList.toggle("ambient-paused", Boolean(document.hidden) || !focused);
+}
+window.addEventListener("blur", () => syncAmbient(false));
+window.addEventListener("focus", () => syncAmbient(true));
+document.addEventListener("visibilitychange", () => syncAmbient());
+syncAmbient();
 let morphing = false;
 function morph(update) {
   if (!document.startViewTransition || document.hidden || reducedMotion.matches) return update();
