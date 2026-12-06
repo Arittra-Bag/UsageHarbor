@@ -98,7 +98,8 @@ test("long branch lists group the remainder without losing costs or unpriced cal
   assert.deepEqual({ ...unknown[6] }, { branch: "Other", grouped: true, cost: null, unpriced: 2 });
   ledger.insert(Array.from({ length: 7 }, (_, i) => ({ source: "gemini", extId: `small-${i}`, at, project: "small",
     branch: `branch-${i}`, input: 1, knownCost: 1 })));
-  assert.equal(ledger.branchCosts("small", "2026-11-30T00:00:00.000Z", "2026-12-01T00:00:00.000Z")[6].branch, "branch-6");
+  assert.deepEqual({ ...ledger.branchCosts("small", "2026-11-30T00:00:00.000Z", "2026-12-01T00:00:00.000Z")[6] },
+    { branch: "Other", grouped: true, cost: 1, unpriced: 0 });
 });
 
 test("a branch named Other stays distinct from the grouped remainder", async t => {
@@ -159,4 +160,22 @@ test("project branch costs expand and collapse without losing the grouped totals
   assert.match(textOf(card), /Other branches \(grouped\): \$2\.00/);
   assert.doesNotMatch(textOf(card), /branch-6:/);
   assert.equal(button.attributes["aria-expanded"], "false");
+});
+
+test("seven branches group the last row until Show all is used", async () => {
+  const stub = page();
+  const rows = Array.from({ length: 7 }, (_, i) => ({ branch: i === 6 ? "Other" : `branch-${i}`, cost: 7 - i, unpriced: 0 }));
+  stub.harbor.projectPlan = async () => ({ branches: rows });
+  vm.runInNewContext(APP + "\n;globalThis.app.showProject = showProject;", stub.window);
+  await stub.window.app.showProject("app");
+  const card = stub.get("sheet-body").children.find(node => node.className === "branch-cost-card");
+  const textOf = node => [node.textContent || "", ...(node.children ?? []).map(textOf)].join(" ");
+  assert.match(textOf(card), /Other branches \(grouped\): \$1\.00/);
+  const button = card.children.find(node => node.className === "show-all");
+  assert.equal(button.textContent, "Show all 7 branches");
+  button.listeners.click[0]();
+  assert.match(textOf(card), /Other: \$1\.00/);
+  assert.doesNotMatch(textOf(card), /Other branches \(grouped\)/);
+  button.listeners.click[0]();
+  assert.match(textOf(card), /Other branches \(grouped\): \$1\.00/);
 });

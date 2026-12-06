@@ -1108,7 +1108,7 @@ async function showProject(name) {
     let open = false;
     const renderBranches = () => {
       let shown = rows;
-      if (!open && rows.length > 7) {
+      if (!open && rows.length > 6) {
         const other = rows.slice(6).reduce((sum, row) => ({ branch: "Other", grouped: true,
           cost: row.cost == null ? sum.cost : (sum.cost ?? 0) + row.cost, unpriced: sum.unpriced + row.unpriced }),
         { branch: "Other", grouped: true, cost: null, unpriced: 0 });
@@ -1124,7 +1124,7 @@ async function showProject(name) {
     };
     more.addEventListener("click", () => { open = !open; renderBranches(); });
     renderBranches();
-    branches.replaceChildren(branches.children[0], list, ...(rows.length > 7 ? [more] : []));
+    branches.replaceChildren(branches.children[0], list, ...(rows.length > 6 ? [more] : []));
     get("sheet-body").replaceChildren(
       ...(pick ? [planCard("", pick.lines, pick.tone, el("span", pick.tone === "quiet" ? "chip off" : "chip", pick.title ?? "Suggested"))] : []),
       branches, ...PLAN_CARDS.map(renderCard));

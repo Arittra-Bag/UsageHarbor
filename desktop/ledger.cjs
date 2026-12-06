@@ -1195,7 +1195,7 @@ function openLedger(filename) {
       const rows = db.prepare(`SELECT branch, sum(cost) AS cost, sum(cost IS NULL) AS unpriced FROM calls
         WHERE project = ? AND at >= ? AND at <= ? AND ${HAS_USAGE}
         GROUP BY branch ORDER BY cost DESC, branch`).all(project, since, until);
-      if (all || rows.length <= 7) return rows;
+      if (all || rows.length <= 6) return rows;
       const other = rows.slice(6).reduce((sum, row) => ({ branch: "Other", grouped: true,
         cost: row.cost == null ? sum.cost : (sum.cost ?? 0) + row.cost, unpriced: sum.unpriced + row.unpriced }),
       { branch: "Other", grouped: true, cost: null, unpriced: 0 });
