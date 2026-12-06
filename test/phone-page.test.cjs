@@ -74,3 +74,28 @@ test("phone limits retain snapshot, unlimited and estimate meaning", async t => 
   assert.match(nodes.limits.textContent, /1\.5/);
   assert.match(nodes.limits.textContent, /3 calls/i);
 });
+
+test("phone switch waits for a network and never asks main to share on none", () => {
+  const { page, APP } = require("./page.cjs");
+  const stub = page();
+  stub.window.phoneQr = require("../desktop/phone-qr.js").phoneQr;
+  vm.runInNewContext(APP, stub.window, { filename: "app.js" });
+  const network = { name: "en0", address: "192.168.1.3", netmask: "255.255.255.0" };
+  stub.window.app.state = { settings: {}, phoneInterfaces: [network], phone: null };
+  stub.window.app.renderSettings();
+  const toggle = stub.get("phone-view"), picker = stub.get("phone-interface");
+  assert.equal(toggle.disabled, true);
+  assert.equal(stub.get("phone-link").textContent, "Choose a network first.");
+  picker.value = JSON.stringify([network.name, network.address, network.netmask]);
+  for (const listener of picker.listeners.change) listener({ target: picker });
+  assert.equal(toggle.disabled, false);
+  assert.equal(stub.get("phone-link").textContent, "Phone view is off.");
+  // While sharing, the switch stays live so it can be turned off, and the picker is locked.
+  stub.window.app.state = { settings: {}, phoneInterfaces: [network], phone: { url: "http://192.168.1.3:1/?token=x" } };
+  stub.window.app.renderSettings();
+  assert.equal(toggle.disabled, false);
+  assert.equal(picker.disabled, true);
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "../desktop/index.html"), "utf8");
+  assert.match(html, /<span class="select"><select id="phone-interface">/);
+  assert.match(html, /id="phone-view"[^>]*\bdisabled\b/);
+});

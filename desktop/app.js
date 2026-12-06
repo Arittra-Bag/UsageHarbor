@@ -1944,7 +1944,7 @@ function renderGeneral(settings) {
     }
     phoneInterface.value = selectedPhone;
     phoneInterface.disabled = !!state.phone;
-    text("phone-link", state.phone?.url ?? "Phone view is off.");
+    phoneReady();
     const qr = get("phone-qr");
     qr.toggleAttribute("hidden", !state.phone);
     qr.replaceChildren();
@@ -2361,6 +2361,13 @@ document.addEventListener("click", event => {
   harbor.openSource(link.getAttribute("href")).catch(error => say(errorText(error), true));
 });
 for (const radio of document.querySelectorAll("[name=shell]")) radio.addEventListener("change", () => { shell = radio.value; renderBudgets(); renderSwitch(); });
+// The switch waits for a network, so main is never asked to share on none. It stays live while on, so it can be turned off.
+function phoneReady() {
+  const waiting = !state?.phone && !get("phone-interface").value;
+  get("phone-view").disabled = waiting;
+  text("phone-link", state?.phone?.url ?? (waiting ? "Choose a network first." : "Phone view is off."));
+}
+get("phone-interface").addEventListener("change", phoneReady);
 get("phone-view").addEventListener("change", event => void act(null, () => harbor.setPhoneView(event.target.checked, get("phone-interface").value)));
 get("relay-on").addEventListener("change", event => void act(null, () => harbor.setSetting("relayPaused", !event.target.checked),
   event.target.checked ? "The relay is on." : "The relay is paused."));
