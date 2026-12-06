@@ -127,7 +127,6 @@ test("a folder's rebind keeps another folder's reading taken at the same moment 
 
 test("a rebind still drops a matching reading stored before 2.3 without a folder", t => {
   const dir = mkdtempSync(join(tmpdir(), "harbor-review-133-g1-"));
-  t.after(() => rmSync(dir, { recursive: true, force: true }));
   const file = join(dir, "ledger.sqlite"), now = Date.now();
   let ledger = openLedger(file);
   ledger.setLimit("codex", { at: new Date(now - 20 * 60000).toISOString(), origin: "codex-check", seat: "fixture-shared",
@@ -137,7 +136,8 @@ test("a rebind still drops a matching reading stored before 2.3 without a folder
   db.exec("UPDATE limit_history SET account = NULL");
   db.close();
   ledger = openLedger(file);
-  t.after(() => ledger.close());
+  // Windows cannot remove an open database, so the ledger closes before its folder goes.
+  t.after(() => { ledger.close(); rmSync(dir, { recursive: true, force: true }); });
   ledger.setLimit("codex", { at: new Date(now - 10 * 60000).toISOString(), origin: "codex-check", seat: "fixture-shared",
     account: "second", isDefault: false, windows: weekly(now, 20) });
   assert.equal(ledger.rebindCodexCheck("fixture-shared", "first", "second"), true);
