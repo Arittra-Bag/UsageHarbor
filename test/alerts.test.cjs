@@ -131,8 +131,10 @@ test("run-out warning choices use a fraction of each window", () => {
   const count = (window, choice) => alertsToSend(window, [], {}, LABELS, true, choice).send.length;
   assert.equal(count(limits(300, 29), "auto"), 0);
   assert.equal(count(limits(300, 30), "auto"), 1);
-  assert.equal(count(limits(300, 74), "early"), 0);
-  assert.equal(count(limits(300, 75), "early"), 1);
+  assert.equal(count(limits(300, 14), "early"), 0);
+  assert.equal(count(limits(300, 15), "early"), 1);
+  assert.equal(count(limits(300, 20), "auto"), 0);
+  assert.equal(count(limits(300, 20), "early"), 1);
   assert.equal(count(limits(10080, 1008), "auto"), 1);
   assert.equal(count(limits(300, 75), "off"), 0);
   assert.equal(count(limits(300, 29), "unknown"), 0);
