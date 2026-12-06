@@ -93,7 +93,7 @@ For Gemini CLI the copy also reads the `.project_root` file beside the chat's fo
 
 ### Phone view
 
-Phone view is off until you turn it on in Settings. You select a private network address in Settings. It listens on that address, accepts peers from the same subnet, and serves monthly tool totals to anyone with its random session link. The link is created anew each time and is not saved. Turn the view off to close the listener. It does not include prompts, paths, session IDs or email addresses. The connection is unencrypted, so use it only on a network you trust. Only contiguous subnet masks from /8 through /30 are offered. Private addresses and subnets can include VPNs or routed networks. Choose a network you trust.
+Phone view is off until you turn it on in Settings. You select a private network address in Settings. It listens on that address, accepts peers from the same subnet, and serves limits and daily and monthly tool totals to anyone with its random session link. The link is created anew each time and is not saved. Turn the view off to close the listener. It does not include prompts, paths, session IDs or email addresses. The connection is unencrypted, so use it only on a network you trust. Only contiguous subnet masks from /8 through /30 are offered. Private addresses and subnets can include VPNs or routed networks. Choose a network you trust.
 
 ## What it never reads
 
@@ -126,7 +126,7 @@ Usage Harbor keeps its data in the operating system's app data folder, or in `US
 - For each server you add: its host name as you typed it, when it last synced and the result, and the copied log files in `remote/<host>`. These copies are whole log files, so unlike the database they can hold the prompts and answers the tool saved on the server. They never leave this computer, and **Remove** deletes them.
 - An OpenAI Admin key, only if you enter one, in `secrets.json`, readable only by your user account on macOS and Linux.
 
-Database records stay on this machine unless you export them or choose a local sync folder. If you turn on phone view, devices with the session link can read derived monthly tool totals on the private network you select. **Export CSV** saves every stored call to a file you pick, without email, organization or seat details. **Export summary** copies or saves an anonymized Markdown or JSON summary containing aggregate totals only (no prompts, file paths, session IDs, emails or keys).
+Database records stay on this machine unless you export them or choose a local sync folder. If you turn on phone view, devices with the session link can read limits and derived daily and monthly tool totals on the private network you select. **Export CSV** saves every stored call to a file you pick, without email, organization or seat details. **Export summary** copies or saves an anonymized Markdown or JSON summary containing aggregate totals only (no prompts, file paths, session IDs, emails or keys).
 
 ## Every network request
 
