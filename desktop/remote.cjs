@@ -266,21 +266,24 @@ function explain(stderr, code) {
   return `The sync failed${last ? `: ${last.slice(0, 200)}` : ` (ssh ended with code ${code}).`}`;
 }
 
-// A path as one shell word, for a command the person copies into a terminal.
-// shortcut: POSIX quoting, which PowerShell reads the same unless the path holds a quote, fix when someone has one.
-const word = (value) => (/^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`);
+// A path as one shell word, for a command the person copies into a terminal. On Windows the backslashes stay bare and
+// a path that needs quoting gets double quotes, which both cmd and PowerShell read.
+// shortcut: a Windows path holding $ or a backtick is expanded by PowerShell inside double quotes, fix when someone has one.
+const word = (value, platform) => (platform === 'win32'
+  ? (/^[\w@%+=:,.\\/~-]+$/.test(value) ? value : `"${value}"`)
+  : (/^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`));
 
 // Numbered steps for a failure, built only from the host typed and the key chosen. Each is { text, command }.
 // A message this module did not write gets none. row is a saved server's row, which retries with Sync now.
 function steps(message, { host, key, row = false, platform = process.platform }) {
-  const keyArgs = key ? `-i ${word(key)} ` : '';
+  const keyArgs = key ? `-i ${word(key, platform)} ` : '';
   const again = { text: row ? 'Press Sync now.' : 'Press Test connection again.' };
   const kind = Object.keys(SAY).find((name) => SAY[name] === message) ?? (/^The sync failed: .*\b(find|tar)\b/.test(message) ? 'tools' : null);
   switch (kind) {
     case 'login': return [
       { text: 'In a terminal, run this. It must finish without asking for a password.', command: `ssh ${keyArgs}${host} true` },
       { text: platform === 'darwin' ? 'If it asks for a passphrase, add the key to your agent, which keeps it in your keychain.' : 'If it asks for a passphrase, add the key to your agent.',
-        command: `ssh-add ${platform === 'darwin' ? '--apple-use-keychain ' : ''}${key ? word(key) : ''}`.trimEnd() },
+        command: `ssh-add ${platform === 'darwin' ? '--apple-use-keychain ' : ''}${key ? word(key, platform) : ''}`.trimEnd() },
       { text: row ? 'Remove this server, then add it again with that key file.' : 'Choose that key file here and press Test connection again.' }];
     case 'newKey': return [
       { text: 'Run this once in a terminal. Check the fingerprint it shows with the server\'s owner, then answer yes.', command: `ssh ${host}` }, again];

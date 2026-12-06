@@ -302,6 +302,11 @@ test('each failure gives its own numbered steps, built from the host and key onl
   assert.deepEqual(remote.steps(login, { host: 'me@box', key, platform: 'darwin' }).map((step) => step.command ?? null),
     ["ssh -i '/Users/me/.ssh/work key' me@box true", "ssh-add --apple-use-keychain '/Users/me/.ssh/work key'", null]);
   assert.deepEqual(remote.steps(login, { host: 'box', platform: 'linux' }).map((step) => step.command ?? null), ['ssh box true', 'ssh-add', null]);
+  // cmd and PowerShell take a Windows path bare, or in double quotes when it has a space. POSIX single quotes are wrong there.
+  assert.deepEqual(remote.steps(login, { host: 'box', key: 'C:\\Users\\RUNNER~1\\keys\\id_test', platform: 'win32' }).map((step) => step.command ?? null),
+    ['ssh -i C:\\Users\\RUNNER~1\\keys\\id_test box true', 'ssh-add C:\\Users\\RUNNER~1\\keys\\id_test', null]);
+  assert.deepEqual(remote.steps(login, { host: 'box', key: 'C:\\Users\\Me Two\\.ssh\\id_test', platform: 'win32' }).map((step) => step.command ?? null),
+    ['ssh -i "C:\\Users\\Me Two\\.ssh\\id_test" box true', 'ssh-add "C:\\Users\\Me Two\\.ssh\\id_test"', null]);
   assert.match(remote.steps(login, { host: 'box' }).at(-1).text, /Choose that key file here and press Test connection again/);
   assert.match(remote.steps(login, { host: 'box', row: true }).at(-1).text, /Remove this server/);
   const newKey = remote.steps(remote.explain('Host key verification failed.', 255), { host: 'box', key });
