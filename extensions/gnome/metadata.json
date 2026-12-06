@@ -1,0 +1,7 @@
+{
+  "uuid": "usage-harbor@local",
+  "name": "Usage Harbor",
+  "description": "Show local usage limits from the Usage Harbor CLI",
+  "settings-schema": "org.gnome.shell.extensions.usage-harbor",
+  "shell-version": ["45", "46", "47", "48", "49"]
+}
