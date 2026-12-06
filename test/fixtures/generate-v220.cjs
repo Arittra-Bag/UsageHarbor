@@ -1,5 +1,5 @@
 // Run with the v2.2.0 checkout path and an output filename to recreate the synthetic ledger.
-const { openLedger } = require(require('node:path').join(process.argv[2], 'desktop/ledger.cjs'));
+const { openLedger } = require(require('node:path').resolve(process.argv[2], 'desktop/ledger.cjs'));
 const file = process.argv[3];
 const ledger = openLedger(file);
 const row = (extId, source, at, model, project, session, cost) => ({ extId, source, at, model, project, session, provider: 'example', client: source, endpoint: source, status: 200, input: 1000, cached: 100, output: 200, knownCost: cost });

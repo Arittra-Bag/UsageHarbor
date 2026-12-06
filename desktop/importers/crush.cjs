@@ -149,6 +149,8 @@ async function importDatabase({ dir, file, account, fromRegistry }, { state, com
         const micros = Math.round(record.cost * 1e6);
         if (!Number.isSafeInteger(micros)) throw new Error('cost');
         if (before?.[1] === micros) continue;
+        // A lower cost at the same or an older time is a stale copy of the database, so the saved baseline stays.
+        if (micros < before?.[1] && record.updated_at <= before[0]) continue;
         const from = Number.isSafeInteger(before?.[1]) ? before[1] : 0;
         const added = micros - from;
         sessions[record.id] = [record.updated_at, micros];
