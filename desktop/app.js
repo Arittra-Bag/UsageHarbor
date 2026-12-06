@@ -1544,7 +1544,7 @@ async function loadSuggestions() {
   if (state) renderSuggestions();
 }
 
-get("comparison-run").addEventListener("click", async () => {
+async function runComparison() {
   const button = get("comparison-run");
   const results = get("comparison-results");
   button.disabled = true;
@@ -1558,7 +1558,7 @@ get("comparison-run").addEventListener("click", async () => {
       const table = el("table", "roles");
       const head = el("tr");
       for (const name of ["Model", "Estimated price"]) {
-        const th = el("th", null, name);
+        const th = el("th", name === "Model" ? null : "num", name);
         th.scope = "col";
         head.append(th);
       }
@@ -1570,8 +1570,8 @@ get("comparison-run").addEventListener("click", async () => {
       search.type = "search";
       search.placeholder = "Search models";
       search.setAttribute("aria-label", "Search comparison models");
-      const previous = el("button", null, "Previous");
-      const next = el("button", null, "Next");
+      const previous = el("button", "btn small", "Previous");
+      const next = el("button", "btn small", "Next");
       const pageLabel = el("span", "note");
       const showPage = () => {
         body.replaceChildren();
@@ -1592,14 +1592,24 @@ get("comparison-run").addEventListener("click", async () => {
       table.append(thead, body);
       const scroll = el("div", "scroll");
       scroll.append(table);
-      results.replaceChildren(el("p", "note", coverage), search, scroll, previous, pageLabel, next);
+      const pager = el("div", "actions");
+      pager.append(previous, pageLabel, next);
+      results.replaceChildren(el("p", "note", coverage), search, scroll, pager);
     }
   } catch (error) {
     results.replaceChildren(el("p", "note", errorText(error)));
   } finally {
     button.disabled = false;
   }
-});
+}
+get("comparison-run").addEventListener("click", runComparison);
+
+// Saves the added models, then redraws a comparison already on screen so no row is stale.
+async function setCompareModels(button, models, done, focus) {
+  await act(button, () => harbor.setSetting("compareModels", models), done);
+  focus();
+  if (get("comparison-results").children.length) await runComparison();
+}
 
 // Where each copied line goes, in each tool's own terms. {dir} is the folder of the seat the card plans for.
 const WHERE = {
@@ -1854,6 +1864,7 @@ function logAdviceCard(finding) {
 }
 
 function renderSuggestions() {
+  renderCompareModels(state.settings ?? {});
   const prices = state.prices ?? {};
   text("suggest-prices", `Prices per 1M tokens are API list prices for each exact version, from ${/litellm/i.test(prices.source ?? "") || !prices.source
     ? "the open LiteLLM price list" : prices.source}${prices.updatedAt ? `, updated ${dateTime.format(new Date(prices.updatedAt))}` : ""}.`);
@@ -2095,7 +2106,6 @@ function renderSettings() {
   relayItem.append(logo("relay", "API"), relayBody);
   get("sources").replaceChildren(...items, relayItem);
   renderPrices(settings);
-  renderCompareModels(settings);
 }
 
 function renderCompareModels(settings) {
@@ -2110,13 +2120,17 @@ function renderCompareModels(settings) {
   }));
   if (options.includes(selected)) picker.value = selected;
   get("compare-model-add").disabled = pinned.length >= 10 || !picker.value;
-  get("compare-model-default").disabled = pinned.length === 0;
-  get("compare-model-pins").replaceChildren(...pinned.map(model => {
+  text("compare-model-count", `${pinned.length} of 10 added.`);
+  get("compare-model-pins").replaceChildren(...pinned.map((model, i) => {
     const item = el("li");
     const remove = el("button", "btn small", "Remove");
     remove.type = "button";
     remove.setAttribute("aria-label", `Remove ${model}`);
-    remove.addEventListener("click", () => void act(remove, () => harbor.setSetting("compareModels", pinned.filter(value => value !== model))));
+    remove.dataset.key = "compare:" + model;
+    // Focus goes to the next Remove button, else the one before, else the picker.
+    const after = pinned[i + 1] ?? pinned[i - 1];
+    remove.addEventListener("click", () => void setCompareModels(remove, pinned.filter(value => value !== model), `Removed ${model} from the comparison.`,
+      () => refocus(after && "compare:" + after, "compare-model-picker")));
     item.append(el("span", null, model), remove);
     return item;
   }));
@@ -2676,9 +2690,11 @@ get("plans-form").addEventListener("submit", event => {
 });
 
 get("import-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.importNow(), "Logs updated just now."));
-get("compare-model-add").addEventListener("click", event => void act(event.currentTarget, () =>
-  harbor.setSetting("compareModels", [...(state.settings?.compareModels ?? []), get("compare-model-picker").value])));
-get("compare-model-default").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("compareModels", [])));
+get("compare-model-add").addEventListener("click", event => {
+  const model = get("compare-model-picker").value;
+  void setCompareModels(event.currentTarget, [...(state.settings?.compareModels ?? []), model], `Added ${model} to the comparison.`,
+    () => get("compare-model-picker").focus());
+});
 get("auto-prices").addEventListener("change", event => void act(null, () => harbor.setSetting("autoPrices", event.target.checked),
   event.target.checked ? "Prices update once a day." : "Prices stay as they are until you update them."));
 get("update-prices").addEventListener("click", event => void act(event.currentTarget, () => harbor.updatePrices(), "Prices updated."));
