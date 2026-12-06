@@ -617,6 +617,7 @@ function renderLimits() {
     const seats = limit.bySeat ?? [];
     // Show account rows when a reading belongs to another folder or multiple folders exist.
     const homes = (state.accounts ?? []).filter(account => account.kind === key);
+    const readHomes = homes.filter(account => account.isDefault || account.added !== false);
     const perSeat = seats.length > 1 || (seats.length > 0 && (limit.kind !== "actual" || homes.length > 1));
     const item = el("div", "limit");
     const head = el("div", "limit-head");
@@ -643,7 +644,7 @@ function renderLimits() {
       summary = `Tightest known: ${seatName(key, tightest.reading.seat)}, ${windowName(tightest.window).toLowerCase()}, ${Math.round(tightest.window.usedPercent)}% of limit used${snapshot}. ${forecast}`;
     }
     item.append(el("p", "note", summary));
-    const missingReading = homes.some(home => home.seats.length
+    const missingReading = readHomes.some(home => home.seats.length
       ? home.seats.some(seat => !readingList.some(reading => reading.seat === seat.seat
         || (!reading.seat && home.isDefault && home.seats.length === 1)))
       : !readingList.some(reading => seatHome(key, reading.seat) === home));
@@ -656,14 +657,26 @@ function renderLimits() {
     const missingPrices = usage?.tokens != null && usage.unpriced ? ` · ${plural(usage.unpriced, "call has", "calls have")} no price` : "";
     const provider = Object.entries(state.planSources ?? {}).find(([, source]) => source === sourceId)?.[0];
     const planAccounts = (state.planAccounts ?? []).filter(account => account.provider === provider);
-    const knownSeats = new Set([...homes.flatMap(home => home.seats.map(seat => seat.seat)), ...readingList.map(reading => reading.seat)].filter(Boolean));
-    const needsMapping = homes.length > 1 || knownSeats.size > 1 || planAccounts.length > 1
-      || planAccounts.some(account => !account.seat || !knownSeats.has(account.seat));
-    const mapped = !needsMapping || (homes.every(home => home.seats.length > 0) && knownSeats.size > 0
-      && [...knownSeats].every(seat => planAccounts.some(account => account.seat === seat))
-      && planAccounts.every(account => account.seat && knownSeats.has(account.seat)));
-    const monthly = provider && mapped ? limitPace.monthly(state.plans?.[provider]?.monthly, planAccounts) : null;
-    const planSpend = monthly == null ? "not set or account prices incomplete" : money(monthly) + "/month";
+    const defaultPrice = provider ? state.plans?.[provider]?.monthly ?? null : null;
+    const hasCustom = planAccounts.some(account => account.monthly != null);
+    const isDefaultRow = account => !account.seat && (!account.key || account.key === `${provider}:default`);
+    const hasUnattributed = planAccounts.some(account => !account.seat && !isDefaultRow(account));
+    const knownSeats = new Set([...readHomes.flatMap(home => home.seats.map(seat => seat.seat)), ...readingList.map(reading => reading.seat)].filter(Boolean));
+    let monthly = null;
+    if (provider && (defaultPrice != null || hasCustom) && !hasUnattributed) {
+      if (!hasCustom) monthly = defaultPrice;
+      else if (planAccounts.length === 1 && isDefaultRow(planAccounts[0])) monthly = planAccounts[0].monthly ?? defaultPrice;
+      else {
+        const seatRows = new Map();
+        for (const account of planAccounts) if (account.seat && !seatRows.has(account.seat)) seatRows.set(account.seat, account);
+        const mapped = knownSeats.size > 0
+          && [...knownSeats].every(seat => seatRows.has(seat))
+          && planAccounts.every(account => account.seat && knownSeats.has(account.seat));
+        if (mapped) monthly = limitPace.monthly(defaultPrice, [...seatRows.values()]);
+      }
+    }
+    const planSpend = monthly != null ? money(monthly) + "/month"
+      : defaultPrice == null && !hasCustom ? "not set" : "account prices incomplete";
     item.append(el("p", "note", `Logged tokens (${period}): ${tokens} · Cost (${period}): ${cost}${missingPrices} · Plan spend: ${planSpend}.`));
     item.append(el("p", "note", "Some sources record unreported cache counts as zero, so cost is an estimate."));
 
