@@ -66,3 +66,23 @@ test("cache advice uses the catalog minimum and falls back to 1024", () => {
   assert.equal(logAdvice([call({ input: 3000, cached: 100 })], models, now)[0].kind, "low-cache");
   assert.equal(logAdvice([call({ input: 1024, cached: 100 })], prices, now)[0].kind, "low-cache");
 });
+
+test("expensive advice uses the actual call's tier and overrides", () => {
+  const { createPricer } = require("../desktop/pricing.cjs");
+  const models = { tiered: { input: 2, output: 10, tiers: [{ above: 1000, input: 6 }] } };
+  const catalog = { models };
+  const price = createPricer({ catalog });
+  const rows = [call({ model: "tiered", input: 1000, cached: 900, output: 1 }),
+    call({ model: "tiered", input: 1001, cached: 900, output: 1 })];
+  assert.equal(logAdvice(rows, models, now, "balanced", price)[0].count, 1);
+  const override = createPricer({ catalog, overrides: [{ model: "tiered", input: 1, output: 10 }] });
+  assert.deepEqual(logAdvice(rows, models, now, "balanced", override), []);
+});
+
+test("finding thresholds describe the selected level and each applicable cache minimum", () => {
+  const models = { high: { input: 10, minCacheTokens: 2048 }, low: { input: 10 } };
+  const rows = [call({ model: "high", input: 3000, cached: 100, output: 10 }), call({ model: "low", cached: 100, output: 10 })];
+  const findings = logAdvice(rows, models, now, "fewer");
+  assert.deepEqual(findings.find(f => f.kind === "tiny-output").thresholds, { output: 16, inputPrice: 10 });
+  assert.deepEqual(findings.find(f => f.kind === "low-cache").thresholds, { reuse: 0.35, minimums: [1024, 2048] });
+});
