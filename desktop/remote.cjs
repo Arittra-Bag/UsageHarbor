@@ -258,7 +258,11 @@ function explain(stderr, code) {
   if (/could not resolve hostname|name or service not known/i.test(said)) return SAY.noHost;
   if (/connection refused/i.test(said)) return SAY.refused;
   if (/no route to host|network is unreachable/i.test(said)) return SAY.noRoute;
-  const last = said.trim().split(/\r?\n/).filter(Boolean).at(-1);
+  // ssh names the key file in its warnings about it ("Load key", "Identity file", "Permissions 0644 for"), so those
+  // lines never become a row's error text. A failure that says nothing else was the key not loading.
+  const lines = said.trim().split(/\r?\n/).filter(Boolean);
+  const last = lines.filter((line) => !/load key|identity file|private key|permissions 0?\d+ for|^@+$/i.test(line)).at(-1);
+  if (!last && lines.length) return SAY.login;
   return `The sync failed${last ? `: ${last.slice(0, 200)}` : ` (ssh ended with code ${code}).`}`;
 }
 

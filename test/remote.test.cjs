@@ -254,6 +254,15 @@ test('ssh failures are told in plain words', () => {
   assert.match(remote.explain('ssh: connect to host box port 22: Connection refused', 255), /refused the connection/);
   assert.equal(remote.explain('sh: tar: command not found\n', 127), 'The sync failed: sh: tar: command not found');
   assert.equal(remote.explain('', 3), 'The sync failed (ssh ended with code 3).');
+  // ssh's warnings about the key name its path, so they never become the error text.
+  const keyWarnings = ['Load key "/Users/me/.ssh/secret-key": bad permissions',
+    'Warning: Identity file /Users/me/.ssh/secret-key not accessible: No such file or directory.',
+    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@         WARNING: UNPROTECTED PRIVATE KEY FILE!          @\nPermissions 0644 for '/Users/me/.ssh/secret-key' are too open.\nIt is required that your private key files are NOT accessible by others.\nThis private key will be ignored.\nLoad key \"/Users/me/.ssh/secret-key\": bad permissions"];
+  for (const said of keyWarnings) {
+    assert.match(remote.explain(said, 1), /refused the login/, said);
+    assert.equal(remote.steps(remote.explain(said, 255), { host: 'box' })[0].command, 'ssh box true');
+    assert.equal(remote.explain(`${said}\nsh: tar: command not found`, 127), 'The sync failed: sh: tar: command not found');
+  }
 });
 
 test('a chosen key file goes to ssh as its own argument with IdentitiesOnly, and a bad path is refused', (t) => {
