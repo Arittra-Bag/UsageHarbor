@@ -2656,8 +2656,21 @@ get("open-release-notes").addEventListener("click", event => void act(event.curr
 // Progress and any failure show in the banner itself, so the status line stays quiet.
 get("install-update").addEventListener("click", () => void harbor.installUpdate().catch(() => {}).finally(refresh));
 for (const id of ["survey-answer", "settings-survey"]) get(id).addEventListener("click", event => void act(event.currentTarget, () => harbor.openSurvey()));
-get("whats-new-dismiss").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("whatsNewSeen", "2.3.0")));
-get("whats-new-warning-off").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("runOutWarning", "off")));
+function focusCurrentHeading() {
+  const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
+  const heading = get("view-" + view)?.querySelector("h1");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+get("whats-new-dismiss").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("whatsNewSeen", "2.3.0"))
+  .then(() => { if (get("whats-new").hidden) focusCurrentHeading(); }));
+get("whats-new-warning-off").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("runOutWarning", "off"))
+  .then(() => {
+    if (!get("whats-new-warning").hidden) return;
+    if (!get("whats-new").hidden) get("whats-new-dismiss").focus({ preventScroll: true });
+    else focusCurrentHeading();
+  }));
 function newFeatureAvailable(id) {
   const target = document.getElementById(id);
   if (!target || target.disabled) return false;
@@ -2665,12 +2678,15 @@ function newFeatureAvailable(id) {
   if (id === "phone-interface") return !state.phone && (state.phoneInterfaces ?? []).length > 0;
   return !target.checked;
 }
+function showSettings() {
+  if (location.hash !== "#settings") history.pushState(null, "", "#settings");
+  route(false);
+}
 function openNewFeature(id) {
   if (!newFeatureAvailable(id)) return;
   const target = document.getElementById(id);
   if (["provider-status", "digest-auto"].includes(id)) return target.click();
-  location.hash = "#settings";
-  route(false);
+  showSettings();
   target.scrollIntoView({ block: "center" });
   if (id === "account-list") target.tabIndex = -1;
   target.focus({ preventScroll: true });
@@ -2678,8 +2694,7 @@ function openNewFeature(id) {
 }
 for (const button of document.querySelectorAll("[data-new-target]")) button.addEventListener("click", () => openNewFeature(button.dataset.newTarget));
 function openNewPrerequisite() {
-  location.hash = "#settings";
-  route(false);
+  showSettings();
   const target = (state.accounts ?? []).some(a => a.kind === "codex" && a.found) ? "account-list" : "add-folder";
   const control = document.getElementById(target);
   if (target === "add-folder") return control.click();
@@ -2688,7 +2703,8 @@ function openNewPrerequisite() {
   control.focus({ preventScroll: true });
 }
 get("new-account-prerequisite").addEventListener("click", openNewPrerequisite);
-get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
+get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true))
+  .then(() => { if (get("survey").hidden) focusCurrentHeading(); }));
 get("run-out-warning").addEventListener("change", event => void act(null, () => harbor.setSetting("runOutWarning", event.target.value)));
 get("run-out-default").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("runOutWarning", "auto")));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
