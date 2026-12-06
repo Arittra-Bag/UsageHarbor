@@ -588,19 +588,46 @@ test("the main process wiring", async t => {
     assert.deepEqual([value.resetCredits.count, Object.keys(value.resetCredits.credits[0])], [2, ["type", "expiresAt"]]);
     for (const bad of ["https://example.com/", "file:///etc/hosts", undefined, { url: "x" }]) await assert.rejects(call("open-source", bad), /Unknown page/);
     await call("open-source", "https://code.claude.com/docs/en/costs");
-    assert.deepEqual(opened.slice(3), ["https://code.claude.com/docs/en/costs"]);
+    await call("open-source", "https://github.com/Arittra-Bag/UsageHarbor#editor-add-ons");
+    assert.deepEqual(opened.slice(3), ["https://code.claude.com/docs/en/costs", "https://github.com/Arittra-Bag/UsageHarbor#editor-add-ons"]);
   });
 
   // The last tests quit the app above and start it again over other profiles, so the seeded settings stay as they were.
-  const relaunch = async (name, seeded) => {
+  const relaunch = async (name, seeded, appVersion = null) => {
     events.get("will-quit")();
     put(join(root, name, "settings.json"), seeded);
     process.env.USAGE_HARBOR_HOME = join(root, name);
     delete require.cache[main];
     handlers.clear();
-    require(main);
+    const pkg = require.cache[require.resolve("../package.json")];
+    const version = pkg.exports.version;
+    if (appVersion) pkg.exports.version = appVersion;
+    try { require(main); } finally { pkg.exports.version = version; }
     while (!handlers.has("harbor:sync-folder-now")) await new Promise(done => setTimeout(done, 10));
   };
+
+  await t.test("the notice starts at 2.3 and new installs are marked only from 2.3", { timeout: 10000 }, async () => {
+    const config = { onboarded: true, autoPrices: false, checkUpdates: false };
+    await relaunch("notice", config, "2.2.0");
+    assert.equal((await call("state", 7)).whatsNew, false);
+    await relaunch("notice", config, "2.3.0");
+    assert.equal((await call("state", 7)).whatsNew, true);
+    await assert.rejects(call("set-setting", "whatsNewSeen", "2.4.0"), /Unknown/);
+    await call("set-setting", "whatsNewSeen", "2.3.0");
+    const saved = JSON.parse(readFileSync(join(root, "notice", "settings.json"), "utf8"));
+    assert.equal(saved.whatsNewSeen, "2.3.0");
+    await relaunch("notice", saved, "2.3.1");
+    assert.equal((await call("state", 7)).whatsNew, false);
+    await relaunch("new-user", { ...config, onboarded: false }, "2.2.0");
+    await call("finish-onboarding");
+    const oldInstall = JSON.parse(readFileSync(join(root, "new-user", "settings.json"), "utf8"));
+    assert.notEqual(oldInstall.whatsNewSeen, "2.3.0");
+    await relaunch("new-user", oldInstall, "2.3.0");
+    assert.equal((await call("state", 7)).whatsNew, true);
+    await relaunch("new-install", { ...config, onboarded: false }, "2.3.0");
+    await call("finish-onboarding");
+    assert.equal((await call("state", 7)).whatsNew, false);
+  });
 
   await t.test("the survey prompt stays off until onboarding is done, even a week after the first run", { timeout: 10000 }, async () => {
     const survey = async onboarded => {
@@ -705,16 +732,22 @@ test("the server wiring", async t => {
     Notification: class { static isSupported() { return true; } show() {} },
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on() {} },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
-    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); }, showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); }, showOpenDialog: async () => dialogAnswer },
     shell: { openExternal: async () => {} },
   };
+  // What the key file dialog answers with.
+  let dialogAnswer = { canceled: true, filePaths: [] };
   const runs = [];
   const syncs = [];
+  const probes = [];
+  let probeFail = null;
   const pending = list => given => new Promise((resolve, reject) => { list.push({ given, resolve, reject }); });
   const stubs = [[require.resolve("electron"), electron],
     [require.resolve("../desktop/importers/host.cjs"), { runImport: pending(runs) }],
     [require.resolve("../desktop/codex-check.cjs"), { checkCodex: async () => ({ error: "codex-missing" }) }],
-    [require.resolve("../desktop/remote.cjs"), { ...realRemote, sync: pending(syncs) }]];
+    // The connection test passes unless the test sets probeFail, the sentence ssh's failure would give.
+    [require.resolve("../desktop/remote.cjs"), { ...realRemote, sync: pending(syncs),
+      probe: async given => { probes.push(given); if (probeFail) throw new Error(probeFail); } }]];
   const main = installStubs(t, stubs, { events, savedEnv, root });
   require(main);
   while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
@@ -750,6 +783,66 @@ test("the server wiring", async t => {
     await settle();
     assert.deepEqual([saved("bad").syncedAt, saved("bad").error], [null, "The server did not answer."]);
     assert.equal((await call("state", 30)).servers.find(server => server.host === "bad").error, "The server did not answer.");
+  });
+
+  const key = join(root, "keys", "id_test");
+  put(key, "not a real key");
+
+  await t.test("only the key file the dialog chose goes to a test, never another path the window sends", async () => {
+    const other = join(root, "keys", "id_other");
+    put(other, "not a real key");
+    const tested = probes.length;
+    // No key chosen yet, then one chosen: any other existing file is refused before stat or ssh sees it.
+    await assert.rejects(call("add-server", "me@nokey", key), /Choose the key file again/);
+    dialogAnswer = { canceled: false, filePaths: [key] };
+    assert.equal(await call("choose-key-file"), key);
+    // A closed dialog keeps the key chosen before.
+    dialogAnswer = { canceled: true, filePaths: [] };
+    assert.equal(await call("choose-key-file"), null);
+    for (const bad of [other, "\\\\host\\share\\k", "//host/share/k"]) await assert.rejects(call("add-server", "other", bad), /Choose the key file again/);
+    assert.equal(probes.length, tested);
+  });
+
+  await t.test("a failed connection test saves nothing, starts no sync and gives the steps for that failure", async () => {
+    probeFail = realRemote.explain("me@nokey: Permission denied (publickey).", 255);
+    const before = syncs.length;
+    const result = await call("add-server", "me@nokey", key);
+    assert.equal(result.error, probeFail);
+    assert.equal(result.steps[0].command, `ssh -i ${key} me@nokey true`);
+    assert.deepEqual([saved("me@nokey"), syncs.length], [undefined, before]);
+    // A bad key path is refused before any test runs.
+    const tested = probes.length;
+    for (const bad of ["relative/key", "-oProxyCommand=x", join(root, "keys")]) await assert.rejects(call("add-server", "other", bad), /Choose the key file again/);
+    assert.equal(probes.length, tested);
+    probeFail = null;
+    // A host with a port is a failed test with its steps, not a handler error, and it reaches no ssh.
+    const port = await call("add-server", "127.0.0.1:1");
+    assert.match(port.error, /A port needs a Host entry/);
+    assert.equal(port.steps.length, 3);
+    assert.deepEqual([saved("127.0.0.1:1"), probes.length], [undefined, tested]);
+  });
+
+  await t.test("a passing test saves the server with its key and starts its first sync, which uses the key", async () => {
+    const result = await call("add-server", "keyed", key);
+    assert.deepEqual([probes.at(-1).host, probes.at(-1).key], ["keyed", key]);
+    assert.deepEqual([result.host, saved("keyed").key], ["keyed", key]);
+    assert.deepEqual([syncs.at(-1).given.host, syncs.at(-1).given.key], ["keyed", key]);
+    // A Problem row shows the steps for its error, with the stored key, and retries with Sync now.
+    syncs.at(-1).reject(new Error(realRemote.explain("Permission denied (publickey).", 255)));
+    await settle();
+    const row = (await call("state", 30)).servers.find(server => server.host === "keyed");
+    assert.equal(row.steps[0].command, `ssh -i ${key} keyed true`);
+    assert.match(row.steps.at(-1).text, /Remove this server/);
+    // A server added without a key is saved as before, with no key field.
+    await call("add-server", "plain");
+    assert.equal("key" in saved("plain"), false);
+    assert.equal(syncs.at(-1).given.key, undefined);
+    syncs.at(-1).resolve({ files: 0 });
+    await settle();
+    // It answered but holds no tool logs yet: connected, not a problem.
+    const plain = (await call("state", 30)).servers.find(server => server.host === "plain");
+    assert.deepEqual([plain.error, plain.empty, plain.steps], [null, true, null]);
+    assert.equal((await call("state", 30)).servers.find(server => server.host === "box").empty, false);
   });
 
   await t.test("a server removed during its sync leaves no mirror, and cannot come back until that sync ends", async () => {

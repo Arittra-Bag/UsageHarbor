@@ -59,7 +59,7 @@ On macOS and Windows Usage Harbor watches the folders above for changes. On Linu
 
 ### Remote servers over SSH
 
-Nothing here happens until you add a server under **Remote servers** in **Sources and settings**. Then Usage Harbor starts the system's own `ssh` (`/usr/bin/ssh`, or OpenSSH in `System32` on Windows), never one found through `PATH`, with your own SSH setup: your `~/.ssh/config`, keys, agent and known hosts, which ssh reads itself. Usage Harbor never opens them. It runs ssh in batch mode with a 10 second connect timeout, so ssh cannot ask for a password, a passphrase or a host key, and with port forwarding off.
+Nothing here happens until you add a server under **Remote servers** in **Sources and settings**. Then Usage Harbor starts the system's own `ssh` (`/usr/bin/ssh`, or OpenSSH in `System32` on Windows), never one found through `PATH`, with your own SSH setup: your `~/.ssh/config`, keys, agent and known hosts, which ssh reads itself. Usage Harbor never opens them. It runs ssh in batch mode with a 10 second connect timeout, so ssh cannot ask for a password, a passphrase or a host key, and with port forwarding off. If you choose a key file, its path is stored only in Usage Harbor's own `settings.json` and handed to ssh with `-i`. Usage Harbor never reads, copies or sends the key itself.
 
 On the server, ssh runs one fixed command: `find` lists the log files in the folders below and `tar` sends them back through the same connection. The command is built from the list in `desktop/remote.cjs` and the age of the last sync, never from anything you type. Nothing is written or installed on the server. Usage Harbor does not use rsync and does not start a local `tar`. It reads the stream itself.
 
@@ -141,7 +141,7 @@ Four more features can reach the network, and only after you set them up.
 | Relay | `api.openai.com` or `api.anthropic.com` | The calls your own tools send through it, with their own keys. It listens on 127.0.0.1 only and makes no request of its own. Nothing goes through it until you point a tool's base URL at it. | **Relay on** under Local relay in **Budgets** |
 | OpenAI report | `api.openai.com` | Your OpenAI Admin key, to read your organization's usage and cost for the last seven days. | **Match your OpenAI bill** in **Sources and settings**, or `OPENAI_ADMIN_KEY` |
 | Codex check | None from Usage Harbor. It starts your own `codex app-server` and talks to it over a local pipe. Codex may contact OpenAI with its own login to answer. | Nothing. Codex gets the app's environment without `OPENAI_ADMIN_KEY`. | **Codex check** in **Sources and settings**, off by default |
-| Remote servers | None from Usage Harbor. It starts your own `ssh`, which connects to the server you added and to no other host, apart from a jump host your own ssh config names. | The fixed command described under [Remote servers over SSH](#remote-servers-over-ssh). Nothing about your usage on this computer. | **Add a server** under Remote servers in **Sources and settings**. **Remove** stops it. |
+| Remote servers | None from Usage Harbor. It starts your own `ssh`, which connects to the server you added and to no other host, apart from a jump host your own ssh config names. | The fixed command described under [Remote servers over SSH](#remote-servers-over-ssh). Nothing about your usage on this computer. | **Test connection** under Remote servers in **Sources and settings** adds a server once it works. **Remove** stops it. |
 
 The Codex check looks for `codex` on your `PATH` and in `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. It runs when you turn it on, when you click **Check now**, and about every 15 minutes while the window is open.
 
@@ -158,7 +158,7 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 | OpenAI report | **Match your OpenAI bill** in **Sources and settings** | Sends your Admin key to `api.openai.com` |
 | Session copy | **Copy the session file first** on the **Continue in another folder** card | Copies one session file |
 | Extra folders | **Add folder** in **Sources and settings** | Reads one more folder |
-| Remote servers | **Add a server** in **Sources and settings** | Runs your own `ssh` to that server and copies its usage logs to this computer |
+| Remote servers | **Test connection** in **Sources and settings** | Runs your own `ssh` to that server and copies its usage logs to this computer |
 | Local folder sync | **Choose folder** under Local folder sync in **Sources and settings** | Writes one aggregate 30-day JSON snapshot (`usage-harbor-<hash>.json`, totals by tool and day only, no prompts, paths, session IDs or emails) into the folder you pick and reads peer snapshots in that folder |
 
 ## What it never does

@@ -30,7 +30,7 @@ const sync = require("./sync.cjs");
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
 const port = Number(process.env.USAGE_HARBOR_PORT) || 8766;
 const scanHome = process.env.USAGE_HARBOR_SCAN_HOME || homedir();
-const version = require("../package.json").version;
+const { version, homepage } = require("../package.json");
 // Changed files are read every 20 seconds, and everything every 10 minutes catches what a watcher missed.
 const QUICK_EVERY = 20000;
 const FULL_EVERY = 600000;
@@ -67,7 +67,7 @@ const loginItemSupported = (process.platform === "darwin" || process.platform ==
 const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, trayTitleMode: null, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
-  codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {},
+  codexCheck: false, firstRunAt: 0, surveyDismissed: false, whatsNewSeen: null, limitsByFolder: false, servers: [], copiedSessions: {},
   pricedBy: null, syncFolder: null, deviceId: null };
 const THEMES = ["system", "light", "dark"];
 const TRAY_MODES = ["cost", "limit", "both", "off"];
@@ -128,9 +128,17 @@ function readSettings() {
     const saved = JSON.parse(readFileSync(join(directory, "settings.json"), "utf8"));
     // A server entry is used only when its host passes the check and its folder name is the one made from that host.
     const servers = (Array.isArray(saved.servers) ? saved.servers : []).filter(server => {
-      try { return server.id === remote.hostId(remote.checkHost(server.host)); } catch { return false; }
+      try { return server.id === remote.hostId(remote.checkHost(server.host)) && (server.key === undefined || typeof server.key === "string"); } catch { return false; }
     });
-    return { ...DEFAULTS, ...saved, sources: { ...DEFAULTS.sources, ...saved.sources }, servers };
+    const themes = typeof THEMES !== "undefined" ? THEMES : ["system", "light", "dark"];
+    const trayModes = typeof TRAY_MODES !== "undefined" ? TRAY_MODES : ["cost", "limit", "both", "off"];
+    const thresholds = saved.alertThresholds;
+    const validThresholds = Array.isArray(thresholds) && thresholds.length <= 6
+      && thresholds.every((level, index) => Number.isInteger(level) && level >= 1 && level <= 100 && (index === 0 || level > thresholds[index - 1]));
+    const alertThresholds = validThresholds ? [...thresholds] : [...(DEFAULTS.alertThresholds ?? [80, 95])];
+    const theme = themes.includes(saved.theme) ? saved.theme : (DEFAULTS.theme ?? "system");
+    const trayTitleMode = trayModes.includes(saved.trayTitleMode) ? saved.trayTitleMode : (DEFAULTS.trayTitleMode ?? null);
+    return { ...DEFAULTS, ...saved, sources: { ...DEFAULTS.sources, ...saved.sources }, servers, alertThresholds, theme, trayTitleMode };
   } catch {
     // A missing or damaged settings file falls back to the defaults instead of stopping the app.
     return { ...DEFAULTS };
@@ -410,10 +418,9 @@ function syncServer(id) {
   const started = Date.now();
   const dir = join(remoteDir(), id);
   // A mirror that is gone is filled again from the start.
-  const run = remote.sync({ host: server.host, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal }).then(result => {
-    const found = remote.extraRoots(remoteDir(), [server]).length > 0;
-    return { syncedAt: started, files: result.files, error: found ? null
-      : "Nothing was found on the server. Usage Harbor looks for the logs of Claude Code, Codex, Gemini CLI and the other tools named in the README, in that login's home folder." };
+  const run = remote.sync({ host: server.host, key: server.key, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal }).then(result => {
+    // A server with no tool logs yet is connected, not broken. Its row says so in a neutral chip.
+    return { syncedAt: started, files: result.files, error: null, empty: !remote.extraRoots(remoteDir(), [server]).length };
   }, error => ({ error: error.message })).then(change => {
     syncing.delete(id);
     // Removed while it ran: what the run wrote after the removal goes too.
@@ -748,7 +755,8 @@ function serversView(since, until) {
   const totals = settings.servers.length ? ledger.accountTotals(since, until) : [];
   return settings.servers.map(server => {
     const total = totals.find(row => row.account === remote.labelOf(server));
-    return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null,
+    return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null, empty: server.empty === true,
+      steps: server.error ? remote.steps(server.error, { host: server.host, key: server.key, row: true }) : null,
       files: server.files ?? 0, syncing: syncing.has(server.id), cost: total?.cost ?? 0, calls: total?.calls ?? 0 };
   });
 }
@@ -802,6 +810,7 @@ function state(range) {
     statusline: statuslineView(),
     update: settings.latestRelease && isNewer(settings.latestRelease.version, version)
       ? { ...settings.latestRelease, restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
+    whatsNew: !isNewer("2.3.0", version) && settings.onboarded && settings.whatsNewSeen !== "2.3.0",
     survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
@@ -816,6 +825,11 @@ function state(range) {
 }
 
 function setSetting(name, value) {
+  if (name === "whatsNewSeen") {
+    if (value !== "2.3.0") throw new Error("Unknown release.");
+    saveSettings({ whatsNewSeen: value });
+    return notify();
+  }
   if (name === "theme") {
     if (!THEMES.includes(value)) throw new Error("Unknown theme.");
     saveSettings({ theme: value });
@@ -937,7 +951,7 @@ async function initialize() {
   handler("import-now", () => importNow().then(() => undefined));
   handler("update-prices", () => refreshPrices(true));
   handler("finish-onboarding", () => {
-    saveSettings({ onboarded: true });
+    saveSettings({ onboarded: true, ...(!isNewer("2.3.0", version) ? { whatsNewSeen: "2.3.0" } : {}) });
     notify();
     applyLoginItem();
   });
@@ -1013,16 +1027,43 @@ async function initialize() {
     readAccounts();
     notify();
   });
-  // The host is checked here, where the window's text arrives, and again where the ssh arguments are built.
-  handler("add-server", value => {
-    const host = remote.checkHost(typeof value === "string" ? value.trim() : "");
-    if (settings.servers.some(server => server.host === host)) throw new Error("That server is already added.");
-    // A run from before a removal would save its sync time onto the new entry, and later syncs would skip what it deleted.
-    if (syncing.has(remote.hostId(host))) throw new Error("That server is still finishing its last sync. Try again in a minute.");
-    if (settings.servers.length >= 20) throw new Error("Remove a server before you add another.");
-    // The host is the name its calls are grouped under, as a folder's name is.
-    if (settings.extraFolders.some(folder => folder.label.toLowerCase() === host.toLowerCase())) throw new Error("A folder already has that name. Use another ssh alias.");
-    const server = { id: remote.hostId(host), host, syncedAt: null, lastAt: null, error: null, files: 0 };
+  // Only the path comes back. The key file itself is never opened. add-server takes no other path than the last one
+  // chosen here, so the window cannot point ssh or stat at a file the person never picked.
+  let chosenKey = null;
+  handler("choose-key-file", async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: "Choose the key file", defaultPath: app.getPath("home"), properties: ["openFile", "showHiddenFiles"],
+    });
+    if (canceled || !filePaths?.[0]) return null;
+    chosenKey = filePaths[0];
+    return chosenKey;
+  });
+  // The host and key are checked here, where the window's text arrives, and again where the ssh arguments are built.
+  // The server is saved only after a test login works. A failed test saves nothing and comes back with its steps.
+  handler("add-server", async (value, keyValue) => {
+    const typed = typeof value === "string" ? value.trim() : "";
+    let host;
+    // A name ssh cannot take, such as host:port, is a failed test with its steps, not a handler error.
+    try { host = remote.checkHost(typed); } catch (error) { return { error: error.message, steps: remote.steps(error.message, { host: typed }) }; }
+    if (keyValue && keyValue !== chosenKey) throw new Error("Choose the key file again. It must be a file that exists on this computer.");
+    const key = remote.checkKey(keyValue);
+    const free = () => {
+      if (settings.servers.some(server => server.host === host)) throw new Error("That server is already added.");
+      // A run from before a removal would save its sync time onto the new entry, and later syncs would skip what it deleted.
+      if (syncing.has(remote.hostId(host))) throw new Error("That server is still finishing its last sync. Try again in a minute.");
+      if (settings.servers.length >= 20) throw new Error("Remove a server before you add another.");
+      // The host is the name its calls are grouped under, as a folder's name is.
+      if (settings.extraFolders.some(folder => folder.label.toLowerCase() === host.toLowerCase())) throw new Error("A folder already has that name. Use another ssh alias.");
+    };
+    free();
+    try {
+      await remote.probe({ host, key, signal: quitting.signal });
+    } catch (error) {
+      return { error: error.message, steps: remote.steps(error.message, { host, key }) };
+    }
+    // Another test of the same host may have finished first.
+    free();
+    const server = { id: remote.hostId(host), host, ...(key ? { key } : {}), syncedAt: null, lastAt: null, error: null, files: 0 };
     saveSettings({ servers: [...settings.servers, server] });
     void syncServer(server.id);
     return { id: server.id, host };
@@ -1106,9 +1147,10 @@ async function initialize() {
       else if (call.agent != null) mainCost += cost;
       if (!call.model) continue;
       const key = `${call.source ?? ""}\n${call.model}`;
-      const entry = byModel.get(key) ?? byModel.set(key, { model: call.model, source: call.source, calls: 0, cost: 0 }).get(key);
+      const entry = byModel.get(key) ?? byModel.set(key, { model: call.model, source: call.source, calls: 0, cost: 0, unpriced: 0 }).get(key);
       if (call.granularity !== "session") entry.calls++;
       entry.cost += cost;
+      if (call.cost == null && call.input != null) entry.unpriced++;
     }
     const models = [...byModel.values()]
       .sort((a, b) => b.cost - a.cost || b.calls - a.calls)
@@ -1132,9 +1174,9 @@ async function initialize() {
     suggestionsKept = { key, value };
     return value;
   });
-  // A role table row's source page. Only those fixed addresses open, whatever the window passes.
+  // Only the fixed documentation addresses open, whatever the window passes.
   handler("open-source", url => {
-    if (!ROLE_PAGES.has(url)) throw new Error("Unknown page.");
+    if (!ROLE_PAGES.has(url) && url !== `${homepage}#editor-add-ons`) throw new Error("Unknown page.");
     return shell.openExternal(url);
   });
   // A fixed address that takes nothing from the window. Opening the form once retires the prompt for good.

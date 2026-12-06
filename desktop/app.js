@@ -160,15 +160,17 @@ function refocus(key, fallback) {
 // no browser download and no system prompt. Finder will not replace an app that is still running, so the Mac download
 // note says to quit from the menu bar first. The install script is the other way to update. On Linux it runs sudo
 // apt-get, which can ask for a password, so only macOS and Windows say "No prompt".
-function updateWords({ version: next, restart, error }, platform) {
+function updateWords({ version: next, download, restart, error }, platform) {
   const mac = /Mac/.test(platform);
   const windows = /Win/.test(platform);
   let about = "";
   if (error) about = ` The update did not finish: ${error.replace(/\.?$/, ".")} Nothing changed. Try again, or use the line below.`;
   else if (restart) about = " Update and restart downloads it from GitHub, checks it against the release's checksums and opens the new version. Your history and settings stay.";
+  else if (!download) about = " This release has no installer for this computer yet.";
   else if (mac) about = " With the download, quit Usage Harbor from the menu bar before you replace it in Applications. macOS then asks you to allow it once more in Privacy & Security, as it did the first time.";
   let note = "Run this in Terminal to install or update. sudo may ask for your password.";
   if (restart) note = `Or run this in ${windows ? "PowerShell" : "Terminal"} to install or update.`;
+  else if (!download) note = windows ? "No prompt: run this in PowerShell to install or update." : mac ? "No prompt: run this in Terminal to install or update." : note;
   else if (windows) note = "No prompt: run this in PowerShell to install or update.";
   else if (mac) note = "Or skip the download, and the prompt: run this in Terminal to install or update.";
   const command = windows ? "irm https://usage-harbor.vercel.app/install.ps1 | iex" : "curl -fsSL https://usage-harbor.vercel.app/install.sh | sh";
@@ -177,6 +179,13 @@ function updateWords({ version: next, restart, error }, platform) {
 
 // Motion. Only a scope change the person makes morphs. Background redraws, a hidden window and reduced motion land at once.
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+function syncAmbient(focused = typeof document.hasFocus === "function" ? document.hasFocus() : true) {
+  document.body.classList.toggle("ambient-paused", Boolean(document.hidden) || !focused);
+}
+window.addEventListener("blur", () => syncAmbient(false));
+window.addEventListener("focus", () => syncAmbient(true));
+document.addEventListener("visibilitychange", () => syncAmbient());
+syncAmbient();
 let morphing = false;
 function morph(update) {
   if (!document.startViewTransition || document.hidden || reducedMotion.matches) return update();
@@ -268,7 +277,10 @@ function render() {
     text("install-command", words.command);
   }
   // One banner at a time: the survey prompt waits while a newer release is on offer.
-  get("survey").hidden = !state.survey || !!state.update;
+  get("whats-new").hidden = !state.whatsNew;
+  get("whats-new-warning").hidden = !document.getElementById("run-out-warning") || state.settings?.runOutWarning === "off";
+  get("whats-new-warning-off").disabled = !document.getElementById("run-out-warning");
+  get("survey").hidden = !state.survey || !!state.update || !!state.whatsNew;
   renderStatus();
   renderOverview();
   renderActivity();
@@ -276,6 +288,8 @@ function render() {
   void loadSuggestions();
   renderBudgets();
   renderSettings();
+  for (const button of document.querySelectorAll("[data-new-target]")) button.disabled = !newFeatureAvailable(button.dataset.newTarget);
+  get("new-account-help").hidden = newFeatureAvailable("account-list");
   if (activeKey) refocus(activeKey);
 }
 
@@ -1086,7 +1100,9 @@ async function showProject(name) {
     const renderCard = ([id, title]) => {
       if (cards.has(id)) return planCard(cards.get(id).title ?? title, cards.get(id).lines, cards.get(id).tone);
       if (id === "model-mix" && plan.models?.length) {
-        const lines = plan.models.map(m => `${m.model}: ${money(m.cost)} (${percent(m.share)} across ${plural(m.calls, "call", "calls")})`);
+        const lines = plan.models.map(m => noPrice(m)
+          ? `${m.model}: No price (${plural(m.calls, "call", "calls")})`
+          : `${m.model}: ${money(m.cost)} (${percent(m.share)} across ${plural(m.calls, "call", "calls")})`);
         lines.push("Savings comparisons appear once a tool runs two or more models with enough volume here.");
         return planCard(title, lines);
       }
@@ -1479,6 +1495,7 @@ const plannedSeat = new Map();
 function seatPicker(tool, plan) {
   const select = el("select");
   select.id = `sg-${tool.source}-seat`;
+  select.dataset.key = select.id;
   select.append(...tool.plans.map((item, i) => {
     const option = el("option", null, seatName(tool.source, item.seat));
     option.value = String(i);
@@ -1645,9 +1662,11 @@ function renderSuggestions() {
   if (!suggested) return;
   text("suggest-summary", suggested.summary);
   const list = get("suggest-tools");
-  // A redraw replaces every button and link, so keyboard focus moves to the same place in the new ones.
+  // A redraw replaces every button and link, so keyboard focus moves back to the same control or position.
+  const active = document.activeElement;
+  const activeId = active?.id && list.contains(active) ? active.id : null;
   const focusable = () => [...list.querySelectorAll("button, a, select")];
-  const at = focusable().indexOf(document.activeElement);
+  const at = focusable().indexOf(active);
   const items = suggested.tools.map(toolCard);
   const others = suggested.otherTools ?? [];
   if (others.length) {
@@ -1656,7 +1675,8 @@ function renderSuggestions() {
   }
   list.replaceChildren(...(items.length ? items
     : [el("p", "empty", "Use any supported AI tool on this computer and suggestions appear here.")]));
-  if (at >= 0) focusable()[at]?.focus({ preventScroll: true });
+  const restored = activeId ? list.querySelector(`#${CSS.escape(activeId)}`) : null;
+  (restored || (at >= 0 ? focusable()[at] : null))?.focus({ preventScroll: true });
 }
 
 // Budgets
@@ -2046,31 +2066,60 @@ function folderParts(source, sources, settings) {
   return parts;
 }
 
+// Numbered steps for a failed connection, each command in a block with its own Copy button. id keeps the blocks apart.
+function stepItems(steps, id) {
+  return steps.map((step, index) => {
+    const item = el("li", null, step.text);
+    if (step.command) item.append(codeBlock(`${id}-${index + 1}`, step.command, `Copy the command in step ${index + 1}`));
+    return item;
+  });
+}
+
 // One row per server with its last sync in plain words. Redrawn only when a row's words change, so a refresh never
-// takes keyboard focus off its buttons.
+// takes keyboard focus off its buttons. The time since the last sync counts up in place on the 30 s tick.
 let serversKey = null;
 function renderServers() {
   const rows = (state.servers ?? []).map(server => ({ ...server,
-    chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.lastAt ? "Synced" : "Waiting",
-    line: server.lastAt ? `Last sync ${ago(server.lastAt)} · ${plural(server.files, "file", "files")} copied · ${plural(server.calls, "call", "calls")} in this range` : "Not synced yet" }));
+    chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.empty ? "Connected" : server.lastAt ? "Synced" : "Waiting" }));
   const key = JSON.stringify(rows);
   if (key === serversKey) return;
   serversKey = key;
   get("servers").replaceChildren(...rows.map(server => {
     const item = el("li");
+    // Focus lands here once a test passes and the row appears.
+    item.tabIndex = -1;
+    item.dataset.key = "server:" + server.id;
     const body = el("div", "body");
     const title = el("p", null, server.host);
-    title.append(el("span", server.chip === "Problem" ? "chip stop" : server.chip === "Synced" ? "chip" : "chip off", server.chip));
-    body.append(title, el("p", null, server.line));
+    const chip = el("span", server.chip === "Problem" ? "chip stop" : server.chip === "Synced" ? "chip" : "chip off", server.chip);
+    title.append(chip);
+    const line = el("p", null, server.lastAt ? null : "Not synced yet");
+    if (server.lastAt) {
+      const time = el("span", "ago", ago(server.lastAt));
+      time.dataset.at = server.lastAt;
+      line.append("Last sync ", time, ` · ${plural(server.files, "file", "files")} copied · ${plural(server.calls, "call", "calls")} in this range`);
+    }
+    body.append(title, line);
     if (server.error) body.append(el("p", "error", server.error));
+    else if (server.empty) body.append(el("p", null, "No usage logs found on this server yet."));
+    if (server.steps) {
+      const list = el("ol", "steps");
+      list.append(...stepItems(server.steps, "server-step-" + server.id));
+      body.append(list);
+    }
     const actions = el("span", "actions");
     const sync = el("button", "btn small", "Sync now");
     sync.type = "button";
     sync.disabled = server.syncing;
     sync.setAttribute("aria-label", `Sync ${server.host} now`);
     sync.dataset.key = "server-sync:" + server.id;
-    sync.addEventListener("click", () => void act(sync, () => harbor.syncServer(server.id), `The sync with ${server.host} ended. Its row shows the result.`)
-      .then(() => refocus(sync.dataset.key, "server-host")));
+    sync.addEventListener("click", () => {
+      // The chip turns at once. Main's change notice comes up to a second later.
+      chip.className = "chip off";
+      chip.textContent = "Syncing";
+      void act(sync, () => harbor.syncServer(server.id), `The sync with ${server.host} ended. Its row shows the result.`)
+        .then(() => refocus(sync.dataset.key, "server-host"));
+    });
     const remove = el("button", "btn small", "Remove");
     remove.type = "button";
     remove.setAttribute("aria-label", `Remove the server ${server.host}`);
@@ -2294,7 +2343,13 @@ get("app-chips").addEventListener("click", event => {
   if (chip) { app = chip.dataset.app; shown = 50; morph(renderSessions); }
 });
 get("session-search").addEventListener("input", () => { shown = 50; renderSessions(); });
-get("more-sessions").addEventListener("click", () => { shown += 50; renderSessions(); });
+get("more-sessions").addEventListener("click", () => {
+  const before = shown;
+  shown += 50;
+  renderSessions();
+  const row = get("sessions").children[before];
+  (row?.querySelector?.("button") ?? row?.children?.[0]?.children?.[0])?.focus();
+});
 
 // The button says Copied in place, then turns back, as copy buttons do elsewhere. The status line tells a screen reader.
 // The selection stays in place, so the shortcut copies it.
@@ -2325,7 +2380,7 @@ document.addEventListener("click", event => {
   getSelection().removeAllRanges();
   button.focus();
 });
-// The window never navigates, so a doc link opens in the browser through main, which only opens the role table's pages.
+// The window never navigates, so allowed documentation links open in the browser through main.
 document.addEventListener("click", event => {
   const link = event.target.closest("a[data-source]");
   if (!link) return;
@@ -2377,7 +2432,63 @@ get("open-release-notes").addEventListener("click", event => void act(event.curr
 // Progress and any failure show in the banner itself, so the status line stays quiet.
 get("install-update").addEventListener("click", () => void harbor.installUpdate().catch(() => {}).finally(refresh));
 for (const id of ["survey-answer", "settings-survey"]) get(id).addEventListener("click", event => void act(event.currentTarget, () => harbor.openSurvey()));
-get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
+function focusCurrentHeading() {
+  const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
+  const heading = get("view-" + view)?.querySelector("h1");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+get("whats-new-dismiss").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("whatsNewSeen", "2.3.0"))
+  .then(() => { if (get("whats-new").hidden) focusCurrentHeading(); }));
+get("whats-new-warning-off").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("runOutWarning", "off"))
+  .then(() => {
+    if (!get("whats-new-warning").hidden) return;
+    if (!get("whats-new").hidden) get("whats-new-dismiss").focus({ preventScroll: true });
+    else focusCurrentHeading();
+  }));
+function newFeatureAvailable(id) {
+  const target = document.getElementById(id);
+  if (!target || target.disabled) return false;
+  if (id === "account-list") return !!document.getElementById("codex-check") && (state.accounts ?? []).some(a => a.kind === "codex" && a.found && a.added);
+  if (id === "phone-interface") return !state.phone && (state.phoneInterfaces ?? []).length > 0;
+  return !target.checked;
+}
+function showSettings() {
+  if (location.hash !== "#settings") history.pushState(null, "", "#settings");
+  route(false);
+}
+function openNewFeature(id) {
+  if (!newFeatureAvailable(id)) return;
+  const target = document.getElementById(id);
+  if (["provider-status", "digest-auto"].includes(id)) return target.click();
+  showSettings();
+  target.scrollIntoView({ block: "center" });
+  if (id === "account-list") target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  if (id === "phone-interface" && target.showPicker) target.showPicker();
+}
+for (const button of document.querySelectorAll("[data-new-target]")) button.addEventListener("click", () => openNewFeature(button.dataset.newTarget));
+function openNewPrerequisite() {
+  showSettings();
+  const target = (state.accounts ?? []).some(a => a.kind === "codex" && a.found) ? "account-list" : "add-folder";
+  const control = document.getElementById(target);
+  if (target === "add-folder") return control.click();
+  control.scrollIntoView({ block: "center" });
+  control.tabIndex = -1;
+  control.focus({ preventScroll: true });
+}
+get("new-account-prerequisite").addEventListener("click", openNewPrerequisite);
+get("unpriced-link").addEventListener("click", event => {
+  event.preventDefault();
+  showSettings();
+  const target = get("prices-card");
+  target.scrollIntoView({ block: "center" });
+  target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+});
+get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true))
+  .then(() => { if (get("survey").hidden) focusCurrentHeading(); }));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {
     const value = Number(chip.dataset.threshold);
@@ -2412,22 +2523,77 @@ get("folder-form").addEventListener("submit", async event => {
     button.disabled = false;
   }
 });
-get("server-form").addEventListener("submit", async event => {
-  event.preventDefault();
-  const button = event.submitter;
-  const host = get("server-host").value.trim();
-  text("server-error", "");
-  button.disabled = true;
+// The key file chosen for the next test. Only its name shows, the path goes back to main with the test.
+let serverKey = null;
+function showServerKey(key) {
+  serverKey = key;
+  text("server-key-name", key ? key.split(/[\\/]/).pop() : "None chosen");
+  get("server-key-clear").hidden = !key;
+}
+function showServerSteps(steps) {
+  get("server-steps").replaceChildren(...stepItems(steps ?? [], "server-step"));
+  get("server-steps").hidden = !steps?.length;
+}
+// True while a test runs, so typing cannot turn Test connection back on and start a second test.
+let serverTesting = false;
+get("server-host").addEventListener("input", event => { get("server-add").disabled = serverTesting || !event.target.value.trim(); });
+get("server-key").addEventListener("click", async () => {
   try {
-    await harbor.addServer(host);
-    get("server-form").reset();
-    say(`Added ${host}. The first sync is running.`);
+    const key = await harbor.chooseKeyFile();
+    if (key) showServerKey(key);
   } catch (error) {
     text("server-error", errorText(error));
-  } finally {
-    button.disabled = false;
   }
+});
+get("server-key-clear").addEventListener("click", () => {
+  showServerKey(null);
+  get("server-key").focus();
+});
+get("server-setup-toggle").addEventListener("click", event => {
+  const open = event.currentTarget.getAttribute("aria-expanded") !== "true";
+  event.currentTarget.setAttribute("aria-expanded", String(open));
+  event.currentTarget.textContent = open ? "Hide setup steps" : "Show setup steps";
+  get("server-setup").hidden = !open;
+});
+// The server is saved only when the test passes. A failed test saves nothing and shows the steps for its failure.
+get("server-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = get("server-add");
+  const host = get("server-host").value.trim();
+  // The last result stays, marked busy, until this one replaces it, so the card does not shrink and grow back.
+  for (const id of ["server-error", "server-steps"]) get(id).setAttribute("aria-busy", "true");
+  button.disabled = true;
+  serverTesting = true;
+  button.textContent = "Testing…";
+  say(`Testing the connection to ${host}…`);
+  let added = null;
+  try {
+    const result = await harbor.addServer(host, serverKey);
+    text("server-error", result.error ?? "");
+    showServerSteps(result.steps);
+    if (result.error) {
+      say("");
+    } else {
+      added = result.id;
+      // A host typed while the test ran is the next one to add, so it stays.
+      if (get("server-host").value.trim() === host) {
+        get("server-form").reset();
+        showServerKey(null);
+      }
+      say(`Added ${host}. The first sync is running.`);
+    }
+  } catch (error) {
+    text("server-error", errorText(error));
+    showServerSteps(null);
+    say("");
+  }
+  for (const id of ["server-error", "server-steps"]) get(id).removeAttribute("aria-busy");
+  serverTesting = false;
+  button.textContent = "Test connection";
+  button.disabled = !get("server-host").value.trim();
   await refresh();
+  if (added) document.querySelector(`[data-key="server:${CSS.escape(added)}"]`)?.focus();
+  else button.focus();
 });
 get("switch-open").addEventListener("click", () => {
   switchOpen = !switchOpen;
@@ -2539,8 +2705,17 @@ get("sync-choose").addEventListener("click", event => void act(event.currentTarg
 }));
 get("sync-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.syncFolderNow(), "Synced device snapshots."));
 get("sync-clear").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSyncFolder(null), "Stopped local folder sync."));
-for (const radio of document.querySelectorAll("[name=theme]")) radio.addEventListener("change", () => void act(null, () => harbor.setSetting("theme", radio.value),
-  radio.value === "system" ? "Appearance follows the system." : `Appearance is ${radio.value}.`));
+// A theme switch repaints in one frame: colour fades are off from the click until the new scheme has painted.
+const themeSwitch = () => {
+  document.documentElement.classList.add("theme-switch");
+  requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove("theme-switch")));
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", themeSwitch);
+for (const radio of document.querySelectorAll("[name=theme]")) radio.addEventListener("change", () => {
+  document.documentElement.classList.add("theme-switch");
+  void act(null, () => harbor.setSetting("theme", radio.value),
+    radio.value === "system" ? "Appearance follows the system." : `Appearance is ${radio.value}.`).then(themeSwitch);
+});
 // A closed save dialog writes nothing, so it clears the line instead of naming a file.
 get("export-csv").addEventListener("click", event => void act(event.currentTarget, async () => {
   const file = await harbor.exportCsv();
@@ -2559,6 +2734,10 @@ get("finish").addEventListener("click", event => {
 });
 
 harbor.onChange(refresh);
-setInterval(() => { if (state && !state.firstRun) renderStatus(); }, 30000);
+setInterval(() => {
+  if (!state || state.firstRun) return;
+  renderStatus();
+  for (const time of get("servers").querySelectorAll(".ago")) time.textContent = ago(time.dataset.at);
+}, 30000);
 route(false);
 void refresh();

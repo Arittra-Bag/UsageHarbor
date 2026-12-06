@@ -87,6 +87,31 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 </p>
 <p align="center"><sub>Suggestions, running on made-up sample data. It follows your light or dark setting.</sub></p>
 
+## Editor add-ons
+
+The add-ons run the Usage Harbor CLI locally. Start the desktop app once so it creates its ledger. Use a source checkout containing `cli`, `packaging/npm` and the `extensions` directories. The CLI package and add-ons are not published yet.
+
+Install Node.js with npm. The CLI requires Node 22.13 or later in the 22.x series, or Node 23.4 or later. From the root of the source checkout, run:
+
+```sh
+npm pack ./packaging/npm
+```
+
+This prepares the local CLI package and prints the generated `.tgz` filename. Install that file with `npm install --global ./<filename>`, replacing `<filename>` with the printed name. This writes to your npm global prefix. Run `usage-harbor limits --json` to check it. If the command is not found, run `npm prefix -g` to find the prefix. The executable is `bin/usage-harbor` under that prefix on macOS and Linux, and `usage-harbor.cmd` under it on Windows. Use that absolute path in the add-on settings if discovery fails. The graphical session must also be able to find Node on its PATH.
+
+### VS Code
+
+1. Copy `extensions/vscode` from the source checkout into the VS Code extensions folder as `usage-harbor.usage-harbor-status-0.0.1`. The folder is `~/.vscode/extensions` on macOS and Linux, and `%USERPROFILE%\.vscode\extensions` on Windows.
+2. Restart VS Code. If the status bar says the CLI is unavailable, select it and set the absolute CLI path in Usage Harbor settings. On Windows, use the CLI's `.cmd` or `.exe` path.
+
+### GNOME
+
+The indicator supports GNOME Shell 45 through 49.
+
+1. Copy `extensions/gnome` from the source checkout to `~/.local/share/gnome-shell/extensions/usage-harbor@local`.
+2. Run `glib-compile-schemas ~/.local/share/gnome-shell/extensions/usage-harbor@local/schemas` and enable Usage Harbor in the GNOME Extensions app. Restart the shell session if it is not listed.
+3. If the CLI is not found, set its absolute path in the extension preferences.
+
 ## Install
 
 ### One line, no prompt
@@ -244,9 +269,9 @@ Gemini CLI has no limit reading in Usage Harbor, so its card starts from the def
 <details>
 <summary><a name="remote-servers-over-ssh"></a><b>Remote servers over SSH</b></summary>
 
-When you run your tools on a server, **Remote servers** in **Sources and settings** brings that usage into the app on this computer. Type the host the way you use it in a terminal, like `myserver` from `~/.ssh/config` or `user@host`, and click **Add a server**. You can add several. Each row shows the last sync and its result, with **Sync now** and **Remove**.
+When you run your tools on a server, **Remote servers** in **Sources and settings** brings that usage into the app on this computer. Type the host the way you use it in a terminal, like `myserver` from `~/.ssh/config` or `user@host`, optionally choose the key file you pass with `ssh -i`, and click **Test connection**. The server is added only once the test works. If it fails, the app shows numbered steps for that failure. You can add several. Each row shows the last sync and its result, with **Sync now** and **Remove**.
 
-It needs key based SSH that already works in a terminal with only that name, so `ssh myserver` must log in without more flags. If you connect with `ssh -i ~/.ssh/mykey user@host`, add a `Host myserver` entry with `HostName`, `User`, `IdentityFile` and `IdentitiesOnly yes` to `~/.ssh/config` and type `myserver`. A server on a port other than 22 needs `Port` in that entry too. If your ssh agent is set only in your shell, add `IdentityAgent` to that entry. Usage Harbor runs your own `ssh` in batch mode, so it never asks for a password, a passphrase or a host key. If the server is new to this computer, connect once in a terminal first. A key with a passphrase needs your ssh agent. The server needs `find` and `tar`, which Linux and macOS have. Nothing is installed or written on the server.
+It needs key based SSH that already works in a terminal, so `ssh myserver`, or `ssh -i <key file> myserver` with the key file you chose, must log in without asking for a password. A server on a port other than 22 needs a `Host` entry with `Port` in `~/.ssh/config`, and you type that entry's name. If your ssh agent is set only in your shell, add `IdentityAgent` for that host. Usage Harbor runs your own `ssh` in batch mode, so it never asks for a password, a passphrase or a host key. If the server is new to this computer, connect once in a terminal first. A key with a passphrase needs your ssh agent. The server needs `find` and `tar`, which Linux and macOS have. Nothing is installed or written on the server.
 
 **What is copied.** Only log files (`.jsonl`, `.json` and compressed `.jsonl`) from these folders in the server's home folder: `.claude/projects`, `.config/claude/projects`, `.codex/sessions`, `.codex/archived_sessions`, `.gemini/tmp`, `.qwen/projects`, `.openclaude/projects`, `.commandcode/projects`, `.pi/agent/sessions`, `.omp/agent/sessions`, `.dsh/sessions`, `.grok/sessions`, `.kimi-code/sessions`, `.kimi/sessions`, `.mux/sessions`, `.xum/sessions`, `.factory/sessions`, `.augment/sessions` and `.local/share/amp/threads`. A sync runs when you add the server, when you click **Sync now** and every 10 minutes, and brings only files changed since the last one. The copies go to `remote/<host>` in Usage Harbor's own folder and are read like an added folder, so the overview, **Activity** and **Sources** name the server the usage came from. These copies are whole log files, so they can hold the prompts and answers the tool saved. They stay on this computer and **Remove** deletes them.
 

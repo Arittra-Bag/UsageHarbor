@@ -26,7 +26,7 @@ const text = [
   ["clay", "surface"], ["clay", "paper"], ["clay", "clay-pale"], ["amber", "surface"],
 ];
 const parts = [
-  ["line-strong", "surface"], ["line-strong", "paper"], ["line-strong", "well"],
+  ["line-strong", "surface"], ["line-strong", "paper"], ["line-strong", "well"], ["line-strong", "raised"],
   ["harbor", "track"], ["amber", "track"], ["clay", "track"], ["harbor", "well"], ["sub", "surface"],
   ...["cc", "cx", "oc", "api", "gm", "cp", "cl", "qw"].map(tool => [tool, "surface"]),
 ];
