@@ -1174,8 +1174,13 @@ function setSetting(name, value) {
     return notify();
   }
   if (name === "compareModels") {
-    if (!validCompareModels(value)) throw new Error("Choose up to 10 priced models.");
-    saveSettings({ compareModels: value });
+    // An add or a remove applies to the saved list, so two quick edits made before a redraw cannot undo each other.
+    const saved = validCompareModels(settings.compareModels) ? settings.compareModels : [];
+    const { add, remove } = value ?? {};
+    const next = remove !== undefined ? saved.filter(model => model !== remove)
+      : add !== undefined ? (saved.includes(add) ? saved : [...saved, add]) : value;
+    if (!validCompareModels(next)) throw new Error("Choose up to 10 priced models.");
+    saveSettings({ compareModels: next });
     return notify();
   }
   if (name === "theme") {
@@ -1550,7 +1555,8 @@ async function initialize() {
     let totalCost = 0;
     let mainCost = 0;
     let subagentCost = 0;
-    for (const call of opts.calls) {
+    // The cards plan for the default account, but the model mix and agent totals count every account, as the branch costs do.
+    for (const call of ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString(), true).calls) {
       if (call.project !== project) continue;
       const cost = call.cost ?? 0;
       totalCost += cost;

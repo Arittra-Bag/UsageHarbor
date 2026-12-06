@@ -79,6 +79,15 @@ test("an older comparison that ends late neither draws over the newer one nor tu
   pending[3].done({ calls: 0, snapshots: 0, incomplete: 0, models: [] });
   await fourth;
   assert.match(get("comparison-results").children[0].textContent, /0 eligible calls/);
+  // An older run that ends after the newer table is drawn is dropped by its number, not by the button's state.
+  const fifth = button.listeners.click[0]();
+  const sixth = button.listeners.click[0]();
+  pending[5].done({ calls: 2, snapshots: 0, incomplete: 0, models: [{ model: "newest", cost: 1 }] });
+  await sixth;
+  pending[4].done({ calls: 1, snapshots: 0, incomplete: 0, models: [{ model: "stale", cost: 1 }] });
+  await fifth;
+  assert.equal(button.disabled, false);
+  assert.equal(get("comparison-results").children[2].children[0].children[1].children[0].children[0].textContent, "newest");
 });
 
 test("a redraw keeps the old rows on screen, marked busy, until the new result arrives", async () => {
@@ -112,16 +121,22 @@ test("comparison shows exclusions when no rows are eligible", async () => {
   assert.match(get("comparison-results").children[0].textContent, /0 eligible calls.*3 session snapshots excluded.*2 incomplete rows excluded/);
 });
 
-// The Suggestions card holds the picker, so its tests draw Suggestions. A failed state read stands in for the redraw.
-function pins(models, options = ["one", "two", "three"], providers) {
+// The Suggestions card holds the picker, so its tests draw Suggestions. Each pin edit goes to main as one add or remove.
+// Unless a test asks for the redraw, a failed state read stands in for it and the card keeps its first list.
+function pins(models, options = ["one", "two", "three"], providers, redraw = false) {
   const stub = page();
   const sent = [];
   let compared = 0;
+  let saved = models;
+  const settings = () => ({ compareModels: saved, compareModelOptions: options, compareModelProviders: providers });
   stub.harbor.modelComparison = async () => { compared++; return { calls: 0, snapshots: 0, incomplete: 0, models: [] }; };
-  stub.harbor.setSetting = async (name, value) => { sent.push([name, [...value]]); };
-  stub.harbor.state = async () => { throw new Error("not drawn here"); };
+  stub.harbor.setSetting = async (name, value) => {
+    sent.push([name, { ...value }]);
+    saved = value.remove ? saved.filter(model => model !== value.remove) : [...saved, value.add];
+  };
+  stub.harbor.state = async () => { if (!redraw) throw new Error("not drawn here"); return { settings: settings() }; };
   vm.runInNewContext(APP + "\n;globalThis.app.renderSuggestions = renderSuggestions;", stub.window, { filename: "app.js" });
-  stub.window.app.state = { settings: { compareModels: models, compareModelOptions: options, compareModelProviders: providers } };
+  stub.window.app.state = { settings: settings() };
   stub.window.app.renderSuggestions();
   let focused = null;
   stub.get("compare-model-picker").focus = () => { focused = "picker"; };
@@ -171,27 +186,39 @@ test("Add saves the model, keeps focus on the picker and redraws a shown compari
   stub.get("compare-model-picker").value = "two";
   await stub.get("compare-model-add").listeners.click[0]({ currentTarget: stub.get("compare-model-add") });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(sent, [["compareModels", ["one", "two"]]]);
+  assert.deepEqual(sent, [["compareModels", { add: "two" }]]);
   assert.equal(focused(), "picker");
   assert.equal(compared(), 2);
 });
 
-test("Remove saves the rest and moves focus to the next Remove button, else the picker", async () => {
-  const { stub, sent, focused, compared } = pins(["one", "two", "three"]);
-  stub.get("compare-model-pins").children[1].children[1].listeners.click[0]();
+test("Remove asks main to drop that model and moves focus to the next Remove button, else the picker", async () => {
+  const { stub, sent, focused, compared } = pins(["one", "two", "three"], undefined, undefined, true);
+  const removeButton = model => stub.get("compare-model-pins").children.find(item => item.children[0].textContent === model).children[1];
+  removeButton("two").listeners.click[0]();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(sent[0], ["compareModels", ["one", "three"]]);
+  assert.deepEqual(sent[0], ["compareModels", { remove: "two" }]);
   assert.equal(focused(), "compare:three");
   assert.equal(compared(), 0, "no comparison was on screen, so none runs");
-  stub.get("compare-model-pins").children[2].children[1].listeners.click[0]();
+  // The saved list came back and the card was drawn again from it.
+  assert.deepEqual(stub.get("compare-model-pins").children.map(item => item.children[0].textContent), ["one", "three"]);
+  removeButton("three").listeners.click[0]();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(sent[1], ["compareModels", ["one", "two"]]);
-  assert.equal(focused(), "compare:two");
+  assert.deepEqual(sent[1], ["compareModels", { remove: "three" }]);
+  assert.deepEqual(stub.get("compare-model-pins").children.map(item => item.children[0].textContent), ["one"]);
   const last = pins(["one"]);
   last.stub.get("compare-model-pins").children[0].children[1].listeners.click[0]();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(last.sent[0], ["compareModels", []]);
+  assert.deepEqual(last.sent[0], ["compareModels", { remove: "one" }]);
   assert.equal(last.focused(), "picker");
+});
+
+test("two quick removals before any redraw each send their own model, so neither comes back", async () => {
+  const { stub, sent } = pins(["one", "two"]);
+  const [first, second] = stub.get("compare-model-pins").children.map(item => item.children[1]);
+  first.listeners.click[0]();
+  second.listeners.click[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent, [["compareModels", { remove: "one" }], ["compareModels", { remove: "two" }]]);
 });
 
 test("Add is disabled once 10 models are added", () => {

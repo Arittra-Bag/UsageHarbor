@@ -116,6 +116,8 @@ let shell = /Win/.test(navigator.platform) ? "windows" : "posix";
 let windowUseOpen = true;
 let relayDetailsOpen = null;
 let planAccountsOpen = null;
+// The network phone view was turned on with, which main binds to even if the picker changed while it started.
+let phoneAddress = "";
 let toastTimer = null;
 const expanded = new Set();
 const pendingPrices = new Set();
@@ -1485,7 +1487,7 @@ function showSession(s) {
           el("td", "muted", clock.format(new Date(c.at))),
           el("td", null, c.model ?? "Unknown"),
           el("td", "num", compact((c.input ?? 0) + (c.output ?? 0))),
-          el("td", "num strong", money(c.cost)),
+          el("td", "num strong", c.cost == null ? "No price" : money(c.cost)),
         );
         tbody.append(tr);
       }
@@ -1618,9 +1620,9 @@ async function runComparison() {
 }
 get("comparison-run").addEventListener("click", runComparison);
 
-// Saves the added models, then redraws a comparison already on screen so no row is stale.
-async function setCompareModels(button, models, done, focus) {
-  await act(button, () => harbor.setSetting("compareModels", models), done);
+// Sends one add or remove for main to apply to its saved list, then redraws a comparison already on screen so no row is stale.
+async function setCompareModels(button, edit, done, focus) {
+  await act(button, () => harbor.setSetting("compareModels", edit), done);
   focus();
   if (get("comparison-results").children.length) await runComparison();
 }
@@ -1963,9 +1965,11 @@ function renderPlanAccounts() {
   const accounts = state.planAccounts ?? [];
   const box = get("plan-accounts");
   const toggle = get("plan-accounts-toggle");
-  const hasMultiple = accounts.length >= 2;
-  toggle.hidden = !hasMultiple;
-  const open = hasMultiple && (planAccountsOpen ?? accounts.some(a => a.monthly != null));
+  const saved = accounts.some(a => a.monthly != null);
+  // A saved price stays editable after the other accounts age out of the 30 days, as Overview still uses it.
+  const editable = accounts.length >= 2 || saved;
+  toggle.hidden = !editable;
+  const open = editable && (planAccountsOpen ?? saved);
   toggle.setAttribute("aria-expanded", String(open));
   toggle.textContent = open ? "Hide per-account pricing" : `Per-account pricing (${accounts.length})`;
   box.hidden = !open;
@@ -2168,7 +2172,7 @@ function renderCompareModels(settings) {
     remove.dataset.key = "compare:" + model;
     // Focus goes to the next Remove button, else the one before, else the picker.
     const after = pinned[i + 1] ?? pinned[i - 1];
-    remove.addEventListener("click", () => void setCompareModels(remove, pinned.filter(value => value !== model), `Removed ${model} from the comparison.`,
+    remove.addEventListener("click", () => void setCompareModels(remove, { remove: model }, `Removed ${model} from the comparison.`,
       () => refocus(after && "compare:" + after, "compare-model-picker")));
     item.append(el("span", null, model), remove);
     return item;
@@ -2243,7 +2247,7 @@ function renderGeneral(settings) {
       option.value = JSON.stringify([item.name, item.address, item.netmask]);
       phoneInterface.append(option);
     }
-    phoneInterface.value = selectedPhone;
+    phoneInterface.value = state.phone ? phoneAddress : selectedPhone;
     phoneInterface.disabled = !!state.phone;
     phoneReady();
     const qr = get("phone-qr");
@@ -2739,7 +2743,10 @@ function phoneReady() {
   text("phone-link", state?.phone?.url ?? (waiting ? "Choose a network first." : "Phone view is off."));
 }
 get("phone-interface").addEventListener("change", phoneReady);
-get("phone-view").addEventListener("change", event => void act(null, () => harbor.setPhoneView(event.target.checked, get("phone-interface").value)));
+get("phone-view").addEventListener("change", event => {
+  if (event.target.checked) phoneAddress = get("phone-interface").value;
+  void act(null, () => harbor.setPhoneView(event.target.checked, get("phone-interface").value));
+});
 get("relay-on").addEventListener("change", event => void act(null, () => harbor.setSetting("relayPaused", !event.target.checked),
   event.target.checked ? "The relay is on." : "The relay is paused."));
 get("plans-form").addEventListener("submit", event => {
@@ -2755,7 +2762,7 @@ get("plans-form").addEventListener("submit", event => {
 get("import-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.importNow(), "Logs updated just now."));
 get("compare-model-add").addEventListener("click", event => {
   const model = get("compare-model-picker").value;
-  void setCompareModels(event.currentTarget, [...(state.settings?.compareModels ?? []), model], `Added ${model} to the comparison.`,
+  void setCompareModels(event.currentTarget, { add: model }, `Added ${model} to the comparison.`,
     () => get("compare-model-picker").focus());
 });
 get("auto-prices").addEventListener("change", event => void act(null, () => harbor.setSetting("autoPrices", event.target.checked),
