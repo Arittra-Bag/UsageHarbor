@@ -6,7 +6,7 @@ const { execFile } = require("node:child_process");
 const { parseLimits, formatLimits } = require("./limits.cjs");
 
 function absolute(file, platform) {
-  return (platform === "win32" ? path.win32 : path.posix).isAbsolute(file) && (platform !== "win32" || /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/])/i.test(file));
+  return (platform === "win32" ? path.win32 : path.posix).isAbsolute(file) && (platform !== "win32" || /^(?:[a-z]:[\\/]|\\\\\?\\[a-z]:\\)/i.test(file));
 }
 
 function findCli({ configured = "", env = process.env, platform = process.platform, home = env.HOME || env.USERPROFILE || os.homedir(), brewDirs = ["/opt/homebrew/bin", "/usr/local/bin"] } = {}) {

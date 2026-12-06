@@ -99,3 +99,23 @@ test("discovers Windows locations in order without running npm", () => {
   assert.equal(module.exports.findCli({ ...options, configured: "relative\\usage-harbor.cmd" }), null);
   assert.equal(module.exports.findCli({ ...options, env: { PATH: "relative" } }), null);
 });
+
+test("does not probe Windows network share paths", () => {
+  const vm = require("node:vm");
+  const source = fs.readFileSync(path.join(__dirname, "../extensions/vscode/extension.cjs"), "utf8");
+  const probes = [];
+  const fakeFs = { constants: fs.constants, accessSync(file) { probes.push(file); if (file !== "\\\\?\\C:\\bin\\usage-harbor.exe") throw new Error("missing"); }, statSync() { return { isFile: () => true }; } };
+  const module = { exports: {} };
+  vm.runInNewContext(source, { module, process, globalThis, require(name) {
+    if (name === "node:fs") return fakeFs;
+    if (name === "./limits.cjs") return {};
+    return require(name);
+  } });
+  for (const dir of ["\\\\server\\share", "//server/share", "\\\\?\\UNC\\server\\share", "\\\\.\\UNC\\server\\share"]) {
+    const options = { platform: "win32", home: "C:\\home", env: { PATH: dir, npm_config_prefix: dir, APPDATA: dir, NVM_BIN: dir, SCOOP: dir }, brewDirs: [dir] };
+    assert.equal(module.exports.findCli({ ...options, configured: `${dir}\\usage-harbor.cmd` }), null);
+    assert.equal(module.exports.findCli(options), null);
+    assert.equal(probes.some((file) => /^[\\/]{2}/.test(file)), false, dir);
+  }
+  assert.equal(module.exports.findCli({ platform: "win32", configured: "\\\\?\\C:\\bin\\usage-harbor.exe" }), "\\\\?\\C:\\bin\\usage-harbor.exe");
+});
