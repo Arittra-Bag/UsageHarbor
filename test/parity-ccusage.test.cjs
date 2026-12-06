@@ -51,12 +51,54 @@ test('availability distinguishes missing tools, platforms and sandbox access', t
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
   const tool = path.join(dir, 'ccusage');
   fs.writeFileSync(tool, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const nonExec = path.join(dir, 'plain');
+  fs.writeFileSync(nonExec, '#!/bin/sh\nexit 0\n', { mode: 0o644 });
   const options = { binary: tool, platform: 'darwin', sandbox: process.execPath };
-  assert.match(availability({ ...options, binary: '' }).reason, /not specified/);
+  assert.deepEqual(availability({ ...options, binary: '' }), { reason: 'ccusage was not specified with --ccusage or CCUSAGE_BIN' });
   assert.match(availability({ ...options, platform: 'linux' }).reason, /only supported on macOS/);
   assert.match(availability({ ...options, sandbox: path.join(dir, 'missing') }).reason, /sandbox-exec is unavailable/);
-  assert.match(availability({ ...options, binary: dir }).reason, /unavailable/);
+  const missing = availability({ ...options, binary: path.join(dir, 'nope') });
+  assert.equal(missing.error, true);
+  assert.match(missing.reason, /does not exist/);
+  const missingLinux = availability({ ...options, binary: path.join(dir, 'nope'), platform: 'linux' });
+  assert.equal(missingLinux.error, true);
+  assert.match(missingLinux.reason, /does not exist/);
+  const notFile = availability({ ...options, binary: dir });
+  assert.equal(notFile.error, true);
+  assert.match(notFile.reason, /not a file/);
+  if (process.platform !== 'win32') {
+    const noExec = availability({ ...options, binary: nonExec });
+    assert.equal(noExec.error, true);
+    assert.match(noExec.reason, /not executable/);
+  }
   assert.equal(availability(options).tool, fs.realpathSync(tool));
+});
+
+test('parity script exits 0 when no binary is named and 1 when a named binary is invalid', t => {
+  const { spawnSync } = require('node:child_process');
+  const script = path.join(__dirname, '..', 'scripts', 'parity-ccusage.cjs');
+  const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harbor-parity-cli-'));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  const nonExec = path.join(dir, 'plain');
+  fs.writeFileSync(nonExec, '#!/bin/sh\nexit 0\n', { mode: 0o644 });
+
+  const env = { ...process.env };
+  delete env.CCUSAGE_BIN;
+  const skipped = spawnSync(process.execPath, [script], { encoding: 'utf8', env });
+  assert.equal(skipped.status, 0, skipped.stderr);
+  assert.match(skipped.stdout, /^Skipped:/);
+
+  const cases = [
+    [['--ccusage', path.join(dir, 'missing')], {}, /does not exist/],
+    [[], { CCUSAGE_BIN: dir }, /not a file/],
+  ];
+  if (process.platform !== 'win32') cases.push([['--ccusage', nonExec], {}, /not executable/]);
+  for (const [args, extraEnv, pattern] of cases) {
+    const res = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: { ...env, ...extraEnv } });
+    assert.equal(res.status, 1);
+    assert.equal(res.stdout, '');
+    assert.match(res.stderr, pattern);
+  }
 });
 
 test('synthetic daily totals match the installed tool offline', { skip: availability({ binary: process.env.CCUSAGE_BIN }).reason || false }, async () => {
