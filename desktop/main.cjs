@@ -270,7 +270,7 @@ async function checkForUpdate(every = UPDATES_EVERY, { force = false } = {}) {
   if (!force && (!settings.checkUpdates || Date.now() - settings.updatesCheckedAt < every)) return { checked: false, skipped: true };
   saveSettings({ updatesCheckedAt: Date.now() });
   try {
-    const response = await fetch("https://api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest", {
+    const response = await fetch(`${RELEASES.replace("https://github.com/", "https://api.github.com/repos/")}latest`, {
       headers: { accept: "application/vnd.github+json", "user-agent": "UsageHarbor" }, signal: AbortSignal.timeout(15000),
     });
     if (!response.ok) return { checked: false, update: null, upToDate: false, error: `GitHub answered ${response.status}.` };
