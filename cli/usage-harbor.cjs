@@ -3,7 +3,7 @@
 const { homedir } = require("node:os");
 const { join } = require("node:path");
 const query = require("../desktop/query.cjs");
-const { SOURCES, LIMIT_SOURCES } = require("../desktop/sources.cjs");
+const { SOURCES } = require("../desktop/sources.cjs");
 
 function parseOptions(args) {
   const options = {}, seen = new Set();
@@ -30,6 +30,7 @@ function dataDirectory() {
   return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "Usage Harbor");
 }
 function main(args) {
+  const { LIMIT_SOURCES } = require("../desktop/sources.cjs");
   if (args[0] === "mcp" && args.length === 1) return require("./mcp.cjs").serve();
   const commands = { daily: query.daily, monthly: query.monthly, session: query.sessions, limits: query.limits };
   const command = args.shift();
