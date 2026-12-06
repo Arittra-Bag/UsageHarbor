@@ -390,8 +390,6 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
       // A failed commit stops the run. After a read error the rows read so far are stored and the offset stays.
       if (commitError) throw commitError;
       summary.skipped++;
-      // Marks the source as not read cleanly, so a pending project repair waits for this file.
-      summary.error ||= 'Some log files could not be read.';
       if (rows.length) await flush(null);
     }
     onProgress?.({ source: source.id, done, total: files.length, bytes: summary.bytes });

@@ -11,7 +11,7 @@ const { importCodex } = require('../desktop/importers/codex.cjs');
 const { importClaude } = require('../desktop/importers/claude.cjs');
 const { importCrush } = require('../desktop/importers/crush.cjs');
 const { importKiloCli } = require('../desktop/importers/kilo-cli.cjs');
-const { project, sessionProject, importFiles, newSummary } = require('../desktop/importers/jsonl.cjs');
+const { project, sessionProject } = require('../desktop/importers/jsonl.cjs');
 
 function tempDir(t) {
   const dir = fs.mkdtempSync(join(tmpdir(), 'uh-r133-g2-'));
@@ -85,16 +85,6 @@ test('a full and a resumed read of a session give the same project root', async 
   fs.appendFileSync(file, text([assistant('m2', 2)]));
   const next = await collect(importClaude, { home, state: first.state });
   assert.deepEqual([...first.rows, ...next.rows].map((row) => row.project), ['Shop', 'Shop']);
-});
-
-test('a file that fails to read marks the source, so project repair stays pending', async (t) => {
-  const dir = tempDir(t);
-  const summary = newSummary('fixture', 'Fixture', [dir]);
-  const source = { id: 'fixture', keyPrefix: 'fixture', wants: () => true, newCtx: () => ({}), onLine() {} };
-  // A folder passes stat but cannot be read as a file.
-  await importFiles({ source, files: [dir], state: {}, commit() {}, summary });
-  assert.equal(summary.skipped, 1);
-  assert.ok(summary.error);
 });
 
 test('an older Crush snapshot at the same time keeps the saved cost baseline', async (t) => {

@@ -1809,7 +1809,9 @@ function otherToolCard(item) {
   const head = el("div", "card-head center");
   const title = el("h2", "tool-name");
   title.append(logo(item.source, displayName), displayName, el("span", "chip off", "Observed · no limit feed"));
-  head.append(title, el("span", "note", `${money(item.cost)} · 14 days`));
+  // A total with unpriced calls reads No price, or names the calls it leaves out, never a bare $0.00.
+  const some = item.cost > 0 && item.unpriced > 0 ? `${plural(item.unpriced, "call has", "calls have")} no price · ` : "";
+  head.append(title, el("span", "note", `${costText(item)} · ${some}14 days`));
 
   const summary = el("p", "note", [
     plural(item.calls, "call", "calls"),
@@ -1838,7 +1840,7 @@ function otherToolCard(item) {
       el("td", "num", count(m.calls)),
       el("td", "num muted", m.cost > 0 ? percent(m.share) : "—"),
       el("td", "num muted", m.cacheRate != null ? percent(m.cacheRate) : "—"),
-      el("td", "num strong", m.cost > 0 ? money(m.cost) : "No price"),
+      el("td", "num strong", costText(m)),
     );
     tbody.append(tr);
   }

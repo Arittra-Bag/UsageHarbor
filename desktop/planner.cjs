@@ -571,6 +571,7 @@ function otherToolsSummary(calls, prices, now) {
       name: TOOL_NAMES[row.source] ?? row.source,
       cost: 0,
       calls: 0,
+      unpriced: 0,
       input: 0,
       cached: 0,
       sessions: new Set(),
@@ -578,7 +579,10 @@ function otherToolsSummary(calls, prices, now) {
       rows: [],
     }).get(row.source);
     const cost = row.cost ?? 0;
+    // Counted like the ledger does, so a missing price never reads as a free call.
+    const unpriced = row.cost == null && row.input != null ? 1 : 0;
     entry.cost += cost;
+    entry.unpriced += unpriced;
     if (row.granularity !== "session") entry.calls++;
     entry.input += row.input ?? 0;
     entry.cached += row.cached ?? 0;
@@ -586,10 +590,11 @@ function otherToolsSummary(calls, prices, now) {
     entry.rows.push(row);
     const modelName = row.model || "Unknown";
     const mod = entry.models.get(modelName) ?? entry.models.set(modelName, {
-      model: modelName, calls: 0, cost: 0, input: 0, cached: 0, rows: [],
+      model: modelName, calls: 0, cost: 0, unpriced: 0, input: 0, cached: 0, rows: [],
     }).get(modelName);
     if (row.granularity !== "session") mod.calls++;
     mod.cost += cost;
+    mod.unpriced += unpriced;
     mod.input += row.input ?? 0;
     mod.cached += row.cached ?? 0;
     mod.rows.push(row);
@@ -617,12 +622,14 @@ function otherToolsSummary(calls, prices, now) {
       name: entry.name,
       cost: entry.cost,
       calls: entry.calls,
+      unpriced: entry.unpriced,
       sessions: entry.sessions.size,
       cacheRate: entry.input > 0 ? entry.cached / entry.input : null,
       models: models.slice(0, 6).map(m => ({
         model: m.model,
         calls: m.calls,
         cost: m.cost,
+        unpriced: m.unpriced,
         share: entry.cost > 0 ? m.cost / entry.cost : 0,
         cacheRate: m.input > 0 ? m.cached / m.input : null,
         price: priceText(lookup(prices, m.model)),
