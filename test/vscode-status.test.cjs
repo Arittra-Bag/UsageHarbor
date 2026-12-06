@@ -43,7 +43,7 @@ test("activation launches a fixed command on each platform and handles refresh, 
     const vscode = { window: { createStatusBarItem: () => item }, StatusBarAlignment: { Right: 1 } };
     let tick, cleared;
     const timers = { setInterval(fn, ms) { tick = fn; assert.equal(ms, 180000); return 7; }, clearInterval(id) { cleared = id; } };
-    start(context, vscode, (...args) => calls.push(args), platform, timers);
+    start(context, vscode, (...args) => { calls.push(args); return { kill() {} }; }, platform, timers);
     assert.equal(item.shown, true);
     assert.equal(item.text, "Usage: loading");
     assert.deepEqual(calls[0].slice(0, 3), platform === "win32"
@@ -67,4 +67,24 @@ test("activation launches a fixed command on each platform and handles refresh, 
     tick();
     assert.equal(calls.length, 4);
   }
+});
+
+test("disposal kills a pending command and ignores its late callback", () => {
+  const context = { subscriptions: [] };
+  const item = { show() {}, dispose() {} };
+  const vscode = { window: { createStatusBarItem: () => item }, StatusBarAlignment: { Right: 1 } };
+  let callback, tick, cleared = 0, killed = 0, launches = 0;
+  const timers = { setInterval(fn) { tick = fn; return 7; }, clearInterval(id) { assert.equal(id, 7); cleared++; } };
+  start(context, vscode, (command, args, options, done) => {
+    callback = done;
+    launches++;
+    return { kill() { killed++; } };
+  }, "darwin", timers);
+  context.subscriptions[1].dispose();
+  assert.equal(killed, 1);
+  assert.equal(cleared, 1);
+  callback(null, JSON.stringify([row]));
+  assert.equal(item.text, "Usage: loading");
+  tick();
+  assert.equal(launches, 1);
 });

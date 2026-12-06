@@ -4,14 +4,15 @@ const { parseLimits, formatLimits } = require("./limits.cjs");
 
 function start(context, vscode, run = execFile, platform = process.platform, timers = globalThis) {
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right);
-  let running = false, disposed = false;
+  let running = false, disposed = false, child;
   function refresh() {
     if (running || disposed) return;
     running = true;
     const command = platform === "win32" ? "cmd.exe" : "usage-harbor";
     const args = platform === "win32" ? ["/d", "/s", "/c", "usage-harbor limits --json"] : ["limits", "--json"];
-    run(command, args, { timeout: 30000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+    child = run(command, args, { timeout: 30000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
       running = false;
+      child = undefined;
       if (disposed) return;
       try {
         if (error) throw error;
@@ -26,7 +27,7 @@ function start(context, vscode, run = execFile, platform = process.platform, tim
   item.show();
   refresh();
   const timer = timers.setInterval(refresh, 3 * 60 * 1000);
-  context.subscriptions.push(item, { dispose() { disposed = true; timers.clearInterval(timer); } });
+  context.subscriptions.push(item, { dispose() { disposed = true; timers.clearInterval(timer); child?.kill(); child = undefined; } });
 }
 function activate(context) { start(context, require("vscode")); }
 module.exports = { activate, start };
