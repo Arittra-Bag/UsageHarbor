@@ -77,3 +77,14 @@ test("changing advice level clears suggestions cache", async () => {
   await settle();
   assert.equal(suggestionCalls, 3);
 });
+
+test("the Advice level row sits first in a rows list, so no divider runs under the card heading", () => {
+  const { readFileSync } = require("node:fs");
+  const { join } = require("node:path");
+  const read = file => readFileSync(join(__dirname, "..", "desktop", file), "utf8");
+  const html = read("index.html");
+  const card = html.slice(html.indexOf('<section class="card" aria-labelledby="advice-title">'), html.indexOf("</section>", html.indexOf('aria-labelledby="advice-title"')));
+  assert.match(card, /<\/h2>\s*<div class="rows">\s*<div class="line"><label for="advice-level">/);
+  // The shared rule that drops the first row's divider, as in the other cards.
+  assert.match(read("app.css"), /^\.line:first-child \{ border-top: 0; \}$/m);
+});
