@@ -58,7 +58,7 @@ test("Scoop manifest receives fixture checksums and only extracts the payload", 
   assert.equal(scoop.shortcuts[0][0], "Usage Harbor.exe");
   assert.equal(scoop.installer.script.filter(line => line.includes("Expand-7zipArchive")).length, 2);
   assert.doesNotMatch(scoop.installer.script.join("\n"), /Start-Process|Uninstall/i);
-  assert.equal(scoop.uninstaller, undefined);
+  assert.equal(scoop.uninstaller.script, 'Remove-Item -LiteralPath "$dir\\setup.exe" -Force');
 });
 
 test("release notifications keep Scoop and installer actions distinct", () => {

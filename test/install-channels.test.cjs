@@ -41,5 +41,5 @@ for (const eol of ["\n", "\r\n"]) test(`release checksums fill ${eol.length === 
 
 test("CLI package requires a Node release with SQLite enabled", () => {
   const pkg = JSON.parse(readFileSync(join(root, "packaging/npm/package.json")));
-  assert.equal(pkg.engines.node, ">=22.13.0");
+  assert.equal(pkg.engines.node, "^22.13.0 || >=23.4.0");
 });
