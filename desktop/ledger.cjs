@@ -274,13 +274,15 @@ function buildPlanAccounts(db, thirty, planRows) {
   return [...seatSpend.values()].sort((a, b) => a.provider.localeCompare(b.provider) || b.value - a.value);
 }
 
-function openLedger(filename) {
-  const db = new DatabaseSync(filename);
+function openLedger(filename, { database = null } = {}) {
+  const db = database ?? new DatabaseSync(filename);
   const tables = () => new Set(db.prepare("SELECT name FROM sqlite_master").all().map(row => row.name));
   const columns = table => db.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name);
   // NORMAL is safe with WAL: a power cut can lose the last commits but never corrupts the ledger.
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
   let migrated = false;
+  if (!database) initialize();
+  function initialize() {
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
   db.exec("BEGIN IMMEDIATE");
   try {
     const existing = tables();
@@ -293,13 +295,7 @@ function openLedger(filename) {
         DROP TABLE calls_103;`);
       migrated = true;
     }
-    if (!existing.has("caps")) {
-      db.exec("CREATE TABLE caps (client TEXT PRIMARY KEY, daily REAL NOT NULL)");
-      // The token clients table stays for a downgrade, but its caps now live under the client name.
-      if (existing.has("clients") && columns("clients").includes("daily_cap")) {
-        db.exec("INSERT OR IGNORE INTO caps (client, daily) SELECT name, daily_cap FROM clients WHERE daily_cap IS NOT NULL");
-      }
-    }
+    createCaps(existing);
     db.exec(`
       CREATE TABLE IF NOT EXISTS calls (${COLUMNS});
       CREATE TABLE IF NOT EXISTS saved (name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -353,6 +349,16 @@ function openLedger(filename) {
     db.exec("ROLLBACK");
     db.close();
     throw error;
+  }
+  }
+
+  function createCaps(existing) {
+    if (existing.has("caps")) return;
+    db.exec("CREATE TABLE caps (client TEXT PRIMARY KEY, daily REAL NOT NULL)");
+    // The token clients table stays for a downgrade, but its caps now live under the client name.
+    if (existing.has("clients") && columns("clients").includes("daily_cap")) {
+      db.exec("INSERT OR IGNORE INTO caps (client, daily) SELECT name, daily_cap FROM clients WHERE daily_cap IS NOT NULL");
+    }
   }
 
   function rebuildRollup() {
