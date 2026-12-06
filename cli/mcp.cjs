@@ -7,8 +7,8 @@ const { version } = require("../package.json");
 const tools = [
   { name: "limits", description: "Current limit readings without account labels.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "usage_today", description: "Usage for the current local day.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
-  { name: "usage_range", description: "Daily usage for an inclusive local date range.", inputSchema: { type: "object", properties: { since: { type: "string", format: "date" }, until: { type: "string", format: "date" } }, required: ["since", "until"], additionalProperties: false } },
-  { name: "top_models", description: "Usage by model for an inclusive local date range.", inputSchema: { type: "object", properties: { since: { type: "string", format: "date" }, until: { type: "string", format: "date" } }, required: ["since", "until"], additionalProperties: false } }
+  { name: "usage_range", description: "Daily usage for an inclusive local date range. Models outside the bundled price list show as null and are counted in unidentifiedModelRows.", inputSchema: { type: "object", properties: { since: { type: "string", format: "date" }, until: { type: "string", format: "date" } }, required: ["since", "until"], additionalProperties: false } },
+  { name: "top_models", description: "Usage by model for an inclusive local date range. Models outside the bundled price list show as null and are counted in unidentifiedModelRows.", inputSchema: { type: "object", properties: { since: { type: "string", format: "date" }, until: { type: "string", format: "date" } }, required: ["since", "until"], additionalProperties: false } }
 ];
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const keys = (value, allowed) => object(value) && Object.keys(value).every(key => allowed.includes(key));
@@ -81,6 +81,7 @@ function serve(input = process.stdin, output = process.stdout) {
     state = "initializing";
     return send({ jsonrpc: "2.0", id, result: { protocolVersion: supported.includes(request.params.protocolVersion) ? request.params.protocolVersion : supported[0], capabilities: { tools: {} }, serverInfo: { name: "usage-harbor", version } } });
   }
+  const PLAIN_LEDGER_ERRORS = new Set(["Ledger not found.", "Open Usage Harbor once to update its data."]);
   function callTool(request) {
     const { id } = request;
     if (!keys(request.params, ["name", "arguments", "_meta"]) || (Object.hasOwn(request.params ?? {}, "_meta") && !object(request.params._meta)) || typeof request.params.name !== "string" || !tools.some(tool => tool.name === request.params.name)) return error(id, -32602, "Invalid tool");
@@ -92,7 +93,10 @@ function serve(input = process.stdin, output = process.stdout) {
       let result;
       try { result = report(name, args, db); } finally { db.close(); }
       return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });
-    } catch { return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: "Unable to read the ledger." }], isError: true } }); }
+    } catch (err) {
+      const text = err instanceof query.LedgerMissing || PLAIN_LEDGER_ERRORS.has(err?.message) ? err.message : "Unable to read the ledger.";
+      return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], isError: true } });
+    }
   }
   function notify(request) {
     if (request.method === "notifications/initialized" && state === "initializing" && (!Object.hasOwn(request, "params") || keys(request.params, ["_meta"]) && (!Object.hasOwn(request.params, "_meta") || object(request.params._meta)))) state = "ready";

@@ -112,7 +112,7 @@ test("initialization gates tools and ledger failures stay private", t => {
   assert.equal(rows[3].error.code, -32002);
   assert.equal(rows[4].error.code, -32602);
   assert.equal(rows[5].result.isError, true);
-  assert.equal(rows[5].result.content[0].text, "Unable to read the ledger.");
+  assert.equal(rows[5].result.content[0].text, "Ledger not found.");
   assert.doesNotMatch(JSON.stringify(rows), /mcp-test-/);
 });
 
@@ -181,4 +181,61 @@ test("reports stored costs after a saved price override and reprice", t => {
   assert.equal(JSON.parse(responses[1].result.content[0].text).rows.find(row => row.model === model).cost, 7);
   assert.doesNotMatch(JSON.stringify(responses), /secret-session-id/);
   assert.deepEqual(readFileSync(join(dir, "usage.sqlite")), before);
+});
+
+test("returns plain errors for missing or outdated ledgers while keeping internal failures private", t => {
+  const { writeFileSync } = require("node:fs");
+  const dir = mkdtempSync(join(tmpdir(), "mcp-errors-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+
+  const call = request(2, "tools/call", { name: "limits", arguments: {} });
+  const missing = run(dir, [initialize, initialized, call]);
+  assert.equal(missing[1].result.isError, true);
+  assert.equal(missing[1].result.content[0].text, "Ledger not found.");
+
+  writeFileSync(join(dir, "usage.sqlite"), "not-a-sqlite-file");
+  const corrupt = run(dir, [initialize, initialized, call]);
+  assert.equal(corrupt[1].result.isError, true);
+  assert.equal(corrupt[1].result.content[0].text, "Unable to read the ledger.");
+  assert.doesNotMatch(JSON.stringify(corrupt), /mcp-errors-/);
+
+  const outdatedScript = `const query = require("./desktop/query.cjs");
+    query.open = () => { throw new Error("Open Usage Harbor once to update its data."); };
+    require("./cli/mcp.cjs").serve();`;
+  const outdatedRes = spawnSync(process.execPath, ["-e", outdatedScript], {
+    cwd: join(__dirname, ".."),
+    input: [initialize, initialized, call].map(JSON.stringify).join("\n") + "\n",
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, USAGE_HARBOR_DATA: dir, NODE_NO_WARNINGS: "1" },
+  });
+  assert.equal(outdatedRes.status, 0, outdatedRes.stderr);
+  const outdatedOut = outdatedRes.stdout.trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(outdatedOut[1].result.isError, true);
+  assert.equal(outdatedOut[1].result.content[0].text, "Open Usage Harbor once to update its data.");
+
+  const secretScript = `const query = require("./desktop/query.cjs");
+    query.open = () => { throw new Error("SQLITE_CANTOPEN: /Users/secret/path/usage.sqlite"); };
+    require("./cli/mcp.cjs").serve();`;
+  const secretRes = spawnSync(process.execPath, ["-e", secretScript], {
+    cwd: join(__dirname, ".."),
+    input: [initialize, initialized, call].map(JSON.stringify).join("\n") + "\n",
+    encoding: "utf8",
+    env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, USAGE_HARBOR_DATA: dir, NODE_NO_WARNINGS: "1" },
+  });
+  assert.equal(secretRes.status, 0, secretRes.stderr);
+  const secretOut = secretRes.stdout.trim().split("\n").map(line => JSON.parse(line));
+  assert.equal(secretOut[1].result.isError, true);
+  assert.equal(secretOut[1].result.content[0].text, "Unable to read the ledger.");
+  assert.doesNotMatch(secretRes.stdout, /\/Users\/secret/);
+});
+
+test("tool descriptions document null models and unidentifiedModelRows", t => {
+  const dir = mkdtempSync(join(tmpdir(), "mcp-docs-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rows = run(dir, [initialize, initialized, request(2, "tools/list", {})]);
+  const list = rows[1].result.tools;
+  for (const name of ["usage_range", "top_models"]) {
+    const tool = list.find(item => item.name === name);
+    assert.match(tool.description, /bundled price list.*null.*unidentifiedModelRows/);
+  }
 });
