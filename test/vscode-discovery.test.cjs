@@ -9,9 +9,12 @@ const { findCli, start } = require("../extensions/vscode/extension.cjs");
 test("discovers each location in order and honors an explicit path", (t) => {
   const home = fs.mkdtempSync(path.join(os.tmpdir(), "uh-vscode-"));
   t.after(() => fs.rmSync(home, { recursive: true, force: true }));
-  const locations = [path.join(home, "path", "usage-harbor"), path.join(home, "npm", "bin", "usage-harbor"), path.join(home, "scoop", "shims", "usage-harbor"), path.join(home, "brew", "usage-harbor"), path.join(home, ".local", "bin", "usage-harbor")];
+  const windows = process.platform === "win32";
+  const name = windows ? "usage-harbor.cmd" : "usage-harbor";
+  const npmBin = windows ? path.join(home, "npm") : path.join(home, "npm", "bin");
+  const locations = [path.join(home, "path", name), path.join(npmBin, name), path.join(home, "scoop", "shims", name), path.join(home, "brew", name), path.join(home, ".local", "bin", name)];
   for (const file of locations) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, "", { mode: 0o755 }); }
-  const options = { home, env: { PATH: path.join(home, "path"), SCOOP: path.join(home, "scoop") }, platform: "linux", npmPrefix: () => path.join(home, "npm"), brewDirs: [path.join(home, "brew")] };
+  const options = { home, env: { PATH: path.join(home, "path"), SCOOP: path.join(home, "scoop") }, platform: process.platform, npmPrefix: () => path.join(home, "npm"), brewDirs: [path.join(home, "brew")] };
   assert.equal(findCli({ ...options, configured: locations[4] }), locations[4]);
   assert.equal(findCli({ ...options, configured: path.join(home, "missing") }), null);
   for (const file of locations) { assert.equal(findCli(options), file); fs.unlinkSync(file); }
