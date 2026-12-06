@@ -67,6 +67,25 @@ test("a saved account price stays editable when its account is the only row", ()
   assert.equal(stub.get("plan-accounts-toggle").hidden, true);
 });
 
+test("clearing the only saved account price moves focus to the provider's price, not the page", async () => {
+  const focused = [];
+  const cleared = { key: "anthropic:default", provider: "anthropic", label: "default", monthly: null, value: 5 };
+  const stub = load({
+    // Main's redraw after the save: one row with no price, so the editor and its toggle hide.
+    setPlan: async () => { stub.window.app.state = { settings: {}, planAccounts: [cleared] }; stub.window.app.renderPlanAccounts(); },
+    state: async () => { throw new Error("not under test"); },
+  });
+  for (const id of ["plan-anthropic", "plan-accounts-toggle"]) stub.get(id).focus = () => focused.push(id);
+  stub.window.app.state = { settings: {}, planAccounts: [{ ...cleared, monthly: 150 }] };
+  stub.window.app.renderPlanAccounts();
+  const form = stub.get("plan-accounts").children[1].children[1];
+  form.children[0].children[0].value = "";
+  form.listeners.submit[0]({ preventDefault() {} });
+  await tick();
+  assert.equal(stub.get("plan-accounts-toggle").hidden, true);
+  assert.deepEqual(focused, ["plan-anthropic"]);
+});
+
 test("the locked phone picker shows the network phone view started on", () => {
   const stub = page();
   stub.window.phoneQr = require("../desktop/phone-qr.js").phoneQr;
@@ -81,10 +100,44 @@ test("the locked phone picker shows the network phone view started on", () => {
   toggle.listeners.change[0]({ target: toggle });
   // The picker moves to the other network while main is still starting on the first.
   picker.value = value(networks[1]);
-  stub.window.app.state = { settings: {}, phoneInterfaces: networks, phone: { url: "http://192.168.1.3:1/?token=x" } };
+  stub.window.app.state = { settings: {}, phoneInterfaces: networks, phone: { url: "http://192.168.1.3:1/?token=x", address: value(networks[0]) } };
   stub.window.app.renderSettings();
   assert.equal(picker.value, value(networks[0]));
   assert.equal(picker.disabled, true);
+});
+
+test("main sends the network phone view serves on, and the picker keeps it after a reopen and Off", async () => {
+  const networks = [{ name: "en0", address: "192.168.1.3", netmask: "255.255.255.0" }, { name: "en1", address: "10.0.0.4", netmask: "255.0.0.0" }];
+  const value = n => JSON.stringify([n.name, n.address, n.netmask]);
+  const body = main.match(/handler\("set-phone-view", (async \(enabled, address\) => \{[\s\S]*?\n {2}\})\);/)[1];
+  const field = main.match(/\n {4}(phone: phoneView \?[^\n]*),\n/)[1];
+  const context = { phoneView: null, phoneChanging: false, notify() {}, networkInterfaces: () => ({}), query: {}, directory: "",
+    phone: { localInterfaces: () => networks, start: async ({ address }) => ({ server: {}, url: `http://${address}:1/?token=x` }) } };
+  const setPhoneView = vm.runInNewContext(`(${body})`, context);
+  await setPhoneView(true, value(networks[1]));
+  const sent = vm.runInNewContext(`({ ${field} })`, context).phone;
+  assert.deepEqual({ ...sent }, { url: "http://10.0.0.4:1/?token=x", address: value(networks[1]) });
+
+  // A new window: the picker was never touched, yet it shows the network in use.
+  const stub = page();
+  stub.window.phoneQr = require("../desktop/phone-qr.js").phoneQr;
+  vm.runInNewContext(APP, stub.window, { filename: "app.js" });
+  const toggle = stub.get("phone-view"), picker = stub.get("phone-interface");
+  stub.window.app.state = { settings: {}, phoneInterfaces: networks, phone: sent };
+  stub.window.app.renderSettings();
+  assert.equal(picker.value, value(networks[1]));
+  assert.equal(picker.disabled, true);
+  // Off keeps the choice, so the switch stays usable.
+  stub.window.app.state = { settings: {}, phoneInterfaces: networks, phone: null };
+  stub.window.app.renderSettings();
+  assert.equal(picker.value, value(networks[1]));
+  assert.equal(picker.disabled, false);
+  assert.equal(toggle.disabled, false);
+  assert.equal(stub.get("phone-link").textContent, "Phone view is off.");
+  // With nothing chosen, the switch still waits for a network.
+  picker.value = "";
+  stub.window.app.renderSettings();
+  assert.equal(toggle.disabled, true);
 });
 
 test("a recent call with no known price reads No price, not $0.00", async () => {

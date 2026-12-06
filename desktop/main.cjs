@@ -1166,7 +1166,8 @@ function state(range) {
       compareModels: validCompareModels(settings.compareModels, compareModelOptionsList) ? settings.compareModels : [],
       adviceLevel: settings.adviceLevel,
     },
-    phone: phoneView ? { url: phoneView.url } : null,
+    // address is the picker's key for the network phone view serves on, so a reopened window still shows it.
+    phone: phoneView ? { url: phoneView.url, address: phoneView.address } : null,
     phoneInterfaces: phone.localInterfaces(networkInterfaces()),
     sync: syncStatus,
     issue: ledgerIssue || importError,
@@ -1327,11 +1328,11 @@ async function initialize() {
       if (enabled && !phoneView) {
         const local = phone.localInterfaces(networkInterfaces()).find(item => JSON.stringify([item.name, item.address, item.netmask]) === address);
         if (!local) throw new Error("Select an available private local network.");
-        phoneView = await phone.start({ address: local.address, netmask: local.netmask, data: () => {
+        phoneView = { ...await phone.start({ address: local.address, netmask: local.netmask, data: () => {
           const db = query.open(directory);
           try { return phone.pageData(db); }
           finally { db.close(); }
-        } });
+        } }), address };
       } else if (!enabled && phoneView) {
         const current = phoneView;
         phoneView = null;

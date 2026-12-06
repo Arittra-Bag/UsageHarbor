@@ -343,26 +343,29 @@ function uninstall({ claudeDir, dataDir }) {
   const legacyState = legacy && readState(legacy.state);
   const ownLegacy = typeof legacyState?.settingsFile === "string" && realPath(legacyState.settingsFile) === realPath(p.settingsFile);
   let state = ownLegacy ? legacyState : readState(p.state);
-  const backupFile = state?.backupFile || (p.settingsFile + ".usage-harbor-backup");
+  // Only the backup this install's state recorded is restored or deleted, and only while its real path is still the
+  // one saved at install (an older state saved only its settings file). Without such a state, no backup is touched,
+  // as the backup behind this path may belong to another folder a symlink now points at.
+  const recorded = state?.backupFile || (typeof state?.settingsFile === "string" ? realPath(state.settingsFile + ".usage-harbor-backup") : null);
+  const backupFile = recorded && realPath(recorded) === recorded ? recorded : null;
   if (text !== null && isOurs(settings.statusLine)) {
     const untouched = state?.wrote === digest(text);
     if (!state) {
-      const backup = readState(backupFile);
+      const backup = readState(p.settingsFile + ".usage-harbor-backup");
       state = backup && Object.hasOwn(backup, "statusLine") && !isOurs(backup.statusLine) ? { had: true, previous: backup.statusLine } : { had: false };
     }
     if (state.had) settings.statusLine = state.previous;
     else delete settings.statusLine;
     // Nothing else changed since the install: the file it made goes, and an older file comes back byte for byte.
     if (untouched && state.created) rmSync(realpathSync(p.settingsFile));
-    else if (untouched && existsSync(backupFile) && !state.created) saveSettings(p.settingsFile, settings, text, readFileSync(backupFile));
+    else if (untouched && backupFile && existsSync(backupFile) && !state.created) saveSettings(p.settingsFile, settings, text, readFileSync(backupFile));
     else saveSettings(p.settingsFile, settings, text);
   }
   rmSync(p.state, { force: true });
   rmSync(p.previous, { force: true });
   if (ownLegacy) { rmSync(legacy.state, { force: true }); rmSync(legacy.previous, { force: true }); }
   // The backup is a full copy of the settings, env block included, so it does not stay behind.
-  rmSync(backupFile, { force: true });
-  if (backupFile !== p.settingsFile + ".usage-harbor-backup") rmSync(p.settingsFile + ".usage-harbor-backup", { force: true });
+  if (backupFile) rmSync(backupFile, { force: true });
   return status({ claudeDir, dataDir });
 }
 

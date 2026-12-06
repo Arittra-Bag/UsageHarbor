@@ -116,8 +116,6 @@ let shell = /Win/.test(navigator.platform) ? "windows" : "posix";
 let windowUseOpen = true;
 let relayDetailsOpen = null;
 let planAccountsOpen = null;
-// The network phone view was turned on with, which main binds to even if the picker changed while it started.
-let phoneAddress = "";
 let toastTimer = null;
 const expanded = new Set();
 const pendingPrices = new Set();
@@ -2007,7 +2005,9 @@ function renderPlanAccounts() {
         event.preventDefault();
         const val = input.value === "" ? null : Number(input.value);
         void act(save, async () => { await harbor.setPlan(acc.key, val); document.activeElement?.blur(); },
-          val == null ? `Cleared custom plan price for ${title}.` : `Saved ${money(val)}/mo for ${title}.`);
+          val == null ? `Cleared custom plan price for ${title}.` : `Saved ${money(val)}/mo for ${title}.`)
+          // Clearing the only saved price hides the editor and its toggle, so focus goes to the provider's price.
+          .then(() => refocus(null, toggle.hidden ? `plan-${acc.provider === "anthropic" ? "anthropic" : "openai"}` : "plan-accounts-toggle"));
       });
       row.append(meta, form);
       return row;
@@ -2249,7 +2249,8 @@ function renderGeneral(settings) {
       option.value = JSON.stringify([item.name, item.address, item.netmask]);
       phoneInterface.append(option);
     }
-    phoneInterface.value = state.phone ? phoneAddress : selectedPhone;
+    // Main sends the network it serves on, so the picker shows it after a reopen and keeps it after Off.
+    phoneInterface.value = state.phone ? state.phone.address ?? "" : selectedPhone;
     phoneInterface.disabled = !!state.phone;
     phoneReady();
     const qr = get("phone-qr");
@@ -2746,7 +2747,6 @@ function phoneReady() {
 }
 get("phone-interface").addEventListener("change", phoneReady);
 get("phone-view").addEventListener("change", event => {
-  if (event.target.checked) phoneAddress = get("phone-interface").value;
   void act(null, () => harbor.setPhoneView(event.target.checked, get("phone-interface").value));
 });
 get("relay-on").addEventListener("change", event => void act(null, () => harbor.setSetting("relayPaused", !event.target.checked),

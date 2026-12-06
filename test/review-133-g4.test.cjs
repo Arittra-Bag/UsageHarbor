@@ -57,6 +57,28 @@ test("undo never restores another folder's backup through a repointed folder sym
   assert.equal(fs.existsSync(join(oldDir, "settings.json.usage-harbor-backup")), false);
 });
 
+test("undo through a repointed folder symlink leaves the other folder's backup alone", posix, t => {
+  const dir = root(t), dataDir = join(dir, "data");
+  const orig = join(dir, "orig"), other = join(dir, "other"), alias = join(dir, "alias");
+  fs.mkdirSync(orig); fs.mkdirSync(other);
+  fs.writeFileSync(join(orig, "settings.json"), ORIGINAL);
+  fs.writeFileSync(join(other, "settings.json"), '{"other":"settings"}');
+  fs.writeFileSync(join(other, "settings.json.usage-harbor-backup"), '{"other":"folder"}');
+  fs.symlinkSync(orig, alias);
+  statusline.install({ claudeDir: alias, dataDir, platform: "darwin" });
+  fs.unlinkSync(alias);
+  fs.symlinkSync(other, alias);
+  // A stale "on" alias row turned off: the folder behind it now has no bridge and no state of this install.
+  statusline.uninstall({ claudeDir: alias, dataDir });
+  assert.equal(fs.readFileSync(join(other, "settings.json.usage-harbor-backup"), "utf8"), '{"other":"folder"}');
+  assert.equal(fs.readFileSync(join(other, "settings.json"), "utf8"), '{"other":"settings"}');
+  // The install in orig is still whole, so Undo through orig still puts the original back.
+  assert.equal(fs.existsSync(join(orig, "settings.json.usage-harbor-backup")), true);
+  statusline.uninstall({ claudeDir: orig, dataDir });
+  assert.equal(fs.readFileSync(join(orig, "settings.json"), "utf8"), ORIGINAL);
+  assert.equal(fs.existsSync(join(orig, "settings.json.usage-harbor-backup")), false);
+});
+
 test("undo of a bridge installed before the upgrade uses its old saved state", posix, t => {
   const dir = root(t), dataDir = join(dir, "data"), real = join(dir, "real"), alias = join(dir, "alias");
   fs.mkdirSync(real);
