@@ -2,6 +2,7 @@
 const query = require("../desktop/query.cjs");
 const { SOURCES } = require("../desktop/sources.cjs");
 const models = require("../desktop/prices.json").models;
+const { version } = require("../package.json");
 const { homedir } = require("node:os");
 const { join } = require("node:path");
 
@@ -67,8 +68,9 @@ function report(name, args, db) {
   if (name === "top_models") result.sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1));
   return { rows: result, unidentifiedModelRows };
 }
+const validId = id => id === null || typeof id === "string" || (typeof id === "number" && Number.isFinite(id));
 function validRequest(request) {
-  return keys(request, ["jsonrpc", "id", "method", "params"]) && request.jsonrpc === "2.0" && typeof request.method === "string" && (!Object.hasOwn(request, "id") || request.id === null || typeof request.id === "string" || (typeof request.id === "number" && Number.isFinite(request.id)));
+  return keys(request, ["jsonrpc", "id", "method", "params"]) && request.jsonrpc === "2.0" && typeof request.method === "string" && (!Object.hasOwn(request, "id") || validId(request.id));
 }
 function serve(input = process.stdin, output = process.stdout) {
   let state = "new", buffer = Buffer.alloc(0), oversized = false, blocked = false;
@@ -79,7 +81,7 @@ function serve(input = process.stdin, output = process.stdout) {
     if (state !== "new" || !keys(request.params, ["protocolVersion", "capabilities", "clientInfo", "_meta"]) || (Object.hasOwn(request.params, "_meta") && !object(request.params._meta)) || typeof request.params.protocolVersion !== "string" || !object(request.params.capabilities) || !object(request.params.clientInfo)) return error(id, -32602, "Invalid initialization");
     const supported = ["2025-11-25", "2025-06-18", "2024-11-05"];
     state = "initializing";
-    return send({ jsonrpc: "2.0", id, result: { protocolVersion: supported.includes(request.params.protocolVersion) ? request.params.protocolVersion : supported[0], capabilities: { tools: {} }, serverInfo: { name: "usage-harbor", version: "2.2.0" } } });
+    return send({ jsonrpc: "2.0", id, result: { protocolVersion: supported.includes(request.params.protocolVersion) ? request.params.protocolVersion : supported[0], capabilities: { tools: {} }, serverInfo: { name: "usage-harbor", version } } });
   }
   function callTool(request) {
     const { id } = request;
@@ -109,14 +111,17 @@ function serve(input = process.stdin, output = process.stdout) {
     return send({ jsonrpc: "2.0", id, result: listing ? { tools } : {} });
   }
   function handle(line) {
+    const text = line.toString("utf8");
+    if (/^[ \t\r]*$/.test(text)) return;
     let request;
-    try { request = JSON.parse(line.toString("utf8")); } catch { return error(null, -32700, "Parse error"); }
-    if (!validRequest(request)) return error(null, -32600, "Invalid request");
+    try { request = JSON.parse(text); } catch { return error(null, -32700, "Parse error"); }
+    if (!validRequest(request)) return error(object(request) && validId(request.id) ? request.id : null, -32600, "Invalid request");
     const { id } = request;
     if (!Object.hasOwn(request, "id")) return notify(request);
     if (request.method === "initialize") return initialize(request);
+    if (request.method === "ping") return simpleRequest(request);
     if (state !== "ready") return error(id, -32002, "Server not initialized");
-    if (request.method === "ping" || request.method === "tools/list") return simpleRequest(request);
+    if (request.method === "tools/list") return simpleRequest(request);
     if (request.method !== "tools/call") return error(id, -32601, "Method not found");
     return callTool(request);
   }

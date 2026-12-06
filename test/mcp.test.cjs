@@ -115,3 +115,34 @@ test("initialization gates tools and ledger failures stay private", t => {
   assert.equal(rows[5].result.content[0].text, "Unable to read the ledger.");
   assert.doesNotMatch(JSON.stringify(rows), /mcp-test-/);
 });
+
+
+test("blank lines are ignored", t => {
+  const dir = mkdtempSync(join(tmpdir(), "mcp-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rows = run(dir, ["", "  \t\r", initialize]);
+  assert.deepEqual(rows.map(row => row.id), [1]);
+});
+
+test("ping works before initialization and during initialization", t => {
+  const dir = mkdtempSync(join(tmpdir(), "mcp-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rows = run(dir, [request(10, "ping", {}), initialize, request(11, "ping", {}), initialized, request(12, "ping", {})]);
+  assert.deepEqual(rows.filter(row => row.id !== 1).map(row => row.result), [{}, {}, {}]);
+});
+
+test("invalid requests preserve valid ids and parse errors use null", t => {
+  const dir = mkdtempSync(join(tmpdir(), "mcp-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rows = run(dir, [{ jsonrpc: "1.0", id: "request-id", method: "ping" }, { jsonrpc: "2.0", id: 0, method: 1 }, { jsonrpc: "2.0", id: {}, method: "ping" }, "{"]);
+  assert.deepEqual(rows.map(row => [row.id, row.error.code]), [["request-id", -32600], [0, -32600], [null, -32600], [null, -32700]]);
+});
+
+test("initialize reports the package version", t => {
+  const dir = mkdtempSync(join(tmpdir(), "mcp-test-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const script = 'require("./package.json").version = "9.8.7-test"; require("./cli/mcp.cjs").serve()';
+  const result = spawnSync(process.execPath, ["-e", script], { cwd: join(__dirname, ".."), input: JSON.stringify(initialize) + "\n", encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, NODE_NO_WARNINGS: "1" } });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(JSON.parse(result.stdout).result.serverInfo.version, "9.8.7-test");
+});
