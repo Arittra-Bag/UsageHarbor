@@ -1,0 +1,69 @@
+name: README charts
+
+# Redraws the two "In numbers" charts in README from GitHub's own figures and keeps them on the readme-charts branch.
+# That branch holds one commit of generated files, replaced on each change, so its history stays small.
+# Visitors need the README_TRAFFIC_TOKEN secret (a token with Administration read on this repository).
+# Without it the job still redraws downloads and keeps the stored visitor history.
+on:
+  schedule:
+    - cron: '17 3 * * *'
+  workflow_dispatch:
+
+permissions:
+  contents: write
+concurrency:
+  group: readme-charts
+  cancel-in-progress: false
+
+jobs:
+  draw:
+    runs-on: ubuntu-24.04
+    timeout-minutes: 10
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - name: Get the stored charts and history
+        run: |
+          mkdir charts
+          # Exit code 2 means the branch does not exist yet. Any other failure stops here, so history is never reset.
+          found=0
+          git ls-remote --exit-code origin refs/heads/readme-charts >/dev/null || found=$?
+          if [ "$found" = 0 ]; then
+            git fetch --depth 1 origin +refs/heads/readme-charts:refs/remotes/origin/readme-charts
+            git archive origin/readme-charts | tar -x -C charts
+          elif [ "$found" != 2 ]; then
+            exit "$found"
+          fi
+      - name: Draw the charts
+        env:
+          TRAFFIC_TOKEN: ${{ secrets.README_TRAFFIC_TOKEN }}
+          GITHUB_TOKEN: ${{ github.token }}
+        run: |
+          node scripts/readme-charts.cjs charts
+          # Vercel deploys every branch it sees, and this one is never a site.
+          mkdir -p charts/site
+          echo '{"git":{"deploymentEnabled":false}}' > charts/vercel.json
+          cp charts/vercel.json charts/site/vercel.json
+      - name: Push the charts if anything changed
+        env:
+          GH_TOKEN: ${{ github.token }}
+          GIT_AUTHOR_NAME: github-actions[bot]
+          GIT_AUTHOR_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          GIT_COMMITTER_NAME: github-actions[bot]
+          GIT_COMMITTER_EMAIL: 41898282+github-actions[bot]@users.noreply.github.com
+          # A separate index builds the chart branch's tree without touching the main checkout.
+          GIT_INDEX_FILE: ${{ runner.temp }}/readme-charts.index
+        run: |
+          (cd charts && git --git-dir=../.git --work-tree=. add -A -f)
+          tree=$(git write-tree)
+          if [ "$tree" = "$(git rev-parse -q --verify 'origin/readme-charts^{tree}' || true)" ]; then
+            echo "The charts did not change."
+            exit 0
+          fi
+          commit=$(git commit-tree "$tree" -m "chore: update README charts")
+          auth=$(printf 'x-access-token:%s' "$GH_TOKEN" | base64 -w0)
+          git -c http.https://github.com/.extraheader="AUTHORIZATION: basic $auth" push --force origin "$commit:refs/heads/readme-charts"

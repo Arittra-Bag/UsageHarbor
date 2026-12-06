@@ -498,19 +498,19 @@ Others: [ccusage](https://github.com/ccusage/ccusage) reports usage from the sam
 
 ## In numbers
 
-Real figures from GitHub, drawn by hand on 2 December 2026. Visitors come from the repository's traffic page, which keeps the last 14 days. Downloads count the .dmg, .exe and .deb installers of each release, with and without the version in the name.
+A GitHub Action redraws these charts every day from GitHub's own figures. Visitors come from the repository's traffic page, which keeps only 14 days, so the job keeps each day and the chart shows the last 30. Downloads count the .dmg, .exe and .deb installers of each release, with and without the version in the name.
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/insights-traffic-dark.png">
-    <img src="docs/images/insights-traffic-light.png" width="100%" alt="Hand-drawn bar chart of repository visitors from 18 November to 1 December 2026: no views until 29 November, then 104, 20 and 84 views a day, 208 in all from 6 unique visitors">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Arittra-Bag/UsageHarbor/readme-charts/traffic-dark.svg">
+    <img src="https://raw.githubusercontent.com/Arittra-Bag/UsageHarbor/readme-charts/traffic-light.svg" width="100%" alt="Hand-drawn bar chart of repository visitors per day over the last 30 days, updated daily">
   </picture>
 </p>
 
 <p align="center">
   <picture>
-    <source media="(prefers-color-scheme: dark)" srcset="docs/images/insights-downloads-dark.png">
-    <img src="docs/images/insights-downloads-light.png" width="100%" alt="Hand-drawn bar chart of installer downloads per release: v0.1.0-preview.1 55, v1.0.0 50, v1.0.1 446, v1.0.2 14, v1.0.3 20, v1.0.4 13, v1.0.5 15, v2.0.0 13 and v2.0.1 9, 635 in all">
+    <source media="(prefers-color-scheme: dark)" srcset="https://raw.githubusercontent.com/Arittra-Bag/UsageHarbor/readme-charts/downloads-dark.svg">
+    <img src="https://raw.githubusercontent.com/Arittra-Bag/UsageHarbor/readme-charts/downloads-light.svg" width="100%" alt="Hand-drawn bar chart of installer downloads per release, updated daily">
   </picture>
 </p>
 
