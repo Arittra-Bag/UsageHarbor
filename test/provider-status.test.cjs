@@ -150,23 +150,28 @@ test("only a saved boolean true enables status requests", async () => {
   const source = require("node:fs").readFileSync(require.resolve("../desktop/main.cjs"), "utf8");
   const read = source.match(/function readSettings\(\) \{[\s\S]*?\n\}/)[0];
   const refresh = source.match(/async function refreshProviderStatus\(\) \{[\s\S]*?\n\}/)[0];
+  const constants = [...source.matchAll(/^const ([A-Z_]+) = (\[[^\n]*\]);$/gm)]
+    .filter(([, name]) => new RegExp(`\\b${name}\\b`).test(read)).map(([declaration]) => declaration).join("\n");
   let saved;
   let calls = 0;
   const context = { DEFAULTS: { providerStatus: false, sources: {} }, directory: "/fixture", join: (...parts) => parts.join("/"),
     readFileSync: () => JSON.stringify(saved), remote: {}, statusReadings: {}, statusRunning: new Set(),
     providerStatus: { ENDPOINTS: { claude: endpoint }, EVERY, check: async () => { calls++; return { incident: false }; } },
     saveSettings: () => {}, notify: () => {} };
-  const readSettings = vm.runInNewContext(`${read}; readSettings`, context);
+  const readSettings = vm.runInNewContext(`${constants}\n${read}; readSettings`, context);
   const runRefresh = vm.runInNewContext(`${refresh}; refreshProviderStatus`, context);
   for (const value of ["false", "true", 1, {}, null, false]) {
-    saved = { providerStatus: value };
+    saved = { providerStatus: value, fixtureMarker: true };
     context.settings = readSettings();
+    assert.equal(context.settings.fixtureMarker, true);
     assert.equal(context.settings.providerStatus, false);
     await runRefresh();
   }
   assert.equal(calls, 0);
-  saved = { providerStatus: true };
+  saved = { providerStatus: true, fixtureMarker: true };
   context.settings = readSettings();
+  assert.equal(context.settings.fixtureMarker, true);
+  assert.equal(context.settings.providerStatus, true);
   await runRefresh();
   assert.equal(calls, 1);
 });
