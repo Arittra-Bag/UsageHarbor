@@ -154,32 +154,41 @@ test("cache waste stays finite for a price without an output rate", () => {
   assert.match(card.lines[0], /\$2\.43/);
 });
 
-// Drives main's check timer with stub checks, which take the shared seat's cooldown the way the real ones do.
-function checkRounds(withDefault, rounds) {
+// Drives main's check timer with stub checks, which honour and take the shared seat's cooldown the way the real ones do.
+function checkRounds(withDefault, rounds, { every = "hour", recent = () => false, step = 2 * HOUR } = {}) {
   const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
   const code = main.slice(main.indexOf("function codexCheckDue("), main.indexOf("\nfunction autoCheckInterval("));
   let now = Date.parse("2026-12-01T12:00:00Z");
   let timer = null;
-  const ran = [];
+  const ran = [], times = [];
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
   const folders = ["first", "second"].map(id => ({ id, label: id, source: "codex", codexCheck: true, codexCheckSeat: "shared" }));
-  const context = { Date: Clock, ...schedule, settings: { codexCheck: withDefault, codexCheckEvery: "hour", alertThresholds: [80], extraFolders: folders },
-    ledger: { limits: () => ({ codex: null }), codexUsedRecently: () => false }, powerMonitor: { isOnBatteryPower: () => false },
+  const context = { Date: Clock, ...schedule, settings: { codexCheck: withDefault, codexCheckEvery: every, alertThresholds: [80], extraFolders: folders },
+    ledger: { limits: () => ({ codex: null }), codexUsedRecently: (_seat, account) => recent(account) }, powerMonitor: { isOnBatteryPower: () => false },
     windowOpen: () => true, defaultCodexSeat: () => "shared", folderSeat: folder => folder.codexCheckSeat,
     codexTimer: null, codexRun: null, codexCheckStartedAt: null, extraCodexRuns: new Map(), extraCodexStartedAt: new Map(), codexSeatStartedAt: new Map(),
     clearTimeout() {}, setTimeout: fn => { timer = fn; return { unref() {} }; } };
-  context.runCodexCheck = () => { ran.push("default"); context.codexCheckStartedAt = now; context.codexSeatStartedAt.set("shared", now); };
-  context.runExtraCodexCheck = folder => { ran.push(folder.id); context.extraCodexStartedAt.set(folder.id, now); context.codexSeatStartedAt.set("shared", now); };
+  // Like the real checks, a stub first waits out the shared seat's cooldown.
+  const cooling = started => schedule.codexCheckDelay(schedule.codexLatestStart(started, "shared", context.codexSeatStartedAt), now, 0, false) > 0;
+  context.runCodexCheck = () => { if (cooling(context.codexCheckStartedAt)) return; ran.push("default"); times.push(now); context.codexCheckStartedAt = now; context.codexSeatStartedAt.set("shared", now); };
+  context.runExtraCodexCheck = folder => { if (cooling(context.extraCodexStartedAt.get(folder.id))) return; ran.push(folder.id); times.push(now); context.extraCodexStartedAt.set(folder.id, now); context.codexSeatStartedAt.set("shared", now); };
   vm.runInNewContext(code, context);
   context.scheduleCodexChecks();
   for (let i = 0; i < rounds; i++) {
     timer();
-    now += 2 * HOUR;
+    now += step;
   }
-  return ran;
+  return { ran, times };
 }
 
 test("checks that share a seat take turns at its cooldown", () => {
-  assert.deepEqual(checkRounds(false, 4), ["first", "second", "first", "second"]);
-  assert.deepEqual(checkRounds(true, 6), ["default", "first", "second", "default", "first", "second"]);
+  assert.deepEqual(checkRounds(false, 4).ran, ["first", "second", "first", "second"]);
+  assert.deepEqual(checkRounds(true, 6).ran, ["default", "first", "second", "default", "first", "second"]);
+});
+
+test("a folder on a shared seat keeps its own due time when another folder checks more often", () => {
+  // Over three hours the busy folder is due every 15 minutes and the quiet one every hour.
+  const { ran, times } = checkRounds(false, 36, { every: "auto", recent: account => account === "first", step: 5 * 60000 });
+  assert.deepEqual(["first", "second"].map(id => ran.filter(item => item === id).length), [12, 3]);
+  assert.ok(times.every((at, i) => i === 0 || at - times[i - 1] >= 5 * 60000));
 });

@@ -799,9 +799,8 @@ function runExtraCodexChecks() {
   // The folder that waited longest goes first, so folders sharing a seat take turns at its cooldown.
   const waited = folder => extraCodexStartedAt.get(folder.id) ?? 0;
   for (const folder of [...settings.extraFolders].sort((a, b) => waited(a) - waited(b))) {
-    const seat = folderSeat(folder);
-    const lastAt = codexLatestStart(extraCodexStartedAt.get(folder.id), seat, codexSeatStartedAt);
-    if (folder.source === "codex" && folder.codexCheck === true && codexCheckDue(lastAt, seat, folder.label, false)) {
+    // Each folder is due from its own last check. runExtraCodexCheck holds the shared seat's cooldown.
+    if (folder.source === "codex" && folder.codexCheck === true && codexCheckDue(extraCodexStartedAt.get(folder.id), folderSeat(folder), folder.label, false)) {
       const running = extraCodexRuns.has(folder.id);
       runExtraCodexCheck(folder);
       started ||= !running && extraCodexRuns.has(folder.id);
@@ -822,7 +821,9 @@ function scheduleCodexChecks(minDelay = 0) {
     const reading = isDefault ? limits : limits?.bySeat?.find(item => item.seat === seat);
     const recent = ledger.codexUsedRecently(seat ?? null, account ?? null, isDefault, new Date(now));
     const interval = codexCheckInterval(settings.codexCheckEvery, reading?.windows ?? [], recent, settings.alertThresholds?.[0] ?? 80, battery);
-    return codexCheckDelay(codexLatestStart(started, seat, codexSeatStartedAt), now, interval, battery);
+    // Due from its own last check, and never inside the shared seat's cooldown.
+    return Math.max(codexCheckDelay(started ?? null, now, interval, battery),
+      codexCheckDelay(codexLatestStart(started, seat, codexSeatStartedAt), now, 0, battery));
   };
   const delays = [];
   if (settings.codexCheck && !codexRun) delays.push(delay(codexCheckStartedAt, defaultCodexSeat(), null, true));
@@ -838,7 +839,7 @@ function scheduleCodexChecks(minDelay = 0) {
     const wasRunning = Boolean(codexRun);
     const seat = defaultCodexSeat();
     const runDefault = () => {
-      if (settings.codexCheck && codexCheckDue(codexLatestStart(codexCheckStartedAt, seat, codexSeatStartedAt), seat, null, true)) void runCodexCheck();
+      if (settings.codexCheck && codexCheckDue(codexCheckStartedAt, seat, null, true)) void runCodexCheck();
     };
     // A folder on the default seat that waited longer goes first, so the default check cannot take every shared turn.
     const folderFirst = Boolean(seat) && settings.extraFolders.some(folder => folder.source === "codex" && folder.codexCheck === true
@@ -981,7 +982,7 @@ function showWindow() {
   });
   window.loadFile(index);
   readClaudeLimits();
-  if (codexCheckDue(codexLatestStart(codexCheckStartedAt, defaultCodexSeat(), codexSeatStartedAt), defaultCodexSeat(), null, true)) void runCodexCheck();
+  if (codexCheckDue(codexCheckStartedAt, defaultCodexSeat(), null, true)) void runCodexCheck();
   runExtraCodexChecks();
   scheduleCodexChecks();
 }
