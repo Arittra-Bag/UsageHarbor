@@ -152,7 +152,7 @@ function readSettings() {
     const servers = (Array.isArray(saved.servers) ? saved.servers : []).filter(server => {
       try { return server.id === remote.hostId(remote.checkHost(server.host)); } catch { return false; }
     });
-    return { ...DEFAULTS, ...saved, sources: { ...DEFAULTS.sources, ...saved.sources }, servers };
+    return { ...DEFAULTS, ...saved, providerStatus: saved.providerStatus === true, sources: { ...DEFAULTS.sources, ...saved.sources }, servers };
   } catch {
     // A missing or damaged settings file falls back to the defaults instead of stopping the app.
     return { ...DEFAULTS };

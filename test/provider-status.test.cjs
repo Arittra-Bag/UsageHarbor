@@ -151,3 +151,30 @@ test("incident indicators only include providers used within the last seven days
   assert.equal(JSON.stringify(recentProviderStatus(readings, rows, now)), JSON.stringify({ claude: true, copilot: true }));
   assert.equal(JSON.stringify(recentProviderStatus(readings, [], now)), "{}");
 });
+
+
+test("only a saved boolean true enables status requests", async () => {
+  const vm = require("node:vm");
+  const source = require("node:fs").readFileSync(require.resolve("../desktop/main.cjs"), "utf8");
+  const read = source.match(/function readSettings\(\) \{[\s\S]*?\n\}/)[0];
+  const refresh = source.match(/async function refreshProviderStatus\(\) \{[\s\S]*?\n\}/)[0];
+  let saved;
+  let calls = 0;
+  const context = { DEFAULTS: { providerStatus: false, sources: {} }, directory: "/fixture", join: (...parts) => parts.join("/"),
+    readFileSync: () => JSON.stringify(saved), remote: {}, statusReadings: {}, statusRunning: new Set(),
+    providerStatus: { ENDPOINTS: { claude: endpoint }, EVERY, check: async () => { calls++; return { incident: false }; } },
+    saveSettings: () => {}, notify: () => {} };
+  const readSettings = vm.runInNewContext(`${read}; readSettings`, context);
+  const runRefresh = vm.runInNewContext(`${refresh}; refreshProviderStatus`, context);
+  for (const value of ["false", "true", 1, {}, null, false]) {
+    saved = { providerStatus: value };
+    context.settings = readSettings();
+    assert.equal(context.settings.providerStatus, false);
+    await runRefresh();
+  }
+  assert.equal(calls, 0);
+  saved = { providerStatus: true };
+  context.settings = readSettings();
+  await runRefresh();
+  assert.equal(calls, 1);
+});
