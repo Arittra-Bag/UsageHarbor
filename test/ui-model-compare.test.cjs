@@ -56,6 +56,31 @@ test("comparison disables its button while pending and displays errors", async (
   assert.equal(get("comparison-results").children[0].textContent, "Comparison failed");
 });
 
+test("an older comparison that ends late neither draws over the newer one nor turns the button on", async () => {
+  const pending = [];
+  const { get } = setup(() => new Promise((done, fail) => pending.push({ done, fail })));
+  const button = get("comparison-run");
+  const first = button.listeners.click[0]();
+  const second = button.listeners.click[0]();
+  pending[0].done({ calls: 1, snapshots: 0, incomplete: 0, models: [{ model: "old", cost: 1 }] });
+  await first;
+  assert.equal(button.disabled, true);
+  assert.match(get("comparison-results").children[0].textContent, /Calculating/);
+  pending[1].done({ calls: 2, snapshots: 0, incomplete: 0, models: [{ model: "new", cost: 1 }] });
+  await second;
+  assert.equal(button.disabled, false);
+  assert.equal(get("comparison-results").children[2].children[0].children[1].children[0].children[0].textContent, "new");
+  // A late failure of an older run is dropped too.
+  const third = button.listeners.click[0]();
+  const fourth = button.listeners.click[0]();
+  pending[2].fail(new Error("old failure"));
+  await third;
+  assert.equal(button.disabled, true);
+  pending[3].done({ calls: 0, snapshots: 0, incomplete: 0, models: [] });
+  await fourth;
+  assert.match(get("comparison-results").children[0].textContent, /0 eligible calls/);
+});
+
 test("comparison shows exclusions when no rows are eligible", async () => {
   const { get } = setup(async () => ({ calls: 0, snapshots: 3, incomplete: 2, models: [] }));
   await get("comparison-run").listeners.click[0]();
