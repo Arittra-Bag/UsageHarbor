@@ -408,7 +408,7 @@ function planRatio(ratio) {
   return ratio > 0 ? ratio.toLocaleString("en-US", { maximumSignificantDigits: 2 }) : "0";
 }
 
-const LIMIT_TOOLS = [["claude", "claude-code", "Claude Code"], ["codex", "codex", "Codex"], ["copilot", "copilot", "Copilot CLI"]];
+const limitTools = () => Object.entries(state.limitSources ?? {}).map(([key, source]) => [key, source, TOOL_NAMES[source] ?? source]);
 
 function fillMeter(track, value, label, tone) {
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
@@ -460,9 +460,17 @@ function limitWindow(w, toolName, id, note) {
   if (!w.unlimited && used != null) roll(figure, name, used, shown);
   row.append(label, figure);
   const track = fillMeter(el("div", w.asOf ? "track behind" : "track"), w.unlimited ? 0 : used ?? 0, amount, tone);
+  const pace = w.unlimited ? null : limitPace.even(w);
+  if (pace != null) {
+    const mark = el("span", "pace-mark");
+    mark.style.left = `${pace}%`;
+    mark.setAttribute("aria-hidden", "true");
+    track.append(mark);
+  }
   track.style.viewTransitionName = name;
   track.setAttribute("aria-label", `${toolName} ${windowName(w).toLowerCase()}`);
   const parts = [];
+  if (pace != null) parts.push(`Even pace: ${Math.round(pace)}%.`);
   if (w.used != null && w.entitlement) parts.push(`${count(w.used)} of ${count(w.entitlement)} used.`);
   if (w.resetsAt) parts.push(`Resets ${when(w.resetsAt)}.`);
   if (note) parts.push(note);
@@ -574,13 +582,15 @@ function seatRow(kind, reading, toolName, prefix = "", notes = null) {
 
 function renderLimits() {
   const limits = state.limits ?? {};
-  const present = LIMIT_TOOLS.filter(([key]) => limits[key]);
+  const present = limitTools().filter(([key]) => limits[key]);
   get("limits").hidden = !present.length;
   get("limit-list").replaceChildren(...present.map(([key, sourceId, toolName]) => {
     const limit = limits[key];
     const seats = limit.bySeat ?? [];
-    // One row per seat once a tool has more than one, or when only another folder's seat has a reading.
-    const perSeat = seats.length > 1 || (seats.length > 0 && limit.kind !== "actual");
+    // Show account rows when a reading belongs to another folder or multiple folders exist.
+    const homes = (state.accounts ?? []).filter(account => account.kind === key);
+    const readHomes = homes.filter(account => account.isDefault || account.added !== false);
+    const perSeat = seats.length > 1 || (seats.length > 0 && (limit.kind !== "actual" || homes.length > 1));
     const item = el("div", "limit");
     const head = el("div", "limit-head");
     const tag = el("span", "tag");
@@ -590,6 +600,53 @@ function renderLimits() {
     if (limit.kind === "actual" && !perSeat) tag.append(sourceChip(limit));
     head.append(tag, el("span", "note", planLabel(key, limit)));
     item.append(head);
+
+    const readingList = seats.length ? seats : [];
+    if (!seats.length && limit.kind === "actual") readingList.push(limit);
+    const tightest = limitPace.tightest(readingList);
+    let summary = "Tightest known: no limit reading.";
+    if (tightest) {
+      const snapshot = tightest.reading.usedSince ? " at last reading" : "";
+      let forecast = "Run-out time unavailable.";
+      if (!tightest.reading.usedSince && tightest.window.runOutAt) forecast = `Runs out ${when(tightest.window.runOutAt)}.`;
+      summary = `Tightest known: ${seatName(key, tightest.reading.seat)}, ${windowName(tightest.window).toLowerCase()}, ${Math.round(tightest.window.usedPercent)}% of limit used${snapshot}. ${forecast}`;
+    }
+    item.append(el("p", "note", summary));
+    const missingReading = readHomes.some(home => home.seats.length
+      ? home.seats.some(seat => !readingList.some(reading => reading.seat === seat.seat
+        || (!reading.seat && home.isDefault && home.seats.length === 1)))
+      : !readingList.some(reading => seatHome(key, reading.seat) === home));
+    if (missingReading) item.append(el("p", "note", "Some accounts have no limit reading."));
+    const usage = state.providerUsage?.[sourceId];
+    const shownRange = state.range ?? range;
+    const period = shownRange === 1 ? "today" : `last ${shownRange} days`;
+    const tokens = usage?.tokens == null ? "unavailable" : count(usage.tokens);
+    const cost = usage?.cost == null ? (usage?.unpriced && usage.tokens != null ? "No price" : "unavailable") : money(usage.cost);
+    const missingPrices = usage?.tokens != null && usage.unpriced ? ` · ${plural(usage.unpriced, "call has", "calls have")} no price` : "";
+    const provider = Object.entries(state.planSources ?? {}).find(([, source]) => source === sourceId)?.[0];
+    const planAccounts = (state.planAccounts ?? []).filter(account => account.provider === provider);
+    const defaultPrice = provider ? state.plans?.[provider]?.monthly ?? null : null;
+    const hasCustom = planAccounts.some(account => account.monthly != null);
+    const isDefaultRow = account => !account.seat && (!account.key || account.key === `${provider}:default`);
+    const hasUnattributed = planAccounts.some(account => !account.seat && !isDefaultRow(account));
+    const knownSeats = new Set([...readHomes.flatMap(home => home.seats.map(seat => seat.seat)), ...readingList.map(reading => reading.seat)].filter(Boolean));
+    let monthly = null;
+    if (provider && (defaultPrice != null || hasCustom) && !hasUnattributed) {
+      if (!hasCustom) monthly = defaultPrice;
+      else if (planAccounts.length === 1 && isDefaultRow(planAccounts[0])) monthly = planAccounts[0].monthly ?? defaultPrice;
+      else {
+        const seatRows = new Map();
+        for (const account of planAccounts) if (account.seat && !seatRows.has(account.seat)) seatRows.set(account.seat, account);
+        const mapped = knownSeats.size > 0
+          && [...knownSeats].every(seat => seatRows.has(seat))
+          && planAccounts.every(account => account.seat && knownSeats.has(account.seat));
+        if (mapped) monthly = limitPace.monthly(defaultPrice, [...seatRows.values()]);
+      }
+    }
+    const planSpend = monthly != null ? money(monthly) + "/month"
+      : defaultPrice == null && !hasCustom ? "not set" : "account prices incomplete";
+    item.append(el("p", "note", `Logged tokens (${period}): ${tokens} · Cost (${period}): ${cost}${missingPrices} · Plan spend: ${planSpend}.`));
+    item.append(el("p", "note", "Some sources record unreported cache counts as zero, so cost is an estimate."));
 
     // With a row per seat the default account's reading is one of them, so only an estimate shows on its own.
     if (!perSeat || limit.kind === "estimate") {
@@ -665,7 +722,7 @@ function switchOffers() {
     const rank = home => home.used === null ? 1 : home.used < first ? 0 : 2;
     const targets = homes.filter(home => home.id !== from?.id).sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
     offers.push({ kind, toolName, reading, used, from, homes, targets, urgent: used !== null && used >= first, full: targets.every(home => rank(home) === 2), first,
-      limited: LIMIT_TOOLS.some(([key]) => key === kind) });
+      limited: Object.hasOwn(state.limitSources ?? {}, kind) });
   }
   return offers.sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
 }
