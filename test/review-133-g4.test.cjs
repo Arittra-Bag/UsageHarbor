@@ -282,21 +282,45 @@ test("a stale temporary digest of an earlier week is removed and a fresh one sta
   assert.deepEqual(fs.readdirSync(folder).sort(), [name, fresh].sort());
 });
 
-test("a failed copy without hard links removes only the file it created", t => {
-  const { dir, folder, now, name, settings, text, file } = digestSetup(t);
-  const fsync = fs.fsyncSync, theirs = Buffer.from("someone else's notes\n");
+const failingCopy = (onFail = () => {}, extra = {}) => {
+  const fsync = fs.fsyncSync;
   let calls = 0;
-  const failing = loadWith({
+  return loadWith({
     linkSync: () => { throw Object.assign(new Error("not supported"), { code: "ENOTSUP" }); },
     // The temporary file syncs, then the copy fails.
-    fsyncSync: fd => { if (++calls === 2) throw Object.assign(new Error("i/o error"), { code: "EIO" }); return fsync(fd); },
+    fsyncSync: fd => {
+      if (++calls !== 2) return fsync(fd);
+      onFail();
+      throw Object.assign(new Error("i/o error"), { code: "EIO" });
+    },
+    ...extra,
   });
+};
+
+test("a failed copy without hard links empties only its own file and never removes a file by name", t => {
+  const { dir, folder, now, name, settings, text, file } = digestSetup(t);
+  const theirs = Buffer.from("someone else's notes\n");
   fs.writeFileSync(file, theirs);
+  assert.throws(() => failingCopy()(dir, settings, now), /i\/o error/);
+  assert.deepEqual(fs.readFileSync(file), theirs);
+  // The copy that failed stays empty at its name, and the next save goes next to it.
+  assert.equal(fs.readFileSync(join(folder, numbered(name)), "utf8"), "");
+  assert.equal(withoutLinks()(dir, settings, now), true);
+  assert.deepEqual(fs.readFileSync(join(folder, name.replace(/\.md$/, " (3).md"))), text);
+});
+
+test("a file that replaced the target during a failed copy stays byte for byte", t => {
+  const { dir, folder, now, name, settings, file } = digestSetup(t);
+  const theirs = Buffer.from("written by another program\n"), other = join(folder, "other.md");
+  // Folders whose files all report inode 0 cannot tell the replacement from the save's own file.
+  const lstat = fs.lstatSync;
+  const failing = failingCopy(() => { fs.writeFileSync(other, theirs); fs.renameSync(other, file); }, {
+    fstatSync: () => ({ ino: 0 }),
+    lstatSync: (path, options) => { const info = lstat(path, options); if (path === file && info) info.ino = 0; return info; },
+  });
   assert.throws(() => failing(dir, settings, now), /i\/o error/);
   assert.deepEqual(fs.readFileSync(file), theirs);
   assert.deepEqual(fs.readdirSync(folder), [name]);
-  assert.equal(withoutLinks()(dir, settings, now), true);
-  assert.deepEqual(fs.readFileSync(join(folder, numbered(name))), text);
 });
 
 test("a save never removes or publishes another machine's temporary digest that is still being written", t => {

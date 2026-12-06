@@ -1,5 +1,5 @@
 "use strict";
-const { closeSync, fsyncSync, fstatSync, linkSync, lstatSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } = require("node:fs");
+const { closeSync, fsyncSync, ftruncateSync, linkSync, lstatSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } = require("node:fs");
 const { randomUUID } = require("node:crypto");
 const { extname, join } = require("node:path");
 const query = require("./query.cjs");
@@ -35,12 +35,12 @@ function publish(temporary, target, text) {
     if (failure.code === "EEXIST") return false;
     throw failure;
   }
-  const mine = fstatSync(out).ino;
   let written = false;
   try { writeFileSync(out, text, "utf8"); fsyncSync(out); written = true; } finally {
+    // A failed write empties only its own file through its handle and never touches the name again, as another
+    // file may have it by now. The empty file stays, and the next save goes next to it.
+    if (!written) try { ftruncateSync(out); } catch {}
     closeSync(out);
-    // A failed write removes only the file this save created.
-    if (!written && lstatSync(target, { throwIfNoEntry: false })?.ino === mine) unlinkSync(target);
   }
   return true;
 }
