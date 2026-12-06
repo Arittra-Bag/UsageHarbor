@@ -272,6 +272,21 @@ test('a chosen key file goes to ssh as its own argument with IdentitiesOnly, and
   assert.throws(() => remote.checkKey('/no/such/secret-key'), (error) => !error.message.includes('secret-key'));
 });
 
+test('a network key path is refused before stat can reach out over SMB', (t) => {
+  // Windows reads these as absolute, so only the explicit check stops them.
+  assert.equal(path.win32.isAbsolute('\\\\host\\share\\k'), true);
+  const stat = t.mock.method(fs, 'statSync');
+  for (const unc of ['\\\\host\\share\\k', '//host/share/k', '\\\\?\\UNC\\host\\share\\k']) {
+    assert.throws(() => remote.checkKey(unc), /Choose the key file again/, unc);
+  }
+  // On Windows a key must sit on a drive, so \??\UNC and root relative paths are refused too.
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  for (const nt of ['\\??\\UNC\\host\\share\\k', '/Users/me/.ssh/id_test']) assert.throws(() => remote.checkKey(nt), /Choose the key file again/, nt);
+  assert.equal(stat.mock.callCount(), 0);
+});
+
 test('each failure gives its own numbered steps, built from the host and key only', () => {
   const key = '/Users/me/.ssh/work key';
   const login = remote.explain('me@box: Permission denied (publickey).', 255);

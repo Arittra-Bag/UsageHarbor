@@ -1028,17 +1028,22 @@ async function initialize() {
     readAccounts();
     notify();
   });
-  // Only the path comes back. The key file itself is never opened.
+  // Only the path comes back. The key file itself is never opened. add-server takes no other path than the last one
+  // chosen here, so the window cannot point ssh or stat at a file the person never picked.
+  let chosenKey = null;
   handler("choose-key-file", async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(window, {
       title: "Choose the key file", defaultPath: app.getPath("home"), properties: ["openFile", "showHiddenFiles"],
     });
-    return canceled || !filePaths?.[0] ? null : filePaths[0];
+    if (canceled || !filePaths?.[0]) return null;
+    chosenKey = filePaths[0];
+    return chosenKey;
   });
   // The host and key are checked here, where the window's text arrives, and again where the ssh arguments are built.
   // The server is saved only after a test login works. A failed test saves nothing and comes back with its steps.
   handler("add-server", async (value, keyValue) => {
     const host = remote.checkHost(typeof value === "string" ? value.trim() : "");
+    if (keyValue && keyValue !== chosenKey) throw new Error("Choose the key file again. It must be a file that exists on this computer.");
     const key = remote.checkKey(keyValue);
     const free = () => {
       if (settings.servers.some(server => server.host === host)) throw new Error("That server is already added.");

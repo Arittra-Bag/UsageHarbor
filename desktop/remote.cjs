@@ -101,6 +101,8 @@ function checkKey(value) {
   if (value == null || value === '') return null;
   const bad = () => { throw new Error('Choose the key file again. It must be a file that exists on this computer.'); };
   if (typeof value !== 'string' || value.length > 4096 || value.startsWith('-') || value.includes('\0') || !path.isAbsolute(value)) bad();
+  // A network path (\\host\share, //host, \??\UNC) would make stat and ssh reach out over SMB with the Windows login.
+  if (/^[\\/]{2}/.test(value) || (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(value))) bad();
   try { if (!fs.statSync(value).isFile()) bad(); } catch { bad(); }
   return value;
 }

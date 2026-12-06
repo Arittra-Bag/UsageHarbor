@@ -732,9 +732,11 @@ test("the server wiring", async t => {
     Notification: class { static isSupported() { return true; } show() {} },
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on() {} },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
-    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); }, showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); }, showOpenDialog: async () => dialogAnswer },
     shell: { openExternal: async () => {} },
   };
+  // What the key file dialog answers with.
+  let dialogAnswer = { canceled: true, filePaths: [] };
   const runs = [];
   const syncs = [];
   const probes = [];
@@ -785,6 +787,21 @@ test("the server wiring", async t => {
 
   const key = join(root, "keys", "id_test");
   put(key, "not a real key");
+
+  await t.test("only the key file the dialog chose goes to a test, never another path the window sends", async () => {
+    const other = join(root, "keys", "id_other");
+    put(other, "not a real key");
+    const tested = probes.length;
+    // No key chosen yet, then one chosen: any other existing file is refused before stat or ssh sees it.
+    await assert.rejects(call("add-server", "me@nokey", key), /Choose the key file again/);
+    dialogAnswer = { canceled: false, filePaths: [key] };
+    assert.equal(await call("choose-key-file"), key);
+    // A closed dialog keeps the key chosen before.
+    dialogAnswer = { canceled: true, filePaths: [] };
+    assert.equal(await call("choose-key-file"), null);
+    for (const bad of [other, "\\\\host\\share\\k", "//host/share/k"]) await assert.rejects(call("add-server", "other", bad), /Choose the key file again/);
+    assert.equal(probes.length, tested);
+  });
 
   await t.test("a failed connection test saves nothing, starts no sync and gives the steps for that failure", async () => {
     probeFail = realRemote.explain("me@nokey: Permission denied (publickey).", 255);
