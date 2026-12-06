@@ -24,14 +24,13 @@ test("advice cards retain cost labels, text safety and session actions", () => {
 });
 
 
-test("advice choice and default button send their named values", () => {
+test("advice choice sends its named value", () => {
   const stub = page();
   const calls = [];
   stub.harbor.setSetting = (name, value) => { calls.push([name, value]); return Promise.resolve(); };
   vm.runInNewContext(APP, stub.window);
   stub.get("advice-level").listeners.change[0]({ target: { value: "more" } });
-  stub.get("advice-default").listeners.click[0]({ currentTarget: stub.get("advice-default") });
-  assert.deepEqual(calls, [["adviceLevel", "more"], ["adviceLevel", "balanced"]]);
+  assert.deepEqual(calls, [["adviceLevel", "more"]]);
 });
 
 test("advice cards explain the actual thresholds", () => {
@@ -44,7 +43,7 @@ test("advice cards explain the actual thresholds", () => {
   assert.match(cache.children[1].textContent, /1,024.*2,048.*35%/);
 });
 
-test("changing advice level or resetting to default clears suggestions cache", async () => {
+test("changing advice level clears suggestions cache", async () => {
   const stub = page();
   stub.window.location.hash = "#suggestions";
   let suggestionCalls = 0;
@@ -74,7 +73,7 @@ test("changing advice level or resetting to default clears suggestions cache", a
   assert.equal(suggestionCalls, 2);
 
   shouldReject = false;
-  stub.get("advice-default").listeners.click[0]({ currentTarget: stub.get("advice-default") });
+  stub.get("advice-level").listeners.change[0]({ target: { value: "balanced" } });
   await settle();
   assert.equal(suggestionCalls, 3);
 });
