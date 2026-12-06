@@ -43,4 +43,26 @@ async function phoneResponse(t, prefix, seed) {
     req.on("error", reject);
   });
 }
-module.exports = { phoneResponse };
+// Runs the served phone script against a stand-in page. Each node keeps its children, so textContent reads what a person sees.
+function runPhoneScript(vm, script, payload) {
+  const make = tag => {
+    const node = { tag, children: [], className: "", style: {}, attributes: {}, own: "",
+      setAttribute(key, value) { node.attributes[key] = String(value); },
+      append(...more) { node.children.push(...more); },
+      replaceChildren(...more) { node.children = more; node.own = ""; },
+      get textContent() { return [node.own, ...node.children.map(child => child.textContent)].filter(Boolean).join("\n"); },
+      set textContent(value) { node.own = String(value); node.children = []; } };
+    return node;
+  };
+  const nodes = Object.fromEntries(["limits", "today", "monthly", "updated"].map(id => [id, make("div")]));
+  const listeners = {}, timers = [];
+  const document = { visibilityState: "visible", getElementById: id => nodes[id], createElement: make, addEventListener: (type, fn) => { listeners[type] = fn; } };
+  const page = { nodes, listeners, timers, document, fetches: 0, payload };
+  vm.runInNewContext(script, {
+    fetch: async () => { page.fetches++; return { ok: true, json: async () => page.payload }; },
+    location: { search: "?token=test" }, document, setInterval: (fn, ms) => timers.push([fn, ms])
+  });
+  return page;
+}
+const settle = () => new Promise(resolve => setTimeout(resolve, 0));
+module.exports = { phoneResponse, runPhoneScript, settle };
