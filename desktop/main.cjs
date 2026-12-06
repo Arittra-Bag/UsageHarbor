@@ -476,9 +476,8 @@ function syncServer(id) {
   const dir = join(remoteDir(), id);
   // A mirror that is gone is filled again from the start.
   const run = remote.sync({ host: server.host, key: server.key, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal }).then(result => {
-    const found = remote.extraRoots(remoteDir(), [server]).length > 0;
-    return { syncedAt: started, files: result.files, error: found ? null
-      : "Nothing was found on the server. Usage Harbor looks for the logs of Claude Code, Codex, Gemini CLI and the other tools named in the README, in that login's home folder." };
+    // A server with no tool logs yet is connected, not broken. Its row says so in a neutral chip.
+    return { syncedAt: started, files: result.files, error: null, empty: !remote.extraRoots(remoteDir(), [server]).length };
   }, error => ({ error: error.message })).then(change => {
     syncing.delete(id);
     // Removed while it ran: what the run wrote after the removal goes too.
@@ -1022,7 +1021,7 @@ function serversView(since, until) {
   const totals = settings.servers.length ? ledger.accountTotals(since, until) : [];
   return settings.servers.map(server => {
     const total = totals.find(row => row.account === remote.labelOf(server));
-    return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null,
+    return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null, empty: server.empty === true,
       steps: server.error ? remote.steps(server.error, { host: server.host, key: server.key, row: true }) : null,
       files: server.files ?? 0, syncing: syncing.has(server.id), cost: total?.cost ?? 0, calls: total?.calls ?? 0 };
   });
@@ -1438,17 +1437,25 @@ async function initialize() {
     readAccounts();
     notify();
   });
-  // Only the path comes back. The key file itself is never opened.
+  // Only the path comes back. The key file itself is never opened. add-server takes no other path than the last one
+  // chosen here, so the window cannot point ssh or stat at a file the person never picked.
+  let chosenKey = null;
   handler("choose-key-file", async () => {
     const { canceled, filePaths } = await dialog.showOpenDialog(window, {
       title: "Choose the key file", defaultPath: app.getPath("home"), properties: ["openFile", "showHiddenFiles"],
     });
-    return canceled || !filePaths?.[0] ? null : filePaths[0];
+    if (canceled || !filePaths?.[0]) return null;
+    chosenKey = filePaths[0];
+    return chosenKey;
   });
   // The host and key are checked here, where the window's text arrives, and again where the ssh arguments are built.
   // The server is saved only after a test login works. A failed test saves nothing and comes back with its steps.
   handler("add-server", async (value, keyValue) => {
-    const host = remote.checkHost(typeof value === "string" ? value.trim() : "");
+    const typed = typeof value === "string" ? value.trim() : "";
+    let host;
+    // A name ssh cannot take, such as host:port, is a failed test with its steps, not a handler error.
+    try { host = remote.checkHost(typed); } catch (error) { return { error: error.message, steps: remote.steps(error.message, { host: typed }) }; }
+    if (keyValue && keyValue !== chosenKey) throw new Error("Choose the key file again. It must be a file that exists on this computer.");
     const key = remote.checkKey(keyValue);
     const free = () => {
       if (settings.servers.some(server => server.host === host)) throw new Error("That server is already added.");

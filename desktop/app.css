@@ -138,7 +138,7 @@ body.ambient-paused .ambient-flow::after { animation-play-state: paused; }
 
 /* Controls */
 button, input, select { font: inherit; color: inherit; }
-.btn { min-height: 40px; padding: 0 14px; border: 1px solid color-mix(in srgb, var(--line-strong) 45%, var(--line)); border-radius: 9px; background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 600; box-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 65%, transparent); cursor: pointer; }
+.btn { min-height: 40px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 9px; background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 600; box-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 65%, transparent); cursor: pointer; }
 .btn:hover { background: var(--well); }
 .btn:disabled { opacity: 0.55; cursor: default; }
 .btn.primary { min-height: 44px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--harbor); color: var(--on-harbor); font-size: 14px; font-weight: 650; box-shadow: none; }
@@ -166,9 +166,10 @@ input[role="switch"]:disabled { opacity: 0.5; cursor: default; }
 .switch { display: flex; align-items: center; gap: 8px; min-height: 44px; font-size: 13px; font-weight: 600; cursor: pointer; white-space: nowrap; }
 .field { display: flex; flex-direction: column; gap: 4px; font-size: 13px; font-weight: 600; }
 .field input[type="search"] { width: 240px; max-width: 100%; }
-/* The native menu arrow sits against the border, so a select draws its own chevron in the muted text colour, clear of the edge. */
+/* The native menu arrow sits against the border, so a select draws its own chevron in the muted text colour, clear of the edge.
+   A value is not a heading, so it reads in the regular weight inside a bold .field label too. */
 .select { position: relative; display: grid; }
-.select select { appearance: none; padding-right: 36px; cursor: pointer; }
+.select select { appearance: none; padding-right: 36px; font-weight: 400; cursor: pointer; }
 .select::after { content: ""; position: absolute; right: 13px; top: 50%; width: 12px; height: 12px; margin-top: -6px; background: var(--muted); mask: url("chevron.svg") center / contain no-repeat; pointer-events: none; }
 .select:has(select:disabled)::after { opacity: 0.5; }
 /* Contrast themes drop the masked background, so the chevron keeps the system text colour there. */
@@ -198,7 +199,7 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 .segmented label:has(:focus-visible) { outline: 2px solid var(--harbor); outline-offset: 2px; }
 .segmented label:has(:disabled) { opacity: 0.5; cursor: default; }
 .chips { display: flex; flex-wrap: wrap; gap: 6px; }
-.chips button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line); border-radius: 99px; background: var(--surface); color: var(--ink); font-size: 13px; cursor: pointer; }
+.chips button { min-height: 40px; padding: 0 14px; border: 1px solid var(--line-strong); border-radius: 99px; background: var(--surface); color: var(--ink); font-size: 13px; cursor: pointer; }
 .chips button[aria-pressed="true"] { border-color: var(--harbor); background: var(--harbor); color: var(--on-harbor); font-weight: 600; }
 
 /* Cards */
@@ -500,11 +501,13 @@ label.line { cursor: pointer; }
 @media (prefers-reduced-motion: no-preference) {
   .btn, .segmented label, .chips button, .links a { transition: background-color var(--t-quick) var(--ease), color var(--t-quick) var(--ease); }
 }
+/* Set by app.js while the theme changes, so every colour moves in the same frame as the page. Hover keeps its fade. */
+.theme-switch *, .theme-switch ::before, .theme-switch ::after { transition: none !important; }
 
 @media (prefers-color-scheme: dark) {
-  .btn:not(.primary) { background: color-mix(in srgb, var(--ink) 8%, var(--raised)); border-color: color-mix(in srgb, var(--line-strong) 78%, var(--line)); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
-  .btn:not(.primary):hover { background: color-mix(in srgb, var(--ink) 14%, var(--raised)); border-color: var(--line-strong); }
-  .chips button:not([aria-pressed="true"]) { background: color-mix(in srgb, var(--ink) 7%, var(--raised)); border-color: color-mix(in srgb, var(--line-strong) 70%, var(--line)); }
+  .btn:not(.primary) { background: color-mix(in srgb, var(--ink) 8%, var(--raised)); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
+  .btn:not(.primary):hover { background: color-mix(in srgb, var(--ink) 14%, var(--raised)); }
+  .chips button:not([aria-pressed="true"]) { background: color-mix(in srgb, var(--ink) 7%, var(--raised)); }
   #status.toast:not(.error) { border: 1px solid var(--line-strong); background: color-mix(in srgb, var(--ink) 7%, var(--raised)); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); }
   #status.toast:not(.error)::before { background: #FFFFFF; }
 }

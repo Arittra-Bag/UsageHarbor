@@ -2374,12 +2374,11 @@ function stepItems(steps, id) {
 }
 
 // One row per server with its last sync in plain words. Redrawn only when a row's words change, so a refresh never
-// takes keyboard focus off its buttons.
+// takes keyboard focus off its buttons. The time since the last sync counts up in place on the 30 s tick.
 let serversKey = null;
 function renderServers() {
   const rows = (state.servers ?? []).map(server => ({ ...server,
-    chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.lastAt ? "Synced" : "Waiting",
-    line: server.lastAt ? `Last sync ${ago(server.lastAt)} · ${plural(server.files, "file", "files")} copied · ${plural(server.calls, "call", "calls")} in this range` : "Not synced yet" }));
+    chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.empty ? "Connected" : server.lastAt ? "Synced" : "Waiting" }));
   const key = JSON.stringify(rows);
   if (key === serversKey) return;
   serversKey = key;
@@ -2390,9 +2389,17 @@ function renderServers() {
     item.dataset.key = "server:" + server.id;
     const body = el("div", "body");
     const title = el("p", null, server.host);
-    title.append(el("span", server.chip === "Problem" ? "chip stop" : server.chip === "Synced" ? "chip" : "chip off", server.chip));
-    body.append(title, el("p", null, server.line));
+    const chip = el("span", server.chip === "Problem" ? "chip stop" : server.chip === "Synced" ? "chip" : "chip off", server.chip);
+    title.append(chip);
+    const line = el("p", null, server.lastAt ? null : "Not synced yet");
+    if (server.lastAt) {
+      const time = el("span", "ago", ago(server.lastAt));
+      time.dataset.at = server.lastAt;
+      line.append("Last sync ", time, ` · ${plural(server.files, "file", "files")} copied · ${plural(server.calls, "call", "calls")} in this range`);
+    }
+    body.append(title, line);
     if (server.error) body.append(el("p", "error", server.error));
+    else if (server.empty) body.append(el("p", null, "No usage logs found on this server yet."));
     if (server.steps) {
       const list = el("ol", "steps");
       list.append(...stepItems(server.steps, "server-step-" + server.id));
@@ -2404,8 +2411,13 @@ function renderServers() {
     sync.disabled = server.syncing;
     sync.setAttribute("aria-label", `Sync ${server.host} now`);
     sync.dataset.key = "server-sync:" + server.id;
-    sync.addEventListener("click", () => void act(sync, () => harbor.syncServer(server.id), `The sync with ${server.host} ended. Its row shows the result.`)
-      .then(() => refocus(sync.dataset.key, "server-host")));
+    sync.addEventListener("click", () => {
+      // The chip turns at once. Main's change notice comes up to a second later.
+      chip.className = "chip off";
+      chip.textContent = "Syncing";
+      void act(sync, () => harbor.syncServer(server.id), `The sync with ${server.host} ended. Its row shows the result.`)
+        .then(() => refocus(sync.dataset.key, "server-host"));
+    });
     const remove = el("button", "btn small", "Remove");
     remove.type = "button";
     remove.setAttribute("aria-label", `Remove the server ${server.host}`);
@@ -2837,7 +2849,9 @@ function showServerSteps(steps) {
   get("server-steps").replaceChildren(...stepItems(steps ?? [], "server-step"));
   get("server-steps").hidden = !steps?.length;
 }
-get("server-host").addEventListener("input", event => { get("server-add").disabled = !event.target.value.trim(); });
+// True while a test runs, so typing cannot turn Test connection back on and start a second test.
+let serverTesting = false;
+get("server-host").addEventListener("input", event => { get("server-add").disabled = serverTesting || !event.target.value.trim(); });
 get("server-key").addEventListener("click", async () => {
   try {
     const key = await harbor.chooseKeyFile();
@@ -2861,28 +2875,35 @@ get("server-form").addEventListener("submit", async event => {
   event.preventDefault();
   const button = get("server-add");
   const host = get("server-host").value.trim();
-  text("server-error", "");
-  showServerSteps(null);
+  // The last result stays, marked busy, until this one replaces it, so the card does not shrink and grow back.
+  for (const id of ["server-error", "server-steps"]) get(id).setAttribute("aria-busy", "true");
   button.disabled = true;
+  serverTesting = true;
   button.textContent = "Testing…";
   say(`Testing the connection to ${host}…`);
   let added = null;
   try {
     const result = await harbor.addServer(host, serverKey);
+    text("server-error", result.error ?? "");
+    showServerSteps(result.steps);
     if (result.error) {
-      text("server-error", result.error);
-      showServerSteps(result.steps);
       say("");
     } else {
       added = result.id;
-      get("server-form").reset();
-      showServerKey(null);
+      // A host typed while the test ran is the next one to add, so it stays.
+      if (get("server-host").value.trim() === host) {
+        get("server-form").reset();
+        showServerKey(null);
+      }
       say(`Added ${host}. The first sync is running.`);
     }
   } catch (error) {
     text("server-error", errorText(error));
+    showServerSteps(null);
     say("");
   }
+  for (const id of ["server-error", "server-steps"]) get(id).removeAttribute("aria-busy");
+  serverTesting = false;
   button.textContent = "Test connection";
   button.disabled = !get("server-host").value.trim();
   await refresh();
@@ -3007,8 +3028,17 @@ get("sync-choose").addEventListener("click", event => void act(event.currentTarg
 }));
 get("sync-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.syncFolderNow(), "Synced device snapshots."));
 get("sync-clear").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSyncFolder(null), "Stopped local folder sync."));
-for (const radio of document.querySelectorAll("[name=theme]")) radio.addEventListener("change", () => void act(null, () => harbor.setSetting("theme", radio.value),
-  radio.value === "system" ? "Appearance follows the system." : `Appearance is ${radio.value}.`));
+// A theme switch repaints in one frame: colour fades are off from the click until the new scheme has painted.
+const themeSwitch = () => {
+  document.documentElement.classList.add("theme-switch");
+  requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove("theme-switch")));
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", themeSwitch);
+for (const radio of document.querySelectorAll("[name=theme]")) radio.addEventListener("change", () => {
+  document.documentElement.classList.add("theme-switch");
+  void act(null, () => harbor.setSetting("theme", radio.value),
+    radio.value === "system" ? "Appearance follows the system." : `Appearance is ${radio.value}.`).then(themeSwitch);
+});
 // A closed save dialog writes nothing, so it clears the line instead of naming a file.
 get("export-csv").addEventListener("click", event => void act(event.currentTarget, async () => {
   const file = await harbor.exportCsv();
@@ -3027,6 +3057,10 @@ get("finish").addEventListener("click", event => {
 });
 
 harbor.onChange(refresh);
-setInterval(() => { if (state && !state.firstRun) renderStatus(); }, 30000);
+setInterval(() => {
+  if (!state || state.firstRun) return;
+  renderStatus();
+  for (const time of get("servers").querySelectorAll(".ago")) time.textContent = ago(time.dataset.at);
+}, 30000);
 route(false);
 void refresh();

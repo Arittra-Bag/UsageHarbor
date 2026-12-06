@@ -72,3 +72,29 @@ test("ambient background animation pauses when unfocused or hidden", () => {
   for (const fn of docListeners.visibilitychange ?? []) fn();
   assert.equal(classes.has("ambient-paused"), false);
 });
+
+test("a theme switch turns colour fades off until the new scheme has painted, then back on for hover", () => {
+  const { page, APP } = require("./page.cjs");
+  assert.match(css, /\.theme-switch \*, \.theme-switch ::before, \.theme-switch ::after \{ transition: none !important; \}/);
+  const stub = page();
+  const classes = new Set();
+  const frames = [];
+  const schemes = [];
+  const radio = { value: "dark", listeners: {}, addEventListener(type, fn) { (this.listeners[type] ??= []).push(fn); } };
+  stub.document.documentElement = { classList: { add: name => classes.add(name), remove: name => classes.delete(name) } };
+  stub.document.querySelectorAll = selector => (selector === "[name=theme]" ? [radio] : []);
+  stub.window.requestAnimationFrame = fn => frames.push(fn);
+  stub.window.matchMedia = query => ({ matches: false, addEventListener: (type, fn) => { if (/color-scheme/.test(query)) schemes.push(fn); } });
+  vm.runInNewContext(APP, stub.window);
+
+  // The click sets it before main changes the theme, and it stays while the change is on its way.
+  radio.listeners.change[0]();
+  assert.equal(classes.has("theme-switch"), true);
+  // The new scheme lands: it holds for that frame and the next, then hover fades are back.
+  for (const fn of schemes) fn();
+  assert.equal(classes.has("theme-switch"), true);
+  frames.shift()();
+  assert.equal(classes.has("theme-switch"), true);
+  frames.shift()();
+  assert.equal(classes.has("theme-switch"), false);
+});

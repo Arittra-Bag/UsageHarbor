@@ -71,7 +71,7 @@ function checkHost(value) {
   if (parts.length > 2 || !parts.every((part) => HOST.test(part))) bad('A server name can only hold letters, digits and . _ - : with one @ after the user name.');
   if (parts.some((part) => part.startsWith('-'))) bad('A server name cannot start with a dash.');
   // "box:2222" is a port, which ssh would read as part of the name. IPv6 such as ::1 has two colons or more.
-  if (/^[^:]*:\d+$/.test(parts.at(-1))) bad('A port needs a Host entry with Port in ~/.ssh/config. Add one and type its name.');
+  if (/^[^:]*:\d+$/.test(parts.at(-1))) bad(SAY.port);
   return host;
 }
 
@@ -101,6 +101,8 @@ function checkKey(value) {
   if (value == null || value === '') return null;
   const bad = () => { throw new Error('Choose the key file again. It must be a file that exists on this computer.'); };
   if (typeof value !== 'string' || value.length > 4096 || value.startsWith('-') || value.includes('\0') || !path.isAbsolute(value)) bad();
+  // A network path (\\host\share, //host, \??\UNC) would make stat and ssh reach out over SMB with the Windows login.
+  if (/^[\\/]{2}/.test(value) || (process.platform === 'win32' && !/^[a-z]:[\\/]/i.test(value))) bad();
   try { if (!fs.statSync(value).isFile()) bad(); } catch { bad(); }
   return value;
 }
@@ -239,44 +241,55 @@ async function extract(stream, dir) {
 const SAY = {
   changedKey: 'The server\'s host key changed since this computer last connected. Usage Harbor will not connect until you find out why.',
   newKey: 'This computer does not trust the server\'s host key yet. Connect once in a terminal first, then sync again.',
+  newKeyTest: 'This computer does not trust the server\'s host key yet. Connect once in a terminal first, then press Test connection again.',
   login: 'The server refused the login. Usage Harbor needs key based SSH that never asks for a password. Choose the key file you use with ssh -i. If it works in your terminal but not here, your ssh agent is set only in your shell, so add IdentityAgent for this host to ~/.ssh/config.',
   timeout: 'The server did not answer in time.',
   noHost: 'No server with that name was found.',
   refused: 'The server refused the connection.',
   noRoute: 'The server could not be reached from this network.',
   noSsh: 'ssh was not found on this computer. Install OpenSSH, then sync again.',
+  noSshTest: 'ssh was not found on this computer. Install OpenSSH, then press Test connection again.',
+  port: 'A port needs a Host entry with Port in ~/.ssh/config. Add one and type its name.',
 };
 
-function explain(stderr, code) {
+// test is true for Test connection, so the words say what to press next there.
+function explain(stderr, code, test = false) {
   const said = String(stderr);
   if (/host identification has changed/i.test(said)) return SAY.changedKey;
-  if (/host key verification failed|no matching host key/i.test(said)) return SAY.newKey;
+  if (/host key verification failed|no matching host key/i.test(said)) return test ? SAY.newKeyTest : SAY.newKey;
   if (/permission denied|too many authentication failures/i.test(said)) return SAY.login;
   if (/timed out|timeout/i.test(said)) return SAY.timeout;
   if (/could not resolve hostname|name or service not known/i.test(said)) return SAY.noHost;
   if (/connection refused/i.test(said)) return SAY.refused;
   if (/no route to host|network is unreachable/i.test(said)) return SAY.noRoute;
-  const last = said.trim().split(/\r?\n/).filter(Boolean).at(-1);
-  return `The sync failed${last ? `: ${last.slice(0, 200)}` : ` (ssh ended with code ${code}).`}`;
+  // ssh names the key file in its warnings about it ("Load key", "Identity file", "Permissions 0644 for"), so those
+  // lines never become a row's error text. A failure that says nothing else was the key not loading.
+  const lines = said.trim().split(/\r?\n/).filter(Boolean);
+  const last = lines.filter((line) => !/load key|identity file|private key|permissions 0?\d+ for|^@+$/i.test(line)).at(-1);
+  if (!last && lines.length) return SAY.login;
+  return `The ${test ? 'test' : 'sync'} failed${last ? `: ${last.slice(0, 200)}` : ` (ssh ended with code ${code}).`}`;
 }
 
-// A path as one shell word, for a command the person copies into a terminal.
-// shortcut: POSIX quoting, which PowerShell reads the same unless the path holds a quote, fix when someone has one.
-const word = (value) => (/^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`);
+// A path as one shell word, for a command the person copies into a terminal. On Windows the backslashes stay bare and
+// a path that needs quoting gets double quotes, which both cmd and PowerShell read.
+// shortcut: a Windows path holding $ or a backtick is expanded by PowerShell inside double quotes, fix when someone has one.
+const word = (value, platform) => (platform === 'win32'
+  ? (/^[\w@%+=:,.\\/~-]+$/.test(value) ? value : `"${value}"`)
+  : (/^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`));
 
 // Numbered steps for a failure, built only from the host typed and the key chosen. Each is { text, command }.
 // A message this module did not write gets none. row is a saved server's row, which retries with Sync now.
 function steps(message, { host, key, row = false, platform = process.platform }) {
-  const keyArgs = key ? `-i ${word(key)} ` : '';
+  const keyArgs = key ? `-i ${word(key, platform)} ` : '';
   const again = { text: row ? 'Press Sync now.' : 'Press Test connection again.' };
-  const kind = Object.keys(SAY).find((name) => SAY[name] === message) ?? (/^The sync failed: .*\b(find|tar)\b/.test(message) ? 'tools' : null);
+  const kind = Object.keys(SAY).find((name) => SAY[name] === message) ?? (/^The (sync|test) failed: .*\b(find|tar)\b/.test(message) ? 'tools' : null);
   switch (kind) {
     case 'login': return [
       { text: 'In a terminal, run this. It must finish without asking for a password.', command: `ssh ${keyArgs}${host} true` },
       { text: platform === 'darwin' ? 'If it asks for a passphrase, add the key to your agent, which keeps it in your keychain.' : 'If it asks for a passphrase, add the key to your agent.',
-        command: `ssh-add ${platform === 'darwin' ? '--apple-use-keychain ' : ''}${key ? word(key) : ''}`.trimEnd() },
+        command: `ssh-add ${platform === 'darwin' ? '--apple-use-keychain ' : ''}${key ? word(key, platform) : ''}`.trimEnd() },
       { text: row ? 'Remove this server, then add it again with that key file.' : 'Choose that key file here and press Test connection again.' }];
-    case 'newKey': return [
+    case 'newKey': case 'newKeyTest': return [
       { text: 'Run this once in a terminal. Check the fingerprint it shows with the server\'s owner, then answer yes.', command: `ssh ${host}` }, again];
     case 'changedKey': return [
       { text: 'Do not connect yet. A changed host key can mean the server was rebuilt, or that someone is in the middle of the connection.' },
@@ -284,8 +297,12 @@ function steps(message, { host, key, row = false, platform = process.platform })
     case 'timeout': case 'noHost': case 'refused': case 'noRoute': return [
       { text: 'Check the address, your network and your VPN.' },
       { text: 'A server on another port needs a Host entry with Port in ~/.ssh/config. Type that entry\'s name here.' }, again];
-    case 'noSsh': return [
+    case 'noSsh': case 'noSshTest': return [
       { text: platform === 'win32' ? 'Install the OpenSSH client. It is under Settings, System, Optional features.' : 'Install the OpenSSH client with your system\'s package manager.' }, again];
+    case 'port': return [
+      { text: 'ssh takes the port separately.' },
+      { text: 'Add a Host entry with HostName and Port to your ssh config.' },
+      { text: 'Type that Host name here.' }];
     case 'tools': return [
       { text: 'The server\'s find or tar lacks options a sync needs. A BusyBox system, such as Alpine, has this.' },
       { text: 'Install GNU tar and findutils on the server.' }, again];
@@ -347,13 +364,13 @@ function probe({ host, key, ssh = systemSsh(), signal, limit = 30000 }) {
     child.stderr.on('data', (chunk) => { if (stderr.length < 8192) stderr += chunk; });
     // A failed start also ends in close, and the first reject wins.
     child.on('error', (error) => {
-      if (error.code === 'ENOENT') reject(new Error(SAY.noSsh));
+      if (error.code === 'ENOENT') reject(new Error(SAY.noSshTest));
       else reject(new Error(error.name === 'AbortError' ? 'The test was stopped.' : `ssh could not start: ${error.message}`));
     });
     child.on('close', (code) => {
       clearTimeout(timer);
       if (code === 0) resolve();
-      else reject(new Error(timedOut ? SAY.timeout : explain(stderr, code)));
+      else reject(new Error(timedOut ? SAY.timeout : explain(stderr, code, true)));
     });
   });
 }

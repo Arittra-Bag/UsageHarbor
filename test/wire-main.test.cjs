@@ -827,9 +827,11 @@ test("the server wiring", async t => {
     Notification: class { static isSupported() { return true; } show() {} },
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on() {} },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
-    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); }, showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); }, showOpenDialog: async () => dialogAnswer },
     shell: { openExternal: async () => {} },
   };
+  // What the key file dialog answers with.
+  let dialogAnswer = { canceled: true, filePaths: [] };
   const runs = [];
   const syncs = [];
   const probes = [];
@@ -881,6 +883,21 @@ test("the server wiring", async t => {
   const key = join(root, "keys", "id_test");
   put(key, "not a real key");
 
+  await t.test("only the key file the dialog chose goes to a test, never another path the window sends", async () => {
+    const other = join(root, "keys", "id_other");
+    put(other, "not a real key");
+    const tested = probes.length;
+    // No key chosen yet, then one chosen: any other existing file is refused before stat or ssh sees it.
+    await assert.rejects(call("add-server", "me@nokey", key), /Choose the key file again/);
+    dialogAnswer = { canceled: false, filePaths: [key] };
+    assert.equal(await call("choose-key-file"), key);
+    // A closed dialog keeps the key chosen before.
+    dialogAnswer = { canceled: true, filePaths: [] };
+    assert.equal(await call("choose-key-file"), null);
+    for (const bad of [other, "\\\\host\\share\\k", "//host/share/k"]) await assert.rejects(call("add-server", "other", bad), /Choose the key file again/);
+    assert.equal(probes.length, tested);
+  });
+
   await t.test("a failed connection test saves nothing, starts no sync and gives the steps for that failure", async () => {
     probeFail = realRemote.explain("me@nokey: Permission denied (publickey).", 255);
     const before = syncs.length;
@@ -893,6 +910,11 @@ test("the server wiring", async t => {
     for (const bad of ["relative/key", "-oProxyCommand=x", join(root, "keys")]) await assert.rejects(call("add-server", "other", bad), /Choose the key file again/);
     assert.equal(probes.length, tested);
     probeFail = null;
+    // A host with a port is a failed test with its steps, not a handler error, and it reaches no ssh.
+    const port = await call("add-server", "127.0.0.1:1");
+    assert.match(port.error, /A port needs a Host entry/);
+    assert.equal(port.steps.length, 3);
+    assert.deepEqual([saved("127.0.0.1:1"), probes.length], [undefined, tested]);
   });
 
   await t.test("a passing test saves the server with its key and starts its first sync, which uses the key", async () => {
@@ -912,6 +934,10 @@ test("the server wiring", async t => {
     assert.equal(syncs.at(-1).given.key, undefined);
     syncs.at(-1).resolve({ files: 0 });
     await settle();
+    // It answered but holds no tool logs yet: connected, not a problem.
+    const plain = (await call("state", 30)).servers.find(server => server.host === "plain");
+    assert.deepEqual([plain.error, plain.empty, plain.steps], [null, true, null]);
+    assert.equal((await call("state", 30)).servers.find(server => server.host === "box").empty, false);
   });
 
   await t.test("a server removed during its sync leaves no mirror, and cannot come back until that sync ends", async () => {

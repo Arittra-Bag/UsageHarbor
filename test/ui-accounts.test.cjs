@@ -553,3 +553,103 @@ test("more-sessions, Suggestions Plan for select, and Overview Add a price link 
   assert.deepEqual(scrolled, [{ block: "center" }]);
   assert.deepEqual(focused, [["prices-card", { preventScroll: true }]]);
 });
+
+test("typing a host while a connection test runs starts no second test, and a pass keeps the new host", async () => {
+  const { get, harbor } = load();
+  const tests = [];
+  harbor.addServer = host => new Promise(done => tests.push({ host, done }));
+  let resets = 0;
+  get("server-form").reset = () => { resets++; };
+  const host = get("server-host");
+  const button = get("server-add");
+  const type = value => { host.value = value; host.listeners.input[0]({ target: host }); };
+  const submit = () => get("server-form").listeners.submit[0]({ preventDefault() {} });
+  const settle = () => new Promise(done => setTimeout(done));
+
+  type("one");
+  void submit();
+  assert.equal(button.disabled, true);
+  type("two");
+  assert.equal(button.disabled, true, "Test connection stays off while the test runs");
+  tests[0].done({ id: "one", host: "one" });
+  await settle();
+  assert.deepEqual([tests.length, host.value, resets, button.disabled], [1, "two", 0, false]);
+
+  // A pass for the host still in the box clears the form as before.
+  void submit();
+  tests[1].done({ id: "two", host: "two" });
+  await settle();
+  assert.equal(resets, 1);
+});
+
+// A server row with its last sync, drawn by the window's own code, and the 30 s tick it registers.
+function serverRow(server) {
+  const stub = page();
+  const ticks = [];
+  stub.window.setInterval = fn => ticks.push(fn);
+  vm.runInNewContext(APP, stub.window);
+  stub.window.app.state = { settings: {}, servers: [{ id: "box-1", host: "box", lastAt: null, files: 0, calls: 0, syncing: false, error: null, ...server }] };
+  stub.window.app.renderSettings();
+  return { ...stub, ticks, row: () => stub.get("servers").children[0] };
+}
+
+test("a server row's last sync counts up on the 30 s tick, in place, so focus stays on its buttons", () => {
+  const start = Date.now();
+  const { window, ticks, row } = serverRow({ lastAt: new Date(start - 5000).toISOString(), files: 2, calls: 3 });
+  const before = row();
+  const time = before.children[0].children[1].children[1];
+  assert.equal(time.textContent, "5 seconds ago");
+  assert.equal(before.children[0].children[1].children.at(-1), " · 2 files copied · 3 calls in this range");
+  vm.runInContext(`Date.now = () => ${start + 125000}`, window);
+  for (const tick of ticks) tick();
+  assert.equal(time.textContent, "2 minutes ago");
+  assert.equal(row(), before, "the row is not redrawn");
+});
+
+test("a retried connection test keeps the last error and steps on screen until its own result replaces them", async () => {
+  const { get, harbor } = load();
+  const tests = [];
+  harbor.addServer = host => new Promise(done => tests.push({ host, done }));
+  get("server-form").reset = () => {};
+  const host = get("server-host");
+  host.value = "box";
+  const submit = () => get("server-form").listeners.submit[0]({ preventDefault() {} });
+  const settle = () => new Promise(done => setTimeout(done));
+  const refused = { error: "The server refused the connection.", steps: [{ text: "Check the address." }, { text: "Press Test connection again." }] };
+
+  void submit();
+  tests[0].done(refused);
+  await settle();
+  const steps = get("server-steps").children;
+  assert.deepEqual([get("server-error").textContent, steps.length], [refused.error, 2]);
+  // While the retry runs, nothing shrinks.
+  void submit();
+  assert.deepEqual([get("server-error").textContent, get("server-steps").children, get("server-steps").hidden], [refused.error, steps, false]);
+  tests[1].done({ error: "No server with that name was found.", steps: [{ text: "Check the address." }] });
+  await settle();
+  assert.deepEqual([get("server-error").textContent, get("server-steps").children.length], ["No server with that name was found.", 1]);
+  // A pass clears them.
+  void submit();
+  tests[2].done({ id: "box", host: "box" });
+  await settle();
+  assert.deepEqual([get("server-error").textContent, get("server-steps").children.length, get("server-steps").hidden], ["", 0, true]);
+});
+
+test("Sync now shows the Syncing chip at once, before main's change notice", () => {
+  const { row } = serverRow({ lastAt: new Date().toISOString(), error: "The server did not answer in time." });
+  const [title] = row().children[0].children;
+  const chip = title.children[0];
+  assert.deepEqual([chip.textContent, chip.className], ["Problem", "chip stop"]);
+  const sync = row().children[1].children[0];
+  sync.listeners.click[0]();
+  assert.deepEqual([chip.textContent, chip.className, sync.disabled], ["Syncing", "chip off", true]);
+});
+
+test("a server that answers but has no logs yet reads Connected in a neutral chip, and a real error stays Problem", () => {
+  const empty = serverRow({ lastAt: new Date().toISOString(), empty: true }).row().children[0].children;
+  assert.deepEqual([empty[0].children[0].textContent, empty[0].children[0].className, empty[2].textContent],
+    ["Connected", "chip off", "No usage logs found on this server yet."]);
+  const broken = serverRow({ lastAt: new Date().toISOString(), empty: true, error: "The server did not answer in time." }).row().children[0].children;
+  assert.deepEqual([broken[0].children[0].textContent, broken[0].children[0].className, broken[2].textContent],
+    ["Problem", "chip stop", "The server did not answer in time."]);
+});
