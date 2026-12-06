@@ -2514,8 +2514,8 @@ get("plan-accounts-toggle").addEventListener("click", () => {
   planAccountsOpen = !current;
   renderPlanAccounts();
 });
-get("advice-level").addEventListener("change", event => void act(null, () => harbor.setSetting("adviceLevel", event.target.value), "Advice level saved."));
-get("advice-default").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("adviceLevel", "balanced"), "Advice level reset to Balanced."));
+get("advice-level").addEventListener("change", event => void act(null, async () => { await harbor.setSetting("adviceLevel", event.target.value); suggestedAt = 0; }, "Advice level saved."));
+get("advice-default").addEventListener("click", event => void act(event.currentTarget, async () => { await harbor.setSetting("adviceLevel", "balanced"); suggestedAt = 0; }, "Advice level reset to Balanced."));
 get("tray-title").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked),
   event.target.checked ? "Today's spend shows in the menu bar." : "Today's spend no longer shows in the menu bar."));
 for (const radio of document.querySelectorAll("[name=tray-title-mode]")) {

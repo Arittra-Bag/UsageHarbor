@@ -43,3 +43,38 @@ test("advice cards explain the actual thresholds", () => {
   const cache = stub.window.app.card({ ...base, kind: "low-cache", thresholds: { reuse: 0.35, minimums: [1024, 2048] } });
   assert.match(cache.children[1].textContent, /1,024.*2,048.*35%/);
 });
+
+test("changing advice level or resetting to default clears suggestions cache", async () => {
+  const stub = page();
+  stub.window.location.hash = "#suggestions";
+  let suggestionCalls = 0;
+  let shouldReject = false;
+  stub.harbor.state = async () => ({ sources: [], settings: { adviceLevel: "balanced" }, models: [], projects: [], accounts: [], limits: {} });
+  stub.harbor.suggestions = async () => {
+    suggestionCalls += 1;
+    return { ok: true, tools: [], advice: [] };
+  };
+  stub.harbor.setSetting = () => (shouldReject ? Promise.reject(new Error("save failed")) : Promise.resolve());
+  vm.runInNewContext(APP + "\n;globalThis.app.loadSuggestions = loadSuggestions;", stub.window);
+  const settle = () => new Promise(done => setTimeout(done, 0));
+
+  await settle();
+  assert.equal(suggestionCalls, 1);
+
+  await stub.window.app.loadSuggestions();
+  assert.equal(suggestionCalls, 1);
+
+  stub.get("advice-level").listeners.change[0]({ target: { value: "off" } });
+  await settle();
+  assert.equal(suggestionCalls, 2);
+
+  shouldReject = true;
+  stub.get("advice-level").listeners.change[0]({ target: { value: "more" } });
+  await settle();
+  assert.equal(suggestionCalls, 2);
+
+  shouldReject = false;
+  stub.get("advice-default").listeners.click[0]({ currentTarget: stub.get("advice-default") });
+  await settle();
+  assert.equal(suggestionCalls, 3);
+});
