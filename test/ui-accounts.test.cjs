@@ -261,7 +261,7 @@ test("release notice setup actions require usable controls and never select a pr
 
 test("release notice gives add-on instructions and routes missing prerequisites without changing settings", () => {
   for (const name of ["VS Code", "GNOME"]) {
-    assert.match(html, new RegExp(`${name} add-on <a href="https://github\\.com/Arittra-Bag/UsageHarbor#editor-add-ons" data-source>Setup guide</a>`));
+    assert.match(html, new RegExp(`${name} add-on <a href="https://github\\.com/Arittra-Bag/UsageHarbor#editor-add-ons" data-source aria-label="${name} setup guide">Setup guide</a>`));
   }
   const code = js.match(/function openNewPrerequisite\(id\) \{[\s\S]*?\n\}/)[0];
   const calls = [];
@@ -294,4 +294,12 @@ test("add-on guide click opens the fixed documentation without changing settings
   for (const handler of handlers) handler({ target: { closest: selector => selector === "a[data-source]" ? link : null }, preventDefault: () => { prevented = true; } });
   assert.equal(prevented, true);
   assert.deepEqual(opened, [guide]);
+});
+
+
+test("add-on guide includes source CLI installation and platform executable paths", () => {
+  const guide = readFileSync(join(__dirname, "..", "README.md"), "utf8");
+  for (const step of ["22.13", "23.4", "npm pack ./packaging/npm", "npm install --global", "npm prefix -g", "bin/usage-harbor", "usage-harbor.cmd"]) {
+    assert.ok(guide.includes(step), `Missing ${step}`);
+  }
 });

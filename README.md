@@ -89,7 +89,15 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 
 ## Editor add-ons
 
-The add-ons run the Usage Harbor CLI locally. Install the CLI first and ensure `usage-harbor limits --json` works. The source checkout must include the `extensions` directories. These add-ons are not published to a marketplace.
+The add-ons run the Usage Harbor CLI locally. Start the desktop app once so it creates its ledger. Use a source checkout containing `cli`, `packaging/npm` and the `extensions` directories. The CLI package and add-ons are not published yet.
+
+Install Node.js with npm. The CLI requires Node 22.13 or later in the 22.x series, or Node 23.4 or later. From the root of the source checkout, run:
+
+```sh
+npm pack ./packaging/npm
+```
+
+This prepares the local CLI package and prints the generated `.tgz` filename. Install that file with `npm install --global ./<filename>`, replacing `<filename>` with the printed name. This writes to your npm global prefix. Run `usage-harbor limits --json` to check it. If the command is not found, run `npm prefix -g` to find the prefix. The executable is `bin/usage-harbor` under that prefix on macOS and Linux, and `usage-harbor.cmd` under it on Windows. Use that absolute path in the add-on settings if discovery fails. The graphical session must also be able to find Node on its PATH.
 
 ### VS Code
 
