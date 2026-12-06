@@ -65,10 +65,11 @@ const keepsRunning = process.platform !== "linux";
 const canWatch = process.platform !== "linux";
 // Only installed builds register a login item, so a development run never adds Electron itself.
 const loginItemSupported = (process.platform === "darwin" || process.platform === "win32") && app.isPackaged;
-const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, trayTitleMode: null, autoPrices: true, relayPaused: false,
+const DEFAULTS = { codexCheckEvery: "auto",
+  onboarded: false, openAtLogin: true, trayTitle: true, trayTitleMode: null, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
-  codexCheck: false, codexCheckEvery: "auto", firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {},
+  codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {},
   pricedBy: null, syncFolder: null, deviceId: null };
 const THEMES = ["system", "light", "dark"];
 const TRAY_MODES = ["cost", "limit", "both", "off"];
@@ -115,6 +116,7 @@ const extraCodexStatus = new Map();
 // Aborted when the app quits, so a Codex check still waiting is told to stop its child.
 const quitting = new AbortController();
 let codexCheck = { lastAt: null, error: null };
+let codexCheckStartedAt = null;
 // Home folder to its seat: the raw id for the next limit reading and the ledger's hash of it. Kept in memory only.
 const homeSeats = new Map();
 // The last Suggestions answer and what it was worked out from.
@@ -129,12 +131,12 @@ const changed = new Set();
 function readSettings() {
   try {
     const saved = JSON.parse(readFileSync(join(directory, "settings.json"), "utf8"));
+    if (!["auto", "15min", "hour"].includes(saved.codexCheckEvery)) saved.codexCheckEvery = "auto";
     // A server entry is used only when its host passes the check and its folder name is the one made from that host.
     const servers = (Array.isArray(saved.servers) ? saved.servers : []).filter(server => {
       try { return server.id === remote.hostId(remote.checkHost(server.host)); } catch { return false; }
     });
-    return { ...DEFAULTS, ...saved, codexCheckEvery: ["auto", "15min", "hour"].includes(saved.codexCheckEvery) ? saved.codexCheckEvery : "auto",
-      sources: { ...DEFAULTS.sources, ...saved.sources }, servers };
+    return { ...DEFAULTS, ...saved, sources: { ...DEFAULTS.sources, ...saved.sources }, servers };
   } catch {
     // A missing or damaged settings file falls back to the defaults instead of stopping the app.
     return { ...DEFAULTS };
@@ -587,6 +589,7 @@ const windowOpen = () => Boolean(window && !window.isDestroyed());
 // Opt-in: asks the person's own Codex for its plan limits. One check runs at a time.
 function runCodexCheck() {
   if (!settings.codexCheck) return Promise.resolve();
+  if (!codexRun) codexCheckStartedAt = Date.now();
   codexRun ??= (async () => {
     const file = codexPath();
     const result = file ? await checkCodex({ codexPath: file, signal: quitting.signal }) : { error: "codex-missing" };
@@ -644,7 +647,7 @@ function runExtraCodexCheck(folder) {
     return;
   }
   const controller = new AbortController();
-  const run = { controller };
+  const run = { controller, startedAt: Date.now() };
   extraCodexRuns.set(folder.id, run);
   void (async () => {
     const file = codexPath();
@@ -679,7 +682,7 @@ function runExtraCodexCheck(folder) {
   })().catch(() => { run.error = "codex-error"; }).finally(() => {
     if (extraCodexRuns.get(folder.id) === run) {
       extraCodexRuns.delete(folder.id);
-      extraCodexStatus.set(folder.id, { lastAt: new Date().toISOString(), error: run.error ?? null });
+      extraCodexStatus.set(folder.id, { lastAt: new Date().toISOString(), startedAt: run.startedAt, error: run.error ?? null });
     }
     notify();
   });
@@ -702,6 +705,10 @@ function revokeExtraCodexCheck(folder) {
   if (!(own || other) || !ledger.rebindCodexCheck(seat, folder.label, other?.label, Boolean(own))) ledger.revokeCodexCheck(seat);
 }
 
+function defaultCodexSeat() {
+  return ledger.limits(new Date()).codex?.seat ?? homeSeats.get(homes.find(home => home.kind === "codex" && home.isDefault)?.dir)?.seat;
+}
+
 function codexCheckDue(lastAt, seat, account, isDefault) {
   if (!lastAt) return true;
   const now = new Date();
@@ -710,12 +717,12 @@ function codexCheckDue(lastAt, seat, account, isDefault) {
   const recent = ledger.codexUsedRecently(seat ?? null, account ?? null, isDefault, now);
   const interval = codexCheckInterval(settings.codexCheckEvery, reading?.windows ?? [], recent,
     settings.alertThresholds?.[0] ?? 80, powerMonitor?.isOnBatteryPower?.() ?? false);
-  return now.getTime() - Date.parse(lastAt) >= interval;
+  return now.getTime() - (typeof lastAt === "number" ? lastAt : Date.parse(lastAt)) >= interval;
 }
 
 function runExtraCodexChecks() {
   for (const folder of settings.extraFolders) {
-    const lastAt = extraCodexStatus.get(folder.id)?.lastAt;
+    const lastAt = extraCodexStatus.get(folder.id)?.startedAt;
     if (folder.source === "codex" && folder.codexCheck === true && codexCheckDue(lastAt, folder.codexCheckSeat, folder.label, false)) {
       runExtraCodexCheck(folder);
     }
@@ -825,7 +832,7 @@ function showWindow() {
   });
   window.loadFile(index);
   readClaudeLimits();
-  if (codexCheckDue(codexCheck.lastAt, ledger.limits(new Date()).codex?.seat, null, true)) void runCodexCheck();
+  if (codexCheckDue(codexCheckStartedAt, defaultCodexSeat(), null, true)) void runCodexCheck();
   runExtraCodexChecks();
 }
 
@@ -973,11 +980,11 @@ function state(range) {
       ? { ...settings.latestRelease, restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
     survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
-      openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
+      codexCheckEvery: settings.codexCheckEvery, openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
       trayTitleMode: settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off"), autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
       alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
-      theme: settings.theme, syncFolder: settings.syncFolder, codexCheckEvery: settings.codexCheckEvery,
+      theme: settings.theme, syncFolder: settings.syncFolder,
     },
     sync: syncStatus,
     issue: ledgerIssue || importError,
@@ -985,6 +992,11 @@ function state(range) {
 }
 
 function setSetting(name, value) {
+  if (name === "codexCheckEvery") {
+    if (!["auto", "15min", "hour"].includes(value)) throw new Error("Unknown Codex check interval.");
+    saveSettings({ codexCheckEvery: value });
+    return notify();
+  }
   if (name === "theme") {
     if (!THEMES.includes(value)) throw new Error("Unknown theme.");
     saveSettings({ theme: value });
@@ -996,11 +1008,6 @@ function setSetting(name, value) {
     saveSettings({ trayTitleMode: value, trayTitle: value !== "off" });
     notify();
     return refreshSummary();
-  }
-  if (name === "codexCheckEvery") {
-    if (!["auto", "15min", "hour"].includes(value)) throw new Error("Unknown Codex check interval.");
-    saveSettings({ codexCheckEvery: value });
-    return notify();
   }
   if (typeof value !== "boolean") throw new Error("Unknown setting.");
   if (name.startsWith("source:")) {
@@ -1411,7 +1418,7 @@ async function initialize() {
   syncServers();
   setInterval(readClaudeLimits, CLAUDE_LIMITS_EVERY).unref();
   setInterval(() => { if (windowOpen()) {
-    if (codexCheckDue(codexCheck.lastAt, ledger.limits(new Date()).codex?.seat, null, true)) void runCodexCheck();
+    if (codexCheckDue(codexCheckStartedAt, defaultCodexSeat(), null, true)) void runCodexCheck();
     runExtraCodexChecks();
   } }, CODEX_CHECK_EVERY).unref();
   setInterval(importChanged, QUICK_EVERY).unref();
