@@ -408,8 +408,7 @@ function planRatio(ratio) {
   return ratio > 0 ? ratio.toLocaleString("en-US", { maximumSignificantDigits: 2 }) : "0";
 }
 
-const LIMIT_TOOLS = [["claude", "claude-code", "Claude Code"], ["codex", "codex", "Codex"], ["copilot", "copilot", "Copilot CLI"]];
-const limitTools = () => state.limitSources ? Object.entries(state.limitSources).map(([key, source]) => [key, source, TOOL_NAMES[source] ?? source]) : LIMIT_TOOLS;
+const limitTools = () => Object.entries(state.limitSources ?? {}).map(([key, source]) => [key, source, TOOL_NAMES[source] ?? source]);
 
 function fillMeter(track, value, label, tone) {
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
@@ -623,7 +622,7 @@ function renderLimits() {
     const tokens = usage?.tokens == null ? "unavailable" : count(usage.tokens);
     const cost = usage?.cost == null ? (usage?.unpriced && usage.tokens != null ? "No price" : "unavailable") : money(usage.cost);
     const missingPrices = usage?.tokens != null && usage.unpriced ? ` · ${plural(usage.unpriced, "call has", "calls have")} no price` : "";
-    const provider = { claude: "anthropic", codex: "openai" }[key];
+    const provider = Object.entries(state.planSources ?? {}).find(([, source]) => source === sourceId)?.[0];
     const planAccounts = (state.planAccounts ?? []).filter(account => account.provider === provider);
     const knownSeats = new Set([...homes.flatMap(home => home.seats.map(seat => seat.seat)), ...readingList.map(reading => reading.seat)].filter(Boolean));
     const needsMapping = homes.length > 1 || knownSeats.size > 1 || planAccounts.length > 1
@@ -710,7 +709,7 @@ function switchOffers() {
     const rank = home => home.used === null ? 1 : home.used < first ? 0 : 2;
     const targets = homes.filter(home => home.id !== from?.id).sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
     offers.push({ kind, toolName, reading, used, from, homes, targets, urgent: used !== null && used >= first, full: targets.every(home => rank(home) === 2), first,
-      limited: state.limitSources ? Object.hasOwn(state.limitSources, kind) : LIMIT_TOOLS.some(([key]) => key === kind) });
+      limited: Object.hasOwn(state.limitSources ?? {}, kind) });
   }
   return offers.sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
 }

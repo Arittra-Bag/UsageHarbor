@@ -50,3 +50,25 @@ test("provider summaries and renderer share the ledger limit source mapping", t 
   t.after(() => { ledger.close(); fs.rmSync(dir, { recursive: true, force: true }); });
   assert.deepEqual(ledger.report({ now: new Date("2026-11-30T13:00:00Z"), days: 1, timeZone: "UTC" }).limitSources, LIMIT_SOURCES);
 });
+
+test("limit cards use only the source mapping in the report", () => {
+  const vm = require("node:vm");
+  const { page, APP } = require("./page.cjs");
+  const stub = page();
+  vm.runInNewContext(APP, stub.window);
+  stub.window.app.state = { accounts: [], limitSources: null, limits: { codex: { kind: "actual", windows: [] } } };
+  stub.window.app.render();
+  assert.equal(stub.get("limit-list").children.length, 0);
+});
+
+test("plan spend uses the report's provider to source mapping", () => {
+  const vm = require("node:vm");
+  const { page, APP } = require("./page.cjs");
+  const stub = page();
+  vm.runInNewContext(APP, stub.window);
+  stub.window.app.state = { accounts: [], limitSources: { codex: "fixture-source" }, planSources: { "fixture-provider": "fixture-source" },
+    plans: { "fixture-provider": { monthly: 12 } }, limits: { codex: { kind: "actual", windows: [] } } };
+  stub.window.app.render();
+  const labels = stub.get("limit-list").children[0].children.map(node => String(node.textContent));
+  assert.ok(labels.some(label => /Plan spend: \$12.00\/month/.test(label)));
+});

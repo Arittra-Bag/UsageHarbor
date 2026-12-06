@@ -42,5 +42,6 @@ const SOURCES = [
 ];
 
 const LIMIT_SOURCES = { claude: 'claude-code', codex: 'codex', copilot: 'copilot' };
+const SUBSCRIPTION_SOURCES = { anthropic: 'claude-code', openai: 'codex' };
 
-module.exports = { SOURCES, LIMIT_SOURCES };
+module.exports = { SOURCES, LIMIT_SOURCES, SUBSCRIPTION_SOURCES };

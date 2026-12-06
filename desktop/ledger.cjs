@@ -13,9 +13,8 @@ const FORECAST_DAYS = 56;
 const CALENDAR_DAYS = 182;
 const RHYTHM_DAYS = 90;
 const BLOCK = 5 * HOUR;
-const { SOURCES: LIST, LIMIT_SOURCES } = require("./sources.cjs");
+const { SOURCES: LIST, LIMIT_SOURCES, SUBSCRIPTION_SOURCES: SUBSCRIPTION } = require("./sources.cjs");
 const SOURCES = [...LIST.map(source => source.id), "relay"];
-const SUBSCRIPTION = { anthropic: "claude-code", openai: "codex" };
 // A row without its own client is named after the source's first tool.
 const SOURCE_NAMES = { ...Object.fromEntries(LIST.map(({ id, name }) => [id, name.split(",")[0]])), relay: "Relay" };
 const LIMIT_ORIGINS = ["log", "statusline", "claude-cache", "claude-app", "codex-check"];
@@ -237,8 +236,8 @@ function mergeUnseatedPlanAccounts(seatSpend, seatMeta, planRows) {
 }
 
 function buildPlanAccounts(db, thirty, planRows) {
-  const providerOfSource = { "claude-code": "anthropic", codex: "openai" };
-  const sourceToLimit = { "claude-code": "claude", codex: "codex" };
+  const providerOfSource = Object.fromEntries(Object.entries(SUBSCRIPTION).map(([provider, source]) => [source, provider]));
+  const sourceToLimit = Object.fromEntries(Object.entries(LIMIT_SOURCES).map(([limit, source]) => [source, limit]));
   const seatMeta = new Map(db.prepare("SELECT seat, source, account, label, org_name AS orgName, seat_tier AS seatTier FROM seats").all()
     .map(row => [row.source + "\n" + row.seat, row]));
   const seatSpend = new Map();
@@ -953,6 +952,7 @@ function openLedger(filename) {
       plans,
       planAccounts,
       limitSources: LIMIT_SOURCES,
+      planSources: SUBSCRIPTION,
       providerUsage: providerUsage(db, range),
       limits,
       limitHistory: limitHistory(midnight(addDays(today, 1 - HISTORY_DAYS)), nowMs, localDay, midnight),
