@@ -37,7 +37,7 @@ test("extra account checks require independent consent and discard revoked answe
   const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
   const runner = between(main, "function codexFolderIdentity(", "\n// A symlinked folder");
   const handler = between(main, '  handler("set-codex-folder-check"', '  handler("add-folder"');
-  const remove = between(main, '  handler("remove-folder"', '  // The host is checked');
+  const remove = between(main, '  handler("remove-folder"', '  // Only the path comes back.');
   let clockNow = Date.now();
   class Clock extends Date { static now() { return clockNow; } }
   const context = { ledger, createHash, join, resolve, statSync, realpathSync, AbortController, AbortSignal, Date: Clock, Map, homes,
