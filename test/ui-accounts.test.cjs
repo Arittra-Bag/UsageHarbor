@@ -604,3 +604,32 @@ test("a server row's last sync counts up on the 30 s tick, in place, so focus st
   assert.equal(time.textContent, "2 minutes ago");
   assert.equal(row(), before, "the row is not redrawn");
 });
+
+test("a retried connection test keeps the last error and steps on screen until its own result replaces them", async () => {
+  const { get, harbor } = load();
+  const tests = [];
+  harbor.addServer = host => new Promise(done => tests.push({ host, done }));
+  get("server-form").reset = () => {};
+  const host = get("server-host");
+  host.value = "box";
+  const submit = () => get("server-form").listeners.submit[0]({ preventDefault() {} });
+  const settle = () => new Promise(done => setTimeout(done));
+  const refused = { error: "The server refused the connection.", steps: [{ text: "Check the address." }, { text: "Press Test connection again." }] };
+
+  void submit();
+  tests[0].done(refused);
+  await settle();
+  const steps = get("server-steps").children;
+  assert.deepEqual([get("server-error").textContent, steps.length], [refused.error, 2]);
+  // While the retry runs, nothing shrinks.
+  void submit();
+  assert.deepEqual([get("server-error").textContent, get("server-steps").children, get("server-steps").hidden], [refused.error, steps, false]);
+  tests[1].done({ error: "No server with that name was found.", steps: [{ text: "Check the address." }] });
+  await settle();
+  assert.deepEqual([get("server-error").textContent, get("server-steps").children.length], ["No server with that name was found.", 1]);
+  // A pass clears them.
+  void submit();
+  tests[2].done({ id: "box", host: "box" });
+  await settle();
+  assert.deepEqual([get("server-error").textContent, get("server-steps").children.length, get("server-steps").hidden], ["", 0, true]);
+});

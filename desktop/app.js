@@ -2553,8 +2553,8 @@ get("server-form").addEventListener("submit", async event => {
   event.preventDefault();
   const button = get("server-add");
   const host = get("server-host").value.trim();
-  text("server-error", "");
-  showServerSteps(null);
+  // The last result stays, marked busy, until this one replaces it, so the card does not shrink and grow back.
+  for (const id of ["server-error", "server-steps"]) get(id).setAttribute("aria-busy", "true");
   button.disabled = true;
   serverTesting = true;
   button.textContent = "Testing…";
@@ -2562,9 +2562,9 @@ get("server-form").addEventListener("submit", async event => {
   let added = null;
   try {
     const result = await harbor.addServer(host, serverKey);
+    text("server-error", result.error ?? "");
+    showServerSteps(result.steps);
     if (result.error) {
-      text("server-error", result.error);
-      showServerSteps(result.steps);
       say("");
     } else {
       added = result.id;
@@ -2577,8 +2577,10 @@ get("server-form").addEventListener("submit", async event => {
     }
   } catch (error) {
     text("server-error", errorText(error));
+    showServerSteps(null);
     say("");
   }
+  for (const id of ["server-error", "server-steps"]) get(id).removeAttribute("aria-busy");
   serverTesting = false;
   button.textContent = "Test connection";
   button.disabled = !get("server-host").value.trim();
