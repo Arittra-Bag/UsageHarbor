@@ -36,3 +36,11 @@ test("phone page renders untrusted values as text in three sections", async t =>
   assert.match(nodes.today.textContent, /today/);
   assert.match(nodes.monthly.textContent, /month/);
 });
+
+test("phone switch describes shared limits, totals and unencrypted connection", () => {
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "../desktop/index.html"), "utf8");
+  const label = html.match(/<label class="line">[^\n]*id="phone-view"[^\n]*<\/label>/)?.[0] ?? "";
+  assert.match(label, /individual limit readings/i);
+  assert.match(label, /today(?:'s)? and (?:this )?month/i);
+  assert.match(label, /unencrypted/i);
+});
