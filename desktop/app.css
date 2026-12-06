@@ -594,4 +594,4 @@ label.line { cursor: pointer; }
 .whats-new-head h2 { margin-top: 2px; }
 .whats-new .list > li { padding: 12px 0; }
 .whats-new .actions .btn { min-width: 104px; justify-content: center; }
-.whats-new a.btn { text-decoration: none; }
+.whats-new a.btn { display: inline-flex; align-items: center; text-decoration: none; }
