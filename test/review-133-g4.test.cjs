@@ -12,6 +12,7 @@ const { writeDeviceSnapshot, deviceHash } = require("../desktop/sync.cjs");
 const { formatJsonSummary, formatMarkdownSummary } = require("../desktop/export.cjs");
 const { openLedger } = require("../desktop/ledger.cjs");
 const { weeklyDigestFilename } = require("../desktop/export.cjs");
+const { settingsSaver } = require("./weekly-digest-test-support.cjs");
 
 const posix = { skip: process.platform === "win32" && "symlinks need extra rights on Windows" };
 const sha = text => createHash("sha256").update(text).digest("hex");
@@ -203,51 +204,100 @@ test("the weekly digest still saves in a folder without hard links and never rep
   assert.equal(fs.readFileSync(file, "utf8"), "preserve me");
 });
 
-test("a weekly digest cut off in a folder without hard links is finished on the next save", t => {
+function digestSetup(t) {
   const dir = root(t), folder = join(dir, "reports");
   fs.mkdirSync(folder);
   const ledger = openLedger(join(dir, "usage.sqlite"));
   ledger.insert([{ source: "codex", at: new Date(2026, 2, 4, 12).toISOString(), input: 42 }]);
   ledger.close();
+  const now = new Date(2026, 2, 11, 12), name = weeklyDigestFilename(now);
+  const settings = { digestAuto: true, digestFolder: folder };
+  // The full digest text, taken from a clean save in a scratch folder.
+  const scratch = join(dir, "scratch");
+  fs.mkdirSync(scratch);
+  require("../desktop/weekly-digest.cjs").saveWeeklyDigest(dir, { digestAuto: true, digestFolder: scratch }, now);
+  const text = fs.readFileSync(join(scratch, name));
+  return { dir, folder, now, name, settings, text, file: join(folder, name), temporary: join(folder, `.${name}.usage-harbor.tmp`) };
+}
+
+function withoutLinks() {
   const id = require.resolve("../desktop/weekly-digest.cjs"), link = fs.linkSync;
   delete require.cache[id];
   fs.linkSync = () => { throw Object.assign(new Error("not supported"), { code: "ENOTSUP" }); };
-  let saveWeeklyDigest;
-  try { ({ saveWeeklyDigest } = require(id)); } finally { fs.linkSync = link; delete require.cache[id]; }
-  const now = new Date(2026, 2, 11, 12), name = weeklyDigestFilename(now), file = join(folder, name), marker = join(folder, `.${name}.partial`);
-  const owned = size => { const { dev, ino } = fs.lstatSync(file, { bigint: true }); fs.writeFileSync(marker, JSON.stringify({ dev: String(dev), ino: String(ino), size })); };
-  // What a stop mid-write leaves: a truncated digest and the marker that names it.
-  fs.writeFileSync(file, "# Usage Harbor weekly");
-  owned(4096);
-  assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), true);
-  assert.match(fs.readFileSync(file, "utf8"), /Input tokens: 42/);
+  try { return require(id).saveWeeklyDigest; } finally { fs.linkSync = link; delete require.cache[id]; }
+}
+
+test("a save stopped after its temporary file is written still publishes the digest next time", t => {
+  const { dir, folder, now, name, settings, text, file, temporary } = digestSetup(t);
+  const { saveWeeklyDigest } = require("../desktop/weekly-digest.cjs");
+  const notes = join(folder, "notes.md"), unrelated = Buffer.from("someone else's notes\n");
+  fs.writeFileSync(notes, unrelated);
+  // What a stop between the temporary write and the publish leaves behind.
+  fs.writeFileSync(temporary, text);
+  assert.equal(saveWeeklyDigest(dir, settings, now), true);
+  assert.deepEqual(fs.readFileSync(file), text);
+  assert.deepEqual(fs.readFileSync(notes), unrelated);
+  assert.deepEqual(fs.readdirSync(folder).sort(), [name, "notes.md"].sort());
+});
+
+test("a leftover temporary digest is cleaned up and never removes another file at the digest name", t => {
+  const { dir, folder, now, name, settings, text, file, temporary } = digestSetup(t);
+  const { saveWeeklyDigest } = require("../desktop/weekly-digest.cjs");
+  const unrelated = Buffer.from("# Usage Harbor weekly digest, edited by hand\n");
+  fs.writeFileSync(file, unrelated);
+  fs.writeFileSync(temporary, text);
+  assert.equal(saveWeeklyDigest(dir, settings, now), false);
+  assert.deepEqual(fs.readFileSync(file), unrelated);
   assert.deepEqual(fs.readdirSync(folder), [name]);
-  // A complete digest left with its marker stays as it is.
-  const complete = fs.readFileSync(file, "utf8");
-  owned(Buffer.byteLength(complete));
-  assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), false);
-  assert.equal(fs.readFileSync(file, "utf8"), complete);
+  // A temporary file cut off before its end never counts as proof that the digest is ours.
+  fs.unlinkSync(file);
+  fs.writeFileSync(file, "");
+  fs.writeFileSync(temporary, text.subarray(0, 20));
+  assert.equal(saveWeeklyDigest(dir, settings, now), false);
+  assert.equal(fs.readFileSync(file, "utf8"), "");
   assert.deepEqual(fs.readdirSync(folder), [name]);
 });
 
-test("a weekly digest marker never removes a file the save did not create", t => {
-  const dir = root(t), folder = join(dir, "reports");
-  fs.mkdirSync(folder);
-  const { saveWeeklyDigest } = require("../desktop/weekly-digest.cjs");
-  const now = new Date(2026, 2, 11, 12), name = weeklyDigestFilename(now), file = join(folder, name), marker = join(folder, `.${name}.partial`);
+test("a copy cut off in a folder without hard links is finished on the next save", t => {
+  const { dir, folder, now, name, settings, text, file, temporary } = digestSetup(t);
+  const saveWeeklyDigest = withoutLinks();
+  assert.equal(saveWeeklyDigest(dir, settings, now), true);
+  assert.deepEqual(fs.readFileSync(file), text);
+  assert.deepEqual(fs.readdirSync(folder), [name]);
+  // A stop right after the digest was created, then a stop part way through the copy.
+  for (const part of [text.subarray(0, 0), text.subarray(0, 20)]) {
+    fs.writeFileSync(file, part);
+    fs.writeFileSync(temporary, text);
+    assert.equal(saveWeeklyDigest(dir, settings, now), true);
+    assert.deepEqual(fs.readFileSync(file), text);
+    assert.deepEqual(fs.readdirSync(folder), [name]);
+  }
+  // A whole copy left with its temporary file stays as it is.
+  fs.writeFileSync(temporary, text);
+  assert.equal(saveWeeklyDigest(dir, settings, now), false);
+  assert.deepEqual(fs.readFileSync(file), text);
+  assert.deepEqual(fs.readdirSync(folder), [name]);
+  // Another file at the digest name is never treated as a cut off copy.
   const unrelated = Buffer.from("someone else's notes\n");
-  // A stop right after the marker was made, then another writer takes the digest name.
-  fs.writeFileSync(marker, "");
   fs.writeFileSync(file, unrelated);
-  assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), false);
+  fs.writeFileSync(temporary, text);
+  assert.equal(saveWeeklyDigest(dir, settings, now), false);
   assert.deepEqual(fs.readFileSync(file), unrelated);
   assert.deepEqual(fs.readdirSync(folder), [name]);
-  // A marker that names a different file leaves this one alone too.
-  const other = join(folder, "other.md");
-  fs.writeFileSync(other, "x");
-  const { dev, ino } = fs.lstatSync(other, { bigint: true });
-  fs.writeFileSync(marker, JSON.stringify({ dev: String(dev), ino: String(ino), size: 4096 }));
-  assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), false);
-  assert.deepEqual(fs.readFileSync(file), unrelated);
-  assert.deepEqual(fs.readdirSync(folder).sort(), [name, "other.md"].sort());
+});
+
+test("the pending digest stays pending when a save wrote no digest", async t => {
+  const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "harbor-r133-g4-"))), home = join(dir, "home"), folder = join(dir, "reports");
+  let cleanup = () => {};
+  // The app's ledger closes before its folder goes, or Windows cannot remove it.
+  t.after(() => { cleanup(); fs.rmSync(dir, { recursive: true, force: true }); });
+  fs.mkdirSync(home); fs.mkdirSync(folder);
+  const file = join(folder, weeklyDigestFilename());
+  fs.writeFileSync(file, "someone else's file");
+  const call = await settingsSaver(dir, home, fn => { cleanup = fn; }, { settings: { digestAuto: true, digestFolder: folder } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fs.readFileSync(file, "utf8"), "someone else's file");
+  fs.unlinkSync(file);
+  await call.importNow();
+  assert.match(fs.readFileSync(file, "utf8"), /Usage Harbor weekly digest/);
 });

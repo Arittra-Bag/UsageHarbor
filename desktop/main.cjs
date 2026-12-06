@@ -436,7 +436,8 @@ function runImporter(only) {
     if (settings.syncFolder) syncFolderNow();
     if (pendingDigest && settings.digestAuto === true && settings.digestFolder === pendingDigest.folder
         && !summary.sources.some(source => source.error)) {
-      try { saveWeeklyDigest(directory, settings, pendingDigest.now); pendingDigest = null; digestError = null; } catch {
+      // A save that wrote no digest keeps it pending, so the next clean import tries again.
+      try { if (saveWeeklyDigest(directory, settings, pendingDigest.now)) pendingDigest = null; digestError = null; } catch {
         digestError = "Could not save the weekly digest. Check the folder and its permissions.";
       }
     }
