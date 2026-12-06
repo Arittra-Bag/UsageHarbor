@@ -14,4 +14,4 @@ The extension runs the existing CLI limits JSON command periodically and shows t
 
 ## Consequences
 
-The CLI must be available on the editor's PATH. The extension inherits the CLI's local data and freshness limits and makes no network requests.
+The extension discovers the CLI in common install locations or uses a user-provided path. The refresh interval is configurable. The extension inherits the CLI's local data and freshness limits and makes no network requests.

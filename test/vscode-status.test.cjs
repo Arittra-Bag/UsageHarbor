@@ -36,19 +36,24 @@ test("distinguishes missing, unlimited, estimated and stale data", () => {
 });
 
 const { start } = require("../extensions/vscode/extension.cjs");
+function editor(item) {
+  return { window: { createStatusBarItem: () => item }, StatusBarAlignment: { Right: 1 },
+    workspace: { getConfiguration: () => ({ get: (key) => key === "refresh" ? 3 : "" }), onDidChangeConfiguration: () => ({ dispose() {} }) },
+    commands: { registerCommand: () => ({ dispose() {} }), executeCommand() {} } };
+}
 test("activation launches a fixed command on each platform and handles refresh, errors and disposal", () => {
   for (const platform of ["win32", "darwin"]) {
     const calls = [], context = { subscriptions: [] };
     const item = { show() { this.shown = true; }, dispose() {} };
-    const vscode = { window: { createStatusBarItem: () => item }, StatusBarAlignment: { Right: 1 } };
+    const vscode = editor(item);
     let tick, cleared;
     const timers = { setInterval(fn, ms) { tick = fn; assert.equal(ms, 180000); return 7; }, clearInterval(id) { cleared = id; } };
-    start(context, vscode, (...args) => { calls.push(args); return { kill() {} }; }, platform, timers);
+    start(context, vscode, (...args) => { calls.push(args); return { kill() {} }; }, platform, timers, () => platform === "win32" ? "C:\\bin\\usage-harbor.cmd" : "/bin/usage-harbor");
     assert.equal(item.shown, true);
     assert.equal(item.text, "Usage: loading");
     assert.deepEqual(calls[0].slice(0, 3), platform === "win32"
-      ? ["cmd.exe", ["/d", "/s", "/c", "usage-harbor limits --json"], { timeout: 30000, maxBuffer: 1048576 }]
-      : ["usage-harbor", ["limits", "--json"], { timeout: 30000, maxBuffer: 1048576 }]);
+      ? ["cmd.exe", ["/d", "/s", "/c", '""C:\\bin\\usage-harbor.cmd" limits --json"'], { timeout: 30000, maxBuffer: 1048576 }]
+      : ["/bin/usage-harbor", ["limits", "--json"], { timeout: 30000, maxBuffer: 1048576 }]);
     tick();
     assert.equal(calls.length, 1);
     calls[0][3](null, JSON.stringify([row]));
@@ -72,14 +77,14 @@ test("activation launches a fixed command on each platform and handles refresh, 
 test("disposal kills a pending command and ignores its late callback", () => {
   const context = { subscriptions: [] };
   const item = { show() {}, dispose() {} };
-  const vscode = { window: { createStatusBarItem: () => item }, StatusBarAlignment: { Right: 1 } };
+  const vscode = editor(item);
   let callback, tick, cleared = 0, killed = 0, launches = 0;
   const timers = { setInterval(fn) { tick = fn; return 7; }, clearInterval(id) { assert.equal(id, 7); cleared++; } };
   start(context, vscode, (command, args, options, done) => {
     callback = done;
     launches++;
     return { kill() { killed++; } };
-  }, "darwin", timers);
+  }, "darwin", timers, () => "/bin/usage-harbor");
   context.subscriptions[1].dispose();
   assert.equal(killed, 1);
   assert.equal(cleared, 1);
