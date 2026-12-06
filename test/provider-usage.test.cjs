@@ -41,7 +41,8 @@ test("provider summary names the tightest account and never pools percentages", 
   const provider = stub.get("limit-list").children[0];
   const labels = provider.children.map(node => String(node.textContent));
   assert.ok(labels.some(label => /Tightest known: Two.*70% of limit used.*Runs out/.test(label)));
-  assert.ok(labels.some(label => /Logged tokens.*1,200.*Cost.*\$1.25.*Plan spend.*\$20.00\/month/.test(label)));
+  const tokens = new Intl.NumberFormat().format(1200).replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  assert.ok(labels.some(label => new RegExp(`Logged tokens.*${tokens}.*Cost.*\\$1.25.*Plan spend.*\\$20.00\\/month`).test(label)));
   assert.ok(labels.some(label => /unreported cache counts as zero.*cost is an estimate/.test(label)));
   assert.ok(!labels.some(label => /pooled.*%|%.*pooled/i.test(label)));
   const textNodes = node => typeof node === "string" ? [node] : [node.textContent, ...node.children.flatMap(textNodes)];
@@ -208,10 +209,11 @@ test("provider totals retain stored speed and location prices", t => {
   const dir = fs.mkdtempSync(join(tmpdir(), "harbor-provider-multiplier-"));
   const ledger = openLedger(join(dir, "ledger.sqlite"));
   t.after(() => { ledger.close(); fs.rmSync(dir, { recursive: true, force: true }); });
-  ledger.setPricer(createPricer());
-  const row = { at: "2026-11-30T12:00:00Z", model: "gpt-4o-mini", input: 100, cached: 0, cacheWrite: 0, cacheWrite1h: 0, output: 20 };
+  // Distinct multipliers, so a stored cost at the base price would fail.
+  ledger.setPricer(createPricer({ catalog: { models: { "fixture-model": { input: 1, output: 1, fast: 2, us: 3 } } } }));
+  const row = { at: "2026-11-30T12:00:00Z", model: "fixture-model", input: 1000000, cached: 0, cacheWrite: 0, cacheWrite1h: 0, output: 0 };
   ledger.insert([{ ...row, source: "codex", extId: "fast", speed: "fast" }, { ...row, source: "claude-code", extId: "us", geo: "us" }]);
   const usage = ledger.report({ now: new Date("2026-11-30T13:00:00Z"), days: 1, timeZone: "UTC" }).providerUsage;
-  assert.equal(usage.codex.cost, 0.000027);
-  assert.equal(usage["claude-code"].cost, 0.000027);
+  assert.equal(usage.codex.cost, 2);
+  assert.equal(usage["claude-code"].cost, 3);
 });

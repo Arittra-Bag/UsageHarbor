@@ -24,10 +24,13 @@ function formatLimits(rows, now = Date.now()) {
   const qualifiers = [rows.some(stale) ? "stale" : null, unknown ? "freshness unknown" : null, missing ? "incomplete" : null].filter(Boolean);
   if (!finite.length) return rows.length && !missing
     ? { text: `Usage: unlimited${qualifiers.length ? " (" + qualifiers.join(", ") + ")" : ""}`, tooltip: "All reported limits are unlimited." }
-    : { text: "Usage: unavailable", tooltip: "No usable limit reading is available." };
+    : rows.some(row => row.kind === "estimate")
+      ? { text: "Usage: unavailable (estimate)", tooltip: "Only an estimate is known, and it has no percentage." }
+      : { text: "Usage: unavailable", tooltip: "No usable limit reading is available." };
   const row = finite.reduce((a, b) => b.usedPercent > a.usedPercent ? b : a);
   const at = Date.parse(row.readAt);
   if (row.kind === "estimate") qualifiers.unshift("estimate");
+  if (row.unverified === true) qualifiers.push("account unknown");
   const identity = [row.provider, row.account, row.window].filter(value => typeof value === "string" && value).join(" / ");
   return { text: `Usage: ${row.usedPercent}%${qualifiers.length ? " (" + qualifiers.join(", ") + ")" : ""}`, tooltip: [identity || "Limit", Number.isFinite(at) ? `Read ${new Date(at).toISOString()}` : "Reading time unavailable", ...qualifiers].join(" · ") };
 }

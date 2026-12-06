@@ -250,6 +250,7 @@ const SAY = {
   noSsh: 'ssh was not found on this computer. Install OpenSSH, then sync again.',
   noSshTest: 'ssh was not found on this computer. Install OpenSSH, then press Test connection again.',
   port: 'A port needs a Host entry with Port in ~/.ssh/config. Add one and type its name.',
+  printed: 'The server printed text when ssh logged in. A sync would read it as part of the files and fail. A message printed by its shell profile can cause this.',
 };
 
 // test is true for Test connection, so the words say what to press next there.
@@ -303,6 +304,9 @@ function steps(message, { host, key, row = false, platform = process.platform })
       { text: 'ssh takes the port separately.' },
       { text: 'Add a Host entry with HostName and Port to your ssh config.' },
       { text: 'Type that Host name here.' }];
+    case 'printed': return [
+      { text: 'In a terminal, run this. It must print nothing.', command: `ssh ${keyArgs}${host} true` },
+      { text: 'On the server, make the shell profile, such as ~/.bashrc, print only in an interactive shell.' }, again];
     case 'tools': return [
       { text: 'The server\'s find or tar lacks options a sync needs. A BusyBox system, such as Alpine, has this.' },
       { text: 'Install GNU tar and findutils on the server.' }, again];
@@ -357,8 +361,11 @@ function sync({ host, key, dir, since, ssh = systemSsh(), signal, now = Date.now
 // with nothing, or rejects with the sentence steps() reads.
 function probe({ host, key, ssh = systemSsh(), signal, limit = 30000 }) {
   return new Promise((resolve, reject) => {
-    const child = spawn(ssh, [...sshArgs(host, null, key).slice(0, -1), PROBE], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, signal });
+    const child = spawn(ssh, [...sshArgs(host, null, key).slice(0, -1), PROBE], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal });
     let timedOut = false;
+    // PROBE prints nothing, so any output came from the login and would come before a sync's archive too.
+    let printed = false;
+    child.stdout.on('data', () => { printed = true; });
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, limit);
     let stderr = '';
     child.stderr.on('data', (chunk) => { if (stderr.length < 8192) stderr += chunk; });
@@ -369,8 +376,8 @@ function probe({ host, key, ssh = systemSsh(), signal, limit = 30000 }) {
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (code === 0) resolve();
-      else reject(new Error(timedOut ? SAY.timeout : explain(stderr, code, true)));
+      if (code === 0 && !printed) resolve();
+      else reject(new Error(timedOut ? SAY.timeout : code === 0 ? SAY.printed : explain(stderr, code, true)));
     });
   });
 }

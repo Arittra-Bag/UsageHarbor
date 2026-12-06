@@ -189,6 +189,8 @@ test("recent sources exclude future calls without hiding an earlier recent call"
       { source: "claude-code", at: new Date(now + day).toISOString(), endpoint: "x", status: 200, input: 1 },
       { source: "copilot-chat", at: new Date(now - 7 * day).toISOString(), endpoint: "x", status: 200, input: 1 },
       { source: "copilot", at: new Date(now - 7 * day - 1).toISOString(), endpoint: "x", status: 200, input: 1 },
+      // Only a future call names copilot inside the window's sources, so a missing upper bound shows up here.
+      { source: "copilot", at: new Date(now + day).toISOString(), endpoint: "x", status: 200, input: 1 },
     ]);
     const sources = ledger.recentSources(new Date(now - 7 * day).toISOString(), new Date(now).toISOString());
     assert.deepEqual(sources.map(row => row.source).sort(), ["claude-code", "copilot-chat"]);

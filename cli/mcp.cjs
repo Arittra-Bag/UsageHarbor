@@ -57,7 +57,8 @@ function report(name, args, db) {
   if (name === "limits") return query.limits(db, {}).map(row => ({
     provider: Object.hasOwn(LIMIT_SOURCES, row.provider) ? row.provider : null,
     window: typeof row.window === "string" && (/^\d+(?:\.\d+)? hour$/.test(row.window) || ["weekly", "premium requests"].includes(row.window)) ? row.window : null,
-    usedPercent: number(row.usedPercent), used: number(row.used), entitlement: number(row.entitlement), unlimited: row.unlimited === true, resetsAt: safeTime(row.resetsAt), readAt: safeTime(row.readAt), runOutAt: safeTime(row.runOutAt)
+    usedPercent: number(row.usedPercent), used: number(row.used), entitlement: number(row.entitlement), unlimited: row.unlimited === true, resetsAt: safeTime(row.resetsAt), readAt: safeTime(row.readAt), runOutAt: safeTime(row.runOutAt),
+    kind: ["actual", "estimate"].includes(row.kind) ? row.kind : null, usedSince: row.usedSince === true, unverified: row.unverified === true
   }));
   const today = day(new Date());
   const rows = query.daily(db, name === "usage_today" ? { since: today, until: today } : args).map(safeUsage);

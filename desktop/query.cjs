@@ -124,6 +124,8 @@ function limitRow(provider, account, reading, window, now) {
     used: window.used ?? null, entitlement: window.entitlement ?? null, unlimited: window.unlimited ?? false,
     ageMs: reading.observedAt ? Math.max(0, now.getTime() - Date.parse(reading.observedAt)) : null,
     runOutAt: reading.usedSince ? null : window.runOutAt,
+    // A folder log with no verified account. Verified readings carry no such key.
+    ...(reading.unverified ? { unverified: true } : {}),
   };
 }
 function limits(db, { now = new Date() } = {}) {

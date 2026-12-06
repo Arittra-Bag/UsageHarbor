@@ -883,6 +883,9 @@ test("the server wiring", async t => {
 
   const key = join(root, "keys", "id_test");
   put(key, "not a real key");
+  // The key as one shell word, by the quoting rule in remote.cjs, so a temp path with a space still matches.
+  const keyWord = process.platform === "win32" ? (/^[\w@%+=:,.\\/~-]+$/.test(key) ? key : `"${key}"`)
+    : (/^[\w@%+=:,./~-]+$/.test(key) ? key : `'${key.replace(/'/g, "'\\''")}'`);
 
   await t.test("only the key file the dialog chose goes to a test, never another path the window sends", async () => {
     const other = join(root, "keys", "id_other");
@@ -904,7 +907,7 @@ test("the server wiring", async t => {
     const before = syncs.length;
     const result = await call("add-server", "me@nokey", key);
     assert.equal(result.error, probeFail);
-    assert.equal(result.steps[0].command, `ssh -i ${key} me@nokey true`);
+    assert.equal(result.steps[0].command, `ssh -i ${keyWord} me@nokey true`);
     assert.deepEqual([saved("me@nokey"), syncs.length], [undefined, before]);
     // A bad key path is refused before any test runs.
     const tested = probes.length;
@@ -927,7 +930,7 @@ test("the server wiring", async t => {
     syncs.at(-1).reject(new Error(realRemote.explain("Permission denied (publickey).", 255)));
     await settle();
     const row = (await call("state", 30)).servers.find(server => server.host === "keyed");
-    assert.equal(row.steps[0].command, `ssh -i ${key} keyed true`);
+    assert.equal(row.steps[0].command, `ssh -i ${keyWord} keyed true`);
     assert.match(row.steps.at(-1).text, /Remove this server/);
     // A server added without a key is saved as before, with no key field.
     await call("add-server", "plain");

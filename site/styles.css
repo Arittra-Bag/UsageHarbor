@@ -192,7 +192,8 @@
 }
 
 *, *::before, *::after { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+/* Section links land below the sticky header, which wraps to two rows on narrow screens. */
+html { scroll-behavior: smooth; scroll-padding-top: 64px; }
 body {
   margin: 0;
   background: var(--paper);
@@ -206,6 +207,8 @@ a:focus-visible, button:focus-visible {
   outline: 2px solid var(--harbor);
   outline-offset: 2px;
 }
+/* On the dark command surfaces the ring takes the code accent and stays inside, so it never sits on the light page. */
+.cmd button:focus-visible, .terminal button:focus-visible { outline-color: var(--code-accent); outline-offset: -4px; }
 code, pre, .mono { font-family: var(--mono); }
 code { font-size: 0.88em; color: var(--ink); }
 h1, h2, h3, p, figure, dl, dd, ul, ol { margin: 0; }
@@ -1008,6 +1011,7 @@ img { display: block; max-width: 100%; height: auto; }
 }
 
 @media (max-width: 960px) {
+  html { scroll-padding-top: 112px; }
   .hero-grid { grid-template-columns: 1fr; padding-block: 36px 44px; }
 }
 

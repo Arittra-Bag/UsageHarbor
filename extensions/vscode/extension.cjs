@@ -9,7 +9,7 @@ function absolute(file, platform) {
   return (platform === "win32" ? path.win32 : path.posix).isAbsolute(file) && (platform !== "win32" || /^(?:[a-z]:[\\/]|\\\\\?\\[a-z]:\\)/i.test(file));
 }
 
-function findCli({ configured = "", env = process.env, platform = process.platform, home = env.HOME || env.USERPROFILE || os.homedir(), brewDirs = ["/opt/homebrew/bin", "/usr/local/bin"] } = {}) {
+function findCli({ configured = "", env = process.env, platform = process.platform, home = env.HOME || env.USERPROFILE || os.homedir(), brewDirs = ["/opt/homebrew/bin", "/usr/local/bin", "/home/linuxbrew/.linuxbrew/bin"] } = {}) {
   const paths = platform === "win32" ? path.win32 : path.posix;
   const names = platform === "win32" ? ["usage-harbor.cmd", "usage-harbor.exe"] : ["usage-harbor"];
   function executable(file) {
@@ -55,7 +55,8 @@ function start(context, vscode, run = execFile, platform = process.platform, tim
     const command = windowsScript ? path.win32.join(env.SystemRoot || env.SYSTEMROOT || "", "System32", "cmd.exe") : cli;
     if (!absolute(command, platform) || (windowsScript && /["%!\r\n&|<>^]/.test(command))) { running = false; missingCli(); return; }
     const args = windowsScript ? ["/d", "/s", "/c", `""${cli}" limits --json"`] : ["limits", "--json"];
-    child = run(command, args, { timeout: 30000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
+    // cmd.exe does not read the backslash escapes Node adds around inner quotes, so a script's command line goes verbatim.
+    child = run(command, args, { timeout: 30000, maxBuffer: 1024 * 1024, ...(windowsScript ? { windowsVerbatimArguments: true, argv0: `"${command}"` } : {}) }, (error, stdout) => {
       if (disposed || current !== generation) return;
       running = false;
       child = undefined;

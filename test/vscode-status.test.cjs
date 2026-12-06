@@ -52,7 +52,7 @@ test("activation launches a fixed command on each platform and handles refresh, 
     assert.equal(item.shown, true);
     assert.equal(item.text, "Usage: loading");
     assert.deepEqual(calls[0].slice(0, 3), platform === "win32"
-      ? ["C:\\Windows\\System32\\cmd.exe", ["/d", "/s", "/c", '""C:\\bin\\usage-harbor.cmd" limits --json"'], { timeout: 30000, maxBuffer: 1048576 }]
+      ? ["C:\\Windows\\System32\\cmd.exe", ["/d", "/s", "/c", '""C:\\bin\\usage-harbor.cmd" limits --json"'], { timeout: 30000, maxBuffer: 1048576, windowsVerbatimArguments: true, argv0: '"C:\\Windows\\System32\\cmd.exe"' }]
       : ["/bin/usage-harbor", ["limits", "--json"], { timeout: 30000, maxBuffer: 1048576 }]);
     tick();
     assert.equal(calls.length, 1);
