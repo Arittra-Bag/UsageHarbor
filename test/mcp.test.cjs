@@ -228,3 +228,14 @@ test("returns plain errors for missing or outdated ledgers while keeping interna
   assert.equal(secretOut[1].result.content[0].text, "Unable to read the ledger.");
   assert.doesNotMatch(secretRes.stdout, /\/Users\/secret/);
 });
+
+test("tool descriptions document null models and unidentifiedModelRows", t => {
+  const dir = mkdtempSync(join(tmpdir(), "mcp-docs-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const rows = run(dir, [initialize, initialized, request(2, "tools/list", {})]);
+  const list = rows[1].result.tools;
+  for (const name of ["usage_range", "top_models"]) {
+    const tool = list.find(item => item.name === name);
+    assert.match(tool.description, /bundled price list.*null.*unidentifiedModelRows/);
+  }
+});

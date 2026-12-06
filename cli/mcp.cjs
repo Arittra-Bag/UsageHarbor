@@ -7,8 +7,8 @@ const { version } = require("../package.json");
 const tools = [
   { name: "limits", description: "Current limit readings without account labels.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
   { name: "usage_today", description: "Usage for the current local day.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
-  { name: "usage_range", description: "Daily usage for an inclusive local date range.", inputSchema: { type: "object", properties: { since: { type: "string", format: "date" }, until: { type: "string", format: "date" } }, required: ["since", "until"], additionalProperties: false } },
-  { name: "top_models", description: "Usage by model for an inclusive local date range.", inputSchema: { type: "object", properties: { since: { type: "string", format: "date" }, until: { type: "string", format: "date" } }, required: ["since", "until"], additionalProperties: false } }
+  { name: "usage_range", description: "Daily usage for an inclusive local date range. Models outside the bundled price list show as null and are counted in unidentifiedModelRows.", inputSchema: { type: "object", properties: { since: { type: "string", format: "date" }, until: { type: "string", format: "date" } }, required: ["since", "until"], additionalProperties: false } },
+  { name: "top_models", description: "Usage by model for an inclusive local date range. Models outside the bundled price list show as null and are counted in unidentifiedModelRows.", inputSchema: { type: "object", properties: { since: { type: "string", format: "date" }, until: { type: "string", format: "date" } }, required: ["since", "until"], additionalProperties: false } }
 ];
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const keys = (value, allowed) => object(value) && Object.keys(value).every(key => allowed.includes(key));
