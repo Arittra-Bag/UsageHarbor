@@ -2522,7 +2522,9 @@ function showServerSteps(steps) {
   get("server-steps").replaceChildren(...stepItems(steps ?? [], "server-step"));
   get("server-steps").hidden = !steps?.length;
 }
-get("server-host").addEventListener("input", event => { get("server-add").disabled = !event.target.value.trim(); });
+// True while a test runs, so typing cannot turn Test connection back on and start a second test.
+let serverTesting = false;
+get("server-host").addEventListener("input", event => { get("server-add").disabled = serverTesting || !event.target.value.trim(); });
 get("server-key").addEventListener("click", async () => {
   try {
     const key = await harbor.chooseKeyFile();
@@ -2549,6 +2551,7 @@ get("server-form").addEventListener("submit", async event => {
   text("server-error", "");
   showServerSteps(null);
   button.disabled = true;
+  serverTesting = true;
   button.textContent = "Testing…";
   say(`Testing the connection to ${host}…`);
   let added = null;
@@ -2560,14 +2563,18 @@ get("server-form").addEventListener("submit", async event => {
       say("");
     } else {
       added = result.id;
-      get("server-form").reset();
-      showServerKey(null);
+      // A host typed while the test ran is the next one to add, so it stays.
+      if (get("server-host").value.trim() === host) {
+        get("server-form").reset();
+        showServerKey(null);
+      }
       say(`Added ${host}. The first sync is running.`);
     }
   } catch (error) {
     text("server-error", errorText(error));
     say("");
   }
+  serverTesting = false;
   button.textContent = "Test connection";
   button.disabled = !get("server-host").value.trim();
   await refresh();

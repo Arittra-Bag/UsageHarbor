@@ -552,3 +552,31 @@ test("more-sessions, Suggestions Plan for select, and Overview Add a price link 
   assert.deepEqual(scrolled, [{ block: "center" }]);
   assert.deepEqual(focused, [["prices-card", { preventScroll: true }]]);
 });
+
+test("typing a host while a connection test runs starts no second test, and a pass keeps the new host", async () => {
+  const { get, harbor } = load();
+  const tests = [];
+  harbor.addServer = host => new Promise(done => tests.push({ host, done }));
+  let resets = 0;
+  get("server-form").reset = () => { resets++; };
+  const host = get("server-host");
+  const button = get("server-add");
+  const type = value => { host.value = value; host.listeners.input[0]({ target: host }); };
+  const submit = () => get("server-form").listeners.submit[0]({ preventDefault() {} });
+  const settle = () => new Promise(done => setTimeout(done));
+
+  type("one");
+  void submit();
+  assert.equal(button.disabled, true);
+  type("two");
+  assert.equal(button.disabled, true, "Test connection stays off while the test runs");
+  tests[0].done({ id: "one", host: "one" });
+  await settle();
+  assert.deepEqual([tests.length, host.value, resets, button.disabled], [1, "two", 0, false]);
+
+  // A pass for the host still in the box clears the form as before.
+  void submit();
+  tests[1].done({ id: "two", host: "two" });
+  await settle();
+  assert.equal(resets, 1);
+});
