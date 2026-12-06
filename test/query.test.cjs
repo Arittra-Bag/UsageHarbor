@@ -279,7 +279,7 @@ test("CLI prints usage for help and no arguments, and points unknown commands to
     const result = run(dir, args);
     assert.equal(result.status, 0, result.stderr);
     assert.equal(result.stderr, "");
-    for (const token of ["daily", "monthly", "session", "limits", "--json", "--since YYYY-MM-DD", "--until YYYY-MM-DD", "--tool <id>", "USAGE_HARBOR_DATA"]) {
+    for (const token of ["daily", "monthly", "session", "limits", "digest --week [--html]", "mcp", "--json", "--since YYYY-MM-DD", "--until YYYY-MM-DD", "--tool <id>", "--week", "--html", "USAGE_HARBOR_DATA"]) {
       assert.ok(result.stdout.includes(token), `Missing ${token} for args ${JSON.stringify(args)}`);
     }
   }
