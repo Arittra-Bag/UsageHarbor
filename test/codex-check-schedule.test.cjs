@@ -295,3 +295,23 @@ test("renderAccounts disables frequency controls while account checks are off", 
   assert.equal(stub.get("codex-check-every").disabled, false);
   assert.equal(stub.get("codex-check-now").disabled, true);
 });
+
+test("the 30 second tick keeps the account check time counting up", () => {
+  const vm = require("node:vm");
+  const { page, APP } = require("./page.cjs");
+  const stub = page();
+  const ticks = [];
+  stub.window.setInterval = (fn, ms) => { ticks.push({ fn, ms }); };
+  vm.runInNewContext(APP, stub.window);
+  const start = Date.now();
+  const clock = at => vm.runInContext(`Date.now = () => ${at}`, stub.window);
+  clock(start);
+  stub.window.app.state = { accounts: [], sources: [], settings: { codexCheckEvery: "auto" },
+    codexCheck: { enabled: true, autoIntervalMs: minutes(15), lastAt: new Date(start - 21000).toISOString() } };
+  stub.window.app.render();
+  assert.equal(stub.get("codex-check-state").textContent, "Codex answered 21 seconds ago.");
+  // No new state arrives, only the clock moves on and the tick fires.
+  clock(start + 99000);
+  ticks.find(tick => tick.ms === 30000).fn();
+  assert.equal(stub.get("codex-check-state").textContent, "Codex answered 2 minutes ago.");
+});

@@ -2003,6 +2003,15 @@ function accountRow(home) {
   return item;
 }
 
+// The account check line. The 30 second tick redraws it too, so "answered … ago" keeps counting.
+function renderCodexCheckState() {
+  const check = state.codexCheck ?? {};
+  let checkState = "Off. Codex limits come from its logs.";
+  if (check.enabled && check.error) checkState = CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"];
+  else if (check.enabled) checkState = check.lastAt ? `Codex answered ${ago(check.lastAt)}.` : "Checking soon.";
+  text("codex-check-state", checkState);
+}
+
 // Every Claude Code, Codex and Gemini CLI folder found, with the account it is signed in to. The email shows here and nowhere else.
 // Redrawn only when the accounts change, so a refresh never takes keyboard focus off Add.
 let accountsKey = null;
@@ -2019,10 +2028,7 @@ function renderAccounts() {
   const checksOn = Boolean(check.enabled) || accounts.some(a => a.kind === "codex" && a.codexCheck);
   get("codex-check-every").disabled = !checksOn;
   get("codex-check-now").disabled = !check.enabled;
-  let checkState = "Off. Codex limits come from its logs.";
-  if (check.enabled && check.error) checkState = CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"];
-  else if (check.enabled) checkState = check.lastAt ? `Codex answered ${ago(check.lastAt)}.` : "Checking soon.";
-  text("codex-check-state", checkState);
+  renderCodexCheckState();
   const key = JSON.stringify(accounts);
   if (key === accountsKey) return;
   accountsKey = key;
@@ -2599,6 +2605,11 @@ get("finish").addEventListener("click", event => {
 });
 
 harbor.onChange(refresh);
-setInterval(() => { if (state && !state.firstRun) renderStatus(); }, 30000);
+setInterval(() => {
+  if (state && !state.firstRun) {
+    renderStatus();
+    renderCodexCheckState();
+  }
+}, 30000);
 route(false);
 void refresh();
