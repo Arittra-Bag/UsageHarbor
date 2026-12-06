@@ -265,6 +265,10 @@ test("release notice gives add-on instructions and routes missing prerequisites 
   for (const selector of [".whats-new-head", ".whats-new .list > li", ".whats-new .actions .btn", ".whats-new a.btn"]) {
     assert.ok(css.includes(selector), `Missing ${selector}`);
   }
+  const linkRule = css.match(/\.whats-new a\.btn\s*\{[^}]*\}/);
+  assert.ok(linkRule, "Missing .whats-new a.btn rule");
+  assert.match(linkRule[0], /display:\s*inline-flex/);
+  assert.match(linkRule[0], /align-items:\s*center/);
   const nav = js.match(/function showSettings\(\) \{[\s\S]*?\n\}/)[0];
   const code = js.match(/function openNewPrerequisite\(\) \{[\s\S]*?\n\}/)[0];
   const calls = [];
