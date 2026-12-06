@@ -35,7 +35,7 @@ async function settingsSaver(dir, home, setCleanup, options = {}) {
   };
   const stubs = [
     [require.resolve("electron"), electron],
-    [require.resolve("../desktop/importers/host.cjs"), { runImport: async () => ({ sources: [] }) }],
+    [require.resolve("../desktop/importers/host.cjs"), { runImport: options.runImport ?? (async () => ({ sources: [] })) }],
     [require.resolve("../desktop/relay.cjs"), { startRelay: async () => ({ on: noop, close: noop, closeAllConnections: noop }) }],
   ];
   for (const [id, exports] of stubs) {
@@ -63,6 +63,7 @@ async function settingsSaver(dir, home, setCleanup, options = {}) {
     return handlers.get("harbor:export-weekly-digest")(event);
   };
   call.setting = value => handlers.get("harbor:set-digest-auto")(event, value);
+  call.importNow = () => handlers.get("harbor:import-now")(event);
   return call;
 }
 

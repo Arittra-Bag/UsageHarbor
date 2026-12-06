@@ -377,6 +377,11 @@ function runImporter(only) {
     readAccounts();
     watchRoots(summary);
     if (settings.syncFolder) syncFolderNow();
+    if (!summary.sources.some(source => source.error)) {
+      try { saveWeeklyDigest(directory, settings); digestError = null; } catch {
+        digestError = "Could not save the weekly digest. Check the folder and its permissions.";
+      }
+    }
   }).catch(error => {
     importError = "Reading logs failed: " + error.message;
   }).finally(() => {
@@ -1248,13 +1253,7 @@ async function initialize() {
   readClaudeLimits();
   refreshSummary();
   if (!settings.onboarded || !openedAtLogin()) showWindow();
-  void importNow().then(() => {
-    if (importError) return;
-    try { saveWeeklyDigest(directory, settings); } catch {
-      digestError = "Could not save the weekly digest. Check the folder and its permissions.";
-      notify();
-    }
-  });
+  void importNow();
   syncServers();
   setInterval(readClaudeLimits, CLAUDE_LIMITS_EVERY).unref();
   setInterval(() => { if (windowOpen()) void runCodexCheck(); }, CODEX_CHECK_EVERY).unref();
