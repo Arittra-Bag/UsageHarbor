@@ -14,6 +14,7 @@
     "cli/usage-harbor.cjs",
     "desktop/query.cjs",
     "desktop/export.cjs",
+    "desktop/money.cjs",
     "desktop/ledger.cjs",
     "desktop/sources.cjs",
     "LICENSE"
