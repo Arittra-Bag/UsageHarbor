@@ -22,3 +22,16 @@ test('accepts only pinned native binaries inside the configured npm cache', t =>
   fs.writeFileSync(path.join(pkg, 'package.json'), JSON.stringify({ name: 'wrong', version: CCUSAGE_VERSION }));
   assert.ok(availability(options).reason);
 });
+
+test('cache discovery confines an untrusted npm executable', { skip: process.platform !== 'darwin' }, t => {
+  const { discoverNpmCache } = require('../scripts/parity-ccusage.cjs');
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harbor-discovery-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const callerHome = path.join(root, 'caller');
+  fs.mkdirSync(callerHome);
+  const npm = path.join(root, 'npm');
+  fs.writeFileSync(path.join(callerHome, '.npmrc'), `${root}/cache\n`);
+  fs.writeFileSync(npm, `#!/bin/sh\necho leak > '${callerHome}/leak' 2>/dev/null\ncat "$HOME/.npmrc"\n`, { mode: 0o755 });
+  assert.equal(discoverNpmCache({ pathValue: root, callerHome }), path.join(root, 'cache'));
+  assert.equal(fs.existsSync(path.join(callerHome, 'leak')), false);
+});

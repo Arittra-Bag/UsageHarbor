@@ -64,6 +64,23 @@ function pinnedDaily(execute) {
   return execute(['daily', '--json', '--offline', '--timezone', 'UTC']);
 }
 
+function discoverNpmCache({ pathValue = process.env.PATH || '', callerHome = os.userInfo().homedir, sandbox = '/usr/bin/sandbox-exec' } = {}) {
+  let npm;
+  for (const dir of pathValue.split(path.delimiter).filter(Boolean)) {
+    try { npm = fs.realpathSync(path.resolve(dir, 'npm')); fs.accessSync(npm, fs.constants.X_OK); break; }
+    catch { npm = null; }
+  }
+  if (!npm) return '';
+  const config = path.join(callerHome, '.npmrc');
+  let configPath = config;
+  try { configPath = fs.realpathSync(config); } catch { /* A missing config is normal. */ }
+  const profile = `(version 1) (deny default) (allow process*) (allow sysctl-read) (allow file-read* (literal "/") (subpath "/usr") (subpath "/opt") (subpath "/bin") (subpath "/System") (literal "/private/etc/localtime") (literal "/dev/null") (literal ${JSON.stringify(npm)}) (literal ${JSON.stringify(configPath)})) (allow file-write* (literal "/dev/null")) (deny network*)`;
+  const env = { HOME: callerHome, USERPROFILE: callerHome, PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin', npm_config_update_notifier: 'false', npm_config_loglevel: 'silent' };
+  for (const key of ['npm_config_cache', 'NPM_CONFIG_CACHE']) if (process.env[key]) env[key] = process.env[key];
+  const result = spawnSync(sandbox, ['-p', profile, npm, 'config', 'get', 'cache'], { cwd: '/', env, encoding: 'utf8', timeout: 5000, maxBuffer: 8192 });
+  return result.status === 0 && path.isAbsolute(result.stdout.trim()) ? result.stdout.trim() : '';
+}
+
 function availability({ pathValue = process.env.PATH || '', platform = process.platform, sandbox = '/usr/bin/sandbox-exec', npmCache } = {}) {
   let tool = null;
   for (const dir of pathValue.split(path.delimiter).filter(Boolean)) {
@@ -79,8 +96,7 @@ function availability({ pathValue = process.env.PATH || '', platform = process.p
   try { fs.accessSync(sandbox, fs.constants.X_OK); }
   catch { return { reason: 'macOS sandbox-exec is unavailable' }; }
   if (npmCache === undefined) {
-    const result = spawnSync('npm', ['config', 'get', 'cache'], { encoding: 'utf8', timeout: 5000, maxBuffer: 8192 });
-    npmCache = result.status === 0 && path.isAbsolute(result.stdout.trim()) ? result.stdout.trim() : '';
+    npmCache = discoverNpmCache({ pathValue, sandbox });
   }
   const native = resolveNpmNative(tool, npmCache);
   if (native === null) return { reason: 'ccusage npm launcher has no matching pinned native executable' };
@@ -215,4 +231,4 @@ async function run() {
 }
 
 if (require.main === module) run().then(diff => { if (diff?.length) process.exitCode = 1; }).catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { CCUSAGE_VERSION, availability, validateVersion, pinnedDaily, differences, normalizeDaily, harborDaily, validateFixture, withFixture, run };
+module.exports = { CCUSAGE_VERSION, discoverNpmCache, availability, validateVersion, pinnedDaily, differences, normalizeDaily, harborDaily, validateFixture, withFixture, run };
