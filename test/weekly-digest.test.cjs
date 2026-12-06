@@ -110,10 +110,10 @@ test("Wednesday digest names and covers the previous ISO week", t => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const ledger = openLedger(join(dir, "usage.sqlite"));
   ledger.insert([
-    { source: "codex", at: "2026-03-01T12:00:00Z", input: 1000 },
-    { source: "codex", at: "2026-03-02T12:00:00Z", input: 1 },
-    { source: "codex", at: "2026-03-08T12:00:00Z", input: 10 },
-    { source: "codex", at: "2026-03-09T12:00:00Z", input: 10000 },
+    { source: "codex", at: new Date(2026, 2, 1, 12).toISOString(), input: 1000 },
+    { source: "codex", at: new Date(2026, 2, 2, 12).toISOString(), input: 1 },
+    { source: "codex", at: new Date(2026, 2, 8, 12).toISOString(), input: 10 },
+    { source: "codex", at: new Date(2026, 2, 9, 12).toISOString(), input: 10000 },
   ]);
   ledger.close();
   const db = query.open(dir);

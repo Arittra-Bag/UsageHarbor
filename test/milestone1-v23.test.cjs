@@ -463,6 +463,10 @@ test("sync.cjs writes atomic device snapshot and aggregates valid peer snapshots
   fs.writeFileSync(join(syncDir, `usage-harbor-${badHash}.json`), "{broken");
   const symHash = deviceHash("device-sym");
   fs.symlinkSync(join(syncDir, `usage-harbor-${peerHash}.json`), join(syncDir, `usage-harbor-${symHash}.json`));
+  // Valid JSON and a matching hash, so only the size limit keeps it out.
+  const bigHash = deviceHash("device-big");
+  fs.writeFileSync(join(syncDir, `usage-harbor-${bigHash}.json`), JSON.stringify({ version: 1, deviceHash: bigHash, label: "Big",
+    updatedAt: new Date().toISOString(), totals: { cost: 1 }, padding: "x".repeat(2 * 1024 * 1024) }));
 
   const peers = readPeerSnapshots(syncDir, ownHash);
   assert.equal(peers.peerCount, 1);

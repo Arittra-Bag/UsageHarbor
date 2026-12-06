@@ -18,7 +18,19 @@ function saveWeeklyDigest(directory, settings, now = new Date()) {
       try { writeFileSync(fd, text, "utf8"); fsyncSync(fd); } finally { closeSync(fd); }
       try { linkSync(temporary, file); } catch (error) {
         if (error.code === "EEXIST") return false;
-        throw error;
+        // A folder without hard links (exFAT, FAT, some shares) gets the digest by exclusive create instead.
+        // shortcut: this write is not atomic, a crash mid-write of these few KB leaves a partial file, fine for a digest.
+        let out;
+        try { out = openSync(file, "wx", 0o600); } catch (failure) {
+          if (failure.code === "EEXIST") return false;
+          throw failure;
+        }
+        let written = false;
+        try { writeFileSync(out, text, "utf8"); fsyncSync(out); written = true; } finally {
+          closeSync(out);
+          // The file was created just now, so a failed write removes only our own partial digest.
+          if (!written) unlinkSync(file);
+        }
       }
       return true;
     } finally { unlinkSync(temporary); }

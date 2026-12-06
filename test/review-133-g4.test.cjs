@@ -1,0 +1,182 @@
+"use strict";
+// Regression tests for the release 2.3.0 review: the status-line bridge, folder sync snapshots, the weekly digest
+// and the summary export. Every path is a temp dir.
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const fs = require("node:fs");
+const { createHash } = require("node:crypto");
+const { join, resolve } = require("node:path");
+const { tmpdir } = require("node:os");
+const statusline = require("../desktop/statusline.cjs");
+const { writeDeviceSnapshot, deviceHash } = require("../desktop/sync.cjs");
+const { formatJsonSummary, formatMarkdownSummary } = require("../desktop/export.cjs");
+const { openLedger } = require("../desktop/ledger.cjs");
+const { weeklyDigestFilename } = require("../desktop/export.cjs");
+
+const posix = { skip: process.platform === "win32" && "symlinks need extra rights on Windows" };
+const sha = text => createHash("sha256").update(text).digest("hex");
+const ORIGINAL = '{"theme":"dark","statusLine":{"type":"command","command":"echo mine"}}';
+
+function root(t) {
+  const dir = fs.realpathSync(fs.mkdtempSync(join(tmpdir(), "harbor-r133-g4-")));
+  t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
+  return dir;
+}
+
+// What a 2.2.0 install through a folder symlink left behind: the id of the lexical path in the command and state.
+function legacyInstall(claudeDir, dataDir, stateFor = join(claudeDir, "settings.json")) {
+  const settingsFile = join(claudeDir, "settings.json");
+  const id = sha(resolve(settingsFile)).slice(0, 12);
+  const dir = join(dataDir, "statusline");
+  fs.mkdirSync(dir, { recursive: true });
+  const settings = JSON.parse(ORIGINAL);
+  const previous = settings.statusLine;
+  settings.statusLine = { type: "command", command: `sh '${join(dir, "usage-harbor-statusline.sh")}' ${id}` };
+  const data = JSON.stringify(settings, null, 2) + "\n";
+  fs.copyFileSync(settingsFile, settingsFile + ".usage-harbor-backup");
+  fs.writeFileSync(settingsFile, data);
+  fs.writeFileSync(join(dir, `state-${id}.json`), JSON.stringify({ settingsFile: stateFor, had: true, previous, wrote: sha(data), created: false }));
+  fs.writeFileSync(join(dir, `previous-${id}.txt`), previous.command);
+  return { id, dir };
+}
+
+test("undo never restores another folder's backup through a repointed folder symlink", posix, t => {
+  const dir = root(t), dataDir = join(dir, "data");
+  const oldDir = join(dir, "old"), newDir = join(dir, "new"), alias = join(dir, "alias");
+  fs.mkdirSync(oldDir); fs.mkdirSync(newDir);
+  fs.writeFileSync(join(oldDir, "settings.json"), ORIGINAL);
+  fs.symlinkSync(oldDir, alias);
+  statusline.install({ claudeDir: alias, dataDir, platform: "darwin" });
+  // The alias now points at a folder with its own backup.
+  fs.writeFileSync(join(newDir, "settings.json.usage-harbor-backup"), '{"other":"folder"}');
+  fs.unlinkSync(alias);
+  fs.symlinkSync(newDir, alias);
+  statusline.uninstall({ claudeDir: oldDir, dataDir });
+  assert.equal(fs.readFileSync(join(oldDir, "settings.json"), "utf8"), ORIGINAL);
+  assert.equal(fs.readFileSync(join(newDir, "settings.json.usage-harbor-backup"), "utf8"), '{"other":"folder"}');
+  assert.equal(fs.existsSync(join(oldDir, "settings.json.usage-harbor-backup")), false);
+});
+
+test("undo of a bridge installed before the upgrade uses its old saved state", posix, t => {
+  const dir = root(t), dataDir = join(dir, "data"), real = join(dir, "real"), alias = join(dir, "alias");
+  fs.mkdirSync(real);
+  fs.writeFileSync(join(real, "settings.json"), ORIGINAL);
+  fs.symlinkSync(real, alias);
+  const { id, dir: stateDir } = legacyInstall(alias, dataDir);
+  statusline.uninstall({ claudeDir: alias, dataDir });
+  // Byte for byte: the compact original comes back, not a reformatted copy.
+  assert.equal(fs.readFileSync(join(real, "settings.json"), "utf8"), ORIGINAL);
+  assert.equal(fs.existsSync(join(stateDir, `state-${id}.json`)), false);
+  assert.equal(fs.existsSync(join(stateDir, `previous-${id}.txt`)), false);
+});
+
+test("undo ignores an old saved state that belongs to another settings file", posix, t => {
+  const dir = root(t), dataDir = join(dir, "data"), real = join(dir, "real"), alias = join(dir, "alias");
+  fs.mkdirSync(real);
+  fs.writeFileSync(join(real, "settings.json"), ORIGINAL);
+  fs.symlinkSync(real, alias);
+  const { id, dir: stateDir } = legacyInstall(alias, dataDir, join(dir, "elsewhere", "settings.json"));
+  statusline.uninstall({ claudeDir: alias, dataDir });
+  // The previous status line still comes back from the backup, and the other file's state stays.
+  assert.equal(JSON.parse(fs.readFileSync(join(real, "settings.json"), "utf8")).statusLine.command, "echo mine");
+  assert.equal(fs.existsSync(join(stateDir, `state-${id}.json`)), true);
+});
+
+const stalePayload = (now, extra = {}) => JSON.stringify({ ...extra, rate_limits: {
+  five_hour: { used_percentage: 99, resets_at: Math.floor((now + 3600000) / 1000) } } });
+
+function age(file, now) {
+  const at = new Date(now - 6 * 3600000);
+  fs.utimesSync(file, at, at);
+}
+
+test("stale readings match the id the installed bridge passes, even an old one", posix, t => {
+  const dir = root(t), dataDir = join(dir, "data"), real = join(dir, "real"), alias = join(dir, "alias");
+  fs.mkdirSync(real);
+  fs.writeFileSync(join(real, "settings.json"), ORIGINAL);
+  fs.symlinkSync(real, alias);
+  const { id, dir: stateDir } = legacyInstall(alias, dataDir);
+  const now = Date.now(), file = join(stateDir, `latest-${id}.json`);
+  fs.writeFileSync(file, stalePayload(now, { transcript_path: join(alias, "projects", "p", "s.jsonl") }));
+  age(file, now);
+  const stale = statusline.readStale(dataDir, [{ dir: alias, isDefault: true }], now);
+  assert.deepEqual(stale.map(row => [row.folder, row.windows]), [[alias, ["5 hour"]]]);
+  // The transcript still pins the home: the same file is never moved to another folder.
+  assert.deepEqual(statusline.readStale(dataDir, [{ dir: join(dir, "other"), isDefault: true }], now), []);
+});
+
+test("a stale reading without a transcript path goes to the folder whose bridge sent it", t => {
+  const dir = root(t), dataDir = join(dir, "data");
+  const first = { dir: join(dir, "first"), isDefault: true }, second = { dir: join(dir, "second"), isDefault: true };
+  for (const home of [first, second]) statusline.install({ claudeDir: home.dir, dataDir, platform: "darwin" });
+  const id = JSON.parse(fs.readFileSync(join(second.dir, "settings.json"), "utf8")).statusLine.command.split(" ").at(-1);
+  const now = Date.now(), file = join(dataDir, "statusline", `latest-${id}.json`);
+  fs.writeFileSync(file, stalePayload(now));
+  age(file, now);
+  assert.deepEqual(statusline.readStale(dataDir, [first, second], now).map(row => row.folder), [second.dir]);
+});
+
+test("snapshot temp files never write through a planted link", posix, t => {
+  const dir = root(t), syncDir = join(dir, "sync"), victim = join(dir, "victim.txt");
+  fs.mkdirSync(syncDir);
+  fs.writeFileSync(victim, "keep");
+  const file = join(syncDir, `usage-harbor-${deviceHash("device")}.json`);
+  fs.symlinkSync(victim, `${file}.next-${process.pid}`);
+  writeDeviceSnapshot(syncDir, { deviceId: "device", label: "Mac", report30d: {} });
+  assert.equal(fs.readFileSync(victim, "utf8"), "keep");
+  assert.equal(fs.lstatSync(file).isFile(), true);
+  assert.deepEqual(fs.readdirSync(syncDir).filter(name => name.includes(".next-") && !name.endsWith(`-${process.pid}`)), []);
+});
+
+const relayTools = [
+  { id: "relay:alice@secret.corp", name: "alice@secret.corp", cost: 3, calls: 2 },
+  { id: "codex", name: "Codex", cost: 4, calls: 5 },
+  { id: "relay:/Users/alice/app", name: "/Users/alice/app", cost: 2, calls: 1 },
+];
+
+test("summaries and device snapshots count relay clients as one Relay row", t => {
+  const report = { range: 30, totals: { cost: 9, calls: 8 }, tools: relayTools };
+  for (const out of [formatMarkdownSummary(report), formatJsonSummary(report)]) {
+    assert.ok(!out.includes("alice"));
+  }
+  assert.deepEqual(JSON.parse(formatJsonSummary(report)).tools, [
+    { id: "relay", name: "Relay", cost: 5, calls: 3 }, { id: "codex", name: "Codex", cost: 4, calls: 5 }]);
+  const syncDir = root(t);
+  const { file } = writeDeviceSnapshot(syncDir, { deviceId: "device", label: "Mac", report30d: { tools: relayTools } });
+  const text = fs.readFileSync(file, "utf8");
+  assert.ok(!text.includes("alice"));
+  assert.deepEqual(JSON.parse(text).byTool[0], { id: "relay", name: "Relay", cost: 5, calls: 3 });
+});
+
+test("summaries keep a limit reading's snapshot status", () => {
+  const report = { range: 30, totals: {}, limits: {
+    claude: { kind: "actual", name: "5 hour", usedPercent: 64, usedSince: true, observedAt: "2026-03-01T10:00:00.000Z", windows: [] },
+    codex: { kind: "actual", name: "weekly", usedPercent: 20, usedSince: false, observedAt: "2026-03-01T11:00:00.000Z", windows: [] },
+  } };
+  const json = JSON.parse(formatJsonSummary(report));
+  assert.equal(json.limits.claude.usedSince, true);
+  assert.equal(json.limits.claude.observedAt, "2026-03-01T10:00:00.000Z");
+  const md = formatMarkdownSummary(report);
+  assert.match(md, /Claude \(5 hour\):\*\* 64% used at last reading, more was used since/);
+  assert.match(md, /Codex \(weekly\):\*\* 20% used\n/);
+});
+
+test("the weekly digest still saves in a folder without hard links and never replaces a file", t => {
+  const dir = root(t), folder = join(dir, "reports");
+  fs.mkdirSync(folder);
+  const ledger = openLedger(join(dir, "usage.sqlite"));
+  ledger.insert([{ source: "codex", at: new Date(2026, 2, 4, 12).toISOString(), input: 42 }]);
+  ledger.close();
+  const id = require.resolve("../desktop/weekly-digest.cjs"), link = fs.linkSync;
+  delete require.cache[id];
+  fs.linkSync = () => { throw Object.assign(new Error("not supported"), { code: "ENOTSUP" }); };
+  let saveWeeklyDigest;
+  try { ({ saveWeeklyDigest } = require(id)); } finally { fs.linkSync = link; delete require.cache[id]; }
+  const now = new Date(2026, 2, 11, 12), file = join(folder, weeklyDigestFilename(now));
+  assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), true);
+  assert.match(fs.readFileSync(file, "utf8"), /Input tokens: 42/);
+  assert.deepEqual(fs.readdirSync(folder), [weeklyDigestFilename(now)]);
+  fs.writeFileSync(file, "preserve me");
+  assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), false);
+  assert.equal(fs.readFileSync(file, "utf8"), "preserve me");
+});

@@ -2,7 +2,8 @@
 
 const fs = require("node:fs");
 const path = require("node:path");
-const { createHash } = require("node:crypto");
+const { createHash, randomBytes } = require("node:crypto");
+const { publicTools } = require("./export.cjs");
 
 const PREFIX = "usage-harbor-";
 const SUFFIX = ".json";
@@ -39,17 +40,23 @@ function writeDeviceSnapshot(syncDir, { deviceId, label, report30d }) {
       cached: Number.isFinite(totals.cached) ? totals.cached : 0,
       output: Number.isFinite(totals.output) ? totals.output : 0,
     },
-    byTool: (report.tools ?? [])
-      .filter(tool => (tool.cost ?? 0) > 0 || (tool.calls ?? 0) > 0)
+    byTool: publicTools(report.tools)
+      .filter(tool => tool.cost > 0 || tool.calls > 0)
       .slice(0, 50)
-      .map(tool => ({ id: String(tool.id ?? ""), name: String(tool.name ?? ""), cost: tool.cost ?? 0, calls: tool.calls ?? 0 })),
+      .map(tool => ({ id: String(tool.id ?? ""), name: String(tool.name ?? ""), cost: tool.cost, calls: tool.calls })),
     byDay: (report.series?.buckets ?? [])
       .map(bucket => ({ day: String(bucket.label ?? ""), cost: bucket.total ?? 0, calls: bucket.calls ?? 0 })),
   };
   const file = path.join(dir, `${PREFIX}${hash}${SUFFIX}`);
-  const temp = `${file}.next-${process.pid}`;
-  fs.writeFileSync(temp, JSON.stringify(payload, null, 2));
-  fs.renameSync(temp, file);
+  // Others can write in a shared folder, so the temp name is unguessable and never opened through an existing link.
+  const temp = `${file}.next-${randomBytes(16).toString("hex")}`;
+  fs.writeFileSync(temp, JSON.stringify(payload, null, 2), { flag: "wx" });
+  try {
+    fs.renameSync(temp, file);
+  } catch (error) {
+    fs.rmSync(temp, { force: true });
+    throw error;
+  }
   return { file, hash, updatedAt: payload.updatedAt };
 }
 

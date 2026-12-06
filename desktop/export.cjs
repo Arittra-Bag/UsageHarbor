@@ -3,13 +3,25 @@
 const { money } = require("./money.cjs");
 const pct = share => `${Math.round((share || 0) * 100)}%`;
 
+// A relay client is named by whatever the app sent, which can be an email, so shared output counts every relay
+// client as one Relay row. Biggest first, as the report orders them.
+function publicTools(tools = []) {
+  const rows = new Map();
+  tools.forEach((tool, index) => {
+    const relay = String(tool.id ?? "").startsWith("relay:");
+    const row = rows.get(relay ? "relay" : index) ?? { id: relay ? "relay" : tool.id, name: relay ? "Relay" : tool.name, cost: 0, calls: 0 };
+    row.cost += tool.cost ?? 0;
+    row.calls += tool.calls ?? 0;
+    rows.set(relay ? "relay" : index, row);
+  });
+  return [...rows.values()].sort((a, b) => b.cost - a.cost);
+}
+
 function buildSummary(report = {}) {
   const totals = report.totals ?? {};
   const insights = report.insights ?? {};
   const pareto = insights.pareto ?? {};
-  const tools = (report.tools ?? [])
-    .filter(tool => (tool.cost ?? 0) > 0 || (tool.calls ?? 0) > 0)
-    .map(tool => ({ id: tool.id, name: tool.name, cost: tool.cost ?? 0, calls: tool.calls ?? 0 }));
+  const tools = publicTools(report.tools).filter(tool => tool.cost > 0 || tool.calls > 0);
   const activeModels = (report.models ?? [])
     .filter(model => (model.cost ?? 0) > 0 || (model.unpriced ?? 0) > 0);
   const models = activeModels
@@ -24,6 +36,9 @@ function buildSummary(report = {}) {
       kind: limit.kind,
       window: limit.name ?? null,
       usedPercent: typeof limit.usedPercent === "number" ? Math.round(limit.usedPercent) : null,
+      // A reading with more usage after it is a snapshot, so the export says so instead of passing it off as now.
+      usedSince: Boolean(limit.usedSince),
+      observedAt: limit.observedAt ?? null,
       windows: (limit.windows ?? []).map(w => ({
         name: w.name,
         usedPercent: typeof w.usedPercent === "number" ? Math.round(w.usedPercent) : null,
@@ -102,7 +117,7 @@ function formatMarkdownSummary(report) {
     for (const [source, limit] of limitEntries) {
       const label = source[0].toUpperCase() + source.slice(1);
       if (limit.kind === "estimate") lines.push(`- **${label}:** Estimated`);
-      else if (limit.usedPercent != null) lines.push(`- **${label} (${limit.window ?? "window"}):** ${limit.usedPercent}% used`);
+      else if (limit.usedPercent != null) lines.push(`- **${label} (${limit.window ?? "window"}):** ${limit.usedPercent}% used${limit.usedSince ? " at last reading, more was used since" : ""}`);
     }
   }
 
@@ -165,4 +180,4 @@ function finalizeWeeklyDigest(text, { html = false } = {}) {
   return `${text.slice(0, -closing.length)}<p>${note}</p>${closing}`;
 }
 
-module.exports = { buildSummary, formatMarkdownSummary, formatJsonSummary, weeklyDigest, finalizeWeeklyDigest, weeklyDigestFilename };
+module.exports = { buildSummary, publicTools, formatMarkdownSummary, formatJsonSummary, weeklyDigest, finalizeWeeklyDigest, weeklyDigestFilename };

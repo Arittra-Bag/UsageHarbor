@@ -44,7 +44,12 @@ async function settingsSaver(dir, home, setCleanup, options = {}) {
     require.cache[id] = stub;
   }
   const main = require.resolve("../desktop/main.cjs");
+  // unref() only lets the process exit, so each interval the simulated app starts is cleared before its ledger closes.
+  const intervals = [], setIntervalBefore = global.setInterval;
+  global.setInterval = (...args) => { const timer = setIntervalBefore(...args); intervals.push(timer); return timer; };
   setCleanup(() => {
+    global.setInterval = setIntervalBefore;
+    for (const timer of intervals) clearInterval(timer);
     events.get("will-quit")?.();
     for (const id of [main, ...stubs.map(([id]) => id)]) delete require.cache[id];
     for (const key of Object.keys(process.env)) if (!(key in saved)) delete process.env[key];
