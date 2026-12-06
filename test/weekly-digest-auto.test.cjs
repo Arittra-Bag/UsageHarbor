@@ -22,7 +22,8 @@ test("automatic digest is opt-in and never overwrites an existing week", t => {
   assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), true);
   assert.match(readFileSync(file, "utf8"), /Input tokens: 42/);
   writeFileSync(file, "preserve me");
-  assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), false);
+  // This week was already delivered, so the save is done and touches nothing.
+  assert.equal(saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), true);
   assert.equal(readFileSync(file, "utf8"), "preserve me");
   assert.throws(() => saveWeeklyDigest(dir, { digestAuto: true, digestFolder: join(dir, "missing") }, now));
   assert.equal(saveWeeklyDigest(dir, { digestAuto: "true", digestFolder: folder }, now), false);
@@ -106,13 +107,16 @@ test("a file created during publication is never replaced", t => {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const ledger = openLedger(join(dir, "usage.sqlite")); ledger.close();
   const id = require.resolve("../desktop/weekly-digest.cjs"), link = fs.linkSync;
-  fs.linkSync = (temporary, file) => { writeFileSync(file, "existing"); return link(temporary, file); };
+  let race = true;
+  fs.linkSync = (temporary, file) => { if (race) writeFileSync(file, "existing"); race = false; return link(temporary, file); };
   delete require.cache[id];
   try {
-    assert.equal(require(id).saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }), false);
+    assert.equal(require(id).saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }), true);
   } finally { fs.linkSync = link; delete require.cache[id]; }
   assert.equal(readFileSync(join(folder, weeklyDigestFilename()), "utf8"), "existing");
-  assert.equal(fs.readdirSync(folder).length, 1);
+  // The digest goes next to the file that took its name.
+  assert.match(readFileSync(join(folder, weeklyDigestFilename().replace(/\.md$/, " (2).md")), "utf8"), /Usage Harbor weekly digest/);
+  assert.equal(fs.readdirSync(folder).length, 2);
 });
 
 test("an open app waits for another start after the week changes", async t => {

@@ -1,49 +1,78 @@
 "use strict";
-const { closeSync, existsSync, fsyncSync, linkSync, lstatSync, openSync, readFileSync, unlinkSync, writeFileSync } = require("node:fs");
-const { join } = require("node:path");
+const { closeSync, fsyncSync, fstatSync, linkSync, lstatSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } = require("node:fs");
+const { randomUUID } = require("node:crypto");
+const { extname, join } = require("node:path");
 const query = require("./query.cjs");
 const exporter = require("./export.cjs");
 
+const STALE_MS = 10 * 60 * 1000;
+const PREFIX = ".usage-harbor-weekly-digest-", SUFFIX = ".usage-harbor.tmp";
+
+// Removes temporary files that saves of any week which stopped part way left behind. A file at a digest name is
+// never touched.
+function removeStopped(folder) {
+  for (const entry of readdirSync(folder)) {
+    if (!entry.startsWith(PREFIX) || !entry.endsWith(SUFFIX)) continue;
+    const left = join(folder, entry);
+    const info = lstatSync(left, { throwIfNoEntry: false });
+    // A real save takes well under a second, so a file this old belongs to a save that stopped.
+    if (!info?.isFile() || Date.now() - info.mtimeMs < STALE_MS) continue;
+    try { unlinkSync(left); } catch (error) {
+      // Another machine cleaned up the same leftover first.
+      if (error.code !== "ENOENT") throw error;
+    }
+  }
+}
+
+// Publishes the whole digest at target only when that name is free. False when another file has it.
+function publish(temporary, target, text) {
+  try { linkSync(temporary, target); return true; } catch (error) {
+    if (error.code === "EEXIST") return false;
+  }
+  // A folder without hard links (exFAT, FAT, some shares) gets the digest by exclusive create and one whole write.
+  let out;
+  try { out = openSync(target, "wx", 0o600); } catch (failure) {
+    if (failure.code === "EEXIST") return false;
+    throw failure;
+  }
+  const mine = fstatSync(out).ino;
+  let written = false;
+  try { writeFileSync(out, text, "utf8"); fsyncSync(out); written = true; } finally {
+    closeSync(out);
+    // A failed write removes only the file this save created.
+    if (!written && lstatSync(target, { throwIfNoEntry: false })?.ino === mine) unlinkSync(target);
+  }
+  return true;
+}
+
 function saveWeeklyDigest(directory, settings, now = new Date()) {
   if (settings.digestAuto !== true || typeof settings.digestFolder !== "string" || !settings.digestFolder) return false;
-  const name = exporter.weeklyDigestFilename(now);
-  const file = join(settings.digestFolder, name);
-  // The whole digest is written here first, and only a save that stopped part way leaves this file behind.
-  const temporary = join(settings.digestFolder, `.${name}.usage-harbor.tmp`);
-  const left = lstatSync(temporary, { throwIfNoEntry: false });
-  if (left) {
-    // A folder without hard links gets a copy of the whole temporary file, so a copy cut off there is a strict
-    // prefix of it. Only that is removed, and any other file at the digest name stays byte for byte.
-    const whole = left.isFile() ? readFileSync(temporary) : Buffer.alloc(0);
-    const found = lstatSync(file, { throwIfNoEntry: false });
-    if (found?.isFile() && found.size < whole.length && whole.toString("utf8").endsWith(exporter.finalizeWeeklyDigest(""))
-        && readFileSync(file).equals(whole.subarray(0, found.size))) unlinkSync(file);
-    unlinkSync(temporary);
-  }
-  if (existsSync(file)) return false;
+  const folder = settings.digestFolder, name = exporter.weeklyDigestFilename(now);
+  // Which week this app last delivered to which folder. A file at the digest name proves nothing about who wrote it.
+  const record = join(directory, "weekly-digest.json");
+  let saved = null;
+  try { saved = JSON.parse(readFileSync(record, "utf8")); } catch {}
+  // Already delivered counts as done, so the app stops retrying this week's digest.
+  if (saved?.folder === folder && saved?.week === name) return true;
+  // Each save writes the whole digest to a temporary file of its own first, so two machines sharing the folder
+  // never touch each other's file.
+  const temporary = join(folder, `.${name}.${randomUUID()}${SUFFIX}`);
+  removeStopped(folder);
   const db = query.open(directory);
   try {
     const text = exporter.finalizeWeeklyDigest(exporter.weeklyDigest(db, { now }));
     const fd = openSync(temporary, "wx", 0o600);
     try {
       try { writeFileSync(fd, text, "utf8"); fsyncSync(fd); } finally { closeSync(fd); }
-      try { linkSync(temporary, file); } catch (error) {
-        if (error.code === "EEXIST") return false;
-        // A folder without hard links (exFAT, FAT, some shares) gets the digest by exclusive create instead.
-        // The temporary file stays until this copy is whole, so the next save can finish a copy that was cut off.
-        let out;
-        try { out = openSync(file, "wx", 0o600); } catch (failure) {
-          if (failure.code === "EEXIST") return false;
-          throw failure;
-        }
-        let written = false;
-        try { writeFileSync(out, text, "utf8"); fsyncSync(out); written = true; } finally {
-          closeSync(out);
-          // The file was created just now, so a failed write removes only our own partial digest.
-          if (!written) unlinkSync(file);
-        }
+      // A file already at the name stays byte for byte, and the digest goes next to it as "name (2).md" and so on.
+      const ext = extname(name), stem = name.slice(0, name.length - ext.length);
+      for (let n = 1; n <= 100; n++) {
+        const file = n === 1 ? name : `${stem} (${n})${ext}`;
+        if (!publish(temporary, join(folder, file), text)) continue;
+        writeFileSync(record, JSON.stringify({ folder, week: name, file }));
+        return true;
       }
-      return true;
+      throw new Error("Every name for the weekly digest is taken.");
     } finally { unlinkSync(temporary); }
   } finally { db.close(); }
 }
