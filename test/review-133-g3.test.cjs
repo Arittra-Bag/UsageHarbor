@@ -110,7 +110,7 @@ test("main sends the network phone view serves on, and the picker keeps it after
   const networks = [{ name: "en0", address: "192.168.1.3", netmask: "255.255.255.0" }, { name: "en1", address: "10.0.0.4", netmask: "255.0.0.0" }];
   const value = n => JSON.stringify([n.name, n.address, n.netmask]);
   const body = main.match(/handler\("set-phone-view", (async \(enabled, address\) => \{[\s\S]*?\n {2}\})\);/)[1];
-  const field = main.match(/\n {4}(phone: phoneView \?[^\n]*),\n/)[1];
+  const field = main.match(/\n {4}(phone: phoneView \?[^\r\n]*),\r?\n/)[1];
   const context = { phoneView: null, phoneChanging: false, notify() {}, networkInterfaces: () => ({}), query: {}, directory: "",
     phone: { localInterfaces: () => networks, start: async ({ address }) => ({ server: {}, url: `http://${address}:1/?token=x` }) } };
   const setPhoneView = vm.runInNewContext(`(${body})`, context);
