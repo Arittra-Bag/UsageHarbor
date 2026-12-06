@@ -114,3 +114,84 @@ test("a file created during publication is never replaced", t => {
   assert.equal(readFileSync(join(folder, weeklyDigestFilename()), "utf8"), "existing");
   assert.equal(fs.readdirSync(folder).length, 1);
 });
+
+test("an open app waits for another start after the week changes", async t => {
+  const fs = require("node:fs"), RealDate = Date, dir = mkdtempSync(join(tmpdir(), "harbor-week-start-"));
+  const home = join(dir, "home"), folder = join(dir, "reports"); mkdirSync(home); mkdirSync(folder);
+  let now = new RealDate(2026, 2, 8, 12), cleanup = () => {};
+  global.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [now.getTime()])); }
+    static now() { return now.getTime(); }
+  };
+  t.after(() => { cleanup(); global.Date = RealDate; rmSync(dir, { recursive: true, force: true }); });
+  const call = await settingsSaver(dir, home, fn => { cleanup = fn; }, { settings: { digestAuto: true, digestFolder: folder } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.equal(fs.existsSync(join(folder, weeklyDigestFilename(now))), true);
+  now = new RealDate(2026, 2, 9, 12);
+  await call.importNow();
+  assert.equal(fs.existsSync(join(folder, weeklyDigestFilename(now))), false);
+});
+
+test("enabling during a session waits for the next start", async t => {
+  const fs = require("node:fs"), dir = mkdtempSync(join(tmpdir(), "harbor-enable-start-"));
+  const home = join(dir, "home"), folder = join(dir, "reports"); mkdirSync(home); mkdirSync(folder);
+  let cleanup = () => {};
+  t.after(() => { cleanup(); rmSync(dir, { recursive: true, force: true }); });
+  const call = await settingsSaver(dir, home, fn => { cleanup = fn; }, { pick: { canceled: false, filePaths: [folder] } });
+  await new Promise(resolve => setImmediate(resolve));
+  await call.setting(true);
+  await call.importNow();
+  assert.equal(fs.existsSync(join(folder, weeklyDigestFilename())), false);
+});
+
+test("a startup retry stays in its original week and stops when consent or folder changes", async t => {
+  const fs = require("node:fs"), RealDate = Date, dir = mkdtempSync(join(tmpdir(), "harbor-retry-week-"));
+  const home = join(dir, "home"), folder = join(dir, "reports"), other = join(dir, "other");
+  mkdirSync(home); mkdirSync(folder); mkdirSync(other);
+  let now = new RealDate(2026, 2, 8, 12), cleanup = () => {}, attempt = 0;
+  global.Date = class extends RealDate {
+    constructor(...args) { super(...(args.length ? args : [now.getTime()])); }
+    static now() { return now.getTime(); }
+  };
+  t.after(() => { cleanup(); global.Date = RealDate; rmSync(dir, { recursive: true, force: true }); });
+  const call = await settingsSaver(dir, home, fn => { cleanup = fn; }, {
+    settings: { digestAuto: true, digestFolder: folder }, pick: { canceled: false, filePaths: [other] },
+    runImport: async () => ++attempt === 1 ? { sources: [{ id: "codex", error: "unavailable" }] } : { sources: [] },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  const original = join(folder, weeklyDigestFilename(now));
+  now = new RealDate(2026, 2, 9, 12);
+  await call.importNow();
+  assert.equal(fs.existsSync(original), true);
+  assert.equal(fs.existsSync(join(folder, weeklyDigestFilename(now))), false);
+  cleanup();
+  attempt = 0;
+  const again = await settingsSaver(dir, home, fn => { cleanup = fn; }, {
+    settings: { digestAuto: true, digestFolder: folder }, pick: { canceled: false, filePaths: [other] },
+    runImport: async () => ++attempt === 1 ? { sources: [{ id: "codex", error: "unavailable" }] } : { sources: [] },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  await again.setting(true);
+  await again.importNow();
+  assert.equal(fs.existsSync(join(other, weeklyDigestFilename(now))), false);
+  await again.setting(false);
+  await again.setting(true);
+  await again.importNow();
+  assert.equal(fs.existsSync(join(other, weeklyDigestFilename(now))), false);
+});
+
+test("turning off cancels a pending startup retry even if turned on again", async t => {
+  const fs = require("node:fs"), dir = mkdtempSync(join(tmpdir(), "harbor-revoke-"));
+  const home = join(dir, "home"), folder = join(dir, "reports"); mkdirSync(home); mkdirSync(folder);
+  let cleanup = () => {}, attempt = 0;
+  t.after(() => { cleanup(); rmSync(dir, { recursive: true, force: true }); });
+  const call = await settingsSaver(dir, home, fn => { cleanup = fn; }, {
+    settings: { digestAuto: true, digestFolder: folder }, pick: { canceled: false, filePaths: [folder] },
+    runImport: async () => ++attempt === 1 ? { sources: [{ id: "codex", error: "unavailable" }] } : { sources: [] },
+  });
+  await new Promise(resolve => setImmediate(resolve));
+  await call.setting(false);
+  await call.setting(true);
+  await call.importNow();
+  assert.equal(fs.existsSync(join(folder, weeklyDigestFilename())), false);
+});

@@ -119,6 +119,7 @@ const homeSeats = new Map();
 let suggestionsKept = null;
 let syncStatus = null;
 let digestError = null;
+let pendingDigest = null;
 const capped = new Set();
 // Server id to its running sync.
 const syncing = new Map();
@@ -377,8 +378,9 @@ function runImporter(only) {
     readAccounts();
     watchRoots(summary);
     if (settings.syncFolder) syncFolderNow();
-    if (!summary.sources.some(source => source.error)) {
-      try { saveWeeklyDigest(directory, settings); digestError = null; } catch {
+    if (pendingDigest && settings.digestAuto === true && settings.digestFolder === pendingDigest.folder
+        && !summary.sources.some(source => source.error)) {
+      try { saveWeeklyDigest(directory, settings, pendingDigest.now); pendingDigest = null; digestError = null; } catch {
         digestError = "Could not save the weekly digest. Check the folder and its permissions.";
       }
     }
@@ -864,6 +866,9 @@ async function initialize() {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(directory, 0o700);
   settings = readSettings();
+  if (settings.digestAuto === true && typeof settings.digestFolder === "string" && settings.digestFolder) {
+    pendingDigest = { folder: settings.digestFolder, now: new Date() };
+  }
   // A quit during a sync of a removed server leaves its mirror behind, so mirrors no saved server owns are deleted.
   try {
     for (const name of readdirSync(remoteDir())) {
@@ -1175,6 +1180,7 @@ async function initialize() {
     if (typeof value !== "boolean") throw new Error("Unknown digest setting.");
     if (!value) {
       saveSettings({ digestAuto: false, digestFolder: null });
+      pendingDigest = null;
       digestError = null;
       notify();
       return false;
@@ -1184,6 +1190,7 @@ async function initialize() {
     });
     if (canceled || !filePaths?.[0]) return false;
     saveSettings({ digestAuto: true, digestFolder: filePaths[0] });
+    if (pendingDigest && pendingDigest.folder !== filePaths[0]) pendingDigest = null;
     digestError = null;
     notify();
     return true;
