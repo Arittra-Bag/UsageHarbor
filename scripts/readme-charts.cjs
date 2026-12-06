@@ -1,7 +1,7 @@
 'use strict';
 
 // Draws the README "In numbers" charts from GitHub's own figures.
-// Usage: node scripts/readme-charts.cjs <output folder>
+// Usage: node scripts/readme-charts.cjs (writes to ./charts)
 // Writes traffic-light.svg, traffic-dark.svg, downloads-light.svg, downloads-dark.svg and history.json.
 // TRAFFIC_TOKEN (Administration read) refreshes the visitor history. GITHUB_TOKEN only raises the rate limit.
 const fs = require('node:fs');
@@ -55,7 +55,7 @@ function mergeViews(history, response, now) {
   const today = Date.parse(isoDay(now));
   for (let i = 13; i >= 0; i--) views[isoDay(today - i * DAY)] = { count: 0, uniques: 0 };
   for (const day of response.views ?? []) views[day.timestamp.slice(0, 10)] = { count: day.count, uniques: day.uniques };
-  const sorted = Object.fromEntries(Object.keys(views).sort().map(key => [key, views[key]]));
+  const sorted = Object.fromEntries(Object.keys(views).sort((a, b) => a.localeCompare(b)).map(key => [key, views[key]]));
   return { views: sorted, uniques: { count: response.uniques, from: isoDay(today - 13 * DAY), to: isoDay(today) } };
 }
 
@@ -185,11 +185,11 @@ function drawChart({ title, subtitle, headline, second, footnote, bars, theme, a
 }
 
 function drawTraffic(history, now, theme) {
-  const days = Object.keys(history.views).sort();
+  const days = Object.keys(history.views).sort((a, b) => a.localeCompare(b));
   // Today is still running, so the chart stops at the last full UTC day.
   const end = days.filter(day => day < isoDay(now)).pop();
   if (!end) throw new Error('The visitor history has no full day yet');
-  const start = [days[0], isoDay(Date.parse(end) - (KEEP_DAYS - 1) * DAY)].sort().pop();
+  const start = [days[0], isoDay(Date.parse(end) - (KEEP_DAYS - 1) * DAY)].sort((a, b) => a.localeCompare(b)).pop();
   const bars = [];
   for (let ms = Date.parse(start); ms <= Date.parse(end); ms += DAY) {
     const day = isoDay(ms);
@@ -260,11 +260,7 @@ async function run(outDir, { env = process.env, now = Date.now(), fetcher = fetc
 }
 
 if (require.main === module) {
-  if (!process.argv[2]) {
-    console.error('Usage: node scripts/readme-charts.cjs <output folder>');
-    process.exit(1);
-  }
-  run(path.resolve(process.argv[2])).catch((error) => {
+  run(path.resolve('charts')).catch((error) => {
     console.error(error.message);
     process.exitCode = 1;
   });

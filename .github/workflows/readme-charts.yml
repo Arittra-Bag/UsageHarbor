@@ -43,7 +43,7 @@ jobs:
           TRAFFIC_TOKEN: ${{ secrets.README_TRAFFIC_TOKEN }}
           GITHUB_TOKEN: ${{ github.token }}
         run: |
-          node scripts/readme-charts.cjs charts
+          node scripts/readme-charts.cjs
           # Vercel deploys every branch it sees, and this one is never a site.
           mkdir -p charts/site
           echo '{"git":{"deploymentEnabled":false}}' > charts/vercel.json
