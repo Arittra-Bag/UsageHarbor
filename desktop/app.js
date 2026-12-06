@@ -2691,8 +2691,17 @@ get("sync-choose").addEventListener("click", event => void act(event.currentTarg
 }));
 get("sync-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.syncFolderNow(), "Synced device snapshots."));
 get("sync-clear").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSyncFolder(null), "Stopped local folder sync."));
-for (const radio of document.querySelectorAll("[name=theme]")) radio.addEventListener("change", () => void act(null, () => harbor.setSetting("theme", radio.value),
-  radio.value === "system" ? "Appearance follows the system." : `Appearance is ${radio.value}.`));
+// A theme switch repaints in one frame: colour fades are off from the click until the new scheme has painted.
+const themeSwitch = () => {
+  document.documentElement.classList.add("theme-switch");
+  requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove("theme-switch")));
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", themeSwitch);
+for (const radio of document.querySelectorAll("[name=theme]")) radio.addEventListener("change", () => {
+  document.documentElement.classList.add("theme-switch");
+  void act(null, () => harbor.setSetting("theme", radio.value),
+    radio.value === "system" ? "Appearance follows the system." : `Appearance is ${radio.value}.`).then(themeSwitch);
+});
 // A closed save dialog writes nothing, so it clears the line instead of naming a file.
 get("export-csv").addEventListener("click", event => void act(event.currentTarget, async () => {
   const file = await harbor.exportCsv();

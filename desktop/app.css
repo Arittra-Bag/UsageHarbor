@@ -495,6 +495,8 @@ label.line { cursor: pointer; }
 @media (prefers-reduced-motion: no-preference) {
   .btn, .segmented label, .chips button, .links a { transition: background-color var(--t-quick) var(--ease), color var(--t-quick) var(--ease); }
 }
+/* Set by app.js while the theme changes, so every colour moves in the same frame as the page. Hover keeps its fade. */
+.theme-switch *, .theme-switch ::before, .theme-switch ::after { transition: none !important; }
 
 @media (prefers-color-scheme: dark) {
   .btn:not(.primary) { background: color-mix(in srgb, var(--ink) 8%, var(--raised)); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
