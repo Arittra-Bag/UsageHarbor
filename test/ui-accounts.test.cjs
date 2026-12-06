@@ -219,3 +219,27 @@ test("a copy that ends after the card moved on to a newer session does not mark 
   await click;
   assert.deepEqual([get("switch-copied").textContent, app.switchFlow], ["Copied the session file to /copied/session-b.jsonl.", "done"]);
 });
+
+
+test("release notice actions use existing consent controls and never enable an already enabled feature", () => {
+  const code = js.match(/function openNewFeature\(id\) \{[\s\S]*?\n\}/)[0];
+  const nodes = new Map();
+  const clicks = [];
+  const focus = [];
+  for (const id of ["provider-status", "digest-auto", "phone-interface", "spend-warning-title", "codex-check"]) {
+    nodes.set(id, { checked: false, click: () => clicks.push(id), scrollIntoView() {}, focus: () => focus.push(id) });
+  }
+  const context = { document: { getElementById: id => nodes.get(id) }, location: {}, route() {} };
+  vm.runInNewContext(code, context);
+  context.openNewFeature("provider-status");
+  context.openNewFeature("digest-auto");
+  nodes.get("provider-status").checked = true;
+  context.openNewFeature("provider-status");
+  context.openNewFeature("phone-interface");
+  context.openNewFeature("spend-warning-title");
+  context.openNewFeature("codex-check");
+  context.openNewFeature("missing");
+  assert.deepEqual(clicks, ["provider-status", "digest-auto"]);
+  assert.deepEqual(focus, ["provider-status", "phone-interface", "spend-warning-title", "codex-check"]);
+  assert.equal(context.location.hash, "#settings");
+});

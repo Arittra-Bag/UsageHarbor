@@ -602,6 +602,23 @@ test("the main process wiring", async t => {
     while (!handlers.has("harbor:sync-folder-now")) await new Promise(done => setTimeout(done, 10));
   };
 
+  await t.test("the 2.3 notice is dismissed persistently and new installs skip it", { timeout: 10000 }, async () => {
+    await relaunch("notice", { onboarded: true, autoPrices: false, checkUpdates: false });
+    assert.equal((await call("state", 7)).whatsNew, true);
+    await assert.rejects(call("set-setting", "whatsNewSeen", "2.4.0"), /Unknown/);
+    await call("open-addons", "https://example.com/");
+    assert.equal(opened.at(-1), "https://github.com/Arittra-Bag/UsageHarbor/tree/v2.3.0/extensions");
+    await call("set-setting", "whatsNewSeen", "2.3.0");
+    const saved = JSON.parse(readFileSync(join(root, "notice", "settings.json"), "utf8"));
+    assert.equal(saved.whatsNewSeen, "2.3.0");
+    await relaunch("notice", saved);
+    assert.equal((await call("state", 7)).whatsNew, false);
+    await relaunch("new-user", { onboarded: false, autoPrices: false, checkUpdates: false });
+    assert.equal((await call("state", 7)).whatsNew, false);
+    await call("finish-onboarding");
+    assert.equal((await call("state", 7)).whatsNew, false);
+  });
+
   await t.test("the survey prompt stays off until onboarding is done, even a week after the first run", { timeout: 10000 }, async () => {
     const survey = async onboarded => {
       await relaunch("fresh", { onboarded, autoPrices: false, checkUpdates: false, firstRunAt: Date.now() - 8 * 24 * HOUR });
