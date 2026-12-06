@@ -48,3 +48,25 @@ test("saved unknown or missing frequency falls back to auto", () => {
   context.saved.codexCheckEvery = "hour";
   assert.equal(readSettings().codexCheckEvery, "hour");
 });
+
+test("due checks use the selected account's windows and recent usage", () => {
+  const vm = require("node:vm");
+  const { readFileSync } = require("node:fs");
+  const { join } = require("node:path");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const code = main.slice(main.indexOf("function codexCheckDue("), main.indexOf("\nfunction runExtraCodexChecks()"));
+  let battery = false;
+  const now = Date.now();
+  const context = { Date, settings: { codexCheckEvery: "auto", alertThresholds: [80] }, codexCheckInterval,
+    powerMonitor: { isOnBatteryPower: () => battery }, ledger: {
+      limits: () => ({ codex: { windows: [{ usedPercent: 20 }], bySeat: [{ seat: "other", windows: [{ usedPercent: 90 }] }] } }),
+      codexUsedRecently: (_seat, account) => account === "active",
+    } };
+  const due = vm.runInNewContext(code + "\ncodexCheckDue", context);
+  const last = new Date(now - 6 * 60000).toISOString();
+  assert.equal(due(last, "default", null, true), false);
+  assert.equal(due(last, "other", "other", false), true);
+  battery = true;
+  assert.equal(due(last, "other", "other", false), false);
+  assert.equal(due(new Date(now - 16 * 60000).toISOString(), "active", "active", false), true);
+});
