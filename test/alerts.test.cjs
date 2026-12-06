@@ -69,7 +69,7 @@ test("Copilot's monthly window shows under GitHub's name for the allowance, and 
 
 test("run-out alerts are independent, once per window and respect the setting", () => {
   const limits = (runOutAt, reset = "2026-12-04T15:00:00.000Z") =>
-    ({ codex: { windows: [{ name: "weekly", usedPercent: 40, resetsAt: reset, runOutAt }] } });
+    ({ codex: { windows: [{ name: "weekly", usedPercent: 40, windowMinutes: 300, resetsAt: reset, runOutAt }] } });
   const before = limits("2026-12-04T14:00:00.000Z");
   assert.equal(alertsToSend(before, [80], {}, LABELS).send.length, 0);
   let result = alertsToSend(before, [], {}, LABELS, true);
@@ -83,7 +83,7 @@ test("run-out alerts are independent, once per window and respect the setting", 
 
 
 test("disabled run-out alerts track reset drift without marking unsent alerts", () => {
-  const limits = reset => ({ codex: { windows: [{ name: "weekly", usedPercent: 40,
+  const limits = reset => ({ codex: { windows: [{ name: "weekly", usedPercent: 40, windowMinutes: 300,
     resetsAt: `2026-12-04T${reset}:00.000Z`, runOutAt: "2026-12-04T14:00:00.000Z" }] } });
   let sent = alertsToSend(limits("15:00"), [], {}, LABELS, true);
   let unsent = { alerted: {} };
@@ -99,7 +99,7 @@ test("disabled run-out alerts track reset drift without marking unsent alerts", 
 
 
 test("run-out alerts track each seat separately", () => {
-  const window = { name: "weekly", usedPercent: 40, resetsAt: "2026-12-04T15:00:00.000Z", runOutAt: "2026-12-04T14:00:00.000Z" };
+  const window = { name: "weekly", usedPercent: 40, windowMinutes: 300, resetsAt: "2026-12-04T15:00:00.000Z", runOutAt: "2026-12-04T14:00:00.000Z" };
   const limits = { codex: { seat: "first", bySeat: [{ seat: "first", windows: [window] }, { seat: "second", windows: [window] }] } };
   const first = alertsToSend(limits, [], {}, LABELS, true);
   assert.deepEqual(first.send.map(item => item.seat), ["first", "second"]);
@@ -108,7 +108,7 @@ test("run-out alerts track each seat separately", () => {
 
 
 test("stale forecasts stay unsent per seat until a fresh reading arrives", () => {
-  const window = { name: "weekly", usedPercent: 85, resetsAt: "2026-12-04T15:00:00.000Z", runOutAt: "2026-12-04T14:00:00.000Z" };
+  const window = { name: "weekly", usedPercent: 85, windowMinutes: 300, resetsAt: "2026-12-04T15:00:00.000Z", runOutAt: "2026-12-04T14:00:00.000Z" };
   const limits = stale => ({ codex: { seat: "first", usedSince: true, bySeat: [
     { seat: "first", usedSince: stale, windows: [window] }, { seat: "second", usedSince: false, windows: [window] }] } });
   const stale = alertsToSend(limits(true), [], {}, LABELS, true);
@@ -122,4 +122,19 @@ test("stale forecasts stay unsent per seat until a fresh reading arrives", () =>
   const formatter = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", hour: "2-digit", minute: "2-digit" });
   assert.equal(alertBody(threshold[0], formatter), "It resets 03:00 PM.");
   assert.match(alertBody(threshold[1], formatter), /At this pace it runs out/);
+});
+
+
+test("run-out warning choices use a fraction of each window", () => {
+  const limits = (minutes, lead) => ({ codex: { windows: [{ name: "limit", usedPercent: 40, windowMinutes: minutes,
+    resetsAt: "2026-12-04T15:00:00.000Z", runOutAt: new Date(Date.parse("2026-12-04T15:00:00.000Z") - lead * 60000).toISOString() }] } });
+  const count = (window, choice) => alertsToSend(window, [], {}, LABELS, true, choice).send.length;
+  assert.equal(count(limits(300, 29), "auto"), 0);
+  assert.equal(count(limits(300, 30), "auto"), 1);
+  assert.equal(count(limits(300, 74), "early"), 0);
+  assert.equal(count(limits(300, 75), "early"), 1);
+  assert.equal(count(limits(10080, 1008), "auto"), 1);
+  assert.equal(count(limits(300, 75), "off"), 0);
+  assert.equal(count(limits(300, 29), "unknown"), 0);
+  assert.equal(count(limits(300, 30), "unknown"), 1);
 });

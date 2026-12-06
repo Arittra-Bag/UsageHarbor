@@ -38,7 +38,7 @@ test("a prior window with a nearby reset cannot supply the second reading", t =>
   const now = Date.parse("2026-11-20T12:00:00.000Z");
   const iso = ms => new Date(ms).toISOString();
   const read = (at, reset, percent) => ledger.setLimit("claude", { at: iso(at), windows: [
-    { name: "5 hour", usedPercent: percent, windowMinutes: 300, resetsAt: iso(reset) }] });
+    { name: "5 hour", usedPercent: percent, windowMinutes: 30, resetsAt: iso(reset) }] });
   const check = at => {
     const limits = ledger.limits(new Date(at));
     return alertsToSend(limits, [], {}, [["claude", "Claude"]], true, true,

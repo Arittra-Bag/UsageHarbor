@@ -31,7 +31,9 @@ function recordWindow({ source, label, seat, window, usedSince, defaultSeat }, {
   const prefix = `${source}|${seat && seat !== defaultSeat ? seat + "|" : ""}${window.name}|`;
   const same = Object.keys(alerted ?? {}).find(key => key.startsWith(prefix) && Math.abs(Number(key.slice(prefix.length)) - resets) < SAME_WINDOW);
   let level = 0;
-  if (enabled && runOut && !usedSince && Date.parse(window.runOutAt) < resets && hasReadings(source, seat, window)) level = 1;
+  const fraction = enabled === "early" ? 0.25 : 0.1;
+  if (enabled !== false && enabled !== "off" && runOut && !usedSince && Number.isFinite(window.windowMinutes) && window.windowMinutes > 0
+    && resets - Date.parse(window.runOutAt) >= window.windowMinutes * 60000 * fraction && hasReadings(source, seat, window)) level = 1;
   if (enabled && !runOut) level = levels.findLast(threshold => window.usedPercent >= threshold) ?? 0;
   const before = same ? alerted[same] : 0;
   // Saved under the newest reset time, so slow drift never adds up to a new window.

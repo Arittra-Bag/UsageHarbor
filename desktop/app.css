@@ -138,6 +138,7 @@ main { flex: 1; min-width: 0; }
 button, input, select { font: inherit; color: inherit; }
 .btn { min-height: 40px; padding: 0 14px; border: 1px solid color-mix(in srgb, var(--line-strong) 45%, var(--line)); border-radius: 9px; background: var(--surface); color: var(--ink); font-size: 13px; font-weight: 600; box-shadow: 0 1px 2px color-mix(in srgb, var(--shadow) 65%, transparent); cursor: pointer; }
 .btn:hover { background: var(--well); }
+.text-button { border: 0; padding: 0; background: none; color: var(--harbor); text-decoration: underline; cursor: pointer; }
 .btn:disabled { opacity: 0.55; cursor: default; }
 .btn.primary { min-height: 44px; padding: 0 18px; border: 0; border-radius: 10px; background: var(--harbor); color: var(--on-harbor); font-size: 14px; font-weight: 650; box-shadow: none; }
 .btn.primary:hover { filter: brightness(1.1); }

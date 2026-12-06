@@ -149,25 +149,17 @@ test("By model keeps a model with no price, marked No price, and the empty state
   assert.match(js, /const used = days\.filter\(d => d\.calls > 0\)\.length;/);
 });
 
-test("run-out switch exposes its checked state on render and change", () => {
-  assert.match(html, /<input type="checkbox" role="switch" checked aria-checked="true" id="run-out-alert">/);
-  const attributes = {};
-  const control = { checked: false, setAttribute(name, value) { attributes[name] = value; }, addEventListener(name, fn) { this.listener = fn; } };
-  const state = { settings: { runOutAlert: false }, limits: {} };
+test("run-out warning has a labelled choice and a default action", () => {
+  assert.match(html, /<label class="field">Run-out warning[\s\S]*?<select id="run-out-warning">/);
+  assert.match(html, /Auto \(now: 10% of the window\)/);
+  assert.match(html, /id="run-out-default">Use default for run-out warning/);
   const calls = [];
-  const context = { state, get: () => control, document: { querySelectorAll: () => [] }, text() {},
-    harbor: { setSetting: (...args) => calls.push(args) }, act: (button, fn) => fn() };
-  const render = js.match(/const thresholdsOf = .*;\nfunction renderThresholds\(\) \{[\s\S]*?\n\}/)[0];
-  const listener = js.match(/get\("run-out-alert"\)\.addEventListener\("change", event => \{[\s\S]*?\n\}\);/)[0];
-  vm.runInNewContext(render + "\nrenderThresholds();\n" + listener, context);
-  assert.equal(control.checked, false);
-  assert.equal(attributes["aria-checked"], "false");
-  control.checked = true;
-  control.listener({ target: control });
-  assert.equal(attributes["aria-checked"], "true");
-  assert.deepStrictEqual(calls, [["runOutAlert", true]]);
-  state.settings.runOutAlert = false;
-  vm.runInNewContext("renderThresholds();", context);
-  assert.equal(control.checked, false);
-  assert.equal(attributes["aria-checked"], "false");
+  const controls = {};
+  const get = id => controls[id] ??= { addEventListener(name, fn) { this.listener = fn; } };
+  const context = { get, harbor: { setSetting: (...args) => calls.push(args) }, act: (button, fn) => fn() };
+  const listeners = js.match(/get\("run-out-warning"\)\.addEventListener[^\n]*\nget\("run-out-default"\)\.addEventListener[^\n]*/)[0];
+  vm.runInNewContext(listeners, context);
+  get("run-out-warning").listener({ target: { value: "early" } });
+  get("run-out-default").listener({ currentTarget: {} });
+  assert.deepStrictEqual(calls, [["runOutWarning", "early"], ["runOutWarning", "auto"]]);
 });

@@ -342,11 +342,11 @@ test("the main process wiring", async t => {
     const saved = JSON.parse(readFileSync(join(profile, "settings.json"), "utf8"));
     assert.equal(Object.values(saved.alerted).filter(Boolean).length, 2);
     assert.equal(Object.values(saved.runOutAlerted).filter(Boolean).length, 2);
-    assert.equal(state.settings.runOutAlert, true);
-    await call("set-setting", "runOutAlert", false);
-    assert.equal((await call("state", 30)).settings.runOutAlert, false);
-    await assert.rejects(call("set-setting", "runOutAlert", "no"), /Unknown setting/);
-    await call("set-setting", "runOutAlert", true);
+    assert.equal(state.settings.runOutWarning, "auto");
+    await call("set-setting", "runOutWarning", "off");
+    assert.equal((await call("state", 30)).settings.runOutWarning, "off");
+    await assert.rejects(call("set-setting", "runOutWarning", "no"), /Unknown run-out warning/);
+    await call("set-setting", "runOutWarning", "auto");
   });
 
   await t.test("desktop app samples go to the seat with their org and keep its reset times, and an unknown org's never land", async () => {
