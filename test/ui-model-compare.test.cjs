@@ -81,6 +81,31 @@ test("an older comparison that ends late neither draws over the newer one nor tu
   assert.match(get("comparison-results").children[0].textContent, /0 eligible calls/);
 });
 
+test("a redraw keeps the old rows on screen, marked busy, until the new result arrives", async () => {
+  const pending = [];
+  const { get } = setup(() => new Promise(done => pending.push(done)));
+  const results = get("comparison-results");
+  const attributes = {};
+  results.setAttribute = (name, value) => { attributes[name] = value; };
+  results.removeAttribute = name => { delete attributes[name]; };
+  const firstModel = () => results.children[2].children[0].children[1].children[0].children[0].textContent;
+  const button = get("comparison-run");
+  const first = button.listeners.click[0]();
+  // With no table yet, the message shows as before.
+  assert.match(results.children[0].textContent, /Calculating/);
+  pending[0]({ calls: 1, snapshots: 0, incomplete: 0, models: [{ model: "old", cost: 1 }] });
+  await first;
+  const shown = results.children;
+  const second = button.listeners.click[0]();
+  assert.equal(results.children, shown, "the old table stays while the new comparison runs");
+  assert.equal(firstModel(), "old");
+  assert.equal(attributes["aria-busy"], "true");
+  pending[1]({ calls: 1, snapshots: 0, incomplete: 0, models: [{ model: "new", cost: 1 }] });
+  await second;
+  assert.equal(firstModel(), "new");
+  assert.equal(attributes["aria-busy"], undefined);
+});
+
 test("comparison shows exclusions when no rows are eligible", async () => {
   const { get } = setup(async () => ({ calls: 0, snapshots: 3, incomplete: 2, models: [] }));
   await get("comparison-run").listeners.click[0]();

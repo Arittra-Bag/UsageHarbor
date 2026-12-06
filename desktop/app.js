@@ -1426,16 +1426,20 @@ async function loadSuggestions() {
 
 // Each run takes a number, so an older run that ends late neither draws over a newer table nor turns the button on.
 let comparisonRun = 0;
+// A table already on screen stays, dimmed and busy, until the new one swaps in, so the card keeps its height.
+let comparisonTable = false;
 async function runComparison() {
   const run = ++comparisonRun;
   const button = get("comparison-run");
   const results = get("comparison-results");
   button.disabled = true;
-  results.replaceChildren(el("p", "note", "Calculating price comparison…"));
+  if (comparisonTable) results.setAttribute("aria-busy", "true");
+  else results.replaceChildren(el("p", "note", "Calculating price comparison…"));
   try {
     const data = await harbor.modelComparison(Number(get("comparison-range").value));
     if (run !== comparisonRun) return;
     const coverage = `${count(data.calls)} eligible calls · ${count(data.snapshots)} session snapshots excluded · ${count(data.incomplete)} incomplete rows excluded`;
+    comparisonTable = data.calls > 0;
     if (!data.calls) {
       results.replaceChildren(el("p", "note", coverage));
     } else {
@@ -1481,9 +1485,15 @@ async function runComparison() {
       results.replaceChildren(el("p", "note", coverage), search, scroll, pager);
     }
   } catch (error) {
-    if (run === comparisonRun) results.replaceChildren(el("p", "note", errorText(error)));
+    if (run === comparisonRun) {
+      comparisonTable = false;
+      results.replaceChildren(el("p", "note", errorText(error)));
+    }
   } finally {
-    if (run === comparisonRun) button.disabled = false;
+    if (run === comparisonRun) {
+      button.disabled = false;
+      results.removeAttribute("aria-busy");
+    }
   }
 }
 get("comparison-run").addEventListener("click", runComparison);
