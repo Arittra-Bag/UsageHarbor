@@ -10,7 +10,7 @@ A portable weekly summary needs a local interface and a privacy boundary.
 
 ## Decision
 
-The digest command saves seven local calendar days of aggregate usage in the current directory as Markdown or HTML. It does not overwrite existing files. Settings uses a save dialog and the same read-only query and formatter.
+The digest command saves the last completed local Monday to Sunday of aggregate usage in the current directory as Markdown or HTML. It does not overwrite existing files. Settings uses a save dialog and the same read-only query and formatter.
 
 ## Consequences
 

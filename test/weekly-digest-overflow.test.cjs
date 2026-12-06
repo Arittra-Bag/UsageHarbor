@@ -18,6 +18,7 @@ function fixture(t, first, second) {
   try {
     const now = new Date();
     now.setHours(12, 0, 0, 0);
+    now.setDate(now.getDate() - (now.getDay() || 7));
     const yesterday = new Date(now);
     yesterday.setDate(now.getDate() - 1);
     ledger.insert([{ source: "codex", at: yesterday.toISOString(), ...first }, { source: "codex", at: now.toISOString(), ...second }]);

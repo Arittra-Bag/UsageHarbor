@@ -14,7 +14,8 @@ test("saved digests account for component-only records without identifiers", asy
   mkdirSync(home);
   const ledger = openLedger(join(dir, "usage.sqlite"));
   try {
-    const base = { source: "codex", at: new Date().toISOString(), model: "private@example.test", project: "/private/folder", session: "session-secret" };
+    const last = new Date(); last.setDate(last.getDate() - (last.getDay() || 7));
+    const base = { source: "codex", at: last.toISOString(), model: "private@example.test", project: "/private/folder", session: "session-secret" };
     ledger.insert([{ ...base, cached: 17 }, { ...base, cacheWrite: 19 }, { ...base, cacheWrite1h: 23 }, { ...base, reasoning: 29 }]);
   } finally { ledger.close(); }
   let cleanup = () => {};

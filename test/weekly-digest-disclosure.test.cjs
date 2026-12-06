@@ -15,7 +15,8 @@ function fixture(t, rows) {
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const ledger = openLedger(join(dir, "usage.sqlite"));
   try {
-    ledger.insert(rows.map(row => ({ source: "codex", at: new Date().toISOString(), ...row })));
+    const last = new Date(); last.setDate(last.getDate() - (last.getDay() || 7));
+    ledger.insert(rows.map(row => ({ source: "codex", at: last.toISOString(), ...row })));
   } finally { ledger.close(); }
   return dir;
 }

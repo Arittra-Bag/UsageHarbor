@@ -108,8 +108,17 @@ function formatMarkdownSummary(report) {
   return lines.join("\n");
 }
 
+function lastWeek(now) {
+  const end = new Date(now);
+  end.setDate(end.getDate() - (end.getDay() || 7));
+  const start = new Date(end);
+  start.setDate(start.getDate() - 6);
+  return { start, end };
+}
+
 function weeklyDigestFilename(now = new Date(), html = false) {
-  const date = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  const { end } = lastWeek(now);
+  const date = new Date(Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()));
   date.setUTCDate(date.getUTCDate() + 4 - (date.getUTCDay() || 7));
   const year = date.getUTCFullYear();
   const week = Math.ceil(((date - new Date(Date.UTC(year, 0, 1))) / 86400000 + 1) / 7);
@@ -120,9 +129,8 @@ function weeklyDigestFilename(now = new Date(), html = false) {
 function weeklyDigest(db, { now = new Date(), html = false } = {}) {
   const query = require("./query.cjs");
   const day = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
-  const start = new Date(now);
-  start.setDate(start.getDate() - 6);
-  const since = day(start), until = day(now);
+  const { start, end } = lastWeek(now);
+  const since = day(start), until = day(end);
   const rows = query.daily(db, { since, until });
   const total = { input: 0, cached: 0, output: 0, cost: 0, unpriced: 0 };
   for (const row of rows) {
