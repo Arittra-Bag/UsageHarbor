@@ -227,7 +227,7 @@ test("the main process wiring", async t => {
   put(join(bin, codexName), "");
   const releases = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
   const latestRelease = { version: "99.0.0", url: releases + "tag/v99.0.0", download: releases + "download/v99.0.0/UsageHarbor-99.0.0-macOS-arm64.dmg" };
-  put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false, latestRelease,
+  put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false, latestRelease, adviceLevel: "unknown",
     extraFolders: [{ id: "f1", source: "claude-code", path: join(root, "elsewhere"), label: "side" },
       { id: "f2", source: "gemini", path: join(home, ".gemini-work"), label: "gwork" }] });
   mkdirSync(join(root, "elsewhere"));
@@ -568,6 +568,21 @@ test("the main process wiring", async t => {
     await call("open-survey", "https://example.com/");
     assert.deepEqual(opened.slice(2), ["https://github.com/Arittra-Bag/UsageHarbor/issues/new?template=fit-survey.yml"]);
     assert.deepEqual([saved().surveyDismissed, (await call("state", 7)).survey], [true, false]);
+  });
+
+  await t.test("advice setting saves named choices and refreshes suggestions", async () => {
+    assert.equal((await call("state")).settings.adviceLevel, "balanced");
+    await assert.rejects(call("set-setting", "adviceLevel", "invalid"), /advice level/);
+    const before = await call("suggestions");
+    await call("set-setting", "adviceLevel", "off");
+    assert.equal(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).adviceLevel, "off");
+    const after = await call("suggestions");
+    assert.notEqual(after, before);
+    assert.deepEqual(after.logAdvice, []);
+    for (const level of ["fewer", "more", "balanced"]) {
+      await call("set-setting", "adviceLevel", level);
+      assert.equal((await call("state")).settings.adviceLevel, level);
+    }
   });
 
   await t.test("suggestions show the Codex check's banked resets, and only role table pages open", async () => {

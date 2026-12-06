@@ -22,3 +22,14 @@ test("advice cards retain cost labels, text safety and session actions", () => {
   button.listeners.click[0]();
   assert.equal(opened, session);
 });
+
+
+test("advice choice and default button send their named values", () => {
+  const stub = page();
+  const calls = [];
+  stub.harbor.setSetting = (name, value) => { calls.push([name, value]); return Promise.resolve(); };
+  vm.runInNewContext(APP, stub.window);
+  stub.get("advice-level").listeners.change[0]({ target: { value: "more" } });
+  stub.get("advice-default").listeners.click[0]({ currentTarget: stub.get("advice-default") });
+  assert.deepEqual(calls, [["adviceLevel", "more"], ["adviceLevel", "balanced"]]);
+});

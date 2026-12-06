@@ -44,3 +44,25 @@ test("uses the app pricer including overrides for the expensive model threshold"
   assert.equal(logAdvice([call({ output: 1 })], prices, now, "balanced", pricer).length, 0);
 });
 
+
+test("advice levels use their exact boundaries and unknown levels fall back", () => {
+  const cases = [ ["fewer", 10, 16, 0.35], ["balanced", 5, 32, 0.5], ["more", 2.5, 64, 0.65] ];
+  for (const [level, rate, output, ratio] of cases) {
+    const models = { fixture: { input: rate, output: 1 } };
+    const find = fields => logAdvice([call({ model: "fixture", input: 2000, cached: 1800, output, ...fields })], models, now, level).map(x => x.kind);
+    assert.deepEqual(find({}), ["tiny-output"]);
+    assert.deepEqual(find({ output: output + 1 }), []);
+    assert.deepEqual(find({ output: 1000, cached: ratio * 2000 - 1 }), ["low-cache"]);
+    assert.deepEqual(find({ output: 1000, cached: ratio * 2000 }), []);
+    assert.deepEqual(logAdvice([call({ model: "fixture", output })], { fixture: { input: rate - 0.01 } }, now, level), []);
+  }
+  assert.deepEqual(logAdvice([call({ output: 1, cached: 100 })], prices, now, "off"), []);
+  assert.deepEqual(logAdvice([call({ output: 32 })], prices, now, "invalid"), logAdvice([call({ output: 32 })], prices, now, "balanced"));
+});
+
+test("cache advice uses the catalog minimum and falls back to 1024", () => {
+  const models = { heavy: { input: 5, minCacheTokens: 3000 } };
+  assert.deepEqual(logAdvice([call({ input: 2999, cached: 100 })], models, now), []);
+  assert.equal(logAdvice([call({ input: 3000, cached: 100 })], models, now)[0].kind, "low-cache");
+  assert.equal(logAdvice([call({ input: 1024, cached: 100 })], prices, now)[0].kind, "low-cache");
+});

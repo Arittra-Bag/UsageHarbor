@@ -1955,6 +1955,7 @@ function renderGeneral(settings) {
   login.disabled = settings.loginItemSupported === false;
   get("login-note").hidden = settings.loginItemSupported !== false;
   get("tray-title").checked = !!settings.trayTitle;
+  get("advice-level").value = settings.adviceLevel ?? "balanced";
   const trayMode = settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off");
   for (const radio of document.querySelectorAll("[name=tray-title-mode]")) radio.checked = radio.value === trayMode;
   const syncDir = settings.syncFolder;
@@ -2511,6 +2512,8 @@ get("plan-accounts-toggle").addEventListener("click", () => {
   planAccountsOpen = !current;
   renderPlanAccounts();
 });
+get("advice-level").addEventListener("change", event => void act(null, () => harbor.setSetting("adviceLevel", event.target.value), "Advice level saved."));
+get("advice-default").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("adviceLevel", "balanced"), "Advice level reset to Balanced."));
 get("tray-title").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked),
   event.target.checked ? "Today's spend shows in the menu bar." : "Today's spend no longer shows in the menu bar."));
 for (const radio of document.querySelectorAll("[name=tray-title-mode]")) {

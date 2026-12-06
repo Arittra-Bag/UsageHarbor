@@ -6,8 +6,12 @@ const RESPONSE_SOURCES = new Set(["claude-code", "openclaude", "qwen", "gemini",
   "openclaw", "mimo-code", "kilo-cli", "zcode", "devin-cli", "cline", "copilot",
   "deepseek-harness", "jcode"]);
 
+const LEVELS = { fewer: [0.35, 16, 10], balanced: [0.5, 32, 5], more: [0.65, 64, 2.5] };
+
 // These thresholds describe measured usage, not the difficulty or quality of the work.
 function logAdvice(calls, prices, now, level, pricer) {
+  if (level === "off") return [];
+  const [reuse, tiny, expensive] = Object.hasOwn(LEVELS, level) ? LEVELS[level] : LEVELS.balanced;
   const groups = new Map();
   for (const row of calls) {
     const time = Date.parse(row.at);
@@ -16,10 +20,12 @@ function logAdvice(calls, prices, now, level, pricer) {
     const price = lookup(prices, row.model);
     const kinds = [];
     const inputPrice = pricer ? pricer({ model: row.model, input: 1, output: 0 })?.cost * 1e6 : price?.input;
-    if (inputPrice >= 5 && row.output > 0 && row.output <= 32) kinds.push("tiny-output");
+    if (inputPrice >= expensive && row.output > 0 && row.output <= tiny) kinds.push("tiny-output");
     // A positive cached count proves the source reported cache reuse. Zero can also mean the field was absent.
     const reusableInput = row.input - (row.cacheWrite ?? 0);
-    if (reusableInput >= 1024 && row.cached > 0 && row.cached < reusableInput / 2) kinds.push("low-cache");
+    // The fallback follows https://platform.openai.com/docs/guides/prompt-caching.
+    const minimum = Number.isFinite(price?.minCacheTokens) && price.minCacheTokens > 0 ? price.minCacheTokens : 1024;
+    if (reusableInput >= minimum && row.cached > 0 && row.cached < reusableInput * reuse) kinds.push("low-cache");
     for (const kind of kinds) {
       const list = groups.get(kind) ?? [];
       list.push(row);
