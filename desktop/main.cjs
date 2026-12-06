@@ -1041,7 +1041,10 @@ async function initialize() {
   // The host and key are checked here, where the window's text arrives, and again where the ssh arguments are built.
   // The server is saved only after a test login works. A failed test saves nothing and comes back with its steps.
   handler("add-server", async (value, keyValue) => {
-    const host = remote.checkHost(typeof value === "string" ? value.trim() : "");
+    const typed = typeof value === "string" ? value.trim() : "";
+    let host;
+    // A name ssh cannot take, such as host:port, is a failed test with its steps, not a handler error.
+    try { host = remote.checkHost(typed); } catch (error) { return { error: error.message, steps: remote.steps(error.message, { host: typed }) }; }
     if (keyValue && keyValue !== chosenKey) throw new Error("Choose the key file again. It must be a file that exists on this computer.");
     const key = remote.checkKey(keyValue);
     const free = () => {

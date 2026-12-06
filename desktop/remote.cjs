@@ -71,7 +71,7 @@ function checkHost(value) {
   if (parts.length > 2 || !parts.every((part) => HOST.test(part))) bad('A server name can only hold letters, digits and . _ - : with one @ after the user name.');
   if (parts.some((part) => part.startsWith('-'))) bad('A server name cannot start with a dash.');
   // "box:2222" is a port, which ssh would read as part of the name. IPv6 such as ::1 has two colons or more.
-  if (/^[^:]*:\d+$/.test(parts.at(-1))) bad('A port needs a Host entry with Port in ~/.ssh/config. Add one and type its name.');
+  if (/^[^:]*:\d+$/.test(parts.at(-1))) bad(SAY.port);
   return host;
 }
 
@@ -247,6 +247,7 @@ const SAY = {
   refused: 'The server refused the connection.',
   noRoute: 'The server could not be reached from this network.',
   noSsh: 'ssh was not found on this computer. Install OpenSSH, then sync again.',
+  port: 'A port needs a Host entry with Port in ~/.ssh/config. Add one and type its name.',
 };
 
 function explain(stderr, code) {
@@ -295,6 +296,10 @@ function steps(message, { host, key, row = false, platform = process.platform })
       { text: 'A server on another port needs a Host entry with Port in ~/.ssh/config. Type that entry\'s name here.' }, again];
     case 'noSsh': return [
       { text: platform === 'win32' ? 'Install the OpenSSH client. It is under Settings, System, Optional features.' : 'Install the OpenSSH client with your system\'s package manager.' }, again];
+    case 'port': return [
+      { text: 'ssh takes the port separately.' },
+      { text: 'Add a Host entry with HostName and Port to your ssh config.' },
+      { text: 'Type that Host name here.' }];
     case 'tools': return [
       { text: 'The server\'s find or tar lacks options a sync needs. A BusyBox system, such as Alpine, has this.' },
       { text: 'Install GNU tar and findutils on the server.' }, again];

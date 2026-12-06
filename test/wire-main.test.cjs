@@ -815,6 +815,11 @@ test("the server wiring", async t => {
     for (const bad of ["relative/key", "-oProxyCommand=x", join(root, "keys")]) await assert.rejects(call("add-server", "other", bad), /Choose the key file again/);
     assert.equal(probes.length, tested);
     probeFail = null;
+    // A host with a port is a failed test with its steps, not a handler error, and it reaches no ssh.
+    const port = await call("add-server", "127.0.0.1:1");
+    assert.match(port.error, /A port needs a Host entry/);
+    assert.equal(port.steps.length, 3);
+    assert.deepEqual([saved("127.0.0.1:1"), probes.length], [undefined, tested]);
   });
 
   await t.test("a passing test saves the server with its key and starts its first sync, which uses the key", async () => {

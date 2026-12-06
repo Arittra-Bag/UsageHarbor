@@ -320,6 +320,10 @@ test('each failure gives its own numbered steps, built from the host and key onl
   assert.match(remote.steps('ssh was not found on this computer. Install OpenSSH, then sync again.', { host: 'box', platform: 'win32' })[0].text, /Optional features/);
   assert.match(remote.steps(remote.explain("tar: unrecognized option '--null'", 1), { host: 'box' })[1].text, /GNU tar and findutils/);
   assert.match(remote.steps(remote.explain('sh: find: not found', 127), { host: 'box' })[0].text, /BusyBox/);
+  let port;
+  try { remote.checkHost('127.0.0.1:1'); } catch (error) { port = error.message; }
+  assert.deepEqual(remote.steps(port, { host: '127.0.0.1:1' }).map((step) => step.text),
+    ['ssh takes the port separately.', 'Add a Host entry with HostName and Port to your ssh config.', 'Type that Host name here.']);
   // Anything else, and a message from before this release, gets no steps.
   for (const other of ['The sync failed (ssh ended with code 3).', 'The server did not answer.', 'Nothing was found on the server.']) {
     assert.equal(remote.steps(other, { host: 'box' }), null);
