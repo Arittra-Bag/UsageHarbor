@@ -243,6 +243,16 @@ async function refresh(moved = false) {
 }
 
 function render() {
+  if (state.comparisonRanges) {
+    const picker = get("comparison-range");
+    const selected = Number(picker.value) || 30;
+    picker.replaceChildren(...state.comparisonRanges.map(days => {
+      const option = el("option", null, days === 1 ? "24 hours" : `${days} days`);
+      option.value = String(days);
+      return option;
+    }));
+    picker.value = String(state.comparisonRanges.includes(selected) ? selected : 30);
+  }
   const activeKey = document.activeElement?.dataset?.key;
   const firstRun = !!state.firstRun;
   get("shell").hidden = firstRun;
@@ -1414,6 +1424,87 @@ async function loadSuggestions() {
   if (state) renderSuggestions();
 }
 
+// Each run takes a number, so an older run that ends late neither draws over a newer table nor turns the button on.
+let comparisonRun = 0;
+// A table already on screen stays, dimmed and busy, until the new one swaps in, so the card keeps its height.
+let comparisonTable = false;
+async function runComparison() {
+  const run = ++comparisonRun;
+  const button = get("comparison-run");
+  const results = get("comparison-results");
+  button.disabled = true;
+  if (comparisonTable) results.setAttribute("aria-busy", "true");
+  else results.replaceChildren(el("p", "note", "Calculating price comparison…"));
+  try {
+    const data = await harbor.modelComparison(Number(get("comparison-range").value));
+    if (run !== comparisonRun) return;
+    const coverage = `${count(data.calls)} eligible calls · ${count(data.snapshots)} session snapshots excluded · ${count(data.incomplete)} incomplete rows excluded`;
+    comparisonTable = data.calls > 0;
+    if (!data.calls) {
+      results.replaceChildren(el("p", "note", coverage));
+    } else {
+      const table = el("table", "roles");
+      const head = el("tr");
+      for (const name of ["Model", "Estimated price"]) {
+        const th = el("th", name === "Model" ? null : "num", name);
+        th.scope = "col";
+        head.append(th);
+      }
+      const thead = el("thead");
+      thead.append(head);
+      const body = el("tbody");
+      let page = 0;
+      const search = el("input");
+      search.type = "search";
+      search.placeholder = "Search models";
+      search.setAttribute("aria-label", "Search comparison models");
+      const previous = el("button", "btn small", "Previous");
+      const next = el("button", "btn small", "Next");
+      const pageLabel = el("span", "note");
+      const showPage = () => {
+        body.replaceChildren();
+        const models = data.models.filter(item => item.model.toLowerCase().includes(search.value.toLowerCase()));
+        for (const item of models.slice(page * 50, (page + 1) * 50)) {
+          const row = el("tr");
+          row.append(el("td", null, item.model), el("td", "num", item.cost == null ? "No price" : money(item.cost)));
+          body.append(row);
+        }
+        previous.disabled = page === 0;
+        next.disabled = (page + 1) * 50 >= models.length;
+        pageLabel.textContent = `Page ${page + 1} of ${Math.max(1, Math.ceil(models.length / 50))}`;
+      };
+      search.addEventListener("input", () => { page = 0; showPage(); });
+      previous.addEventListener("click", () => { page--; showPage(); });
+      next.addEventListener("click", () => { page++; showPage(); });
+      showPage();
+      table.append(thead, body);
+      const scroll = el("div", "scroll");
+      scroll.append(table);
+      const pager = el("div", "actions");
+      pager.append(previous, pageLabel, next);
+      results.replaceChildren(el("p", "note", coverage), search, scroll, pager);
+    }
+  } catch (error) {
+    if (run === comparisonRun) {
+      comparisonTable = false;
+      results.replaceChildren(el("p", "note", errorText(error)));
+    }
+  } finally {
+    if (run === comparisonRun) {
+      button.disabled = false;
+      results.removeAttribute("aria-busy");
+    }
+  }
+}
+get("comparison-run").addEventListener("click", runComparison);
+
+// Saves the added models, then redraws a comparison already on screen so no row is stale.
+async function setCompareModels(button, models, done, focus) {
+  await act(button, () => harbor.setSetting("compareModels", models), done);
+  focus();
+  if (get("comparison-results").children.length) await runComparison();
+}
+
 // Where each copied line goes, in each tool's own terms. {dir} is the folder of the seat the card plans for.
 const WHERE = {
   "claude-code": { main: "Type it in Claude Code. It switches this session and becomes the default for new ones.",
@@ -1639,6 +1730,7 @@ function otherToolCard(item) {
 }
 
 function renderSuggestions() {
+  renderCompareModels(state.settings ?? {});
   const prices = state.prices ?? {};
   text("suggest-prices", `Prices per 1M tokens are API list prices for each exact version, from ${/litellm/i.test(prices.source ?? "") || !prices.source
     ? "the open LiteLLM price list" : prices.source}${prices.updatedAt ? `, updated ${dateTime.format(new Date(prices.updatedAt))}` : ""}.`);
@@ -1875,6 +1967,59 @@ function renderSettings() {
   relayItem.append(logo("relay", "API"), relayBody);
   get("sources").replaceChildren(...items, relayItem);
   renderPrices(settings);
+}
+
+// Plain names for the provider ids in the price list. Bedrock's two price lists share a name, and so do Vertex AI's two
+// Gemini lists, so each pair shows as one group. An id not named here is tidied: words split and capitalised.
+const PROVIDER_NAMES = {
+  anthropic: "Anthropic", openai: "OpenAI", gemini: "Google Gemini", xai: "xAI", deepseek: "DeepSeek", moonshot: "Moonshot AI",
+  dashscope: "Alibaba Cloud (DashScope)", mistral: "Mistral", codestral: "Mistral Codestral", zai: "Z.ai", bigmodel: "Zhipu BigModel",
+  vertex_ai: "Google Vertex AI (Gemini models)", "vertex_ai-language-models": "Google Vertex AI (Gemini models)",
+  "vertex_ai-anthropic_models": "Google Vertex AI (Anthropic models)", "vertex_ai-openai_models": "Google Vertex AI (OpenAI models)",
+  "vertex_ai-deepseek_models": "Google Vertex AI (DeepSeek models)", "vertex_ai-moonshot_models": "Google Vertex AI (Moonshot models)",
+  "vertex_ai-qwen_models": "Google Vertex AI (Qwen models)", "vertex_ai-mistral_models": "Google Vertex AI (Mistral models)",
+  "vertex_ai-zai_models": "Google Vertex AI (Z.ai models)", bedrock: "Amazon Bedrock", bedrock_converse: "Amazon Bedrock",
+  groq: "Groq", fireworks_ai: "Fireworks AI", together_ai: "Together AI", openrouter: "OpenRouter",
+};
+const providerName = id => PROVIDER_NAMES[id] ?? id.split(/[_-]+/).filter(Boolean).map(word => word[0].toUpperCase() + word.slice(1)).join(" ");
+const OWN_PRICES = "Your own prices";
+
+function renderCompareModels(settings) {
+  const pinned = settings.compareModels ?? [];
+  const picker = get("compare-model-picker");
+  const selected = picker.value;
+  const options = (settings.compareModelOptions ?? []).filter(model => !pinned.includes(model));
+  // Grouped by provider name, A to Z after the person's own prices. A model priced only by the person has no provider.
+  const groups = new Map();
+  for (const model of options) {
+    const id = settings.compareModelProviders?.[model];
+    const provider = id ? providerName(id) : OWN_PRICES;
+    if (!groups.has(provider)) {
+      const group = el("optgroup");
+      group.label = provider;
+      groups.set(provider, group);
+    }
+    const option = el("option", null, model);
+    option.value = model;
+    groups.get(provider).append(option);
+  }
+  picker.replaceChildren(...[...groups.values()].sort((a, b) => (b.label === OWN_PRICES) - (a.label === OWN_PRICES) || a.label.localeCompare(b.label, "en")));
+  if (options.includes(selected)) picker.value = selected;
+  get("compare-model-add").disabled = pinned.length >= 10 || !picker.value;
+  text("compare-model-count", `${pinned.length} of 10 added.`);
+  get("compare-model-pins").replaceChildren(...pinned.map((model, i) => {
+    const item = el("li");
+    const remove = el("button", "btn small", "Remove");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Remove ${model}`);
+    remove.dataset.key = "compare:" + model;
+    // Focus goes to the next Remove button, else the one before, else the picker.
+    const after = pinned[i + 1] ?? pinned[i - 1];
+    remove.addEventListener("click", () => void setCompareModels(remove, pinned.filter(value => value !== model), `Removed ${model} from the comparison.`,
+      () => refocus(after && "compare:" + after, "compare-model-picker")));
+    item.append(el("span", null, model), remove);
+    return item;
+  }));
 }
 
 function renderPrices(settings) {
@@ -2346,6 +2491,11 @@ get("plans-form").addEventListener("submit", event => {
 });
 
 get("import-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.importNow(), "Logs updated just now."));
+get("compare-model-add").addEventListener("click", event => {
+  const model = get("compare-model-picker").value;
+  void setCompareModels(event.currentTarget, [...(state.settings?.compareModels ?? []), model], `Added ${model} to the comparison.`,
+    () => get("compare-model-picker").focus());
+});
 get("auto-prices").addEventListener("change", event => void act(null, () => harbor.setSetting("autoPrices", event.target.checked),
   event.target.checked ? "Prices update once a day." : "Prices stay as they are until you update them."));
 get("update-prices").addEventListener("click", event => void act(event.currentTarget, () => harbor.updatePrices(), "Prices updated."));

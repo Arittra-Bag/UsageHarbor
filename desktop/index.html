@@ -252,6 +252,21 @@
             <h2 id="suggest-summary-title">For your next long task</h2>
             <p id="suggest-summary">Working out suggestions.</p>
           </section>
+          <section class="card" aria-labelledby="comparison-title">
+            <h2 id="comparison-title">Model price comparison</h2>
+            <p class="note">Estimated API prices for the same past token counts. Some sources may record unreported cache counts as zero, so these prices are estimates. This does not compare model quality.</p>
+            <div class="row-form">
+              <label class="field">Past range<span class="select"><select id="comparison-range"></select></span></label>
+              <button id="comparison-run" type="button" class="btn">Compare prices</button>
+            </div>
+            <div class="row-form">
+              <label class="field">Add a model<span class="select"><select id="compare-model-picker"></select></span></label>
+              <button id="compare-model-add" type="button" class="btn small">Add</button>
+            </div>
+            <p class="note"><span id="compare-model-count"></span> Auto compares models from your usage, and added models join them.</p>
+            <ul class="folders" id="compare-model-pins" aria-label="Added comparison models"></ul>
+            <div id="comparison-results" aria-live="polite"></div>
+          </section>
           <div class="suggest-list" id="suggest-tools"></div>
           <p class="note">Model advice comes from each vendor's docs, and each row says when its page was checked. Hours, costs and shares come from your last 14 days at API prices. Each provider counts its limits in its own way, so treat them as a rough guide.</p>
           <p class="note"><span id="suggest-prices"></span> <button class="btn small" id="suggest-update-prices" type="button">Update prices</button></p>

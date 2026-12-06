@@ -662,11 +662,41 @@ test("the main process wiring", async t => {
       assert.equal((await call("state", 30)).settings.trayTitleMode, "both");
       await assert.rejects(call("set-setting", "trayTitleMode", "invalid"), /menu bar mode/);
 
+      const { compareModelOptions: options, compareModelProviders: providers } = (await call("state", 30)).settings;
+      assert.ok(options.length > 10);
+      assert.ok(options.some(model => typeof providers[model] === "string"), "the picker gets each listed model's provider");
+      await call("set-setting", "compareModels", options.slice(0, 10));
+      assert.deepEqual((await call("state", 30)).settings.compareModels, options.slice(0, 10));
+      await assert.rejects(call("set-setting", "compareModels", options.slice(0, 11)), /model/i);
+      await assert.rejects(call("set-setting", "compareModels", ["not-a-model"]), /model/i);
+      await call("set-setting", "compareModels", []);
+      assert.deepEqual((await call("state", 30)).settings.compareModels, []);
+
       const exported = await call("export-summary", "markdown", 30, false);
       assert.match(exported.text, /^# Usage Harbor Summary/);
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+
+  await t.test("model comparison IPC excludes calls with missing cache counts", async () => {
+    const before = await call("model-comparison", 7);
+    const db = new DatabaseSync(join(root, "v23", "usage.sqlite"));
+    try {
+      const insert = db.prepare(`INSERT INTO calls (source, ext_id, at, model, endpoint, status, input, output, cached, cache_write, cache_write_1h)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      const at = new Date(Date.now() - 60000).toISOString();
+      insert.run("claude-code", "compare-complete", at, "fixture", "claude-code", 200, 100, 10, 0, 0, 0);
+      insert.run("claude-code", "compare-incomplete", at, "fixture", "claude-code", 200, 100, 10, null, 0, 0);
+    } finally {
+      db.close();
+    }
+    const after = await call("model-comparison", 7);
+    assert.equal(after.calls, before.calls + 1);
+    assert.equal(after.incomplete, before.incomplete + 1);
+    await assert.rejects(call("model-comparison", "7"), /Invalid comparison range/);
+    const bad = { sender: {}, senderFrame: { url: page, parent: null } };
+    await assert.rejects(handlers.get("harbor:model-comparison")(bad, 7), /Invalid desktop caller/);
   });
 });
 
