@@ -5,6 +5,7 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vm = require("node:vm");
 const { page, APP } = require("./page.cjs");
+const { LIMIT_SOURCES } = require("../desktop/sources.cjs");
 // app.js run against the stand-in page, so a test drives the code the window runs.
 const load = () => { const stub = page(); vm.runInNewContext(APP, stub.window, { filename: "app.js" }); return { ...stub, app: stub.window.app }; };
 
@@ -28,9 +29,9 @@ test("the switch card only shows a command and copies a session on a click", () 
 
 // switchOffers read out of app.js with what it needs, so the test runs the code the window runs.
 const pick = pattern => js.match(pattern)[0];
-const offerCode = [/const LIMIT_TOOLS = .*;/, /const SWITCH_TOOLS = .*;/, /const thresholdsOf = .*;/, /const seatHome = .*;/,
+const offerCode = [/const SWITCH_TOOLS = .*;/, /const thresholdsOf = .*;/, /const seatHome = .*;/,
   /const seatUse = .*;/, /function homeUse\(kind, home\) \{[\s\S]*?\n\}/, /function switchOffers\(\) \{[\s\S]*?\n\}/].map(pick).join("\n") + "\nswitchOffers();";
-const offersFor = (state, switchFrom = null) => vm.runInNewContext(offerCode, { state, switchFrom });
+const offersFor = (state, switchFrom = null) => vm.runInNewContext(offerCode, { state: { limitSources: LIMIT_SOURCES, ...state }, switchFrom });
 const folder = (kind, label, seat) => ({ id: `${kind}-${label}`, kind, label, isDefault: label === "default", found: true, seats: seat ? [{ seat }] : [] });
 const reading = (seat, usedPercent) => ({ seat, windows: [{ name: "5 hour", usedPercent }] });
 const brief = offers => offers.map(({ kind, used, from, targets, urgent }) => [kind, used, from?.label, targets.map(home => home.label), urgent]);

@@ -2,6 +2,7 @@
 const { DatabaseSync } = require("node:sqlite");
 const { openSync, writeSync, closeSync } = require("node:fs");
 const { createHash } = require("node:crypto");
+const { providerUsage } = require("./provider-usage.cjs");
 
 const HOUR = 3600000;
 const DAY = 86400000;
@@ -14,7 +15,7 @@ const RHYTHM_DAYS = 90;
 const BLOCK = 5 * HOUR;
 const { SOURCES: LIST, LIMIT_SOURCES } = require("./sources.cjs");
 const SOURCES = [...LIST.map(source => source.id), "relay"];
-const SUBSCRIPTION = { anthropic: "claude-code", openai: "codex" };
+const SUBSCRIPTION = Object.fromEntries(LIST.filter(source => source.subscriptionProvider).map(source => [source.subscriptionProvider, source.id]));
 // A row without its own client is named after the source's first tool.
 const SOURCE_NAMES = { ...Object.fromEntries(LIST.map(({ id, name }) => [id, name.split(",")[0]])), relay: "Relay" };
 const LIMIT_ORIGINS = ["log", "statusline", "claude-cache", "claude-app", "codex-check"];
@@ -220,7 +221,7 @@ function fallbackPlanLabel(folderAccount, seat) {
 function mergeUnseatedPlanAccounts(seatSpend, seatMeta, planRows) {
   for (const entry of [...seatSpend.values()]) {
     if (entry.seat || planRows.has(entry.key)) continue;
-    const limitSrc = entry.provider === "anthropic" ? "claude" : "codex";
+    const limitSrc = Object.keys(LIMIT_SOURCES).find(limit => LIMIT_SOURCES[limit] === SUBSCRIPTION[entry.provider]);
     const prefix = `${entry.provider}:account:`;
     const folderAccount = entry.key.startsWith(prefix) ? entry.key.slice(prefix.length) : null;
     const target = [...seatSpend.values()].find(other => {
@@ -236,8 +237,8 @@ function mergeUnseatedPlanAccounts(seatSpend, seatMeta, planRows) {
 }
 
 function buildPlanAccounts(db, thirty, planRows) {
-  const providerOfSource = { "claude-code": "anthropic", codex: "openai" };
-  const sourceToLimit = { "claude-code": "claude", codex: "codex" };
+  const providerOfSource = Object.fromEntries(Object.entries(SUBSCRIPTION).map(([provider, source]) => [source, provider]));
+  const sourceToLimit = Object.fromEntries(Object.entries(LIMIT_SOURCES).map(([limit, source]) => [source, limit]));
   const seatMeta = new Map(db.prepare("SELECT seat, source, account, label, org_name AS orgName, seat_tier AS seatTier FROM seats").all()
     .map(row => [row.source + "\n" + row.seat, row]));
   const seatSpend = new Map();
@@ -1007,6 +1008,9 @@ function openLedger(filename, { database = null } = {}) {
       },
       plans,
       planAccounts,
+      limitSources: LIMIT_SOURCES,
+      planSources: SUBSCRIPTION,
+      providerUsage: providerUsage(db, range),
       limits,
       limitHistory: limitHistory(midnight(addDays(today, 1 - HISTORY_DAYS)), nowMs, localDay, midnight),
       // The Claude app's numbers carry no reset time, so its window falls back to the 5 hour block of your activity.

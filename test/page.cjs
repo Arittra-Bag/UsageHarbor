@@ -3,10 +3,13 @@
 // test drives the code the window runs. Nodes keep what is set on them and draw nothing. The smoke test covers the look.
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
+const { SOURCES, LIMIT_SOURCES } = require("../desktop/sources.cjs");
+const SUBSCRIPTION_SOURCES = Object.fromEntries(SOURCES.filter(source => source.subscriptionProvider).map(source => [source.subscriptionProvider, source.id]));
 
 // app.js with the names the tests read or set handed out on globalThis.app. A test runs it against page().window.
-const APP = readFileSync(join(__dirname, "..", "desktop", "app.js"), "utf8")
-  + "\n;globalThis.app = { render, renderChart, renderActivity, renderSwitch, renderSettings, set state(value) { state = value; }, get switchFlow() { return switchFlow; } };";
+const APP = readFileSync(join(__dirname, "..", "desktop", "limit-pace.js"), "utf8") + "\n"
+  + readFileSync(join(__dirname, "..", "desktop", "app.js"), "utf8")
+  + `\n;globalThis.app = { render, renderChart, renderActivity, renderSwitch, renderSettings, set state(value) { state = { limitSources: ${JSON.stringify(LIMIT_SOURCES)}, planSources: ${JSON.stringify(SUBSCRIPTION_SOURCES)}, ...value }; }, get switchFlow() { return switchFlow; } };`;
 
 function page() {
   const nodes = new Map();
