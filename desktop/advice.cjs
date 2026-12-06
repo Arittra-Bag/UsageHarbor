@@ -22,10 +22,11 @@ function logAdvice(calls, prices, now, level, pricer) {
       || time < now - 14 * 86400000 || time > now) continue;
     const price = lookup(prices, row.model);
     const kinds = [];
-    const inputPrice = pricer && row.input > 0
-      ? pricer({ model: row.model, input: row.input, output: 0, speed: row.speed, geo: row.geo })?.cost * 1e6 / row.input
+    const input = Math.max(row.input || 0, 1);
+    const inputPrice = pricer
+      ? pricer({ model: row.model, input, output: 0, speed: row.speed, geo: row.geo })?.cost * 1e6 / input
       : price?.input;
-    if (inputPrice >= expensive && row.output > 0 && row.output <= tiny) kinds.push("tiny-output");
+    if (inputPrice >= expensive - Number.EPSILON * expensive && row.output > 0 && row.output <= tiny) kinds.push("tiny-output");
     // A positive cached count proves the source reported cache reuse. Zero can also mean the field was absent.
     const reusableInput = row.input - (row.cacheWrite ?? 0);
     const minimum = cacheMinimum(price);

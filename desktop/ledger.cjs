@@ -1185,7 +1185,7 @@ function openLedger(filename) {
     plannerRows(since, every = false) {
       return {
         calls: db.prepare(`SELECT source, model, project, session, agent, input, cached, cache_write AS cacheWrite,
-          cache_write_1h AS cacheWrite1h, output, cost, granularity, account, at FROM calls WHERE at >= ?
+          cache_write_1h AS cacheWrite1h, output, cost, speed, geo, granularity, account, at FROM calls WHERE at >= ?
           ${every ? "" : "AND account IS NULL"} ORDER BY at`).all(since),
         readings: db.prepare(`SELECT source, name, used_percent AS usedPercent, resets_at AS resetsAt, seat, ${DEFAULT_ACCOUNT} AS mine, at
           FROM limit_history WHERE at >= ? ${every ? "" : `AND ${DEFAULT_ACCOUNT}`} AND origin IS NOT 'claude-app' ORDER BY at`).all(since),

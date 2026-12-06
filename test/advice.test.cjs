@@ -86,3 +86,27 @@ test("finding thresholds describe the selected level and each applicable cache m
   assert.deepEqual(findings.find(f => f.kind === "tiny-output").thresholds, { output: 16, inputPrice: 10 });
   assert.deepEqual(findings.find(f => f.kind === "low-cache").thresholds, { reuse: 0.35, minimums: [1024, 2048] });
 });
+
+test("zero-input calls still use price overrides", () => {
+  const { createPricer } = require("../desktop/pricing.cjs");
+  const catalog = { models: prices };
+  const pricer = createPricer({ catalog, overrides: [{ model: "heavy", input: 1, output: 20 }, { model: "light", input: 7, output: 4 }] });
+  assert.deepEqual(logAdvice([call({ input: 0, cached: 0, output: 1 })], prices, now, "balanced", pricer), []);
+  assert.equal(logAdvice([call({ model: "light", input: 0, cached: 0, output: 1 })], prices, now, "balanced", pricer)[0].kind, "tiny-output");
+});
+
+test("input price thresholds include exact rates despite floating point noise", () => {
+  const { createPricer } = require("../desktop/pricing.cjs");
+  for (const [level, input] of [["more", 2.5], ["balanced", 5], ["fewer", 10]]) {
+    const models = { fixture: { input, output: 1 } };
+    const pricer = createPricer({ catalog: { models } });
+    assert.equal(logAdvice([call({ model: "fixture", input: 397, cached: 0, output: 1 })], models, now, level, pricer)[0]?.kind, "tiny-output");
+  }
+});
+
+test("a price below the threshold is not rounded up", () => {
+  const { createPricer } = require("../desktop/pricing.cjs");
+  const models = { fixture: { input: 4.999999999999, output: 1 } };
+  const price = createPricer({ catalog: { models } });
+  assert.deepEqual(logAdvice([call({ model: "fixture", input: 397, cached: 0, output: 1 })], models, now, "balanced", price), []);
+});
