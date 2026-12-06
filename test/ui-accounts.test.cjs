@@ -580,3 +580,27 @@ test("typing a host while a connection test runs starts no second test, and a pa
   await settle();
   assert.equal(resets, 1);
 });
+
+// A server row with its last sync, drawn by the window's own code, and the 30 s tick it registers.
+function serverRow(server) {
+  const stub = page();
+  const ticks = [];
+  stub.window.setInterval = fn => ticks.push(fn);
+  vm.runInNewContext(APP, stub.window);
+  stub.window.app.state = { settings: {}, servers: [{ id: "box-1", host: "box", lastAt: null, files: 0, calls: 0, syncing: false, error: null, ...server }] };
+  stub.window.app.renderSettings();
+  return { ...stub, ticks, row: () => stub.get("servers").children[0] };
+}
+
+test("a server row's last sync counts up on the 30 s tick, in place, so focus stays on its buttons", () => {
+  const start = Date.now();
+  const { window, ticks, row } = serverRow({ lastAt: new Date(start - 5000).toISOString(), files: 2, calls: 3 });
+  const before = row();
+  const time = before.children[0].children[1].children[1];
+  assert.equal(time.textContent, "5 seconds ago");
+  assert.equal(before.children[0].children[1].children.at(-1), " · 2 files copied · 3 calls in this range");
+  vm.runInContext(`Date.now = () => ${start + 125000}`, window);
+  for (const tick of ticks) tick();
+  assert.equal(time.textContent, "2 minutes ago");
+  assert.equal(row(), before, "the row is not redrawn");
+});

@@ -2076,12 +2076,11 @@ function stepItems(steps, id) {
 }
 
 // One row per server with its last sync in plain words. Redrawn only when a row's words change, so a refresh never
-// takes keyboard focus off its buttons.
+// takes keyboard focus off its buttons. The time since the last sync counts up in place on the 30 s tick.
 let serversKey = null;
 function renderServers() {
   const rows = (state.servers ?? []).map(server => ({ ...server,
-    chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.lastAt ? "Synced" : "Waiting",
-    line: server.lastAt ? `Last sync ${ago(server.lastAt)} · ${plural(server.files, "file", "files")} copied · ${plural(server.calls, "call", "calls")} in this range` : "Not synced yet" }));
+    chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.lastAt ? "Synced" : "Waiting" }));
   const key = JSON.stringify(rows);
   if (key === serversKey) return;
   serversKey = key;
@@ -2093,7 +2092,13 @@ function renderServers() {
     const body = el("div", "body");
     const title = el("p", null, server.host);
     title.append(el("span", server.chip === "Problem" ? "chip stop" : server.chip === "Synced" ? "chip" : "chip off", server.chip));
-    body.append(title, el("p", null, server.line));
+    const line = el("p", null, server.lastAt ? null : "Not synced yet");
+    if (server.lastAt) {
+      const time = el("span", "ago", ago(server.lastAt));
+      time.dataset.at = server.lastAt;
+      line.append("Last sync ", time, ` · ${plural(server.files, "file", "files")} copied · ${plural(server.calls, "call", "calls")} in this range`);
+    }
+    body.append(title, line);
     if (server.error) body.append(el("p", "error", server.error));
     if (server.steps) {
       const list = el("ol", "steps");
@@ -2720,6 +2725,10 @@ get("finish").addEventListener("click", event => {
 });
 
 harbor.onChange(refresh);
-setInterval(() => { if (state && !state.firstRun) renderStatus(); }, 30000);
+setInterval(() => {
+  if (!state || state.firstRun) return;
+  renderStatus();
+  for (const time of get("servers").querySelectorAll(".ago")) time.textContent = ago(time.dataset.at);
+}, 30000);
 route(false);
 void refresh();
