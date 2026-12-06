@@ -2382,8 +2382,21 @@ get("open-release-notes").addEventListener("click", event => void act(event.curr
 // Progress and any failure show in the banner itself, so the status line stays quiet.
 get("install-update").addEventListener("click", () => void harbor.installUpdate().catch(() => {}).finally(refresh));
 for (const id of ["survey-answer", "settings-survey"]) get(id).addEventListener("click", event => void act(event.currentTarget, () => harbor.openSurvey()));
-get("whats-new-dismiss").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("whatsNewSeen", "2.3.0")));
-get("whats-new-warning-off").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("runOutWarning", "off")));
+function focusCurrentHeading() {
+  const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
+  const heading = get("view-" + view)?.querySelector("h1");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+get("whats-new-dismiss").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("whatsNewSeen", "2.3.0"))
+  .then(() => { if (get("whats-new").hidden) focusCurrentHeading(); }));
+get("whats-new-warning-off").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("runOutWarning", "off"))
+  .then(() => {
+    if (!get("whats-new-warning").hidden) return;
+    if (!get("whats-new").hidden) get("whats-new-dismiss").focus({ preventScroll: true });
+    else focusCurrentHeading();
+  }));
 function newFeatureAvailable(id) {
   const target = document.getElementById(id);
   if (!target || target.disabled) return false;
@@ -2416,7 +2429,8 @@ function openNewPrerequisite() {
   control.focus({ preventScroll: true });
 }
 get("new-account-prerequisite").addEventListener("click", openNewPrerequisite);
-get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
+get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true))
+  .then(() => { if (get("survey").hidden) focusCurrentHeading(); }));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {
     const value = Number(chip.dataset.threshold);

@@ -350,6 +350,51 @@ test("release notice jumps from overview to centered settings control without ha
   assert.deepEqual(focused, [["account-list", { preventScroll: true }]]);
 });
 
+test("banner buttons move focus cleanly instead of dropping it to document.body when hiding themselves", async () => {
+  const { window, get, document, harbor } = page();
+  const focusCalls = [];
+  const heading = { tabIndex: 0, focus: opts => focusCalls.push(["heading", opts]) };
+  get("view-overview").querySelector = selector => selector === "h1" ? heading : null;
+  get("whats-new-dismiss").focus = opts => focusCalls.push(["whats-new-dismiss", opts]);
+  const settings = { sources: {}, runOutWarning: "auto" };
+  let whatsNew = true;
+  let survey = false;
+  const makeState = () => ({ whatsNew, survey, settings: { ...settings }, accounts: [], sources: [], statusline: { folders: [] } });
+  harbor.setSetting = async (name, value) => {
+    settings[name] = value;
+    if (name === "whatsNewSeen") { whatsNew = false; survey = true; }
+    if (name === "surveyDismissed") survey = false;
+  };
+  harbor.state = async () => makeState();
+
+  vm.runInNewContext(APP, window);
+  window.app.state = makeState();
+  window.app.render();
+
+  const wait = () => new Promise(resolve => setImmediate(resolve));
+
+  document.activeElement = get("whats-new-warning-off");
+  get("whats-new-warning-off").listeners.click[0]({ currentTarget: get("whats-new-warning-off") });
+  await wait();
+  assert.equal(get("whats-new-warning").hidden, true);
+  assert.deepEqual(focusCalls, [["whats-new-dismiss", { preventScroll: true }]]);
+
+  focusCalls.length = 0;
+  document.activeElement = get("whats-new-dismiss");
+  get("whats-new-dismiss").listeners.click[0]({ currentTarget: get("whats-new-dismiss") });
+  await wait();
+  assert.equal(get("whats-new").hidden, true);
+  assert.equal(heading.tabIndex, -1);
+  assert.deepEqual(focusCalls, [["heading", { preventScroll: true }]]);
+
+  focusCalls.length = 0;
+  document.activeElement = get("survey-later");
+  get("survey-later").listeners.click[0]({ currentTarget: get("survey-later") });
+  await wait();
+  assert.equal(get("survey").hidden, true);
+  assert.deepEqual(focusCalls, [["heading", { preventScroll: true }]]);
+});
+
 
 test("add-on guide click opens the fixed documentation without changing settings", async () => {
   const handlers = [];
