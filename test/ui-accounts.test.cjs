@@ -260,12 +260,9 @@ test("release notice setup actions require usable controls and never select a pr
 
 
 test("release notice gives add-on instructions and routes missing prerequisites without changing settings", () => {
-  assert.match(html, /id="new-vscode-setup"/);
-  assert.match(html, /id="new-gnome-setup"/);
-  assert.match(html, /id="new-vscode-instructions"[^>]*hidden/);
-  assert.match(html, /id="new-gnome-instructions"[^>]*hidden/);
-  assert.match(html, /glib-compile-schemas/);
-  assert.match(html, /VS Code installation instructions are not yet provided/);
+  for (const name of ["VS Code", "GNOME"]) {
+    assert.match(html, new RegExp(`${name} add-on <a href="https://github\\.com/Arittra-Bag/UsageHarbor#editor-add-ons" data-source>Setup guide</a>`));
+  }
   const code = js.match(/function openNewPrerequisite\(id\) \{[\s\S]*?\n\}/)[0];
   const calls = [];
   const nodes = { "add-folder": { click: () => calls.push("choose folder") },
@@ -284,16 +281,17 @@ test("release notice gives add-on instructions and routes missing prerequisites 
 });
 
 
-test("each add-on setup button reveals and hides its own local instructions", () => {
-  const { get } = load();
-  for (const id of ["vscode", "gnome"]) {
-    const button = get(`new-${id}-setup`), details = get(`new-${id}-instructions`), expanded = [];
-    button.setAttribute = (name, value) => expanded.push([name, value]);
-    details.hidden = true;
-    button.listeners.click[0]({ currentTarget: button });
-    assert.equal(details.hidden, false);
-    button.listeners.click[0]({ currentTarget: button });
-    assert.equal(details.hidden, true);
-    assert.deepEqual(expanded, [["aria-expanded", "true"], ["aria-expanded", "false"]]);
-  }
+test("add-on guide click opens the fixed documentation without changing settings", async () => {
+  const handlers = [];
+  const opened = [];
+  const { window, document, harbor } = page();
+  document.addEventListener = (type, handler) => { if (type === "click") handlers.push(handler); };
+  harbor.openSource = async url => { opened.push(url); };
+  vm.runInNewContext(APP, window);
+  const guide = "https://github.com/Arittra-Bag/UsageHarbor#editor-add-ons";
+  let prevented = false;
+  const link = { getAttribute: () => guide };
+  for (const handler of handlers) handler({ target: { closest: selector => selector === "a[data-source]" ? link : null }, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.deepEqual(opened, [guide]);
 });

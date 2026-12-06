@@ -30,7 +30,7 @@ const sync = require("./sync.cjs");
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
 const port = Number(process.env.USAGE_HARBOR_PORT) || 8766;
 const scanHome = process.env.USAGE_HARBOR_SCAN_HOME || homedir();
-const { version } = require("../package.json");
+const { version, homepage } = require("../package.json");
 // Changed files are read every 20 seconds, and everything every 10 minutes catches what a watcher missed.
 const QUICK_EVERY = 20000;
 const FULL_EVERY = 600000;
@@ -1138,9 +1138,9 @@ async function initialize() {
     suggestionsKept = { key, value };
     return value;
   });
-  // A role table row's source page. Only those fixed addresses open, whatever the window passes.
+  // Only the fixed documentation addresses open, whatever the window passes.
   handler("open-source", url => {
-    if (!ROLE_PAGES.has(url)) throw new Error("Unknown page.");
+    if (!ROLE_PAGES.has(url) && url !== `${homepage}#editor-add-ons`) throw new Error("Unknown page.");
     return shell.openExternal(url);
   });
   // A fixed address that takes nothing from the window. Opening the form once retires the prompt for good.

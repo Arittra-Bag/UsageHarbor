@@ -588,7 +588,8 @@ test("the main process wiring", async t => {
     assert.deepEqual([value.resetCredits.count, Object.keys(value.resetCredits.credits[0])], [2, ["type", "expiresAt"]]);
     for (const bad of ["https://example.com/", "file:///etc/hosts", undefined, { url: "x" }]) await assert.rejects(call("open-source", bad), /Unknown page/);
     await call("open-source", "https://code.claude.com/docs/en/costs");
-    assert.deepEqual(opened.slice(3), ["https://code.claude.com/docs/en/costs"]);
+    await call("open-source", "https://github.com/Arittra-Bag/UsageHarbor#editor-add-ons");
+    assert.deepEqual(opened.slice(3), ["https://code.claude.com/docs/en/costs", "https://github.com/Arittra-Bag/UsageHarbor#editor-add-ons"]);
   });
 
   // The last tests quit the app above and start it again over other profiles, so the seeded settings stay as they were.

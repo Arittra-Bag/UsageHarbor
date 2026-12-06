@@ -87,6 +87,23 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 </p>
 <p align="center"><sub>Suggestions, running on made-up sample data. It follows your light or dark setting.</sub></p>
 
+## Editor add-ons
+
+The add-ons run the Usage Harbor CLI locally. Install the CLI first and ensure `usage-harbor limits --json` works. The source checkout must include the `extensions` directories. These add-ons are not published to a marketplace.
+
+### VS Code
+
+1. Copy `extensions/vscode` from the source checkout into the VS Code extensions folder as `usage-harbor.usage-harbor-status-0.0.1`. The folder is `~/.vscode/extensions` on macOS and Linux, and `%USERPROFILE%\.vscode\extensions` on Windows.
+2. Restart VS Code. If the status bar says the CLI is unavailable, select it and set the absolute CLI path in Usage Harbor settings. On Windows, use the CLI's `.cmd` or `.exe` path.
+
+### GNOME
+
+The indicator supports GNOME Shell 45 through 49.
+
+1. Copy `extensions/gnome` from the source checkout to `~/.local/share/gnome-shell/extensions/usage-harbor@local`.
+2. Run `glib-compile-schemas ~/.local/share/gnome-shell/extensions/usage-harbor@local/schemas` and enable Usage Harbor in the GNOME Extensions app. Restart the shell session if it is not listed.
+3. If the CLI is not found, set its absolute path in the extension preferences.
+
 ## Install
 
 ### One line, no prompt

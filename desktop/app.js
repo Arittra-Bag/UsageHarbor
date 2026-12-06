@@ -2331,7 +2331,7 @@ document.addEventListener("click", event => {
   getSelection().removeAllRanges();
   button.focus();
 });
-// The window never navigates, so a doc link opens in the browser through main, which only opens the role table's pages.
+// The window never navigates, so allowed documentation links open in the browser through main.
 document.addEventListener("click", event => {
   const link = event.target.closest("a[data-source]");
   if (!link) return;
@@ -2417,11 +2417,6 @@ function openNewPrerequisite(id) {
   control.focus({ preventScroll: true });
 }
 for (const id of ["account", "spend"]) get(`new-${id}-prerequisite`).addEventListener("click", () => openNewPrerequisite(id));
-for (const id of ["vscode", "gnome"]) get(`new-${id}-setup`).addEventListener("click", event => {
-  const details = get(`new-${id}-instructions`);
-  details.hidden = !details.hidden;
-  event.currentTarget.setAttribute("aria-expanded", String(!details.hidden));
-});
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {
