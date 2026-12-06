@@ -247,6 +247,7 @@ const SAY = {
   refused: 'The server refused the connection.',
   noRoute: 'The server could not be reached from this network.',
   noSsh: 'ssh was not found on this computer. Install OpenSSH, then sync again.',
+  noSshTest: 'ssh was not found on this computer. Install OpenSSH, then press Test connection again.',
   port: 'A port needs a Host entry with Port in ~/.ssh/config. Add one and type its name.',
 };
 
@@ -294,7 +295,7 @@ function steps(message, { host, key, row = false, platform = process.platform })
     case 'timeout': case 'noHost': case 'refused': case 'noRoute': return [
       { text: 'Check the address, your network and your VPN.' },
       { text: 'A server on another port needs a Host entry with Port in ~/.ssh/config. Type that entry\'s name here.' }, again];
-    case 'noSsh': return [
+    case 'noSsh': case 'noSshTest': return [
       { text: platform === 'win32' ? 'Install the OpenSSH client. It is under Settings, System, Optional features.' : 'Install the OpenSSH client with your system\'s package manager.' }, again];
     case 'port': return [
       { text: 'ssh takes the port separately.' },
@@ -361,7 +362,7 @@ function probe({ host, key, ssh = systemSsh(), signal, limit = 30000 }) {
     child.stderr.on('data', (chunk) => { if (stderr.length < 8192) stderr += chunk; });
     // A failed start also ends in close, and the first reject wins.
     child.on('error', (error) => {
-      if (error.code === 'ENOENT') reject(new Error(SAY.noSsh));
+      if (error.code === 'ENOENT') reject(new Error(SAY.noSshTest));
       else reject(new Error(error.name === 'AbortError' ? 'The test was stopped.' : `ssh could not start: ${error.message}`));
     });
     child.on('close', (code) => {
