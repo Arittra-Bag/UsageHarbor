@@ -1,0 +1,14 @@
+<?xml version="1.0" encoding="UTF-8"?>
+<schemalist>
+  <schema id="org.gnome.shell.extensions.usage-harbor" path="/org/gnome/shell/extensions/usage-harbor/">
+    <key name="cli-path" type="s">
+      <default>''</default>
+      <summary>CLI path</summary>
+      <description>Leave empty to find the CLI automatically.</description>
+    </key>
+    <key name="refresh-minutes" type="i">
+      <default>5</default>
+      <summary>Refresh interval in minutes</summary>
+    </key>
+  </schema>
+</schemalist>
