@@ -12,13 +12,11 @@ const FORECAST_DAYS = 56;
 const CALENDAR_DAYS = 182;
 const RHYTHM_DAYS = 90;
 const BLOCK = 5 * HOUR;
-const { SOURCES: LIST } = require("./sources.cjs");
+const { SOURCES: LIST, LIMIT_SOURCES } = require("./sources.cjs");
 const SOURCES = [...LIST.map(source => source.id), "relay"];
 const SUBSCRIPTION = { anthropic: "claude-code", openai: "codex" };
 // A row without its own client is named after the source's first tool.
 const SOURCE_NAMES = { ...Object.fromEntries(LIST.map(({ id, name }) => [id, name.split(",")[0]])), relay: "Relay" };
-// Limit sources and the calls source whose use counts against each.
-const LIMIT_SOURCES = { claude: "claude-code", codex: "codex", copilot: "copilot" };
 const LIMIT_ORIGINS = ["log", "statusline", "claude-cache", "claude-app", "codex-check"];
 const MINUTE = 60000;
 const HISTORY_EVERY = 10 * MINUTE;
@@ -274,13 +272,15 @@ function buildPlanAccounts(db, thirty, planRows) {
   return [...seatSpend.values()].sort((a, b) => a.provider.localeCompare(b.provider) || b.value - a.value);
 }
 
-function openLedger(filename) {
-  const db = new DatabaseSync(filename);
+function openLedger(filename, { database = null } = {}) {
+  const db = database ?? new DatabaseSync(filename);
   const tables = () => new Set(db.prepare("SELECT name FROM sqlite_master").all().map(row => row.name));
   const columns = table => db.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name);
   // NORMAL is safe with WAL: a power cut can lose the last commits but never corrupts the ledger.
-  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
   let migrated = false;
+  if (!database) initialize();
+  function initialize() {
+  db.exec("PRAGMA journal_mode = WAL; PRAGMA synchronous = NORMAL");
   db.exec("BEGIN IMMEDIATE");
   try {
     const existing = tables();
@@ -293,13 +293,7 @@ function openLedger(filename) {
         DROP TABLE calls_103;`);
       migrated = true;
     }
-    if (!existing.has("caps")) {
-      db.exec("CREATE TABLE caps (client TEXT PRIMARY KEY, daily REAL NOT NULL)");
-      // The token clients table stays for a downgrade, but its caps now live under the client name.
-      if (existing.has("clients") && columns("clients").includes("daily_cap")) {
-        db.exec("INSERT OR IGNORE INTO caps (client, daily) SELECT name, daily_cap FROM clients WHERE daily_cap IS NOT NULL");
-      }
-    }
+    createCaps(existing);
     db.exec(`
       CREATE TABLE IF NOT EXISTS calls (${COLUMNS});
       CREATE TABLE IF NOT EXISTS saved (name TEXT PRIMARY KEY, value TEXT NOT NULL);
@@ -353,6 +347,16 @@ function openLedger(filename) {
     db.exec("ROLLBACK");
     db.close();
     throw error;
+  }
+  }
+
+  function createCaps(existing) {
+    if (existing.has("caps")) return;
+    db.exec("CREATE TABLE caps (client TEXT PRIMARY KEY, daily REAL NOT NULL)");
+    // The token clients table stays for a downgrade, but its caps now live under the client name.
+    if (existing.has("clients") && columns("clients").includes("daily_cap")) {
+      db.exec("INSERT OR IGNORE INTO caps (client, daily) SELECT name, daily_cap FROM clients WHERE daily_cap IS NOT NULL");
+    }
   }
 
   function rebuildRollup() {

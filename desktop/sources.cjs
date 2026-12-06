@@ -41,4 +41,6 @@ const SOURCES = [
   { id: 'fx', name: 'fx', prefix: 'fx:', folders: true },
 ];
 
-module.exports = { SOURCES };
+const LIMIT_SOURCES = { claude: 'claude-code', codex: 'codex', copilot: 'copilot' };
+
+module.exports = { SOURCES, LIMIT_SOURCES };
