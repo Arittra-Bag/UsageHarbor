@@ -1495,6 +1495,7 @@ const plannedSeat = new Map();
 function seatPicker(tool, plan) {
   const select = el("select");
   select.id = `sg-${tool.source}-seat`;
+  select.dataset.key = select.id;
   select.append(...tool.plans.map((item, i) => {
     const option = el("option", null, seatName(tool.source, item.seat));
     option.value = String(i);
@@ -1661,9 +1662,11 @@ function renderSuggestions() {
   if (!suggested) return;
   text("suggest-summary", suggested.summary);
   const list = get("suggest-tools");
-  // A redraw replaces every button and link, so keyboard focus moves to the same place in the new ones.
+  // A redraw replaces every button and link, so keyboard focus moves back to the same control or position.
+  const active = document.activeElement;
+  const activeId = active?.id && list.contains(active) ? active.id : null;
   const focusable = () => [...list.querySelectorAll("button, a, select")];
-  const at = focusable().indexOf(document.activeElement);
+  const at = focusable().indexOf(active);
   const items = suggested.tools.map(toolCard);
   const others = suggested.otherTools ?? [];
   if (others.length) {
@@ -1672,7 +1675,8 @@ function renderSuggestions() {
   }
   list.replaceChildren(...(items.length ? items
     : [el("p", "empty", "Use any supported AI tool on this computer and suggestions appear here.")]));
-  if (at >= 0) focusable()[at]?.focus({ preventScroll: true });
+  const restored = activeId ? list.querySelector(`#${CSS.escape(activeId)}`) : null;
+  (restored || (at >= 0 ? focusable()[at] : null))?.focus({ preventScroll: true });
 }
 
 // Budgets
@@ -2310,7 +2314,13 @@ get("app-chips").addEventListener("click", event => {
   if (chip) { app = chip.dataset.app; shown = 50; morph(renderSessions); }
 });
 get("session-search").addEventListener("input", () => { shown = 50; renderSessions(); });
-get("more-sessions").addEventListener("click", () => { shown += 50; renderSessions(); });
+get("more-sessions").addEventListener("click", () => {
+  const before = shown;
+  shown += 50;
+  renderSessions();
+  const row = get("sessions").children[before];
+  (row?.querySelector?.("button") ?? row?.children?.[0]?.children?.[0])?.focus();
+});
 
 // The button says Copied in place, then turns back, as copy buttons do elsewhere. The status line tells a screen reader.
 // The selection stays in place, so the shortcut copies it.
@@ -2440,6 +2450,14 @@ function openNewPrerequisite() {
   control.focus({ preventScroll: true });
 }
 get("new-account-prerequisite").addEventListener("click", openNewPrerequisite);
+get("unpriced-link").addEventListener("click", event => {
+  event.preventDefault();
+  showSettings();
+  const target = get("prices-card");
+  target.scrollIntoView({ block: "center" });
+  target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+});
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true))
   .then(() => { if (get("survey").hidden) focusCurrentHeading(); }));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
