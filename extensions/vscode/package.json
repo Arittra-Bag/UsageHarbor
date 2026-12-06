@@ -1,0 +1,50 @@
+{
+  "name": "usage-harbor-status",
+  "displayName": "Usage Harbor Status",
+  "description": "Show the tightest local usage limit in the status bar.",
+  "version": "0.0.1",
+  "publisher": "usage-harbor",
+  "engines": {
+    "vscode": "^1.85.0"
+  },
+  "main": "./extension.cjs",
+  "activationEvents": [
+    "onStartupFinished"
+  ],
+  "contributes": {
+    "configuration": {
+      "title": "Usage Harbor",
+      "properties": {
+        "usageHarbor.cliPath": {
+          "scope": "machine",
+          "type": "string",
+          "default": "",
+          "description": "CLI path. Leave empty for Auto discovery. Use Reset Setting to restore the default."
+        },
+        "usageHarbor.refresh": {
+          "type": "number",
+          "default": 3,
+          "enum": [
+            1,
+            3,
+            5,
+            15
+          ],
+          "enumItemLabels": [
+            "Every 1 minute",
+            "Auto (now: every 3 minutes)",
+            "Every 5 minutes",
+            "Every 15 minutes"
+          ],
+          "description": "How often limits refresh. Use Reset Setting to restore the default."
+        }
+      }
+    },
+    "commands": [
+      {
+        "command": "usageHarbor.setCliPath",
+        "title": "Usage Harbor: Set CLI path"
+      }
+    ]
+  }
+}

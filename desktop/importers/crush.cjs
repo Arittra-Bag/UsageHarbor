@@ -37,7 +37,7 @@ function registered(file) {
     const entries = (Array.isArray(data) ? data : data?.projects ?? []).filter((entry) => typeof entry?.path === 'string' && entry.path);
     return entries.map((entry) => {
       const dataDir = typeof entry.data_dir === 'string' && entry.data_dir ? entry.data_dir : '.crush';
-      return { dir: entry.path, file: path.join(path.resolve(entry.path, dataDir), 'crush.db'), account: null };
+      return { dir: entry.path, file: path.join(path.resolve(entry.path, dataDir), 'crush.db'), account: null, fromRegistry: true };
     });
   } catch {
     return [];
@@ -53,7 +53,7 @@ function databases(home, env, platform, extra) {
     const file = [path.join(base, '.crush', 'crush.db'), path.join(base, 'crush.db'), base].find(isFile);
     if (!file) continue;
     const dir = path.basename(path.dirname(file)) === '.crush' ? path.dirname(path.dirname(file)) : path.dirname(file);
-    found.push({ dir, file, account: typeof root.label === 'string' ? root.label : null });
+    found.push({ dir, file, account: typeof root.label === 'string' ? root.label : null, fromRegistry: false });
   }
   return found.filter((db, index) => isFile(db.file) && found.findIndex((other) => other.file === db.file) === index);
 }
@@ -106,8 +106,15 @@ async function importCrush({ home, env, platform, state, commit, onProgress, onl
   return summary;
 }
 
+function sessionRepairs(saved, dir) {
+  const proj = project(dir);
+  if (!proj) return null;
+  const ids = Object.keys(saved);
+  return ids.length ? ids.map((session) => ({ source: 'crush', session, project: proj })) : null;
+}
+
 // State is one entry per database: { sessions: { <session id>: [updated_at, cost in micros] } }.
-async function importDatabase({ dir, file, account }, { state, commit, onProgress, summary }) {
+async function importDatabase({ dir, file, account, fromRegistry }, { state, commit, onProgress, summary }) {
   summary.files++;
   const key = `crush:${file}`;
   summary.keys.push(key);
@@ -122,23 +129,35 @@ async function importDatabase({ dir, file, account }, { state, commit, onProgres
     const saved = state[key]?.sessions && typeof state[key].sessions === 'object' ? state[key].sessions : {};
     // Sessions not reached yet keep their saved totals, so a run that stops part way never counts them from zero again.
     const sessions = Object.fromEntries(list.filter(({ id }) => Array.isArray(saved[id])).map(({ id }) => [id, saved[id]]));
+    let repairProjects = fromRegistry ? sessionRepairs(saved, dir) : null;
     let rows = [];
     let dirty = false;
+    const send = (batch) => Promise.resolve(commit(batch)).catch((error) => {
+      commitError = error;
+      throw error;
+    });
     const save = () => {
-      const batch = { rows, states: { [key]: { sessions } }, limits: null };
+      const batch = { rows, states: { [key]: { sessions } }, limits: null, ...(repairProjects && { repairProjects }) };
       rows = [];
       dirty = false;
-      return Promise.resolve(commit(batch)).catch((error) => {
-        commitError = error;
-        throw error;
-      });
+      repairProjects = null;
+      return send(batch);
     };
     for (const record of list) {
       const before = sessions[record.id];
-      if (before?.[0] === record.updated_at) continue;
       try {
         const micros = Math.round(record.cost * 1e6);
         if (!Number.isSafeInteger(micros)) throw new Error('cost');
+        if (before?.[1] === micros) {
+          // The newest time an unchanged cost was seen, so an older stale copy cannot lower the baseline after it.
+          if (record.updated_at > before[0]) {
+            sessions[record.id] = [record.updated_at, micros];
+            dirty = true;
+          }
+          continue;
+        }
+        // A lower cost at the same or an older time is a stale copy of the database, so the saved baseline stays.
+        if (micros < before?.[1] && record.updated_at <= before[0]) continue;
         const from = Number.isSafeInteger(before?.[1]) ? before[1] : 0;
         const added = micros - from;
         sessions[record.id] = [record.updated_at, micros];
@@ -155,6 +174,7 @@ async function importDatabase({ dir, file, account }, { state, commit, onProgres
       if (rows.length >= BATCH) await save();
     }
     if (dirty) await save();
+    else if (repairProjects) await send({ rows: [], states: {}, limits: null, repairProjects });
     onProgress?.({ source: 'crush', done: 1, total: 1, bytes: 0 });
   } catch {
     // A commit failure is rethrown, a read failure only marks this source as unreadable.

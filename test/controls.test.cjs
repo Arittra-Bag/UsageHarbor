@@ -16,6 +16,16 @@ test("no native disclosure remains", () => {
   assert.doesNotMatch(js, /el\("(details|summary)"/);
 });
 
+// The house wrapper draws the chevron clear of the border. A bare select gets the system's arrow on the edge.
+test("every dropdown sits in the select wrapper", () => {
+  const selects = [...html.matchAll(/<select\b[\s\S]*?<\/select>/g)];
+  assert.ok(selects.length >= 3);
+  for (const { 0: whole, index } of selects) {
+    assert.match(html.slice(0, index), /<span class="(?:[^"]*\s)?select(?:\s[^"]*)?">\s*$/, whole);
+    assert.match(html.slice(index + whole.length), /^\s*<\/span>/, whole);
+  }
+});
+
 test("every on and off setting is a switch", () => {
   const boxes = [...html.matchAll(/<input type="checkbox"[^>]*>/g)].map(m => m[0]);
   assert.ok(boxes.length >= 6);
@@ -44,13 +54,21 @@ test("the update banner's words fit each system and each way to update", () => {
   // The function is read out of app.js, so the test runs the code the window runs.
   const words = vm.runInNewContext(js.match(/function updateWords\([\s\S]*?\n\}/)[0] + "; updateWords");
   const systems = ["MacIntel", "Win32", "Linux x86_64", "Linux aarch64"];
+  const dl = "https://github.com/Arittra-Bag/UsageHarbor/releases/download/v9.0.0/app";
   // The download: sudo can ask for a password on Linux, so only macOS and Windows say No prompt.
-  assert.deepStrictEqual(systems.map(platform => words({ version: "9.0.0" }, platform).note), [
+  assert.deepStrictEqual(systems.map(platform => words({ version: "9.0.0", download: dl }, platform).note), [
     "Or skip the download, and the prompt: run this in Terminal to install or update.", "No prompt: run this in PowerShell to install or update.",
     "Run this in Terminal to install or update. sudo may ask for your password.", "Run this in Terminal to install or update. sudo may ask for your password."]);
   // The macOS download note ties the Privacy & Security step to the download.
-  assert.match(words({ version: "9.0.0" }, "MacIntel").text, /With the download, quit Usage Harbor[^"]*Privacy & Security/);
-  assert.equal(words({ version: "9.0.0" }, "Win32").text, "Usage Harbor 9.0.0 is out.");
+  assert.match(words({ version: "9.0.0", download: dl }, "MacIntel").text, /With the download, quit Usage Harbor[^"]*Privacy & Security/);
+  assert.equal(words({ version: "9.0.0", download: dl }, "Win32").text, "Usage Harbor 9.0.0 is out.");
+  // Without an installer for this computer, the banner says so and avoids download wording.
+  for (const platform of systems) {
+    const missing = words({ version: "9.0.0", download: null }, platform);
+    assert.equal(missing.text, "Usage Harbor 9.0.0 is out. This release has no installer for this computer yet.");
+    assert.doesNotMatch(missing.note, /download/i);
+  }
+  assert.equal(words({ version: "9.0.0", download: null }, "MacIntel").note, "No prompt: run this in Terminal to install or update.");
   // Update and restart makes no system prompt, so its text drops the Privacy & Security step and the line is the other way.
   const restart = words({ version: "9.0.0", restart: true }, "MacIntel");
   assert.doesNotMatch(restart.text, /Privacy & Security/);
@@ -147,4 +165,17 @@ test("By model keeps a model with no price, marked No price, and the empty state
   assert.equal(said["vital-note"], "1 of 2 models make up 80% of the cost");
   assert.match(js, /const calls = buckets\.reduce\(\(sum, b\) => sum \+ \(b\.calls \?\? 0\), 0\);/);
   assert.match(js, /const used = days\.filter\(d => d\.calls > 0\)\.length;/);
+});
+
+test("run-out warning has a labelled choice", () => {
+  assert.match(html, /<label class="field">Run-out warning[\s\S]*?<select id="run-out-warning">/);
+  assert.match(html, /Auto \(now: 10% of the window\)/);
+  const calls = [];
+  const controls = {};
+  const get = id => controls[id] ??= { addEventListener(name, fn) { this.listener = fn; } };
+  const context = { get, harbor: { setSetting: (...args) => calls.push(args) }, act: (button, fn) => fn() };
+  const listeners = js.match(/get\("run-out-warning"\)\.addEventListener[^\n]*/)[0];
+  vm.runInNewContext(listeners, context);
+  get("run-out-warning").listener({ target: { value: "early" } });
+  assert.deepStrictEqual(calls, [["runOutWarning", "early"]]);
 });

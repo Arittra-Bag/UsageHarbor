@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { exists, collect, extraRoots, importFiles, iso, count, project, newSummary, limitTracker, seatHash } = require('./jsonl.cjs');
+const { exists, collect, extraRoots, importFiles, iso, count, sessionProject, newSummary, limitTracker, seatHash } = require('./jsonl.cjs');
 
 const LINE_TYPE = /"type":"([a-z_]+)"/;
 const WANTED = new Set(['session_meta', 'turn_context', 'token_usage_record']);
@@ -22,7 +22,7 @@ function wants(head) {
 const text = (value) => (typeof value === 'string' && value ? value : null);
 
 function newCtx() {
-  return { session: null, cwd: null, provider: null, model: null, turns: false, mode: null, totals: null, meta: false, branch: null, agent: null, via: null, seat: null };
+  return { session: null, cwd: null, rootCwd: null, provider: null, model: null, turns: false, mode: null, totals: null, meta: false, branch: null, agent: null, via: null, seat: null };
 }
 
 function toRow(ctx, at, extId, usage) {
@@ -33,7 +33,7 @@ function toRow(ctx, at, extId, usage) {
     provider: ctx.provider || 'openai',
     model: ctx.model,
     client: 'Codex',
-    project: project(ctx.cwd),
+    project: sessionProject(ctx.cwd, ctx.rootCwd),
     branch: ctx.branch ?? null,
     session: ctx.session,
     endpoint: 'codex',
@@ -65,6 +65,8 @@ function totalsOf(usage) {
 
 function onLine(line, ctx, emit, limits) {
   const payload = line.payload || {};
+  // A read position saved before 2.3 has no rootCwd. Its calls so far all landed on the project of its saved cwd.
+  if (ctx.meta && ctx.rootCwd === undefined) ctx.rootCwd = text(ctx.cwd);
   if (line.type === 'session_meta') {
     // A forked or spawned thread replays its parent's session_meta after its own. Only the first describes this file.
     if (!ctx.meta) {
@@ -77,10 +79,14 @@ function onLine(line, ctx, emit, limits) {
       ctx.via = originator && (VIA.get(originator) ?? originator);
       // The workspace id, hashed here so the saved ctx never holds the raw id.
       ctx.seat = seatHash(payload.creator_account_id);
+      ctx.session = payload.id ?? payload.session_id ?? ctx.session;
+      ctx.cwd = payload.cwd ?? ctx.cwd;
+      ctx.rootCwd ??= text(payload.cwd);
+      ctx.provider = payload.model_provider ?? ctx.provider;
     }
-    ctx.session = payload.id ?? payload.session_id ?? ctx.session;
-    ctx.cwd = payload.cwd ?? ctx.cwd;
-    ctx.provider = payload.model_provider ?? ctx.provider;
+    // Call ids without a response id keep the last session_meta's id, as 2.2 built them, so reading a forked rollout
+    // again matches the calls it already stored. The rows still name the file's own session.
+    ctx.idSession = payload.id ?? payload.session_id ?? ctx.idSession;
     return;
   }
   if (line.type === 'turn_context') {
@@ -95,7 +101,7 @@ function onLine(line, ctx, emit, limits) {
     // Once a file has records, they are the usage. A file that started with token_count lines switches here.
     ctx.mode = 'record';
     if (!payload.usage) return;
-    const extId = payload.response_id || `codex:${ctx.session}:${payload.thread_token_usage?.total_tokens}`;
+    const extId = payload.response_id || `codex:${ctx.idSession ?? ctx.session}:${payload.thread_token_usage?.total_tokens}`;
     emit(toRow(ctx, at, extId, payload.usage));
     return;
   }
@@ -115,7 +121,7 @@ function onLine(line, ctx, emit, limits) {
   ctx.mode = 'count';
   const delta = {};
   for (const field of FIELDS) delta[field] = Math.max(0, totals[field] - (previous?.[field] ?? 0));
-  emit(toRow(ctx, at, `codex:${ctx.session}:${totals.total_tokens}`, delta));
+  emit(toRow(ctx, at, `codex:${ctx.idSession ?? ctx.session}:${totals.total_tokens}`, delta));
 }
 
 const homeDirs = (root) => [path.join(root, 'sessions'), path.join(root, 'archived_sessions')];

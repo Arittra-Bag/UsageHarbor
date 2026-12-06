@@ -59,9 +59,9 @@ On macOS and Windows Usage Harbor watches the folders above for changes. On Linu
 
 ### Remote servers over SSH
 
-Nothing here happens until you add a server under **Remote servers** in **Sources and settings**. Then Usage Harbor starts the system's own `ssh` (`/usr/bin/ssh`, or OpenSSH in `System32` on Windows), never one found through `PATH`, with your own SSH setup: your `~/.ssh/config`, keys, agent and known hosts, which ssh reads itself. Usage Harbor never opens them. It runs ssh in batch mode with a 10 second connect timeout, so ssh cannot ask for a password, a passphrase or a host key, and with port forwarding off.
+Nothing here happens until you add a server under **Remote servers** in **Sources and settings**. Then Usage Harbor starts the system's own `ssh` (`/usr/bin/ssh`, or OpenSSH in `System32` on Windows), never one found through `PATH`, with your own SSH setup: your `~/.ssh/config`, keys, agent and known hosts, which ssh reads itself. Usage Harbor never opens them. It runs ssh in batch mode with a 10 second connect timeout, so ssh cannot ask for a password, a passphrase or a host key, and with port forwarding off. If you choose a key file, its path is stored only in Usage Harbor's own `settings.json` and handed to ssh with `-i`. Usage Harbor only checks that the path is a file on this computer. It never reads, copies or sends the key itself.
 
-On the server, ssh runs one fixed command: `find` lists the log files in the folders below and `tar` sends them back through the same connection. The command is built from the list in `desktop/remote.cjs` and the age of the last sync, never from anything you type. Nothing is written or installed on the server. Usage Harbor does not use rsync and does not start a local `tar`. It reads the stream itself.
+On the server, ssh runs one fixed command: `find` lists the log files in the folders below and `tar` sends them back through the same connection. The command is built from the list in `desktop/remote.cjs` and the age of the last sync, never from anything you type. **Test connection** logs in the same way first and runs a fixed check that the server's `find` and `tar` have the options a sync needs. That check copies nothing. When the test works, Usage Harbor adds the server and starts its first sync at once. That sync copies the whole log files listed below, and they can hold your prompts and the answers. Nothing is written or installed on the server. Usage Harbor does not use rsync and does not start a local `tar`. It reads the stream itself.
 
 | What is copied | From the server's home folder |
 | --- | --- |
@@ -91,6 +91,10 @@ The **Continue in another folder** card names the session to resume by listing t
 
 For Gemini CLI the copy also reads the `.project_root` file beside the chat's folder, which holds the project's path, and the `.project_root` files under `tmp` and `history` in the other folder, to find the name that folder uses for the same project. When the folder has no name for it, the copy makes a new folder under `tmp` and writes a `.project_root` file with the project's path into it, as Gemini CLI does itself. It never opens `oauth_creds.json`, `google_accounts.json` or `projects.json`.
 
+### Phone view
+
+Phone view is off until you turn it on in Settings. You select a private network address in Settings. It listens on that address, accepts peers from the same subnet, and serves limits and daily and monthly tool totals to anyone with its random session link. The link is created anew each time and is not saved. Turn the view off to close the listener. It does not include prompts, paths, session IDs or email addresses. The connection is unencrypted, so use it only on a network you trust. Only contiguous subnet masks from /8 through /30 are offered. Private addresses and subnets can include VPNs or routed networks. Choose a network you trust.
+
 ## What it never reads
 
 - Login files. It never opens `auth.json`, `.credentials.json`, Gemini CLI's `oauth_creds.json`, Amp's `secrets.json` or Augment's `session.json`, even in a folder you add.
@@ -106,7 +110,9 @@ Only these, and only when you ask, apart from the SQLite side files described un
 
 - **Show real Claude limits** adds a statusline command to the `settings.json` of the Claude Code folder whose button you click: the default folder, or any other Claude Code folder Usage Harbor lists. Only that folder's file changes. It backs the file up first to `settings.json.usage-harbor-backup`, and **Undo** puts back the statusline you had. The script it adds lives in Usage Harbor's own folder and makes no network calls.
 - **Copy the session file first** copies one session file into another Claude Code, Codex or Gemini CLI folder, as described above. For Gemini CLI it can also make the project's folder under `tmp` there, with its `chats` folder and `.project_root` file.
+- **Choose folder** under Local folder sync writes one snapshot file into the folder you pick and updates it, as listed under [Opt-in and off by default](#opt-in-and-off-by-default).
 - **Export CSV** saves a file where you choose.
+- **Save weekly digest** saves aggregate totals to the file you choose. Each digest covers the last completed local ISO week, Monday through Sunday, and the CLI saves it in its current folder with that week in its filename. With **Save a digest every Monday** on, it saves a Markdown digest in the folder you choose on the first app start after Monday, after a successful import, and never changes or removes a file already there. When another file has the digest's name, the digest is saved next to it with a number, such as `(2)`. Failed imports are retried while the app is open. It writes the digest to a hidden temporary file of its own in that folder first and then publishes it whole. In a folder without hard links it copies the digest to its name in one write instead. If that write fails, its file is left empty and the next save goes next to it. The temporary file's name carries a random writer id for this install, and a save removes only temporary files with its own id that an earlier save left behind, never another install's. None includes prompts, paths, session IDs or emails.
 - **Update and restart** downloads the new installer into a temp folder named `usage-harbor-update-…`, and deletes it when the update is done or fails. On a Mac it also copies the new app into a hidden `.usage-harbor-update-…` folder beside the installed one, then swaps the two once Usage Harbor has quit. Leftovers from an update that was cut off are deleted at the next start once they are an hour old.
 
 ## What it keeps
@@ -117,33 +123,36 @@ Usage Harbor keeps its data in the operating system's app data folder, or in `US
 - The organization or account id a call was billed to, when the log names one, is kept only as the first 16 characters of its SHA-256 hash. The raw id never reaches the database.
 - Per account: the hashed id, folder label, organization name and type, seat tier, role and email. The email comes from `.claude.json` or from the Codex check. It shows only in **Sources and settings**, never in the overview, the menu bar or a notification. Anthropic names a personal organization after its email, so an organization name that holds an email is stored as Personal.
 - Limit readings: the percent used, when the window resets, where the reading came from, when it was seen and which account it belongs to. From the Codex check it also keeps how many banked resets you have, their type and when each expires.
+- With **Save a digest every Monday** on, the folder, week and file name of the last digest it saved, in `weekly-digest.json`, so it saves each week once. The same file keeps a random writer id for this install. It is not made from anything about the computer or you, and it appears only there and in the names of temporary files in the digest folder.
 - Where it stopped reading each log file, under that file's path, so it never reads the same lines twice. Folders you add are kept in its settings the same way.
 - For relay calls, the last four characters of the API key, to tell keys apart. The key itself is never stored.
 - For each server you add: its host name as you typed it, when it last synced and the result, and the copied log files in `remote/<host>`. These copies are whole log files, so unlike the database they can hold the prompts and answers the tool saved on the server. They never leave this computer, and **Remove** deletes them.
 - An OpenAI Admin key, only if you enter one, in `secrets.json`, readable only by your user account on macOS and Linux.
 
-Nothing in the database leaves this machine unless you export it. **Export CSV** saves every stored call to a file you pick. The export has no email, organization or seat details.
+Database records stay on this machine unless you export them or choose a local sync folder. If you turn on phone view, devices with the session link can read limits and derived daily and monthly tool totals on the private network you select. **Export CSV** saves every stored call to a file you pick, without email, organization or seat details. **Export summary** copies or saves an anonymized Markdown or JSON summary containing aggregate totals only (no prompts, file paths, session IDs, emails or keys).
 
 ## Every network request
 
-Usage Harbor sends two requests on its own. The price list goes at most once a day. The release check goes when the app starts, every hour, when the computer wakes and when you open the window, at most once in 10 minutes. Both are on by default and both can be turned off.
+By default, Usage Harbor sends two requests. The price list goes at most once a day. The release check goes when the app starts, every hour, when the computer wakes and when you open the window, at most once in 10 minutes. Both are on by default and both can be turned off.
 
 | Request | Where it goes | What it sends | Setting |
 | --- | --- | --- | --- |
 | Price list | `raw.githubusercontent.com`, the LiteLLM `model_prices_and_context_window.json` file | A plain download. Nothing about your usage. | **Update daily** under Prices in **Sources and settings** |
 | Release check | `api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest` | A plain request with the user agent `UsageHarbor`. Nothing about your usage. It shows a notice, a menu item and one notification per version. It downloads and installs nothing by itself. | **Check for updates** under General in **Sources and settings** |
-| Update and restart | `github.com/Arittra-Bag/UsageHarbor/releases/download/`, the release on offer, which GitHub serves from its own file host | Two plain downloads with the user agent `UsageHarbor`: the installer for your computer and the release's `SHA256SUMS.txt`. Nothing about your usage. Only when you click **Update and restart**. A file whose checksum does not match is deleted and nothing is installed. | None. It runs only on your click. Where it is not offered, **Download** opens the installer in your browser instead. |
+| Update and restart | `github.com/Arittra-Bag/UsageHarbor/releases/download/`, the release on offer, which GitHub serves from its own file host | Two plain downloads with the user agent `UsageHarbor`: the installer for your computer and the release's `SHA256SUMS.txt`. Nothing about your usage. Only when you click **Update and restart**. A file whose checksum does not match is deleted and nothing is installed. | None. It runs only on your click. Where it is not offered, **Download** opens the installer in your browser, except for Scoop copies. Scoop copies show `Update with scoop update usage-harbor` and do not offer the built-in update. |
 
-Four more features can reach the network, and only after you set them up.
+Optional features can reach the network after you set them up.
 
 | Feature | Where it goes | What it sends | Setting |
 | --- | --- | --- | --- |
+| Phone view | No outbound request. Listens on one local network IPv4 address. | Limits and daily and monthly tool totals to clients holding the session link. | **Phone view on this network** in **Sources and settings**, off by default. |
 | Relay | `api.openai.com` or `api.anthropic.com` | The calls your own tools send through it, with their own keys. It listens on 127.0.0.1 only and makes no request of its own. Nothing goes through it until you point a tool's base URL at it. | **Relay on** under Local relay in **Budgets** |
 | OpenAI report | `api.openai.com` | Your OpenAI Admin key, to read your organization's usage and cost for the last seven days. | **Match your OpenAI bill** in **Sources and settings**, or `OPENAI_ADMIN_KEY` |
 | Codex check | None from Usage Harbor. It starts your own `codex app-server` and talks to it over a local pipe. Codex may contact OpenAI with its own login to answer. | Nothing. Codex gets the app's environment without `OPENAI_ADMIN_KEY`. | **Codex check** in **Sources and settings**, off by default |
-| Remote servers | None from Usage Harbor. It starts your own `ssh`, which connects to the server you added and to no other host, apart from a jump host your own ssh config names. | The fixed command described under [Remote servers over SSH](#remote-servers-over-ssh). Nothing about your usage on this computer. | **Add a server** under Remote servers in **Sources and settings**. **Remove** stops it. |
+| Provider status | `status.claude.com` and `www.githubstatus.com` | A plain request with the user agent `UsageHarbor` at most every 15 minutes per service. Nothing about your usage is sent. Only the relevant service component status is used. | **Check provider status** under General in **Sources and settings**, off by default |
+| Remote servers | None from Usage Harbor. It starts your own `ssh`, which connects to the server you added and to no other host, apart from a jump host your own ssh config names. | The fixed command described under [Remote servers over SSH](#remote-servers-over-ssh). Nothing about your usage on this computer. | **Test connection** under Remote servers in **Sources and settings** adds a server once it works. **Remove** stops it. |
 
-The Codex check looks for `codex` on your `PATH` and in `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. It runs when you turn it on, when you click **Check now**, and about every 15 minutes while the window is open.
+The Codex check looks for `codex` on your `PATH` and in `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. It runs when you turn it on, when you click **Check now**, and while the window is open. Auto checks every 5 minutes at 90% used, every 15 minutes after recent use or the first alert level, and every 60 minutes otherwise. On battery, Auto checks no more often than every 15 minutes. You can instead choose every 15 minutes or every hour. Manual checks and re-enabling also wait at least 5 minutes after a check starts, or 15 minutes on battery. Added Codex folders have separate **Check limits** controls, off by default. Each enabled folder starts Codex with that folder as its home and runs on the same schedule. **Stop checks** revokes that folder's permission and stops a check in progress. If the selected directory is replaced, checks stop until you enable them again. The app does not read the login file, but enabling checks authorizes the account currently signed in to that folder. Codex may use its login and contact its service. The first successful check records a hashed account ID. If the login changes, stop checks and enable them again. Codex may use the new login before it returns the changed account ID. The app discards that result and stops further checks until they are re-enabled. A log without an account ID stays associated with its folder rather than a checked account and does not trigger account alerts.
 
 The window itself cannot make network requests. Its content policy blocks every connection, and the spellchecker is off so it never downloads dictionaries.
 
@@ -156,9 +165,11 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 | Statusline bridge | **Show real Claude limits** in **Sources and settings**, also offered unticked on first launch | Edits Claude Code's `settings.json` as described above |
 | Codex check | **Codex check** in **Sources and settings** | Starts your own Codex for plan limits |
 | OpenAI report | **Match your OpenAI bill** in **Sources and settings** | Sends your Admin key to `api.openai.com` |
+| Provider status | **Check provider status** in **Sources and settings** | Checks the Claude Code and GitHub Copilot service components for incidents |
 | Session copy | **Copy the session file first** on the **Continue in another folder** card | Copies one session file |
 | Extra folders | **Add folder** in **Sources and settings** | Reads one more folder |
-| Remote servers | **Add a server** in **Sources and settings** | Runs your own `ssh` to that server and copies its usage logs to this computer |
+| Remote servers | **Test connection** in **Sources and settings** | Runs your own `ssh` to that server and copies its usage logs to this computer |
+| Local folder sync | **Choose folder** under Local folder sync in **Sources and settings** | Writes one aggregate 30-day JSON snapshot (`usage-harbor-<hash>.json`) into the folder you pick and reads peer snapshots in that folder. The snapshot holds this computer's name as its label, a hashed device id, when it was written, its 30-day cost, call and token totals, and cost and calls by tool and by day. Anyone who can read the folder sees them. It holds no prompts, paths, session IDs or emails. |
 
 ## What it never does
 
@@ -166,4 +177,14 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 - It never sends telemetry, crash reports or analytics. There is no account. The fit survey link only opens a GitHub form in your browser, and the app sends nothing.
 - It never spends tokens. It does not call a model. The project plans and **Suggestions** are arithmetic on your own history. The Codex check asks Codex for limits only and starts no session. The relay only forwards calls your tools already make.
 - It never runs a coding agent for you. **Continue in another folder** gives you a command, and you run it yourself.
-- It never downloads or installs an update by itself. **Update and restart** does both only when you click it, on Windows and on a Mac where the app sits in a folder you can write to, such as Applications. On Linux and in the Microsoft Store copy, updates stay with `apt-get` and the Store.
+- It never downloads or installs an update by itself. **Update and restart** does both only when you click it, on Windows outside Microsoft Store and Scoop installations and on a Mac where the app sits in a folder you can write to, such as Applications. On Linux and in Microsoft Store and Scoop copies, updates stay with `apt-get`, the Store and `scoop update usage-harbor`, respectively.
+
+## This website
+
+The website at [usage-harbor.vercel.app](https://usage-harbor.vercel.app/) is separate from the app. It loads [Vercel Web Analytics](https://vercel.com/docs/analytics/privacy-policy) and [Vercel Speed Insights](https://vercel.com/docs/speed-insights/privacy-policy) to count page views and measure how fast pages load. Per Vercel's docs:
+
+- They set no third-party cookies. A visitor is counted by a hash of the request, and that hash is dropped after 24 hours.
+- Each record holds the page path, referrer, country (Web Analytics may add region and city), browser, operating system and device type. Speed Insights adds page load timings (Web Vitals) and network speed.
+- The data is shown only as totals. It is not tied to a person or an IP address.
+
+The site never sees your usage logs. The app never calls Vercel and sends no telemetry. Its own requests are listed in [Every network request](#every-network-request).

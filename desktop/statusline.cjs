@@ -3,7 +3,7 @@
 // for the app and prints one short line. Install and uninstall edit the user's settings.json with great care.
 const { createHash } = require("node:crypto");
 const { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
-const { join, resolve } = require("node:path");
+const { join, resolve, dirname, basename } = require("node:path");
 
 const MARKER = "usage-harbor-statusline";
 // Our command in settings.json ends with the id of the folder it was installed from.
@@ -141,6 +141,36 @@ function readLatest(dataDir, now = Date.now()) {
   });
 }
 
+
+// The key a folder's installed command passes the script: its id, "" for a command from before 2.1, else undefined.
+function emits(claudeDir) {
+  const statusLine = readSettings(join(claudeDir, "settings.json")).settings?.statusLine;
+  return isOurs(statusLine) ? statusLine.command.match(ENTRY)?.[1] ?? "" : undefined;
+}
+
+// Read only the age and window names of expired bridge payloads, without storing their percentages.
+function readStale(dataDir, homes, now = Date.now()) {
+  return pending(dataDir).flatMap(({ file, at }) => {
+    try {
+      const payload = JSON.parse(readFileSync(file, "utf8"));
+      const folder = folderOf(payload?.transcript_path);
+      // The file is named by the key its folder's installed command passes, which an older install keeps after an
+      // upgrade. Without a transcript path, only the one folder whose command passes that key can have sent it.
+      const key = basename(file).match(PENDING)[1]?.slice(1) ?? "";
+      const matches = homes.filter(home => (!folder || home.dir === resolve(folder)) && emits(home.dir) === key);
+      if (matches.length !== 1) return [];
+      const [home] = matches;
+      const windows = WINDOWS.flatMap(([key, name, minutes]) => {
+        const window = payload?.rate_limits?.[key];
+        if (!finite(window?.used_percentage)) return [];
+        const expired = finite(window.resets_at) && window.resets_at * 1000 <= now;
+        return expired || now - Date.parse(at) > minutes * 60000 ? [name] : [];
+      });
+      return windows.length ? [{ folder: home.dir, observedAt: at, windows }] : [];
+    } catch { return []; }
+  });
+}
+
 function writeAtomic(file, text, mode) {
   const tmp = `${file}.${process.pid}.tmp`;
   writeFileSync(tmp, text, mode === undefined ? undefined : { mode });
@@ -166,11 +196,24 @@ function writeLine(dataDir, text, claudeDir) {
   else rmSync(file, { force: true });
 }
 
+function realPath(file) {
+  const parts = [];
+  let cur = resolve(file);
+  while (true) {
+    try { return join(realpathSync(cur), ...parts); } catch {
+      const parent = dirname(cur);
+      if (parent === cur) return resolve(file);
+      parts.unshift(basename(cur));
+      cur = parent;
+    }
+  }
+}
+
 function paths({ claudeDir, dataDir }) {
   const settingsFile = join(claudeDir, "settings.json");
   const dir = resolve(dataDir, "statusline");
-  // One id per settings file, so two Claude config folders keep separate previous status lines.
-  const id = createHash("sha256").update(resolve(settingsFile)).digest("hex").slice(0, 12);
+  // One id per real settings file (resolving existing ancestors), so two folders symlinked to one file share one state.
+  const id = createHash("sha256").update(realPath(settingsFile)).digest("hex").slice(0, 12);
   return { settingsFile, dir, id, state: join(dir, `state-${id}.json`), previous: join(dir, `previous-${id}.txt`) };
 }
 
@@ -273,12 +316,14 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
   const kept = previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {};
   settings.statusLine = { ...kept, type: "command", command: ours };
   const data = settingsText(settings, text);
+  const backup = p.settingsFile + ".usage-harbor-backup";
   // wrote lets undo put the original bytes back while the file is as this install left it. created: there was none.
-  writeAtomic(p.state, JSON.stringify({ settingsFile: p.settingsFile, had, previous: had ? previous : null, wrote: digest(data), created: text === null }));
+  // The backup's real path, so undo never follows a folder symlink that points somewhere else by then.
+  writeAtomic(p.state, JSON.stringify({ settingsFile: p.settingsFile, backupFile: realPath(backup), had, previous: had ? previous : null,
+    wrote: digest(data), created: text === null }));
   if (typeof previous?.command === "string" && previous.command.trim()) writeAtomic(p.previous, previous.command);
   else rmSync(p.previous, { force: true });
 
-  const backup = p.settingsFile + ".usage-harbor-backup";
   // A fresh backup on every fresh install, so undo never falls back to a statusline from an older install.
   if (text !== null) copyFileSync(p.settingsFile, backup);
   else mkdirSync(claudeDir, { recursive: true });
@@ -291,26 +336,37 @@ function uninstall({ claudeDir, dataDir }) {
   const { settings, text, error } = readSettings(p.settingsFile);
   if (error) return { installed: false, previous: null, settingsFile: p.settingsFile, error };
   // Only our own value is replaced; a status line the user set since then stays as it is.
-  const backupFile = p.settingsFile + ".usage-harbor-backup";
+  // A bridge installed before ids followed symlinks passes its old id, and its state sits under that id. That state
+  // is used only when it was saved for this same settings file.
+  const old = settings.statusLine?.command?.match?.(ENTRY)?.[1];
+  const legacy = old && old !== p.id ? { state: join(p.dir, `state-${old}.json`), previous: join(p.dir, `previous-${old}.txt`) } : null;
+  const legacyState = legacy && readState(legacy.state);
+  const ownLegacy = typeof legacyState?.settingsFile === "string" && realPath(legacyState.settingsFile) === realPath(p.settingsFile);
+  let state = ownLegacy ? legacyState : readState(p.state);
+  // Only the backup this install's state recorded is restored or deleted, and only while its real path is still the
+  // one saved at install (an older state saved only its settings file). Without such a state, no backup is touched,
+  // as the backup behind this path may belong to another folder a symlink now points at.
+  const recorded = state?.backupFile || (typeof state?.settingsFile === "string" ? realPath(state.settingsFile + ".usage-harbor-backup") : null);
+  const backupFile = recorded && realPath(recorded) === recorded ? recorded : null;
   if (text !== null && isOurs(settings.statusLine)) {
-    let state = readState(p.state);
     const untouched = state?.wrote === digest(text);
     if (!state) {
-      const backup = readState(backupFile);
+      const backup = readState(p.settingsFile + ".usage-harbor-backup");
       state = backup && Object.hasOwn(backup, "statusLine") && !isOurs(backup.statusLine) ? { had: true, previous: backup.statusLine } : { had: false };
     }
     if (state.had) settings.statusLine = state.previous;
     else delete settings.statusLine;
     // Nothing else changed since the install: the file it made goes, and an older file comes back byte for byte.
     if (untouched && state.created) rmSync(realpathSync(p.settingsFile));
-    else if (untouched && existsSync(backupFile) && !state.created) saveSettings(p.settingsFile, settings, text, readFileSync(backupFile));
+    else if (untouched && backupFile && existsSync(backupFile) && !state.created) saveSettings(p.settingsFile, settings, text, readFileSync(backupFile));
     else saveSettings(p.settingsFile, settings, text);
   }
   rmSync(p.state, { force: true });
   rmSync(p.previous, { force: true });
+  if (ownLegacy) { rmSync(legacy.state, { force: true }); rmSync(legacy.previous, { force: true }); }
   // The backup is a full copy of the settings, env block included, so it does not stay behind.
-  rmSync(backupFile, { force: true });
+  if (backupFile) rmSync(backupFile, { force: true });
   return status({ claudeDir, dataDir });
 }
 
-module.exports = { status, install, uninstall, readLatest, lastSeen, writeLine, normalizePayload, MARKER };
+module.exports = { status, install, uninstall, readLatest, readStale, lastSeen, writeLine, normalizePayload, MARKER };

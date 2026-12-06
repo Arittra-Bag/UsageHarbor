@@ -32,3 +32,20 @@ test("prepare-release writes each installer with and without the version, all in
   // A copy without the version holds the same bytes as its versioned file.
   for (const suffix of stable) assert.deepEqual(readFileSync(join(root, "release", `UsageHarbor-${suffix}`)), readFileSync(join(root, "release", `UsageHarbor-9.8.7-${suffix}`)));
 });
+
+
+const releaseNotes = () => readFileSync(join(__dirname, "..", "docs", "releases", "2.3.0.md"), "utf8");
+
+test("2.3 release notes do not claim earlier exports or the session sheet", () => {
+  assert.doesNotMatch(releaseNotes(), /CSV|session sheet|model mix|recent calls|subagent spend/i);
+});
+
+test("2.3 release notes include folder sync", () => {
+  assert.match(releaseNotes(), /folder sync/i);
+});
+
+test("2.3 release notes name the prepared install channels", () => {
+  const notes = releaseNotes();
+  assert.match(notes, /^## Install$/m);
+  for (const channel of ["npm", "Scoop", "winget", "Homebrew"]) assert.match(notes, new RegExp(channel, "i"));
+});

@@ -19,7 +19,7 @@ For a security problem, please follow [SECURITY.md](SECURITY.md) instead of open
 ## Making a change
 
 1. Fork the repository and branch from `staging`. Pull requests go to `staging`, and `main` holds what has been released.
-2. Install and start the app with Node 22.12 or newer:
+2. Install and start the app with Node 22.13 or newer:
 
    ```sh
    npm ci

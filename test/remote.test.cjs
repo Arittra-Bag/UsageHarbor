@@ -244,7 +244,9 @@ test('a mirror folder name is safe and differs for hosts that look alike', () =>
 
 test('ssh failures are told in plain words', () => {
   assert.match(remote.explain('Host key verification failed.\r\n', 255), /Connect once in a terminal first/);
-  assert.match(remote.explain('@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @', 255), /Connect once in a terminal first/);
+  // A changed key is a warning, never the advice to connect and accept it.
+  assert.match(remote.explain('@ WARNING: REMOTE HOST IDENTIFICATION HAS CHANGED! @\nHost key verification failed.', 255), /host key changed/);
+  assert.match(remote.explain('ssh: connect to host box port 22: No route to host', 255), /could not be reached/);
   assert.match(remote.explain('me@box: Permission denied (publickey,password).', 255), /refused the login.*never asks for a password.*IdentityAgent/);
   assert.match(remote.explain('ssh: connect to host box port 22: Operation timed out', 255), /did not answer in time/);
   assert.match(remote.explain('ssh: connect to host box port 22: Connection timed out', 255), /did not answer in time/);
@@ -252,6 +254,80 @@ test('ssh failures are told in plain words', () => {
   assert.match(remote.explain('ssh: connect to host box port 22: Connection refused', 255), /refused the connection/);
   assert.equal(remote.explain('sh: tar: command not found\n', 127), 'The sync failed: sh: tar: command not found');
   assert.equal(remote.explain('', 3), 'The sync failed (ssh ended with code 3).');
+  // ssh's warnings about the key name its path, so they never become the error text.
+  const keyWarnings = ['Load key "/Users/me/.ssh/secret-key": bad permissions',
+    'Warning: Identity file /Users/me/.ssh/secret-key not accessible: No such file or directory.',
+    "@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@@\n@         WARNING: UNPROTECTED PRIVATE KEY FILE!          @\nPermissions 0644 for '/Users/me/.ssh/secret-key' are too open.\nIt is required that your private key files are NOT accessible by others.\nThis private key will be ignored.\nLoad key \"/Users/me/.ssh/secret-key\": bad permissions"];
+  for (const said of keyWarnings) {
+    assert.match(remote.explain(said, 1), /refused the login/, said);
+    assert.equal(remote.steps(remote.explain(said, 255), { host: 'box' })[0].command, 'ssh box true');
+    assert.equal(remote.explain(`${said}\nsh: tar: command not found`, 127), 'The sync failed: sh: tar: command not found');
+  }
+});
+
+test('a chosen key file goes to ssh as its own argument with IdentitiesOnly, and a bad path is refused', (t) => {
+  const key = path.join(tmp(t), 'id_test key');
+  fs.writeFileSync(key, 'not a real key');
+  const args = remote.sshArgs('me@myserver', null, key);
+  assert.deepEqual(args.slice(0, -1), ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
+    '-o', 'ClearAllForwardings=yes', '-i', key, '-o', 'IdentitiesOnly=yes', '--', 'me@myserver']);
+  // Without a key the arguments are the ones from before keys.
+  for (const none of [undefined, null, '']) assert.deepEqual(remote.sshArgs('me@myserver', null, none), remote.sshArgs('me@myserver'));
+  for (const bad of ['-oProxyCommand=x', 'relative/key', path.join(path.dirname(key), 'missing'), path.dirname(key), `${key}\0x`, 42, {}, ['x']]) {
+    assert.throws(() => remote.checkKey(bad), /Choose the key file again/, String(bad));
+    assert.throws(() => remote.sshArgs('box', null, bad), /Choose the key file again/);
+  }
+  // The message never names the path.
+  assert.throws(() => remote.checkKey('/no/such/secret-key'), (error) => !error.message.includes('secret-key'));
+});
+
+test('a network key path is refused before stat can reach out over SMB', (t) => {
+  // Windows reads these as absolute, so only the explicit check stops them.
+  assert.equal(path.win32.isAbsolute('\\\\host\\share\\k'), true);
+  const stat = t.mock.method(fs, 'statSync');
+  for (const unc of ['\\\\host\\share\\k', '//host/share/k', '\\\\?\\UNC\\host\\share\\k']) {
+    assert.throws(() => remote.checkKey(unc), /Choose the key file again/, unc);
+  }
+  // On Windows a key must sit on a drive, so \??\UNC and root relative paths are refused too.
+  const platform = Object.getOwnPropertyDescriptor(process, 'platform');
+  Object.defineProperty(process, 'platform', { value: 'win32' });
+  t.after(() => Object.defineProperty(process, 'platform', platform));
+  for (const nt of ['\\??\\UNC\\host\\share\\k', '/Users/me/.ssh/id_test']) assert.throws(() => remote.checkKey(nt), /Choose the key file again/, nt);
+  assert.equal(stat.mock.callCount(), 0);
+});
+
+test('each failure gives its own numbered steps, built from the host and key only', () => {
+  const key = '/Users/me/.ssh/work key';
+  const login = remote.explain('me@box: Permission denied (publickey).', 255);
+  assert.deepEqual(remote.steps(login, { host: 'me@box', key, platform: 'darwin' }).map((step) => step.command ?? null),
+    ["ssh -i '/Users/me/.ssh/work key' me@box true", "ssh-add --apple-use-keychain '/Users/me/.ssh/work key'", null]);
+  assert.deepEqual(remote.steps(login, { host: 'box', platform: 'linux' }).map((step) => step.command ?? null), ['ssh box true', 'ssh-add', null]);
+  // cmd and PowerShell take a Windows path bare, or in double quotes when it has a space. POSIX single quotes are wrong there.
+  assert.deepEqual(remote.steps(login, { host: 'box', key: 'C:\\Users\\RUNNER~1\\keys\\id_test', platform: 'win32' }).map((step) => step.command ?? null),
+    ['ssh -i C:\\Users\\RUNNER~1\\keys\\id_test box true', 'ssh-add C:\\Users\\RUNNER~1\\keys\\id_test', null]);
+  assert.deepEqual(remote.steps(login, { host: 'box', key: 'C:\\Users\\Me Two\\.ssh\\id_test', platform: 'win32' }).map((step) => step.command ?? null),
+    ['ssh -i "C:\\Users\\Me Two\\.ssh\\id_test" box true', 'ssh-add "C:\\Users\\Me Two\\.ssh\\id_test"', null]);
+  assert.match(remote.steps(login, { host: 'box' }).at(-1).text, /Choose that key file here and press Test connection again/);
+  assert.match(remote.steps(login, { host: 'box', row: true }).at(-1).text, /Remove this server/);
+  const newKey = remote.steps(remote.explain('Host key verification failed.', 255), { host: 'box', key });
+  assert.deepEqual([newKey[0].command, newKey[1].text], ['ssh box', 'Press Test connection again.']);
+  assert.match(newKey[0].text, /fingerprint.*answer yes/);
+  const changed = remote.steps(remote.explain('REMOTE HOST IDENTIFICATION HAS CHANGED!\nHost key verification failed.', 255), { host: 'box' });
+  assert.ok(changed.every((step) => !step.command), 'a changed key is never fixed by a command');
+  for (const said of ['Operation timed out', 'Could not resolve hostname box', 'Connection refused', 'No route to host']) {
+    assert.match(remote.steps(remote.explain(`ssh: ${said}`, 255), { host: 'box' })[0].text, /address, your network and your VPN/, said);
+  }
+  assert.match(remote.steps('ssh was not found on this computer. Install OpenSSH, then sync again.', { host: 'box', platform: 'win32' })[0].text, /Optional features/);
+  assert.match(remote.steps(remote.explain("tar: unrecognized option '--null'", 1), { host: 'box' })[1].text, /GNU tar and findutils/);
+  assert.match(remote.steps(remote.explain('sh: find: not found', 127), { host: 'box' })[0].text, /BusyBox/);
+  let port;
+  try { remote.checkHost('127.0.0.1:1'); } catch (error) { port = error.message; }
+  assert.deepEqual(remote.steps(port, { host: '127.0.0.1:1' }).map((step) => step.text),
+    ['ssh takes the port separately.', 'Add a Host entry with HostName and Port to your ssh config.', 'Type that Host name here.']);
+  // Anything else, and a message from before this release, gets no steps.
+  for (const other of ['The sync failed (ssh ended with code 3).', 'The server did not answer.', 'Nothing was found on the server.']) {
+    assert.equal(remote.steps(other, { host: 'box' }), null);
+  }
 });
 
 // A stand-in for ssh: it runs the command meant for the server in a made up home folder on this computer.
@@ -355,6 +431,46 @@ test('a sync through a stand-in ssh copies only logs, and the import labels them
   await assert.rejects(async () => remote.sync({ host: '-box', dir, ssh }), /dash/);
 });
 
+test('the connection test logs in with the sync\'s options and the key, runs a harmless check, and says why it failed', { skip: !posix }, async (t) => {
+  const base = tmp(t);
+  const home = path.join(base, 'server-home');
+  fs.mkdirSync(home);
+  const key = path.join(base, 'id_test');
+  fs.writeFileSync(key, 'not a real key');
+  const ssh = fakeSsh(base);
+  process.env.FAKE_REMOTE_HOME = home;
+  process.env.FAKE_SSH_ARGS = path.join(base, 'args.txt');
+  delete process.env.FAKE_SSH_FAIL;
+  t.after(() => { delete process.env.FAKE_REMOTE_HOME; delete process.env.FAKE_SSH_ARGS; delete process.env.FAKE_SSH_FAIL; });
+
+  await remote.probe({ host: 'me@box', key, ssh });
+  assert.deepEqual(fs.readFileSync(process.env.FAKE_SSH_ARGS, 'utf8').trimEnd().split('\n'), [...remote.sshArgs('me@box', null, key).slice(0, -1), remote.PROBE]);
+  // The check writes nothing on the server.
+  assert.deepEqual(fs.readdirSync(home), []);
+  await remote.probe({ host: 'me@box', ssh });
+  assert.ok(!fs.readFileSync(process.env.FAKE_SSH_ARGS, 'utf8').includes('IdentitiesOnly'));
+
+  process.env.FAKE_SSH_FAIL = 'me@box: Permission denied (publickey).';
+  await assert.rejects(remote.probe({ host: 'me@box', key, ssh }), /refused the login/);
+  delete process.env.FAKE_SSH_FAIL;
+  const tools = await remote.probe({ host: 'box', ssh: standIn(base, "echo \"tar: unrecognized option '--null'\" >&2\nexit 1") }).catch((error) => error.message);
+  assert.match(tools, /^The test failed: tar: unrecognized option/);
+  assert.match(remote.steps(tools, { host: 'box' })[1].text, /GNU tar and findutils/);
+  // A host key not trusted yet, from Test connection, also says to test again, with the same steps a sync gets.
+  process.env.FAKE_SSH_FAIL = 'Host key verification failed.';
+  const newKey = await remote.probe({ host: 'box', ssh }).catch((error) => error.message);
+  delete process.env.FAKE_SSH_FAIL;
+  assert.match(newKey, /Connect once in a terminal first, then press Test connection again\.$/);
+  assert.deepEqual(remote.steps(newKey, { host: 'box' }).map((step) => step.command ?? step.text), ['ssh box', 'Press Test connection again.']);
+  assert.match(remote.explain('Host key verification failed.', 255), /then sync again\.$/);
+  // From Test connection it says to test again, and its steps are the ones a sync gets.
+  const noSsh = await remote.probe({ host: 'box', ssh: path.join(base, 'no-such-ssh') }).catch((error) => error.message);
+  assert.match(noSsh, /^ssh was not found on this computer\. Install OpenSSH, then press Test connection again\.$/);
+  assert.match(remote.steps(noSsh, { host: 'box', platform: 'win32' })[0].text, /Optional features/);
+  await assert.rejects(remote.probe({ host: 'box', ssh: standIn(base, 'exec sleep 3'), limit: 300 }), /did not answer in time/);
+  await assert.rejects(async () => remote.probe({ host: 'box', key: 'relative', ssh }), /Choose the key file again/);
+});
+
 // A stand-in ssh that runs body, a short sh script, in place of the server.
 function standIn(dir, body) {
   const file = path.join(dir, 'ssh-stand-in');
@@ -427,4 +543,29 @@ test('a server\'s plan limit readings are dropped before they are stored, and a 
 test('the app runs the system\'s own ssh at a fixed path, never one found through PATH', () => {
   assert.ok(path.isAbsolute(remote.systemSsh()));
   assert.match(remote.systemSsh(), process.platform === 'win32' ? /OpenSSH[\\/]ssh\.exe$/ : /\/ssh$/);
+});
+
+test('sync skips files with auth in the name while copying normal session files', { skip: !posix }, async (t) => {
+  assert.equal(remote.allowed('.codex/sessions/auth.jsonl'), null);
+  assert.equal(remote.allowed('.claude/projects/x/auth-cache.jsonl'), null);
+  assert.ok(remote.remoteCommand().includes('! -iname \\*auth\\*'));
+  const normalCodex = '.codex/sessions/2026/12/06/rollout-2026-12-06.jsonl';
+  const normalClaude = '.claude/projects/x/550e8400-e29b-41d4-a716-446655440000.jsonl';
+  assert.equal(remote.allowed(normalCodex), normalCodex);
+  assert.equal(remote.allowed(normalClaude), normalClaude);
+
+  const base = tmp(t);
+  const tar = path.join(base, 'sync.tar');
+  const mirror = path.join(base, 'mirror');
+  const data = Buffer.concat([
+    entry('.codex/sessions/auth.jsonl', '{"secret":1}\n'),
+    entry('.claude/projects/x/auth-cache.jsonl', '{"secret":2}\n'),
+    entry(normalCodex, '{"type":"session_meta"}\n'),
+    entry(normalClaude, '{"type":"assistant"}\n'),
+    END,
+  ]);
+  fs.writeFileSync(tar, data);
+  const res = await remote.sync({ host: 'box', dir: mirror, ssh: standIn(base, `cat '${tar}'`) });
+  assert.equal(res.files, 2);
+  assert.deepEqual(tree(mirror), [normalClaude, normalCodex].sort());
 });

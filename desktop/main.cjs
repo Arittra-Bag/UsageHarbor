@@ -1,34 +1,42 @@
 "use strict";
 const { join, dirname, resolve, delimiter } = require("node:path");
-const { homedir, tmpdir } = require("node:os");
+const { homedir, hostname, tmpdir, networkInterfaces } = require("node:os");
 const { randomUUID, createHash } = require("node:crypto");
 const { accessSync, chmodSync, constants: fsConstants, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, rmSync, statSync, watch, writeFileSync, renameSync } = require("node:fs");
 const { mkdtemp, rm } = require("node:fs/promises");
 const { pathToFileURL } = require("node:url");
 const { app, BrowserWindow, Menu, Notification, nativeTheme, ipcMain, dialog, shell, powerMonitor } = require("electron");
-const { openLedger } = require("./ledger.cjs");
+const { openLedger, RANGES } = require("./ledger.cjs");
 const { startRelay } = require("./relay.cjs");
 const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
 const { createTray } = require("./tray.cjs");
+const providerStatus = require("./provider-status.cjs");
 const statusline = require("./statusline.cjs");
-const { alertsToSend, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
+const { alertsToSend, alertTitle, alertTimeFormatter, alertBody, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
 const updater = require("./updater.cjs");
 const pricing = require("./pricing.cjs");
 const { runImport } = require("./importers/host.cjs");
 const { findHomes, dataDir, readClaudeAccount } = require("./accounts.cjs");
 const { readClaudeCache, readClaudeAppHistory } = require("./claude-cache.cjs");
 const { checkCodex } = require("./codex-check.cjs");
+const { codexCheckInterval, codexCheckDelay, codexLatestStart } = require("./codex-check-schedule.cjs");
 const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
+const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
+const exporter = require("./export.cjs");
+const sync = require("./sync.cjs");
+const { saveWeeklyDigest } = require("./weekly-digest.cjs");
+const phone = require("./phone.cjs");
+const query = require("./query.cjs");
 
 // Tests point these at a temporary profile, a free port and a fixture home folder.
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
 const port = Number(process.env.USAGE_HARBOR_PORT) || 8766;
 const scanHome = process.env.USAGE_HARBOR_SCAN_HOME || homedir();
-const version = require("../package.json").version;
+const { version, homepage } = require("../package.json");
 // Changed files are read every 20 seconds, and everything every 10 minutes catches what a watcher missed.
 const QUICK_EVERY = 20000;
 const FULL_EVERY = 600000;
@@ -37,9 +45,8 @@ const UPDATES_EVERY = 3600000;
 // A launch, a wake from sleep and a return to the window check sooner, so a new release shows up soon after.
 const UPDATES_SOON = 600000;
 const CLAUDE_LIMITS_EVERY = 300000;
-const CODEX_CHECK_EVERY = 900000;
-const PLAN_DAYS = 30;
-const RELEASES = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
+const { PLAN_DAYS } = planner;
+const RELEASES = `${require("../package.json").homepage}/releases/`;
 // The fit survey is a GitHub issue form. The app only opens it in the browser and sends nothing itself.
 const SURVEY = "https://github.com/Arittra-Bag/UsageHarbor/issues/new?template=fit-survey.yml";
 const SURVEY_AFTER = 7 * 86400000;
@@ -62,20 +69,27 @@ const keepsRunning = process.platform !== "linux";
 const canWatch = process.platform !== "linux";
 // Only installed builds register a login item, so a development run never adds Electron itself.
 const loginItemSupported = (process.platform === "darwin" || process.platform === "win32") && app.isPackaged;
-const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, autoPrices: true, relayPaused: false,
+const DEFAULTS = { codexCheckEvery: "auto",
+  onboarded: false, openAtLogin: true, trayTitle: true, trayTitleMode: null, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
-  alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
-  codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {} };
+  alerted: {}, runOutWarning: "auto", runOutAlerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
+  codexCheck: false, firstRunAt: 0, surveyDismissed: false, whatsNewSeen: null, limitsByFolder: false, servers: [], copiedSessions: {},
+  pricedBy: null, syncFolder: null, deviceId: null, digestAuto: false, digestFolder: null, compareModels: [], adviceLevel: "balanced", providerStatus: false, statusNext: {} };
 const THEMES = ["system", "light", "dark"];
+const RUN_OUT_WARNINGS = ["off", "auto", "early"];
+const ADVICE_LEVELS = ["off", "fewer", "balanced", "more"];
+const TRAY_MODES = ["cost", "limit", "both", "off"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const money = value => dollars.format(value || 0);
-const when = new Intl.DateTimeFormat(undefined, { weekday: "long", hour: "2-digit", minute: "2-digit" });
+const when = alertTimeFormatter();
 
 let directory;
 let window;
 let tray;
 let relay;
+let phoneView = null;
+let phoneChanging = false;
 let relayError = null;
 let ledger;
 let secrets;
@@ -105,27 +119,71 @@ let statuslineNote = null;
 let storedSources = { at: 0, rows: [] };
 let homes = [];
 let codexRun = null;
+const extraCodexRuns = new Map();
+const extraCodexStatus = new Map();
+const extraCodexStartedAt = new Map();
+const codexSeatStartedAt = new Map();
+let codexTimer = null;
 // Aborted when the app quits, so a Codex check still waiting is told to stop its child.
 const quitting = new AbortController();
 let codexCheck = { lastAt: null, error: null };
+let codexCheckStartedAt = null;
 // Home folder to its seat: the raw id for the next limit reading and the ledger's hash of it. Kept in memory only.
 const homeSeats = new Map();
 // The last Suggestions answer and what it was worked out from.
 let suggestionsKept = null;
+let syncStatus = null;
+let digestError = null;
+let pendingDigest = null;
+let statusReadings = {};
+const statusRunning = new Set();
 const capped = new Set();
 // Server id to its running sync.
 const syncing = new Map();
 const watchers = new Map();
 const changed = new Set();
 
+async function refreshProviderStatus() {
+  if (!settings.providerStatus) return;
+  for (const [key, endpoint] of Object.entries(providerStatus.ENDPOINTS)) {
+    const now = Date.now();
+    if (statusRunning.has(key) || now < (settings.statusNext?.[key] || 0)) continue;
+    statusRunning.add(key);
+    saveSettings({ statusNext: { ...settings.statusNext, [key]: now + providerStatus.EVERY } });
+    void providerStatus.check(endpoint.url, endpoint.component).then(result => {
+      if (result.retryAt) {
+        saveSettings({ statusNext: { ...settings.statusNext, [key]: result.retryAt } });
+        delete statusReadings[key];
+      }
+      if (settings.providerStatus && Object.hasOwn(result, "incident")) statusReadings = { ...statusReadings, [key]: result.incident };
+    }).catch(() => {
+      delete statusReadings[key];
+    }).finally(() => { statusRunning.delete(key); notify(); });
+  }
+}
+
 function readSettings() {
   try {
     const saved = JSON.parse(readFileSync(join(directory, "settings.json"), "utf8"));
+    if (!["auto", "15min", "hour"].includes(saved.codexCheckEvery)) saved.codexCheckEvery = "auto";
     // A server entry is used only when its host passes the check and its folder name is the one made from that host.
     const servers = (Array.isArray(saved.servers) ? saved.servers : []).filter(server => {
-      try { return server.id === remote.hostId(remote.checkHost(server.host)); } catch { return false; }
+      try { return server.id === remote.hostId(remote.checkHost(server.host)) && (server.key === undefined || typeof server.key === "string"); } catch { return false; }
     });
-    return { ...DEFAULTS, ...saved, sources: { ...DEFAULTS.sources, ...saved.sources }, servers };
+    const runOutWarning = RUN_OUT_WARNINGS.includes(saved.runOutWarning) ? saved.runOutWarning
+      : saved.runOutWarning === undefined && saved.runOutAlert === false ? "off" : "auto";
+    delete saved.runOutAlert;
+    const themes = typeof THEMES !== "undefined" ? THEMES : ["system", "light", "dark"];
+    const trayModes = typeof TRAY_MODES !== "undefined" ? TRAY_MODES : ["cost", "limit", "both", "off"];
+    const thresholds = saved.alertThresholds;
+    const validThresholds = Array.isArray(thresholds) && thresholds.length <= 6
+      && thresholds.every((level, index) => Number.isInteger(level) && level >= 1 && level <= 100 && (index === 0 || level > thresholds[index - 1]));
+    const alertThresholds = validThresholds ? [...thresholds] : [...(DEFAULTS.alertThresholds ?? [80, 95])];
+    const theme = themes.includes(saved.theme) ? saved.theme : (DEFAULTS.theme ?? "system");
+    const trayTitleMode = trayModes.includes(saved.trayTitleMode) ? saved.trayTitleMode : (DEFAULTS.trayTitleMode ?? null);
+    return { ...DEFAULTS, ...saved, runOutWarning, providerStatus: saved.providerStatus === true,
+      sources: { ...DEFAULTS.sources, ...saved.sources }, servers, alertThresholds, theme, trayTitleMode,
+      adviceLevel: ADVICE_LEVELS.includes(saved.adviceLevel) ? saved.adviceLevel : DEFAULTS.adviceLevel };
   } catch {
     // A missing or damaged settings file falls back to the defaults instead of stopping the app.
     return { ...DEFAULTS };
@@ -153,6 +211,9 @@ function tell(title, body) {
 }
 
 function notify() {
+  // Work that ends after will-quit closed the ledger must not arm timers that read it.
+  if (quitting.signal.aborted) return;
+  if (ledger && settings && windowOpen()) scheduleCodexChecks();
   notice ??= setTimeout(() => {
     notice = null;
     if (window && !window.isDestroyed()) window.webContents.send("harbor:changed");
@@ -247,18 +308,31 @@ async function installUpdate() {
   app.quit();
 }
 
+function notifyNewRelease(latest, download, sums) {
+  saveSettings({ notifiedRelease: latest });
+  if (!Notification.isSupported()) return;
+  const restart = Boolean(sums && canRestart());
+  const scoop = updater.isScoop(process.platform, process.execPath);
+  let body = download ? "Click to download the installer for this computer." : "Click to see what is new.";
+  if (restart) body = "Open Usage Harbor to update and restart.";
+  if (scoop) body = `Update with ${updater.SCOOP_UPDATE}`;
+  updateNote = new Notification({ title: `Usage Harbor ${latest} is out`, body });
+  updateNote.on?.("click", () => (restart || scoop ? showWindow() : void openUpdate().catch(() => {})));
+  updateNote.show();
+}
+
 // Tells the person about a newer release. Downloading and installing it waits for their click.
-async function checkForUpdate(every = UPDATES_EVERY) {
-  if (!settings.checkUpdates || Date.now() - settings.updatesCheckedAt < every) return;
+async function checkForUpdate(every = UPDATES_EVERY, { force = false } = {}) {
+  if (!force && (!settings.checkUpdates || Date.now() - settings.updatesCheckedAt < every)) return { checked: false, skipped: true };
   saveSettings({ updatesCheckedAt: Date.now() });
   try {
-    const response = await fetch("https://api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest", {
+    const response = await fetch(`${RELEASES.replace("https://github.com/", "https://api.github.com/repos/")}latest`, {
       headers: { accept: "application/vnd.github+json", "user-agent": "UsageHarbor" }, signal: AbortSignal.timeout(15000),
     });
-    if (!response.ok) return;
+    if (!response.ok) return { checked: false, update: null, upToDate: false, error: `GitHub answered ${response.status}.` };
     const release = await response.json();
     // Turning checks off while this waited clears the notice, which this answer must not bring back.
-    if (!settings.checkUpdates) return;
+    if (!force && !settings.checkUpdates) return { checked: false, skipped: true };
     const latest = String(release.tag_name || "").replace(/^v/, "");
     const url = String(release.html_url || "");
     const newer = isNewer(latest, version) && url.startsWith(RELEASES);
@@ -266,22 +340,33 @@ async function checkForUpdate(every = UPDATES_EVERY) {
     // A Store install updates through the Store, so it is never offered the NSIS installer.
     const download = newer && !process.windowsStore ? installerFor(release.assets, process.platform, app.runningUnderARM64Translation ? "arm64" : process.arch) : null;
     const sums = download ? sumsFor(release.assets) : null;
-    saveSettings({ latestRelease: newer ? { version: latest, url, download, sums } : null });
-    // One system notification per new version, so a person who lives in the menu bar still hears of it.
-    if (newer && settings.notifiedRelease !== latest) {
-      saveSettings({ notifiedRelease: latest });
-      if (Notification.isSupported()) {
-        // A click on the notice opens the window, where Update and restart waits. It never installs by itself.
-        const restart = Boolean(sums && canRestart());
-        updateNote = new Notification({ title: `Usage Harbor ${latest} is out`,
-          body: restart ? "Open Usage Harbor to update and restart." : download ? "Click to download the installer for this computer." : "Click to see what is new." });
-        updateNote.on("click", () => (restart ? showWindow() : void openUpdate().catch(() => {})));
-        updateNote.show();
-      }
-    }
+    const nextRelease = newer ? { version: latest, url, download, sums } : null;
+    saveSettings({ latestRelease: nextRelease });
+    if (newer && settings.notifiedRelease !== latest) notifyNewRelease(latest, download, sums);
     refreshSummary();
     notify();
-  } catch { /* Offline or rate limited. The next check tries again. */ }
+    return { checked: true, update: nextRelease, upToDate: !newer, error: null };
+  } catch (error) {
+    /* Offline or rate limited. The next check tries again. */
+    return { checked: false, update: null, upToDate: false, error: error?.message || "Could not reach GitHub." };
+  }
+}
+
+function syncFolderNow() {
+  if (!settings.syncFolder) {
+    syncStatus = null;
+    return null;
+  }
+  try {
+    const report30d = ledger.report({ now: new Date(), days: 30, timeZone });
+    const own = sync.writeDeviceSnapshot(settings.syncFolder, { deviceId: settings.deviceId, label: hostname(), report30d });
+    const peers = sync.readPeerSnapshots(settings.syncFolder, own.hash);
+    syncStatus = { ...peers, ownUpdatedAt: own.updatedAt, error: null };
+  } catch (error) {
+    syncStatus = { peers: [], peerCount: 0, combined30dCost: 0, lastSyncAt: null, error: error?.message || "Sync failed." };
+  }
+  notify();
+  return syncStatus;
 }
 
 // Every SQLite read touches the database's -shm file, so counting it would start a read every 20 seconds forever.
@@ -327,7 +412,10 @@ function runImporter(only) {
       const batch = { ...given, limits: remote.localLimits(given.limits, settings.servers) };
       ledger.commitImport(batch);
       // An added Codex folder's reading names its folder, so readAccounts can find that folder's seat after a restart.
-      for (const reading of [batch.limits?.codex ?? []].flat()) if (reading.account) ledger.upsertSeat({ seat: reading.seat, source: "codex", account: reading.account });
+      const defaultSeat = ledger.limits(new Date()).codex?.seat ?? homeSeats.get(homes.find(home => home.kind === "codex" && home.isDefault)?.dir)?.seat;
+      for (const reading of [batch.limits?.codex ?? []].flat()) if (reading.account) {
+        ledger.upsertSeat({ seat: reading.seat, source: "codex", ...(reading.seat === defaultSeat ? {} : { account: reading.account }) });
+      }
       if (batch.rows.length) lastUpdate = new Date().toISOString();
       notify();
     },
@@ -340,11 +428,21 @@ function runImporter(only) {
       const prefix = STATE_PREFIXES[source.id];
       if (prefix && !source.disabled && source.found && !source.error && Array.isArray(source.keys)) ledger.pruneStates([prefix], source.keys);
     }
+    // A failed source may still hold worktree rows to repair, so the repair stays pending until a clean read.
+    if (!summary.sources.some(source => source.error)) ledger.finishProjectRepair();
     // The key lists can hold thousands of paths, so they stay out of what the window is sent.
     importSummary = { ...summary, sources: summary.sources.map(({ keys, ...source }) => source) };
     importError = null;
     readAccounts();
     watchRoots(summary);
+    if (settings.syncFolder) syncFolderNow();
+    if (pendingDigest && settings.digestAuto === true && settings.digestFolder === pendingDigest.folder
+        && !summary.sources.some(source => source.error)) {
+      // A save that wrote no digest keeps it pending, so the next clean import tries again.
+      try { if (saveWeeklyDigest(directory, settings, pendingDigest.now)) pendingDigest = null; digestError = null; } catch {
+        digestError = "Could not save the weekly digest. Check the folder and its permissions.";
+      }
+    }
   }).catch(error => {
     importError = "Reading logs failed: " + error.message;
   }).finally(() => {
@@ -380,10 +478,9 @@ function syncServer(id) {
   const started = Date.now();
   const dir = join(remoteDir(), id);
   // A mirror that is gone is filled again from the start.
-  const run = remote.sync({ host: server.host, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal }).then(result => {
-    const found = remote.extraRoots(remoteDir(), [server]).length > 0;
-    return { syncedAt: started, files: result.files, error: found ? null
-      : "Nothing was found on the server. Usage Harbor looks for the logs of Claude Code, Codex, Gemini CLI and the other tools named in the README, in that login's home folder." };
+  const run = remote.sync({ host: server.host, key: server.key, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal }).then(result => {
+    // A server with no tool logs yet is connected, not broken. Its row says so in a neutral chip.
+    return { syncedAt: started, files: result.files, error: null, empty: !remote.extraRoots(remoteDir(), [server]).length };
   }, error => ({ error: error.message })).then(change => {
     syncing.delete(id);
     // Removed while it ran: what the run wrote after the removal goes too.
@@ -469,16 +566,29 @@ function listHomes() {
     .map(home => ({ ...home, id: createHash("sha256").update(`${home.kind}\n${home.dir}`).digest("hex").slice(0, 16) }));
 }
 
+function codexHomeSeat(home, seats, visible, checked) {
+  const folder = settings.extraFolders.find(item => item.source === "codex" && resolve(item.path) === home.dir);
+  const bound = folder?.codexCheck === true && folder.codexCheckBlocked !== true ? folder.codexCheckSeat : null;
+  const unknown = createHash("sha256").update(`codex-folder:${home.label}`).digest("hex").slice(0, 16);
+  return seats.find(item => item.source === "codex" && item.seat === bound)?.seat
+    ?? seats.filter(item => item.source === "codex" && item.account === home.label
+      && (folder?.codexCheckBlocked !== true || item.seat === unknown))
+      .sort((a, b) => Number(visible.has(b.seat)) - Number(visible.has(a.seat))
+        || Number(checked.has(b.seat)) - Number(checked.has(a.seat)) || b.updatedAt.localeCompare(a.updatedAt))[0]?.seat;
+}
+
 // Which organization each Claude folder is signed in to. Only the fields accounts.cjs names are read.
 function readAccounts() {
   homes = listHomes();
   const seats = ledger.seats();
+  const limits = ledger.limits(new Date()).codex?.bySeat ?? [];
+  const checked = new Set(limits.filter(row => row.origin === "codex-check").map(row => row.seat));
+  const visible = new Set(limits.map(row => row.seat));
   // The default folder is read last, so a seat that another folder shares keeps the default folder's name.
   for (const home of [...homes].sort((a, b) => a.isDefault - b.isDefault)) {
     // An added Codex folder has the seat its newest reading came from. The default one's comes from the Codex check.
     if (home.kind === "codex" && !home.isDefault) {
-      const seat = seats.filter(seat => seat.source === "codex" && seat.account === home.label)
-        .sort((a, b) => b.updatedAt.localeCompare(a.updatedAt))[0]?.seat;
+      const seat = codexHomeSeat(home, seats, visible, checked);
       if (seat) homeSeats.set(home.dir, { id: seat, seat });
       else homeSeats.delete(home.dir);
     }
@@ -537,6 +647,13 @@ const windowOpen = () => Boolean(window && !window.isDestroyed());
 // Opt-in: asks the person's own Codex for its plan limits. One check runs at a time.
 function runCodexCheck() {
   if (!settings.codexCheck) return Promise.resolve();
+  const seat = defaultCodexSeat();
+  const wait = codexCheckDelay(codexLatestStart(codexCheckStartedAt, seat, codexSeatStartedAt), Date.now(), 0, powerMonitor?.isOnBatteryPower?.() ?? false);
+  if (wait) return Promise.resolve({ throttledUntil: new Date(Date.now() + wait).toISOString() });
+  if (!codexRun) {
+    codexCheckStartedAt = Date.now();
+    if (seat) codexSeatStartedAt.set(seat, codexCheckStartedAt);
+  }
   codexRun ??= (async () => {
     const file = codexPath();
     const result = file ? await checkCodex({ codexPath: file, signal: quitting.signal }) : { error: "codex-missing" };
@@ -547,9 +664,10 @@ function runCodexCheck() {
       // Only the raw id goes in, which the ledger hashes. The email and workspace go to the seat alone.
       ledger.setLimit("codex", { origin, observedAt, seat: account.id, plan: planType, windows, resetCredits });
       if (account.id) {
-        const seat = ledger.upsertSeat({ seat: account.id, source: "codex", label: "default", orgName: account.workspace,
+        const seat = ledger.upsertSeat({ seat: account.id, source: "codex", account: null, label: "default", orgName: account.workspace,
           seatTier: planType, email: account.email });
         homeSeats.set(resolve(process.env.CODEX_HOME || join(scanHome, ".codex")), { id: account.id, seat });
+        codexSeatStartedAt.set(seat, Math.max(codexSeatStartedAt.get(seat) ?? 0, codexCheckStartedAt));
       }
       checkAlerts();
     }
@@ -561,6 +679,196 @@ function runCodexCheck() {
     notify();
   });
   return codexRun;
+}
+
+
+// Bind consent to the directory selected, not a different directory later placed at the same path.
+function codexFolderIdentity(path) {
+  try {
+    const stat = statSync(path);
+    return stat.isDirectory() ? { path: realpathSync(path), dev: stat.dev, ino: stat.ino } : null;
+  } catch { return null; }
+}
+const sameCodexFolder = folder => {
+  const current = codexFolderIdentity(folder.path);
+  const saved = folder.codexCheckIdentity;
+  return Boolean(current && saved && current.path === saved.path && current.dev === saved.dev && current.ino === saved.ino);
+};
+
+function blockExtraCodexFolder(folder, error) {
+  revokeExtraCodexCheck(folder);
+  homeSeats.delete(resolve(folder.path));
+  saveSettings({ extraFolders: settings.extraFolders.map(item => item.id === folder.id
+    ? { ...item, codexCheckBlocked: true, codexCheckError: error } : item) });
+}
+
+// Extra checks use only folders whose own switch is on, and a revoked run cannot write its answer.
+function runExtraCodexCheck(folder) {
+  if (folder.codexCheck !== true || folder.codexCheckBlocked === true || extraCodexRuns.has(folder.id)) return;
+  const knownSeat = folder.codexCheckSeat ?? homeSeats.get(resolve(folder.path))?.seat;
+  if (codexCheckDelay(codexLatestStart(extraCodexStartedAt.get(folder.id), knownSeat, codexSeatStartedAt), Date.now(), 0, powerMonitor?.isOnBatteryPower?.() ?? false)) return;
+  if (!sameCodexFolder(folder)) {
+    blockExtraCodexFolder(folder, "codex-home-changed");
+    extraCodexStatus.set(folder.id, { lastAt: new Date().toISOString(), error: "codex-home-changed" });
+    notify();
+    return;
+  }
+  const controller = new AbortController();
+  const run = { controller, startedAt: Date.now() };
+  extraCodexStartedAt.set(folder.id, run.startedAt);
+  if (knownSeat) codexSeatStartedAt.set(knownSeat, run.startedAt);
+  extraCodexRuns.set(folder.id, run);
+  void (async () => {
+    const file = codexPath();
+    const result = file ? await checkCodex({ codexPath: file, codexHome: resolve(folder.path),
+      signal: AbortSignal.any([quitting.signal, controller.signal]) }) : { error: "codex-missing" };
+    const current = settings.extraFolders.find(item => item.id === folder.id && item.source === "codex");
+    if (controller.signal.aborted || current?.codexCheck !== true || extraCodexRuns.get(folder.id) !== run) return;
+    if (!sameCodexFolder(folder) || !sameCodexFolder(current)) {
+      blockExtraCodexFolder(current, "codex-home-changed");
+      run.error = "codex-home-changed";
+      return;
+    }
+    if (result.error || !result.account?.id) {
+      run.error = result.error ?? "codex-no-account";
+      return;
+    }
+    const { account, planType, windows, origin, observedAt, resetCredits } = result;
+    const hash = /^[0-9a-f]{16}$/.test(account.id) ? account.id : createHash("sha256").update(account.id).digest("hex").slice(0, 16);
+    if (current.codexCheckSeat && current.codexCheckSeat !== hash) {
+      blockExtraCodexFolder(current, "codex-account-changed");
+      run.error = "codex-account-changed";
+      return;
+    }
+    if (!current.codexCheckSeat) saveSettings({ extraFolders: settings.extraFolders.map(item => item.id === current.id ? { ...item, codexCheckSeat: hash } : item) });
+    const own = ledger.limits(new Date()).codex?.seat === hash
+      || homes.some(home => home.kind === "codex" && home.isDefault && homeSeats.get(home.dir)?.seat === hash);
+    ledger.setLimit("codex", { origin, observedAt, seat: account.id, account: current.label, isDefault: false, plan: planType, windows, resetCredits });
+    const seat = ledger.upsertSeat({ seat: account.id, source: "codex", ...(own ? {} : { account: current.label, label: current.label }),
+      orgName: account.workspace, seatTier: planType, email: account.email });
+    homeSeats.set(resolve(current.path), { id: account.id, seat });
+    codexSeatStartedAt.set(seat, Math.max(codexSeatStartedAt.get(seat) ?? 0, run.startedAt));
+    checkAlerts();
+  })().catch(() => { run.error = "codex-error"; }).finally(() => {
+    if (extraCodexRuns.get(folder.id) === run) {
+      extraCodexRuns.delete(folder.id);
+      extraCodexStatus.set(folder.id, { lastAt: new Date().toISOString(), startedAt: run.startedAt, error: run.error ?? null });
+    }
+    notify();
+  });
+}
+
+function stopExtraCodexCheck(id) {
+  const run = extraCodexRuns.get(id);
+  if (run) { extraCodexRuns.delete(id); run.controller.abort(); }
+  extraCodexStatus.delete(id);
+}
+
+// A shared seat keeps its check while another switch still authorizes it.
+function revokeExtraCodexCheck(folder) {
+  const seat = folder?.codexCheckSeat;
+  if (!seat) return;
+  const own = settings.codexCheck && (ledger.limits(new Date()).codex?.seat === seat
+    || homes.some(home => home.kind === "codex" && home.isDefault && homeSeats.get(home.dir)?.seat === seat));
+  const other = settings.extraFolders.find(item => item.id !== folder.id && item.source === "codex"
+    && item.codexCheck === true && item.codexCheckBlocked !== true && item.codexCheckSeat === seat);
+  if (!(own || other) || !ledger.rebindCodexCheck(seat, folder.label, other?.label, Boolean(own))) ledger.revokeCodexCheck(seat);
+}
+
+function defaultCodexSeat() {
+  return ledger.limits(new Date()).codex?.seat ?? homeSeats.get(homes.find(home => home.kind === "codex" && home.isDefault)?.dir)?.seat;
+}
+
+function folderSeat(folder) {
+  return folder.codexCheckSeat ?? homeSeats.get(resolve(folder.path))?.seat;
+}
+
+function codexCheckDue(lastAt, seat, account, isDefault) {
+  if (!lastAt) return true;
+  const now = new Date();
+  const limits = ledger.limits(now).codex;
+  const reading = isDefault ? limits : limits?.bySeat?.find(item => item.seat === seat);
+  const recent = ledger.codexUsedRecently(seat ?? null, account ?? null, isDefault, now);
+  const interval = codexCheckInterval(settings.codexCheckEvery, reading?.windows ?? [], recent,
+    settings.alertThresholds?.[0] ?? 80, powerMonitor?.isOnBatteryPower?.() ?? false);
+  return now.getTime() - (typeof lastAt === "number" ? lastAt : Date.parse(lastAt)) >= interval;
+}
+
+function runExtraCodexChecks() {
+  let started = false;
+  // The folder that waited longest goes first, so folders sharing a seat take turns at its cooldown.
+  const waited = folder => extraCodexStartedAt.get(folder.id) ?? 0;
+  for (const folder of [...settings.extraFolders].sort((a, b) => waited(a) - waited(b))) {
+    // Each folder is due from its own last check. runExtraCodexCheck holds the shared seat's cooldown.
+    if (folder.source === "codex" && folder.codexCheck === true && codexCheckDue(extraCodexStartedAt.get(folder.id), folderSeat(folder), folder.label, false)) {
+      const running = extraCodexRuns.has(folder.id);
+      runExtraCodexCheck(folder);
+      started ||= !running && extraCodexRuns.has(folder.id);
+    }
+  }
+  return started;
+}
+
+// Arm one timer for the earliest account deadline; changes to usage, settings or power re-arm it.
+function scheduleCodexChecks(minDelay = 0) {
+  clearTimeout(codexTimer);
+  codexTimer = null;
+  if (!windowOpen() || !ledger || !settings) return;
+  const now = Date.now();
+  const battery = powerMonitor?.isOnBatteryPower?.() ?? false;
+  const limits = ledger.limits(new Date(now)).codex;
+  const delay = (started, seat, account, isDefault) => {
+    const reading = isDefault ? limits : limits?.bySeat?.find(item => item.seat === seat);
+    const recent = ledger.codexUsedRecently(seat ?? null, account ?? null, isDefault, new Date(now));
+    const interval = codexCheckInterval(settings.codexCheckEvery, reading?.windows ?? [], recent, settings.alertThresholds?.[0] ?? 80, battery);
+    // Due from its own last check, and never inside the shared seat's cooldown.
+    return Math.max(codexCheckDelay(started ?? null, now, interval, battery),
+      codexCheckDelay(codexLatestStart(started, seat, codexSeatStartedAt), now, 0, battery));
+  };
+  const delays = [];
+  if (settings.codexCheck && !codexRun) delays.push(delay(codexCheckStartedAt, defaultCodexSeat(), null, true));
+  for (const folder of settings.extraFolders) {
+    if (folder.source === "codex" && folder.codexCheck === true && !folder.codexCheckBlocked && !extraCodexRuns.has(folder.id)) {
+      delays.push(delay(extraCodexStartedAt.get(folder.id), folderSeat(folder), folder.label, false));
+    }
+  }
+  if (!delays.length) return;
+  codexTimer = setTimeout(() => {
+    codexTimer = null;
+    if (!windowOpen()) return;
+    const wasRunning = Boolean(codexRun);
+    const seat = defaultCodexSeat();
+    const runDefault = () => {
+      if (settings.codexCheck && codexCheckDue(codexCheckStartedAt, seat, null, true)) void runCodexCheck();
+    };
+    // A folder on the default seat that waited longer goes first, so the default check cannot take every shared turn.
+    const folderFirst = Boolean(seat) && settings.extraFolders.some(folder => folder.source === "codex" && folder.codexCheck === true
+      && !folder.codexCheckBlocked && folderSeat(folder) === seat && (extraCodexStartedAt.get(folder.id) ?? 0) < (codexCheckStartedAt ?? 0));
+    if (!folderFirst) runDefault();
+    const extraStarted = runExtraCodexChecks();
+    if (folderFirst) runDefault();
+    const started = extraStarted || (!wasRunning && Boolean(codexRun));
+    scheduleCodexChecks(started ? 0 : 300000);
+  }, Math.max(1, typeof minDelay === "number" ? minDelay : 0, Math.min(...delays))).unref();
+}
+
+function autoCheckInterval(now = new Date()) {
+  if (!ledger || !settings) return null;
+  const battery = powerMonitor?.isOnBatteryPower?.() ?? false;
+  const limits = ledger.limits(now).codex;
+  const intervalFor = (seat, account, isDefault) => {
+    const reading = isDefault ? limits : limits?.bySeat?.find(item => item.seat === seat);
+    const recent = ledger.codexUsedRecently(seat ?? null, account ?? null, isDefault, now);
+    return codexCheckInterval("auto", reading?.windows ?? [], recent, settings.alertThresholds?.[0] ?? 80, battery);
+  };
+  const intervals = [];
+  if (settings.codexCheck) intervals.push(intervalFor(defaultCodexSeat(), null, true));
+  for (const folder of settings.extraFolders) {
+    if (folder.source === "codex" && folder.codexCheck === true && !folder.codexCheckBlocked) {
+      intervals.push(intervalFor(folderSeat(folder), folder.label, false));
+    }
+  }
+  return intervals.length ? Math.min(...intervals) : null;
 }
 
 // A symlinked folder and its target are one folder.
@@ -595,18 +903,26 @@ function statuslineView() {
 }
 
 function checkAlerts() {
-  const { send, alerted } = alertsToSend(ledger.limits(new Date()), settings.alertThresholds, settings.alerted, LIMIT_LABELS);
-  const seats = send.length ? ledger.seats() : [];
-  for (const { label, seat, window: limit } of send) {
+  const now = new Date();
+  const limits = ledger.limits(now);
+  const { send, alerted } = alertsToSend(limits, settings.alertThresholds, settings.alerted, LIMIT_LABELS);
+  const runOut = alertsToSend(limits, [], settings.runOutAlerted, LIMIT_LABELS, true, settings.runOutWarning, (source, seat, window) => ledger.hasLimitReadings(source, seat, window, now));
+  const notices = [...send, ...runOut.send.filter(alert => !send.some(sent => sent.source === alert.source && sent.seat === alert.seat && sent.window === alert.window))
+    .map(alert => ({ ...alert, runOutOnly: true }))];
+  const seats = notices.length ? ledger.seats() : [];
+  for (const alert of notices) {
+    const { seat } = alert;
     // Another folder's seat is named, so two seats of one tool can be told apart.
     // An added Codex folder's seat has no organization label, so it goes by the folder's name.
     const found = seats.find(one => one.seat === seat);
     const name = found?.label ?? found?.account;
-    tell(`${label}${name && name !== "default" ? ` (${name})` : ""} ${limitName(limit.name)} limit at ${Math.round(limit.usedPercent)}%`, limit.runOutAt
-      ? `At this pace it runs out ${when.format(new Date(limit.runOutAt))}, before it resets ${when.format(new Date(limit.resetsAt))}.`
-      : `It resets ${when.format(new Date(limit.resetsAt))}.`);
+    const account = name && name !== "default" ? ` (${name})` : "";
+    tell(alertTitle(alert, account), alertBody(alert, when));
   }
-  if (JSON.stringify(alerted) !== JSON.stringify(settings.alerted)) saveSettings({ alerted });
+  const runOutAlerted = runOut.alerted;
+  if (JSON.stringify(alerted) !== JSON.stringify(settings.alerted) || JSON.stringify(runOutAlerted) !== JSON.stringify(settings.runOutAlerted)) {
+    saveSettings({ alerted, runOutAlerted });
+  }
 }
 
 // Today's line for the menu bar and the statusline script.
@@ -616,8 +932,9 @@ function refreshSummary() {
     // A source where only other seats have readings has nothing to say about the default account.
     const limits = Object.fromEntries(Object.entries(today.limits).map(([source, limit]) => [source, limit?.kind === "none" ? null : limit]));
     const update = settings.latestRelease && isNewer(settings.latestRelease.version, version) ? settings.latestRelease.version : null;
+    const titleMode = settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off");
     tray.update({ today: today.totals.cost, tools: today.tools, limits, update, restart: Boolean(update && settings.latestRelease.sums && canRestart()),
-      relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle });
+      scoop: updater.isScoop(process.platform, process.execPath), scoopCommand: updater.SCOOP_UPDATE, relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle, titleMode });
   }
   const parts = [`Today ${money(today.totals.cost)}`];
   for (const [source, label] of LIMIT_LABELS) {
@@ -665,7 +982,9 @@ function showWindow() {
   });
   window.loadFile(index);
   readClaudeLimits();
-  if (!codexCheck.lastAt || Date.now() - Date.parse(codexCheck.lastAt) >= CODEX_CHECK_EVERY) void runCodexCheck();
+  if (codexCheckDue(codexCheckStartedAt, defaultCodexSeat(), null, true)) void runCodexCheck();
+  runExtraCodexChecks();
+  scheduleCodexChecks();
 }
 
 // The window names a folder by its id and only a home that findHomes found on disk answers, so a command or a copy
@@ -717,7 +1036,8 @@ function serversView(since, until) {
   const totals = settings.servers.length ? ledger.accountTotals(since, until) : [];
   return settings.servers.map(server => {
     const total = totals.find(row => row.account === remote.labelOf(server));
-    return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null,
+    return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null, empty: server.empty === true,
+      steps: server.error ? remote.steps(server.error, { host: server.host, key: server.key, row: true }) : null,
       files: server.files ?? 0, syncing: syncing.has(server.id), cost: total?.cost ?? 0, calls: total?.calls ?? 0 };
   });
 }
@@ -727,30 +1047,92 @@ function serversView(since, until) {
 function plannerSeats(limits) {
   return Object.fromEntries(Object.entries(limits).map(([source, limit]) => {
     const others = (limit?.bySeat ?? []).filter(reading => !(limit.kind === "actual" && reading.seat === limit.seat)).map(reading => {
-      const home = homes.find(home => home.kind === source && homeSeats.get(home.dir)?.seat === reading.seat);
-      return { seat: reading.seat, isDefault: false, label: home?.label ?? null, dir: home?.dir ?? null, account: home?.added ? home.label : null };
+      const home = homes.find(home => home.kind === source && (homeSeats.get(home.dir)?.seat === reading.seat
+        || (source === "codex" && !home.isDefault && reading.unverified
+          && createHash("sha256").update(`codex-folder:${home.label}`).digest("hex").slice(0, 16) === reading.seat)));
+      return { seat: reading.seat, isDefault: false, label: home?.label ?? null, dir: home?.dir ?? null, account: home?.added ? home.label : null,
+        ...(source === "codex" && !reading.unverified && reading.seat ? { verified: true } : {}) };
     });
     const seat = limit?.kind === "actual" ? limit.seat ?? null : null;
-    return [source, [{ seat, isDefault: true, label: "default", dir: null, account: null }, ...others]];
+    return [source, [{ seat, isDefault: true, label: "default", dir: null, account: null,
+      ...(source === "codex" && seat ? { verified: true } : {}) }, ...others]];
   }));
 }
 
 function accountsView() {
   const seats = ledger.seats();
   // found tells the window which homes knownHome answers for, so the switch card offers only those.
-  return homes.map(({ id, label, kind, dir, isDefault, added, found }) => ({ id, label, kind, dir, isDefault, added, found,
-    seats: seats.filter(seat => seat.seat === homeSeats.get(dir)?.seat) }));
+  return homes.map(({ id, label, kind, dir, isDefault, added, found }) => {
+    const primary = homeSeats.get(dir)?.seat;
+    const folderSeat = kind === "codex" && !isDefault ? createHash("sha256").update(`codex-folder:${label}`).digest("hex").slice(0, 16) : null;
+    const folder = kind === "codex" && !isDefault && added
+      ? settings.extraFolders.find(item => item.source === "codex" && resolve(item.path) === dir) : null;
+    return { id, label, kind, dir, isDefault, added, found,
+      ...(folder ? { codexCheck: folder.codexCheck === true, codexCheckStatus: folder.codexCheckBlocked === true
+        ? { error: folder.codexCheckError ?? "codex-account-changed" } : extraCodexStatus.get(folder.id) ?? null } : {}),
+      seats: seats.filter(seat => seat.seat === primary || seat.seat === folderSeat)
+        .sort((a, b) => Number(b.seat === primary) - Number(a.seat === primary))
+        .map(seat => seat.seat === folderSeat ? { ...seat, folderOnly: true } : seat) };
+  });
+}
+
+
+function staleLimitView(now, limits) {
+  const stale = ledger.staleLimits(now);
+  const claudeHomes = homes.filter(home => home.kind === "claude" && (home.isDefault || homeSeats.has(home.dir)));
+  for (const reading of statusline.readStale(directory, claudeHomes, now.getTime())) {
+    const seat = homeSeats.get(reading.folder)?.seat ?? null;
+    stale.claude.push({ seat, origin: "statusline", observedAt: reading.observedAt, windows: reading.windows });
+  }
+  for (const [source, readings] of Object.entries(stale)) {
+    const seen = new Set();
+    stale[source] = readings.flatMap(reading => {
+      const live = limits[source]?.bySeat?.find(row => row.seat === reading.seat);
+      const windows = reading.windows.filter(name => {
+        const key = `${reading.seat}|${reading.observedAt}|${name}`;
+        if (seen.has(key) || (live && live.observedAt >= reading.observedAt && live.windows.some(window => window.name === name))) return false;
+        seen.add(key);
+        return true;
+      });
+      return windows.length ? [{ ...reading, windows }] : [];
+    });
+  }
+  return stale;
+}
+
+function compareModelOptions() {
+  const overrides = Object.fromEntries(ledger.prices().map(price => [price.model, price]));
+  const models = { ...Object.fromEntries(Object.keys(overrides).map(model => [model, { mode: "chat" }])), ...catalog.models };
+  return Object.entries(models).filter(([model, entry]) => {
+    if (entry.mode === "embedding") return false;
+    const price = overrides[model] ?? entry;
+    return Number.isFinite(price.input) && Number.isFinite(price.output)
+      && [price, ...(overrides[model] ? [] : entry.tiers ?? [])].some(rate => [rate.input, rate.output, rate.cached, rate.cacheRead, rate.cacheWrite, rate.cacheWrite1h].some(value => value > 0));
+  }).map(([model]) => model);
+}
+
+function validCompareModels(value, options = compareModelOptions()) {
+  return Array.isArray(value) && value.length <= 10 && new Set(value).size === value.length
+    && value.every(model => typeof model === "string" && options.includes(model));
+}
+
+function recentProviderStatus(readings, rows) {
+  const sources = { claude: [HOME_SOURCES.claude], copilot: ["copilot", "copilot-chat"] };
+  return Object.fromEntries(Object.entries(readings).filter(([key]) => rows.some(row => sources[key]?.includes(row.source))));
 }
 
 function state(range) {
-  const days = [1, 7, 30, 90].includes(range) ? range : 30;
+  const days = RANGES.includes(range) ? range : 30;
   const now = new Date();
   const report = ledger.report({ now, days, timeZone });
+  const compareModelOptionsList = compareModelOptions();
   return {
     ...report,
+    staleLimits: staleLimitView(now, report.limits),
     version,
     firstRun: !settings.onboarded,
     range: days,
+    comparisonRanges: RANGES,
     updatedAt: lastUpdate,
     sources: sourcesView(),
     servers: serversView(report.rangeStart, now.toISOString()),
@@ -758,7 +1140,8 @@ function state(range) {
     accounts: accountsView(),
     // The last synced OpenAI bill, shown in Sources and settings.
     official: ledger.official(),
-    codexCheck: { enabled: settings.codexCheck, ...codexCheck },
+    codexCheck: { enabled: settings.codexCheck, ...codexCheck, autoIntervalMs: autoCheckInterval(now) },
+    providerStatus: settings.providerStatus ? recentProviderStatus(statusReadings, ledger.recentSources(new Date(now.getTime() - 7 * 86400000).toISOString(), now.toISOString())) : {},
     importing: importProgress,
     relay: {
       recent: ledger.recent(50), running: Boolean(relay), port, paused: settings.relayPaused, error: relayError,
@@ -770,33 +1153,90 @@ function state(range) {
     },
     statusline: statuslineView(),
     update: settings.latestRelease && isNewer(settings.latestRelease.version, version)
-      ? { ...settings.latestRelease, restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
+      ? { ...settings.latestRelease, ...(updater.isScoop(process.platform, process.execPath) ? { scoop: true, scoopCommand: updater.SCOOP_UPDATE } : {}), restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
+    whatsNew: !isNewer("2.3.0", version) && settings.onboarded && settings.whatsNewSeen !== "2.3.0",
     survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
-      openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle, autoPrices: settings.autoPrices,
+      providerStatus: settings.providerStatus, codexCheckEvery: settings.codexCheckEvery,
+      openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
+      trayTitleMode: settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off"), autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
-      alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
-      theme: settings.theme,
+      alertThresholds: settings.alertThresholds, runOutWarning: settings.runOutWarning, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
+      theme: settings.theme, syncFolder: settings.syncFolder,
+      digestAuto: settings.digestAuto === true && typeof settings.digestFolder === "string" && !!settings.digestFolder,
+      digestFolder: typeof settings.digestFolder === "string" ? settings.digestFolder : null, digestError,
+      compareModelOptions: compareModelOptionsList,
+      compareModelProviders: Object.fromEntries(compareModelOptionsList.map(model => [model, catalog.models[model]?.provider])),
+      compareModels: validCompareModels(settings.compareModels, compareModelOptionsList) ? settings.compareModels : [],
+      adviceLevel: settings.adviceLevel,
     },
+    // address is the picker's key for the network phone view serves on, so a reopened window still shows it.
+    phone: phoneView ? { url: phoneView.url, address: phoneView.address } : null,
+    phoneInterfaces: phone.localInterfaces(networkInterfaces()),
+    sync: syncStatus,
     issue: ledgerIssue || importError,
   };
 }
 
 function setSetting(name, value) {
+  if (name === "whatsNewSeen") {
+    if (value !== "2.3.0") throw new Error("Unknown release.");
+    saveSettings({ whatsNewSeen: value });
+    return notify();
+  }
+  if (name === "codexCheckEvery") {
+    if (!["auto", "15min", "hour"].includes(value)) throw new Error("Unknown Codex check interval.");
+    saveSettings({ codexCheckEvery: value });
+    return notify();
+  }
+  if (name === "compareModels") {
+    // An add or a remove applies to the saved list, so two quick edits made before a redraw cannot undo each other.
+    const saved = validCompareModels(settings.compareModels) ? settings.compareModels : [];
+    const { add, remove } = value ?? {};
+    const next = remove !== undefined ? saved.filter(model => model !== remove)
+      : add !== undefined ? (saved.includes(add) ? saved : [...saved, add]) : value;
+    if (!validCompareModels(next)) throw new Error("Choose up to 10 priced models.");
+    saveSettings({ compareModels: next });
+    return notify();
+  }
   if (name === "theme") {
     if (!THEMES.includes(value)) throw new Error("Unknown theme.");
     saveSettings({ theme: value });
     nativeTheme.themeSource = value;
     return notify();
   }
+  if (name === "adviceLevel") {
+    if (!ADVICE_LEVELS.includes(value)) throw new Error("Unknown advice level.");
+    saveSettings({ adviceLevel: value });
+    return notify();
+  }
+  if (name === "trayTitleMode") {
+    if (!TRAY_MODES.includes(value)) throw new Error("Unknown menu bar mode.");
+    saveSettings({ trayTitleMode: value, trayTitle: value !== "off" });
+    notify();
+    return refreshSummary();
+  }
+  if (name === "runOutWarning") {
+    if (!RUN_OUT_WARNINGS.includes(value)) throw new Error("Unknown run-out warning.");
+    saveSettings({ runOutWarning: value });
+    return notify();
+  }
   if (typeof value !== "boolean") throw new Error("Unknown setting.");
+  if (name === "providerStatus") {
+    saveSettings({ providerStatus: value });
+    if (value) void refreshProviderStatus();
+    else statusReadings = {};
+    notify();
+    return refreshSummary();
+  }
   if (name.startsWith("source:")) {
     const id = name.slice(7);
     if (!(id in DEFAULTS.sources)) throw new Error("Unknown source.");
     saveSettings({ sources: { ...settings.sources, [id]: value } });
     if (value) void importNow();
   } else if (["openAtLogin", "trayTitle", "autoPrices", "relayPaused", "checkUpdates", "codexCheck", "surveyDismissed"].includes(name)) {
-    saveSettings({ [name]: value });
+    const extra = name === "trayTitle" ? { trayTitleMode: value ? "cost" : "off" } : {};
+    saveSettings({ [name]: value, ...extra });
     if (name === "openAtLogin" && settings.onboarded) applyLoginItem();
     if (name === "autoPrices" && value) void refreshPrices(false);
     if (name === "checkUpdates") saveSettings(value ? { updatesCheckedAt: 0 } : { latestRelease: null });
@@ -815,6 +1255,9 @@ async function initialize() {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(directory, 0o700);
   settings = readSettings();
+  if (settings.digestAuto === true && typeof settings.digestFolder === "string" && settings.digestFolder) {
+    pendingDigest = { folder: settings.digestFolder, now: new Date() };
+  }
   // A quit during a sync of a removed server leaves its mirror behind, so mirrors no saved server owns are deleted.
   try {
     for (const name of readdirSync(remoteDir())) {
@@ -823,6 +1266,7 @@ async function initialize() {
   } catch { /* No server was ever added. */ }
   // Settings from 1.0.5 have no first-run time, so the week before the survey prompt starts at the upgrade.
   if (!settings.firstRunAt) saveSettings({ firstRunAt: Date.now() });
+  if (!settings.deviceId) saveSettings({ deviceId: randomUUID() });
   // Set before the first window so its first frame already has the chosen theme.
   nativeTheme.themeSource = THEMES.includes(settings.theme) ? settings.theme : "system";
   // The macOS glass sidebar needs a clear window: a solid background would cover it until the next restart.
@@ -831,8 +1275,10 @@ async function initialize() {
   secrets = openSecrets(join(directory, "secrets.json"));
   ledger = openLedger(join(directory, "usage.sqlite"));
   loadPrices();
-  // An upgraded 1.0.3 ledger has calls without a stored cost, so price them all once.
-  usePrices(ledger.needsReprice() ? null : []);
+  // An upgraded 1.0.3 ledger or an app version change reprices stored calls once, so new bundled prices apply.
+  const fullReprice = ledger.needsReprice() || settings.pricedBy !== version;
+  usePrices(fullReprice ? null : []);
+  if (fullReprice) saveSettings({ pricedBy: version });
   Menu.setApplicationMenu(Menu.buildFromTemplate([
     // The Mac File menu holds Close Window, so Cmd+W closes the window as in every other Mac app.
     ...(process.platform === "darwin" ? [{ role: "appMenu" }, { role: "fileMenu" }] : []),
@@ -879,6 +1325,29 @@ async function initialize() {
     notify();
   });
   handler("set-setting", setSetting);
+  handler("set-phone-view", async (enabled, address) => {
+    if (typeof enabled !== "boolean" || (enabled && typeof address !== "string") || phoneChanging) throw new Error("Invalid phone view request.");
+    phoneChanging = true;
+    try {
+      if (enabled && !phoneView) {
+        const local = phone.localInterfaces(networkInterfaces()).find(item => JSON.stringify([item.name, item.address, item.netmask]) === address);
+        if (!local) throw new Error("Select an available private local network.");
+        phoneView = { ...await phone.start({ address: local.address, netmask: local.netmask, data: () => {
+          const db = query.open(directory);
+          try { return phone.pageData(db); }
+          finally { db.close(); }
+        } }), address };
+      } else if (!enabled && phoneView) {
+        const current = phoneView;
+        phoneView = null;
+        await new Promise((resolve, reject) => {
+          current.server.close(error => error ? reject(error) : resolve());
+          current.server.closeAllConnections();
+        });
+      }
+      notify();
+    } finally { phoneChanging = false; }
+  });
   handler("save-admin-key", value => {
     if (reportRequest) throw new Error("Wait for the current report to finish.");
     secrets.saveAdminKey(value);
@@ -894,7 +1363,7 @@ async function initialize() {
   handler("import-now", () => importNow().then(() => undefined));
   handler("update-prices", () => refreshPrices(true));
   handler("finish-onboarding", () => {
-    saveSettings({ onboarded: true });
+    saveSettings({ onboarded: true, ...(!isNewer("2.3.0", version) ? { whatsNewSeen: "2.3.0" } : {}) });
     notify();
     applyLoginItem();
   });
@@ -918,6 +1387,23 @@ async function initialize() {
     // The module reports a refused change instead of throwing, so the window must not show it as done.
     if (result.error) throw new Error(result.error);
     return result;
+  });
+  handler("set-codex-folder-check", (on, id) => {
+    if (typeof on !== "boolean" || typeof id !== "string") throw new Error("Unknown folder choice.");
+    const home = homes.find(item => item.kind === "codex" && !item.isDefault && item.added && item.id === id);
+    const folder = home && settings.extraFolders.find(item => item.source === "codex" && resolve(item.path) === home.dir);
+    if (!folder) throw new Error("Unknown folder.");
+    const identity = on ? codexFolderIdentity(folder.path) : null;
+    if (on && !identity) throw new Error("The folder is not available.");
+    if (on && folder.codexCheck === true && !sameCodexFolder(folder)) stopExtraCodexCheck(folder.id);
+    if (!on) { stopExtraCodexCheck(folder.id); revokeExtraCodexCheck(folder); }
+    const choice = { ...folder, codexCheck: on, codexCheckIdentity: identity,
+      codexCheckSeat: on && folder.codexCheck === true ? folder.codexCheckSeat ?? null : null,
+      codexCheckBlocked: on && folder.codexCheck === true && folder.codexCheckBlocked === true,
+      codexCheckError: on && folder.codexCheck === true ? folder.codexCheckError ?? null : null };
+    saveSettings({ extraFolders: settings.extraFolders.map(item => item.id === folder.id ? choice : item) });
+    if (on) runExtraCodexCheck(choice);
+    notify();
   });
   handler("add-folder", async (source, label) => {
     if (!FOLDER_SOURCES.has(source)) throw new Error("This source does not take extra folders.");
@@ -966,20 +1452,50 @@ async function initialize() {
     return folder;
   });
   handler("remove-folder", id => {
+    const folder = settings.extraFolders.find(item => item.id === id && item.source === "codex");
+    stopExtraCodexCheck(id);
+    if (folder) revokeExtraCodexCheck(folder);
     saveSettings({ extraFolders: settings.extraFolders.filter(folder => folder.id !== id) });
     readAccounts();
     notify();
   });
-  // The host is checked here, where the window's text arrives, and again where the ssh arguments are built.
-  handler("add-server", value => {
-    const host = remote.checkHost(typeof value === "string" ? value.trim() : "");
-    if (settings.servers.some(server => server.host === host)) throw new Error("That server is already added.");
-    // A run from before a removal would save its sync time onto the new entry, and later syncs would skip what it deleted.
-    if (syncing.has(remote.hostId(host))) throw new Error("That server is still finishing its last sync. Try again in a minute.");
-    if (settings.servers.length >= 20) throw new Error("Remove a server before you add another.");
-    // The host is the name its calls are grouped under, as a folder's name is.
-    if (settings.extraFolders.some(folder => folder.label.toLowerCase() === host.toLowerCase())) throw new Error("A folder already has that name. Use another ssh alias.");
-    const server = { id: remote.hostId(host), host, syncedAt: null, lastAt: null, error: null, files: 0 };
+  // Only the path comes back. The key file itself is never opened. add-server takes no other path than the last one
+  // chosen here, so the window cannot point ssh or stat at a file the person never picked.
+  let chosenKey = null;
+  handler("choose-key-file", async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: "Choose the key file", defaultPath: app.getPath("home"), properties: ["openFile", "showHiddenFiles"],
+    });
+    if (canceled || !filePaths?.[0]) return null;
+    chosenKey = filePaths[0];
+    return chosenKey;
+  });
+  // The host and key are checked here, where the window's text arrives, and again where the ssh arguments are built.
+  // The server is saved only after a test login works. A failed test saves nothing and comes back with its steps.
+  handler("add-server", async (value, keyValue) => {
+    const typed = typeof value === "string" ? value.trim() : "";
+    let host;
+    // A name ssh cannot take, such as host:port, is a failed test with its steps, not a handler error.
+    try { host = remote.checkHost(typed); } catch (error) { return { error: error.message, steps: remote.steps(error.message, { host: typed }) }; }
+    if (keyValue && keyValue !== chosenKey) throw new Error("Choose the key file again. It must be a file that exists on this computer.");
+    const key = remote.checkKey(keyValue);
+    const free = () => {
+      if (settings.servers.some(server => server.host === host)) throw new Error("That server is already added.");
+      // A run from before a removal would save its sync time onto the new entry, and later syncs would skip what it deleted.
+      if (syncing.has(remote.hostId(host))) throw new Error("That server is still finishing its last sync. Try again in a minute.");
+      if (settings.servers.length >= 20) throw new Error("Remove a server before you add another.");
+      // The host is the name its calls are grouped under, as a folder's name is.
+      if (settings.extraFolders.some(folder => folder.label.toLowerCase() === host.toLowerCase())) throw new Error("A folder already has that name. Use another ssh alias.");
+    };
+    free();
+    try {
+      await remote.probe({ host, key, signal: quitting.signal });
+    } catch (error) {
+      return { error: error.message, steps: remote.steps(error.message, { host, key }) };
+    }
+    // Another test of the same host may have finished first.
+    free();
+    const server = { id: remote.hostId(host), host, ...(key ? { key } : {}), syncedAt: null, lastAt: null, error: null, files: 0 };
     saveSettings({ servers: [...settings.servers, server] });
     void syncServer(server.id);
     return { id: server.id, host };
@@ -1002,8 +1518,8 @@ async function initialize() {
   });
   handler("check-codex-now", async () => {
     if (!settings.codexCheck) throw new Error("Turn on the Codex check first.");
-    await runCodexCheck();
-    return { enabled: settings.codexCheck, ...codexCheck };
+    const result = await runCodexCheck();
+    return { enabled: settings.codexCheck, ...codexCheck, ...result };
   });
   // Only text for the person to run. Nothing here starts a tool or touches a login.
   // The session is the newest of the folder being left, found among its own files, never one the window names.
@@ -1051,26 +1567,62 @@ async function initialize() {
     const now = Date.now();
     const opts = { ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString()), project, prices: catalog.models, now, timeZone,
       locale: app.getLocale() || undefined };
+    const byModel = new Map();
+    let totalCost = 0;
+    let mainCost = 0;
+    let subagentCost = 0;
+    // The cards plan for the default account, but the model mix and agent totals count every account, as the branch costs do.
+    for (const call of ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString(), true).calls) {
+      if (call.project !== project) continue;
+      const cost = call.cost ?? 0;
+      totalCost += cost;
+      if (call.agent === "subagent") subagentCost += cost;
+      else if (call.agent != null) mainCost += cost;
+      if (!call.model) continue;
+      const key = `${call.source ?? ""}\n${call.model}`;
+      const entry = byModel.get(key) ?? byModel.set(key, { model: call.model, source: call.source, calls: 0, cost: 0, unpriced: 0 }).get(key);
+      if (call.granularity !== "session") entry.calls++;
+      entry.cost += cost;
+      if (call.cost == null && call.input != null) entry.unpriced++;
+    }
+    const models = [...byModel.values()]
+      .sort((a, b) => b.cost - a.cost || b.calls - a.calls)
+      .slice(0, 6)
+      .map(m => ({ ...m, share: totalCost > 0 ? m.cost / totalCost : 0 }));
     return { cards: [planner.planHeadroom, planner.runway, planner.modelMix, planner.handoff, planner.cacheWaste]
-      .map(card => card(opts)).filter(Boolean), pick: planner.autoPick(opts) };
+      .map(card => card(opts)).filter(Boolean), pick: planner.autoPick(opts), models,
+      subagentSummary: { mainCost, subagentCost },
+      branches: ledger.branchCosts(project, new Date(now - PLAN_DAYS * 86400000).toISOString(), new Date(now).toISOString(), true) };
   });
   // The Suggestions tab asks when it opens and again while it stays open, never on the refresh path. Local rows only.
   // Working them out reads 30 days of calls, so the answer is kept until the ledger, the prices, the alert marks, the
   // Codex check or the folders change, or a window in it resets or goes stale.
   handler("suggestions", () => {
     const now = Date.now();
-    const key = [ledger.changes(), catalog, settings.alertThresholds, settings.codexCheck, homes];
+    const key = [ledger.changes(), catalog, settings.alertThresholds, settings.codexCheck, settings.adviceLevel, homes];
     if (suggestionsKept && now < suggestionsKept.value.until && key.every((part, i) => part === suggestionsKept.key[i])) return suggestionsKept.value;
-    const value = planner.suggestions({ ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString(), true),
+    const rows = ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString(), true);
+    const value = planner.suggestions({ ...rows,
       seats: plannerSeats(ledger.limits(new Date(now))), mark: settings.alertThresholds[0] ?? DEFAULTS.alertThresholds[0],
       prices: catalog.models, now, timeZone, locale: app.getLocale() || undefined,
       resets: { codex: ledger.resetCredits("codex") }, checking: Boolean(settings.codexCheck) });
+    value.logAdvice = logAdvice(rows.calls, catalog.models, now, settings.adviceLevel, pricing.createPricer({ catalog, overrides: ledger.prices() }));
+    // The 14-day evidence window changes even when the ledger does not.
+    for (const row of rows.calls) {
+      const at = Date.parse(row.at);
+      if (Number.isFinite(at)) {
+        const changes = at > now ? at : at + 14 * 86400000 + 1;
+        if (changes > now) value.until = Math.min(value.until, changes);
+      }
+    }
     suggestionsKept = { key, value };
     return value;
   });
-  // A role table row's source page. Only those fixed addresses open, whatever the window passes.
+  handler("model-comparison", days => require("./model-compare.cjs").comparisonForUi(days, ledger, catalog, Date.now(),
+    validCompareModels(settings.compareModels) ? settings.compareModels : []));
+  // Only the fixed documentation addresses open, whatever the window passes.
   handler("open-source", url => {
-    if (!ROLE_PAGES.has(url)) throw new Error("Unknown page.");
+    if (!ROLE_PAGES.has(url) && url !== `${homepage}#editor-add-ons`) throw new Error("Unknown page.");
     return shell.openExternal(url);
   });
   // A fixed address that takes nothing from the window. Opening the form once retires the prompt for good.
@@ -1082,6 +1634,72 @@ async function initialize() {
   handler("open-release-notes", () => openUpdate(false));
   handler("open-release", () => openUpdate());
   handler("install-update", () => installUpdate());
+  handler("check-updates-now", () => checkForUpdate(0, { force: true }));
+  handler("session-detail", (sessionId, source) => ledger.sessionDetail(sessionId, source));
+  handler("export-weekly-digest", async () => {
+    const { canceled, filePath } = await dialog.showSaveDialog(window, {
+      defaultPath: join(app.getPath("downloads"), exporter.weeklyDigestFilename()),
+      filters: [{ name: "Markdown", extensions: ["md"] }, { name: "HTML", extensions: ["html"] }],
+      properties: ["showOverwriteConfirmation"],
+    });
+    if (canceled || !filePath) return null;
+    const db = require("./query.cjs").open(directory);
+    try {
+      const html = filePath.toLowerCase().endsWith(".html");
+      writeFileSync(filePath, exporter.finalizeWeeklyDigest(exporter.weeklyDigest(db, { html }), { html }), "utf8");
+    } finally { db.close(); }
+    return filePath;
+  });
+  handler("set-digest-auto", async value => {
+    if (typeof value !== "boolean") throw new Error("Unknown digest setting.");
+    if (!value) {
+      saveSettings({ digestAuto: false, digestFolder: null });
+      pendingDigest = null;
+      digestError = null;
+      notify();
+      return false;
+    }
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: "Choose a folder for weekly digests", properties: ["openDirectory", "createDirectory"],
+    });
+    if (canceled || !filePaths?.[0]) return false;
+    saveSettings({ digestAuto: true, digestFolder: filePaths[0] });
+    if (pendingDigest && pendingDigest.folder !== filePaths[0]) pendingDigest = null;
+    digestError = null;
+    notify();
+    return true;
+  });
+  handler("export-summary", async (format = "markdown", span = 30, save = true) => {
+    const kind = format === "json" ? "json" : "markdown";
+    const days = RANGES.includes(span) ? span : 30;
+    const report = ledger.report({ now: new Date(), days, timeZone });
+    const text = kind === "json" ? exporter.formatJsonSummary(report) : exporter.formatMarkdownSummary(report);
+    if (save === false) return { text };
+    const ext = kind === "json" ? "json" : "md";
+    const { canceled, filePath } = await dialog.showSaveDialog(window, {
+      defaultPath: join(app.getPath("downloads"), `usage-harbor-summary.${ext}`),
+      filters: [{ name: kind === "json" ? "JSON" : "Markdown", extensions: [ext] }],
+    });
+    if (canceled || !filePath) return { filePath: null, text };
+    writeFileSync(filePath, text, "utf8");
+    return { filePath, text };
+  });
+  handler("set-sync-folder", async value => {
+    if (value === null) {
+      saveSettings({ syncFolder: null });
+      syncStatus = null;
+      notify();
+      return { syncFolder: null, sync: null };
+    }
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: "Choose a folder to sync usage summaries", properties: ["openDirectory", "createDirectory"],
+    });
+    if (canceled || !filePaths?.[0]) return null;
+    saveSettings({ syncFolder: filePaths[0] });
+    const syncResult = syncFolderNow();
+    return { syncFolder: filePaths[0], sync: syncResult };
+  });
+  handler("sync-folder-now", () => syncFolderNow());
 
   if (keepsRunning) {
     try {
@@ -1090,12 +1708,18 @@ async function initialize() {
         // With Update and restart on offer the menu item starts it and shows the window, where its progress and any
         // error appear. Otherwise it opens the download.
         openUpdate: () => {
+          if (updater.isScoop(process.platform, process.execPath)) return showWindow();
           if (!(settings.latestRelease?.sums && canRestart())) return void openUpdate().catch(() => {});
           showWindow();
           void installUpdate().catch(() => {});
         },
         toggleRelay: () => setSetting("relayPaused", !settings.relayPaused),
         importNow,
+        checkUpdates: () => void checkForUpdate(0, { force: true }).then(res => {
+          if (res?.update) showWindow();
+          else if (res?.checked && res.upToDate) tell("Usage Harbor is up to date", `You are running Usage Harbor ${version}.`);
+          else if (res?.error) tell("Update check failed", res.error);
+        }),
         quit: () => app.quit(),
       });
     } catch { /* The app still works from its window without a tray icon. */ }
@@ -1113,8 +1737,10 @@ async function initialize() {
   if (!settings.onboarded || !openedAtLogin()) showWindow();
   void importNow();
   syncServers();
+  void refreshProviderStatus();
+  setInterval(() => void refreshProviderStatus(), 60000).unref();
   setInterval(readClaudeLimits, CLAUDE_LIMITS_EVERY).unref();
-  setInterval(() => { if (windowOpen()) void runCodexCheck(); }, CODEX_CHECK_EVERY).unref();
+  scheduleCodexChecks();
   setInterval(importChanged, QUICK_EVERY).unref();
   // Servers are asked for new logs on the same 10 minutes, and each sync that brought files starts a read itself.
   setInterval(() => { void importNow(); syncServers(); }, FULL_EVERY).unref();
@@ -1123,7 +1749,9 @@ async function initialize() {
   setInterval(() => void refreshPrices(false), 3600000).unref();
   void checkForUpdate(UPDATES_SOON);
   setInterval(() => void checkForUpdate(), UPDATES_SOON).unref();
-  powerMonitor?.on("resume", () => void checkForUpdate(UPDATES_SOON));
+  powerMonitor?.on("resume", () => { void checkForUpdate(UPDATES_SOON); scheduleCodexChecks(); });
+  powerMonitor?.on("on-ac", scheduleCodexChecks);
+  powerMonitor?.on("on-battery", scheduleCodexChecks);
   // Clears what an earlier update left behind once it is over an hour old.
   const plan = canRestart();
   void updater.sweep([tmpdir(), ...(plan?.kind === "mac" ? [dirname(plan.bundle)] : [])], process.execPath).catch(() => {});
@@ -1152,7 +1780,12 @@ else {
   app.on("window-all-closed", () => { if (!keepsRunning) app.quit(); });
   app.on("will-quit", () => {
     quitting.abort();
+    clearTimeout(codexTimer);
+    clearTimeout(notice);
+    clearTimeout(summaryNotice);
     for (const watcher of watchers.values()) watcher.close();
+    phoneView?.server.close();
+    phoneView?.server.closeAllConnections();
     relay?.close();
     relay?.closeAllConnections();
     tray?.destroy();

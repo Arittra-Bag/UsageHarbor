@@ -520,3 +520,31 @@ test("no card names a quality winner", () => {
     ...tool.room.map(window => window.text), ...tool.resets, ...tool.roles.map(row => row.note)])].filter(Boolean);
   for (const line of words) assert.doesNotMatch(line, /\b(better|best|smarter|faster model|should|recommend|routine)\b/i);
 });
+
+test("the planning range controls both the data and its label", () => {
+  const { readFileSync } = require("node:fs");
+  const { createRequire } = require("node:module");
+  const vm = require("node:vm");
+  const path = require.resolve("../desktop/planner.cjs");
+  const source = readFileSync(path, "utf8");
+  assert.match(source, /const PLAN_DAYS = 30;/);
+  const module = { exports: {} };
+  vm.runInNewContext(source.replace("const PLAN_DAYS = 30;", "const PLAN_DAYS = 2;"), { module, require: createRequire(path), Intl });
+  const data = mixData();
+  assert.match(module.exports.modelMix(data).lines.at(-1), /last 2 days/);
+  assert.equal(module.exports.modelMix({ ...data, calls: data.calls.map(row => ({ ...row, at: at(NOW - 3 * DAY) })) }), null);
+});
+
+test("planner uses the shared limit source map", () => {
+  const { readFileSync } = require("node:fs");
+  const { createRequire } = require("node:module");
+  const vm = require("node:vm");
+  const path = require.resolve("../desktop/planner.cjs");
+  const source = readFileSync(path, "utf8");
+  const shared = { claude: "fixture-tool" };
+  const load = createRequire(path);
+  const module = { exports: {} };
+  vm.runInNewContext(source + "\nmodule.exports.testSources = LIMIT_SOURCES;", { module, Intl,
+    require: name => name === "./sources.cjs" ? { SOURCES: [], LIMIT_SOURCES: shared } : load(name) });
+  assert.equal(module.exports.testSources, shared);
+});
