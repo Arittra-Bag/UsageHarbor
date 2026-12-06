@@ -19,7 +19,7 @@ const { runImport } = require("./importers/host.cjs");
 const { findHomes, dataDir, readClaudeAccount } = require("./accounts.cjs");
 const { readClaudeCache, readClaudeAppHistory } = require("./claude-cache.cjs");
 const { checkCodex } = require("./codex-check.cjs");
-const { codexCheckInterval, codexCheckDelay } = require("./codex-check-schedule.cjs");
+const { codexCheckInterval, codexCheckDelay, codexLatestStart } = require("./codex-check-schedule.cjs");
 const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
@@ -113,6 +113,7 @@ let codexRun = null;
 const extraCodexRuns = new Map();
 const extraCodexStatus = new Map();
 const extraCodexStartedAt = new Map();
+const codexSeatStartedAt = new Map();
 let codexTimer = null;
 // Aborted when the app quits, so a Codex check still waiting is told to stop its child.
 const quitting = new AbortController();
@@ -591,9 +592,13 @@ const windowOpen = () => Boolean(window && !window.isDestroyed());
 // Opt-in: asks the person's own Codex for its plan limits. One check runs at a time.
 function runCodexCheck() {
   if (!settings.codexCheck) return Promise.resolve();
-  const wait = codexCheckDelay(codexCheckStartedAt, Date.now(), 0, powerMonitor?.isOnBatteryPower?.() ?? false);
+  const seat = defaultCodexSeat();
+  const wait = codexCheckDelay(codexLatestStart(codexCheckStartedAt, seat, codexSeatStartedAt), Date.now(), 0, powerMonitor?.isOnBatteryPower?.() ?? false);
   if (wait) return Promise.resolve({ throttledUntil: new Date(Date.now() + wait).toISOString() });
-  if (!codexRun) codexCheckStartedAt = Date.now();
+  if (!codexRun) {
+    codexCheckStartedAt = Date.now();
+    if (seat) codexSeatStartedAt.set(seat, codexCheckStartedAt);
+  }
   codexRun ??= (async () => {
     const file = codexPath();
     const result = file ? await checkCodex({ codexPath: file, signal: quitting.signal }) : { error: "codex-missing" };
@@ -607,6 +612,7 @@ function runCodexCheck() {
         const seat = ledger.upsertSeat({ seat: account.id, source: "codex", account: null, label: "default", orgName: account.workspace,
           seatTier: planType, email: account.email });
         homeSeats.set(resolve(process.env.CODEX_HOME || join(scanHome, ".codex")), { id: account.id, seat });
+        codexSeatStartedAt.set(seat, Math.max(codexSeatStartedAt.get(seat) ?? 0, codexCheckStartedAt));
       }
       checkAlerts();
     }
@@ -644,7 +650,8 @@ function blockExtraCodexFolder(folder, error) {
 // Extra checks use only folders whose own switch is on, and a revoked run cannot write its answer.
 function runExtraCodexCheck(folder) {
   if (folder.codexCheck !== true || folder.codexCheckBlocked === true || extraCodexRuns.has(folder.id)) return;
-  if (codexCheckDelay(extraCodexStartedAt.get(folder.id), Date.now(), 0, powerMonitor?.isOnBatteryPower?.() ?? false)) return;
+  const knownSeat = folder.codexCheckSeat ?? homeSeats.get(resolve(folder.path))?.seat;
+  if (codexCheckDelay(codexLatestStart(extraCodexStartedAt.get(folder.id), knownSeat, codexSeatStartedAt), Date.now(), 0, powerMonitor?.isOnBatteryPower?.() ?? false)) return;
   if (!sameCodexFolder(folder)) {
     blockExtraCodexFolder(folder, "codex-home-changed");
     extraCodexStatus.set(folder.id, { lastAt: new Date().toISOString(), error: "codex-home-changed" });
@@ -654,6 +661,7 @@ function runExtraCodexCheck(folder) {
   const controller = new AbortController();
   const run = { controller, startedAt: Date.now() };
   extraCodexStartedAt.set(folder.id, run.startedAt);
+  if (knownSeat) codexSeatStartedAt.set(knownSeat, run.startedAt);
   extraCodexRuns.set(folder.id, run);
   void (async () => {
     const file = codexPath();
@@ -684,6 +692,7 @@ function runExtraCodexCheck(folder) {
     const seat = ledger.upsertSeat({ seat: account.id, source: "codex", ...(own ? {} : { account: current.label, label: current.label }),
       orgName: account.workspace, seatTier: planType, email: account.email });
     homeSeats.set(resolve(current.path), { id: account.id, seat });
+    codexSeatStartedAt.set(seat, Math.max(codexSeatStartedAt.get(seat) ?? 0, run.startedAt));
     checkAlerts();
   })().catch(() => { run.error = "codex-error"; }).finally(() => {
     if (extraCodexRuns.get(folder.id) === run) {
@@ -728,7 +737,7 @@ function codexCheckDue(lastAt, seat, account, isDefault) {
 
 function runExtraCodexChecks() {
   for (const folder of settings.extraFolders) {
-    const lastAt = extraCodexStartedAt.get(folder.id);
+    const lastAt = codexLatestStart(extraCodexStartedAt.get(folder.id), folder.codexCheckSeat ?? homeSeats.get(resolve(folder.path))?.seat, codexSeatStartedAt);
     if (folder.source === "codex" && folder.codexCheck === true && codexCheckDue(lastAt, folder.codexCheckSeat, folder.label, false)) {
       runExtraCodexCheck(folder);
     }
@@ -747,20 +756,20 @@ function scheduleCodexChecks() {
     const reading = isDefault ? limits : limits?.bySeat?.find(item => item.seat === seat);
     const recent = ledger.codexUsedRecently(seat ?? null, account ?? null, isDefault, new Date(now));
     const interval = codexCheckInterval(settings.codexCheckEvery, reading?.windows ?? [], recent, settings.alertThresholds?.[0] ?? 80, battery);
-    return codexCheckDelay(started, now, interval, battery);
+    return codexCheckDelay(codexLatestStart(started, seat, codexSeatStartedAt), now, interval, battery);
   };
   const delays = [];
   if (settings.codexCheck && !codexRun) delays.push(delay(codexCheckStartedAt, defaultCodexSeat(), null, true));
   for (const folder of settings.extraFolders) {
     if (folder.source === "codex" && folder.codexCheck === true && !folder.codexCheckBlocked && !extraCodexRuns.has(folder.id)) {
-      delays.push(delay(extraCodexStartedAt.get(folder.id), folder.codexCheckSeat, folder.label, false));
+      delays.push(delay(extraCodexStartedAt.get(folder.id), folder.codexCheckSeat ?? homeSeats.get(resolve(folder.path))?.seat, folder.label, false));
     }
   }
   if (!delays.length) return;
   codexTimer = setTimeout(() => {
     codexTimer = null;
     if (!windowOpen()) return;
-    if (settings.codexCheck && codexCheckDue(codexCheckStartedAt, defaultCodexSeat(), null, true)) void runCodexCheck();
+    if (settings.codexCheck && codexCheckDue(codexLatestStart(codexCheckStartedAt, defaultCodexSeat(), codexSeatStartedAt), defaultCodexSeat(), null, true)) void runCodexCheck();
     runExtraCodexChecks();
     scheduleCodexChecks();
   }, Math.max(1, Math.min(...delays))).unref();
@@ -869,7 +878,7 @@ function showWindow() {
   });
   window.loadFile(index);
   readClaudeLimits();
-  if (codexCheckDue(codexCheckStartedAt, defaultCodexSeat(), null, true)) void runCodexCheck();
+  if (codexCheckDue(codexLatestStart(codexCheckStartedAt, defaultCodexSeat(), codexSeatStartedAt), defaultCodexSeat(), null, true)) void runCodexCheck();
   runExtraCodexChecks();
   scheduleCodexChecks();
 }

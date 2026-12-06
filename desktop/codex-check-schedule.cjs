@@ -13,4 +13,9 @@ function codexCheckDelay(startedAt, now, interval, battery) {
   return Math.max(0, startedAt + Math.max(interval, battery ? 900000 : 300000) - now);
 }
 
-module.exports = { codexCheckInterval, codexCheckDelay };
+function codexLatestStart(startedAt, seat, starts) {
+  const shared = seat ? starts.get(seat) : null;
+  return startedAt == null ? shared ?? null : Math.max(startedAt, shared ?? startedAt);
+}
+
+module.exports = { codexCheckInterval, codexCheckDelay, codexLatestStart };

@@ -40,10 +40,10 @@ test("extra account checks require independent consent and discard revoked answe
   let clockNow = Date.now();
   class Clock extends Date { static now() { return clockNow; } }
   const context = { ledger, createHash, join, resolve, statSync, realpathSync, AbortController, AbortSignal, Date: Clock, Map, homes,
-    settings: { extraFolders: folders }, extraCodexRuns: new Map(), extraCodexStatus: new Map(), extraCodexStartedAt: new Map(), quitting: new AbortController(),
+    settings: { extraFolders: folders }, extraCodexRuns: new Map(), extraCodexStatus: new Map(), extraCodexStartedAt: new Map(), codexSeatStartedAt: new Map(), quitting: new AbortController(),
     homeSeats: new Map([[homes[0].dir, { seat: hash("fixture-default") }]]),
     codexPath: () => "/fixture/codex", checkCodex: input => new Promise(done => pending.push({ input, done })),
-    codexCheckDelay: require("../desktop/codex-check-schedule.cjs").codexCheckDelay, codexCheckInterval: require("../desktop/codex-check-schedule.cjs").codexCheckInterval,
+    codexLatestStart: require("../desktop/codex-check-schedule.cjs").codexLatestStart, codexCheckDelay: require("../desktop/codex-check-schedule.cjs").codexCheckDelay, codexCheckInterval: require("../desktop/codex-check-schedule.cjs").codexCheckInterval,
     powerMonitor: { isOnBatteryPower: () => false }, notify() {}, checkAlerts() {}, readAccounts() {}, handler: (name, fn) => { handlers[name] = fn; } };
   Object.assign(context, { directory: dir, readFileSync, writeFileSync, renameSync,
     DEFAULTS: { sources: {}, extraFolders: [] }, remote: {} });
