@@ -35,7 +35,7 @@ function availability({ binary = process.env.CCUSAGE_BIN, platform = process.pla
 
 function selectedBinary(args, env = process.env) {
   if (!args.length) return env.CCUSAGE_BIN;
-  if (args.length !== 2 || args[0] !== '--ccusage' || !args[1]) throw new Error('Usage: node scripts/parity-ccusage.cjs [--ccusage <path>]');
+  if (args.length !== 2 || args[0] !== '--ccusage' || !args[1] || args[1].startsWith('-')) throw new Error('Usage: node scripts/parity-ccusage.cjs [--ccusage <path>]');
   return args[1];
 }
 
