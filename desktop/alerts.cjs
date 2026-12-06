@@ -33,7 +33,7 @@ function recordWindow({ source, label, seat, window, usedSince, defaultSeat }, {
   const prefix = `${source}|${seat && seat !== defaultSeat ? seat + "|" : ""}${window.name}|`;
   const same = Object.keys(alerted ?? {}).find(key => key.startsWith(prefix) && Math.abs(Number(key.slice(prefix.length)) - resets) < SAME_WINDOW);
   let level = 0;
-  const fraction = enabled === "early" ? 0.25 : 0.1;
+  const fraction = enabled === "early" ? 0.05 : 0.1;
   if (enabled !== false && enabled !== "off" && runOut && !usedSince && Number.isFinite(window.windowMinutes) && window.windowMinutes > 0
     && resets - Date.parse(window.runOutAt) >= window.windowMinutes * 60000 * fraction && hasReadings(source, seat, window)) level = 1;
   if (enabled && !runOut) level = levels.findLast(threshold => window.usedPercent >= threshold) ?? 0;
@@ -41,6 +41,23 @@ function recordWindow({ source, label, seat, window, usedSince, defaultSeat }, {
   // Saved under the newest reset time, so slow drift never adds up to a new window.
   next[prefix + resets] = Math.max(before, level);
   if (level > before) send.push({ source, label, seat, window, level, usedSince });
+}
+
+function alertTitle({ label, window, runOutOnly }, account = "") {
+  return runOutOnly
+    ? `${label}${account} ${limitName(window.name)} limit may run out before it resets`
+    : `${label}${account} ${limitName(window.name)} limit at ${Math.round(window.usedPercent)}%`;
+}
+
+function alertTimeFormatter(now = () => Date.now(), locale, timeZone) {
+  const near = new Intl.DateTimeFormat(locale, { weekday: "long", hour: "2-digit", minute: "2-digit", ...(timeZone && { timeZone }) });
+  const far = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", ...(timeZone && { timeZone }) });
+  return {
+    format(value) {
+      const date = value instanceof Date ? value : new Date(value);
+      return Math.abs(date.getTime() - now()) >= 6 * 86400000 ? far.format(date) : near.format(date);
+    },
+  };
 }
 
 function alertBody({ window, usedSince }, when) {
@@ -81,4 +98,4 @@ function releaseUrl(asset) {
 // Copilot's monthly window keeps the name its stored readings have, and shows under the name GitHub gives the allowance now.
 const limitName = name => name === "premium requests" ? "AI credits" : name;
 
-module.exports = { alertsToSend, alertBody, limitName, isNewer, installerFor, sumsFor };
+module.exports = { alertsToSend, alertTitle, alertTimeFormatter, alertBody, limitName, isNewer, installerFor, sumsFor };

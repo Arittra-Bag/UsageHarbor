@@ -13,7 +13,7 @@ const { openSecrets } = require("./secrets.cjs");
 const { createTray } = require("./tray.cjs");
 const providerStatus = require("./provider-status.cjs");
 const statusline = require("./statusline.cjs");
-const { alertsToSend, alertBody, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
+const { alertsToSend, alertTitle, alertTimeFormatter, alertBody, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
 const updater = require("./updater.cjs");
 const pricing = require("./pricing.cjs");
 const { runImport } = require("./importers/host.cjs");
@@ -82,7 +82,7 @@ const TRAY_MODES = ["cost", "limit", "both", "off"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const money = value => dollars.format(value || 0);
-const when = new Intl.DateTimeFormat(undefined, { weekday: "long", hour: "2-digit", minute: "2-digit" });
+const when = alertTimeFormatter();
 
 let directory;
 let window;
@@ -866,16 +866,17 @@ function checkAlerts() {
   const limits = ledger.limits(now);
   const { send, alerted } = alertsToSend(limits, settings.alertThresholds, settings.alerted, LIMIT_LABELS);
   const runOut = alertsToSend(limits, [], settings.runOutAlerted, LIMIT_LABELS, true, settings.runOutWarning, (source, seat, window) => ledger.hasLimitReadings(source, seat, window, now));
-  const notices = [...send, ...runOut.send.filter(alert => !send.some(sent => sent.source === alert.source && sent.seat === alert.seat && sent.window === alert.window))];
+  const notices = [...send, ...runOut.send.filter(alert => !send.some(sent => sent.source === alert.source && sent.seat === alert.seat && sent.window === alert.window))
+    .map(alert => ({ ...alert, runOutOnly: true }))];
   const seats = notices.length ? ledger.seats() : [];
   for (const alert of notices) {
-    const { label, seat, window: limit } = alert;
+    const { seat } = alert;
     // Another folder's seat is named, so two seats of one tool can be told apart.
     // An added Codex folder's seat has no organization label, so it goes by the folder's name.
     const found = seats.find(one => one.seat === seat);
     const name = found?.label ?? found?.account;
     const account = name && name !== "default" ? ` (${name})` : "";
-    tell(`${label}${account} ${limitName(limit.name)} limit at ${Math.round(limit.usedPercent)}%`, alertBody(alert, when));
+    tell(alertTitle(alert, account), alertBody(alert, when));
   }
   const runOutAlerted = runOut.alerted;
   if (JSON.stringify(alerted) !== JSON.stringify(settings.alerted) || JSON.stringify(runOutAlerted) !== JSON.stringify(settings.runOutAlerted)) {

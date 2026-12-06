@@ -12,7 +12,7 @@ The existing setting is a boolean in the app's settings file.
 ## Decision
 
 Replace it with `runOutWarning`: `off`, `auto`, or `early`.
-Auto warns at least 10% of the window before reset, and early at 25%.
+Auto warns at least 10% of the window before reset, and early at 5%.
 Read the old true value as auto and false as off. Unknown values use auto.
 
 ## Consequences
