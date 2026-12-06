@@ -223,15 +223,18 @@ test("a copy that ends after the card moved on to a newer session does not mark 
 
 test("release notice setup actions require usable controls and never select a private target", () => {
   const available = js.match(/function newFeatureAvailable\(id\) \{[\s\S]*?\n\}/)[0];
+  const nav = js.match(/function showSettings\(\) \{[\s\S]*?\n\}/)[0];
   const open = js.match(/function openNewFeature\(id\) \{[\s\S]*?\n\}/)[0];
   const nodes = new Map();
   const clicks = [], focus = [], pickers = [];
   for (const id of ["provider-status", "digest-auto", "phone-interface", "account-list", "codex-check"]) {
     nodes.set(id, { checked: false, disabled: false, click: () => clicks.push(id), scrollIntoView() {}, focus: () => focus.push(id), showPicker: () => pickers.push(id) });
   }
+  const location = {};
+  const history = { pushState(_state, _title, url) { location.hash = url; } };
   const context = { state: { accounts: [], statusline: { folders: [] }, phoneInterfaces: [] },
-    document: { getElementById: id => nodes.get(id) }, location: {}, route() {} };
-  vm.runInNewContext(available + "\n" + open, context);
+    document: { getElementById: id => nodes.get(id) }, location, history, route() {} };
+  vm.runInNewContext(available + "\n" + nav + "\n" + open, context);
   for (const id of ["account-list", "phone-interface"]) assert.equal(context.newFeatureAvailable(id), false);
   context.openNewFeature("account-list");
   context.openNewFeature("phone-interface");
@@ -255,7 +258,6 @@ test("release notice setup actions require usable controls and never select a pr
   assert.equal(context.location.hash, "#settings");
 });
 
-
 test("release notice gives add-on instructions and routes missing prerequisites without changing settings", () => {
   const css = readFileSync(join(__dirname, "..", "desktop", "app.css"), "utf8").replace(/\r\n/g, "\n");
   assert.match(html, /<section id="whats-new" class="card whats-new"[^>]*>[\s\S]*?<button type="button" class="btn small" id="whats-new-dismiss">Got it<\/button>/);
@@ -263,17 +265,89 @@ test("release notice gives add-on instructions and routes missing prerequisites 
   for (const selector of [".whats-new-head", ".whats-new .list > li", ".whats-new .actions .btn", ".whats-new a.btn"]) {
     assert.ok(css.includes(selector), `Missing ${selector}`);
   }
+  const nav = js.match(/function showSettings\(\) \{[\s\S]*?\n\}/)[0];
   const code = js.match(/function openNewPrerequisite\(\) \{[\s\S]*?\n\}/)[0];
   const calls = [];
   const nodes = { "add-folder": { click: () => calls.push("choose folder") },
     "account-list": { scrollIntoView() {}, focus: () => calls.push("choose account") } };
-  const context = { state: { statusline: { folders: [] } }, document: { getElementById: id => nodes[id] }, location: {}, route() {} };
-  vm.runInNewContext(code, context);
+  const location = {};
+  const history = { pushState(_state, _title, url) { location.hash = url; } };
+  const context = { state: { statusline: { folders: [] } }, document: { getElementById: id => nodes[id] }, location, history, route() {} };
+  vm.runInNewContext(nav + "\n" + code, context);
   context.openNewPrerequisite("account");
   context.state.accounts = [{ kind: "codex", found: true, added: false }];
   context.openNewPrerequisite("account");
   assert.deepEqual(calls, ["choose folder", "choose account"]);
   assert.equal(context.location.hash, "#settings");
+});
+
+test("release notice jumps from overview to centered settings control without hashchange resetting focus and Back returns", () => {
+  const { window, get } = page();
+  const buttons = [
+    { dataset: { newTarget: "account-list" }, disabled: false, listeners: {}, addEventListener(t, fn) { (this.listeners[t] ??= []).push(fn); } },
+    { dataset: { newTarget: "phone-interface" }, disabled: false, listeners: {}, addEventListener(t, fn) { (this.listeners[t] ??= []).push(fn); } },
+  ];
+  const winHandlers = new Map();
+  const scrolled = [];
+  const focused = [];
+  const stack = ["#overview"];
+  const overviewH1 = { tabIndex: 0, focus: () => focused.push("overview-h1") };
+  const settingsH1 = { tabIndex: 0, focus: () => focused.push("settings-h1") };
+  get("view-overview").querySelector = selector => selector === "h1" ? overviewH1 : null;
+  get("view-settings").querySelector = selector => selector === "h1" ? settingsH1 : null;
+  get("account-list").disabled = false;
+  get("account-list").scrollIntoView = opts => scrolled.push(["account-list", opts]);
+  get("account-list").focus = opts => focused.push(["account-list", opts]);
+  get("phone-interface").disabled = false;
+  get("phone-interface").scrollIntoView = opts => scrolled.push(["phone-interface", opts]);
+  get("phone-interface").focus = opts => focused.push(["phone-interface", opts]);
+  window.scrollTo = (x, y) => scrolled.push(["window", x, y]);
+  window.addEventListener = (type, fn) => { (winHandlers.get(type) ?? winHandlers.set(type, []).get(type)).push(fn); };
+  window.document.querySelectorAll = selector => selector === "[data-new-target]" ? buttons : [];
+  window.history.pushState = (_s, _t, url) => { window.location.hash = url; stack.push(url); };
+
+  vm.runInNewContext(APP, window);
+  window.app.state = {
+    whatsNew: true,
+    accounts: [{ id: "cdx", label: "default", kind: "codex", found: true, added: true, isDefault: true, dir: "/tmp/a", seats: [] }],
+    phoneInterfaces: [{ name: "fixture" }],
+    statusline: { folders: [] },
+    sources: [],
+    settings: {},
+  };
+  window.app.render();
+
+  assert.equal(get("view-overview").hidden, false);
+  assert.equal(get("view-settings").hidden, true);
+  buttons[0].listeners.click[0]();
+  assert.equal(window.location.hash, "#settings");
+  assert.equal(get("view-settings").hidden, false);
+  assert.equal(get("view-overview").hidden, true);
+  assert.deepEqual(scrolled, [["account-list", { block: "center" }]]);
+  assert.deepEqual(focused, [["account-list", { preventScroll: true }]]);
+  assert.equal(get("account-list").tabIndex, -1);
+
+  stack.pop();
+  window.location.hash = stack[stack.length - 1];
+  for (const fn of winHandlers.get("hashchange") ?? []) fn();
+  assert.equal(get("view-overview").hidden, false);
+  assert.equal(get("view-settings").hidden, true);
+
+  scrolled.length = 0;
+  focused.length = 0;
+  window.app.state = {
+    whatsNew: true,
+    accounts: [{ id: "cdx-2", label: "other", kind: "codex", found: true, added: false, isDefault: false, dir: "/tmp/b", seats: [] }],
+    phoneInterfaces: [],
+    statusline: { folders: [] },
+    sources: [],
+    settings: {},
+  };
+  window.app.render();
+  get("new-account-prerequisite").listeners.click[0]();
+  assert.equal(window.location.hash, "#settings");
+  assert.deepEqual(scrolled, [["account-list", { block: "center" }]]);
+  assert.deepEqual(focused, [["account-list", { preventScroll: true }]]);
 });
 
 

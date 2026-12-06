@@ -2391,12 +2391,15 @@ function newFeatureAvailable(id) {
   if (id === "phone-interface") return !state.phone && (state.phoneInterfaces ?? []).length > 0;
   return !target.checked;
 }
+function showSettings() {
+  if (location.hash !== "#settings") history.pushState(null, "", "#settings");
+  route(false);
+}
 function openNewFeature(id) {
   if (!newFeatureAvailable(id)) return;
   const target = document.getElementById(id);
   if (["provider-status", "digest-auto"].includes(id)) return target.click();
-  location.hash = "#settings";
-  route(false);
+  showSettings();
   target.scrollIntoView({ block: "center" });
   if (id === "account-list") target.tabIndex = -1;
   target.focus({ preventScroll: true });
@@ -2404,8 +2407,7 @@ function openNewFeature(id) {
 }
 for (const button of document.querySelectorAll("[data-new-target]")) button.addEventListener("click", () => openNewFeature(button.dataset.newTarget));
 function openNewPrerequisite() {
-  location.hash = "#settings";
-  route(false);
+  showSettings();
   const target = (state.accounts ?? []).some(a => a.kind === "codex" && a.found) ? "account-list" : "add-folder";
   const control = document.getElementById(target);
   if (target === "add-folder") return control.click();

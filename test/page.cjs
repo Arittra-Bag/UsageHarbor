@@ -27,7 +27,7 @@ function page() {
   // Every call to main waits for ever unless the test answers it.
   const harbor = new Proxy({ onChange() {} }, { get: (target, key) => target[key] ?? (() => new Promise(() => {})) });
   const window = { document, harbor, CSS: { escape: value => String(value) }, navigator: { platform: "MacIntel" }, matchMedia: () => ({ matches: false, addEventListener() {} }),
-    location: { hash: "#overview" }, history: { replaceState() {} }, addEventListener() {}, setInterval() {}, setTimeout, clearTimeout, scrollTo() {} };
+    location: { hash: "#overview" }, history: { replaceState() {}, pushState(_state, _title, url) { if (typeof url === "string" && url.startsWith("#")) window.location.hash = url; } }, addEventListener() {}, setInterval() {}, setTimeout, clearTimeout, scrollTo() {} };
   window.window = window;
   return { window, get, document, harbor };
 }
