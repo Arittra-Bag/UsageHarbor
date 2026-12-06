@@ -120,3 +120,43 @@ test("a branch named Other stays distinct from the grouped remainder", async t =
   assert.match(text, /Other: \$8\.00/);
   assert.match(text, /Other branches \(grouped\): \$3\.00/);
 });
+
+test("project branch costs expand and collapse without losing the grouped totals", async t => {
+  const home = mkdtempSync(join(tmpdir(), "harbor-branch-expand-"));
+  const ledger = openLedger(join(home, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(home, { recursive: true, force: true }); });
+  ledger.insert(Array.from({ length: 8 }, (_, i) => ({ source: "gemini", extId: `expand-${i}`, at, project: "app",
+    branch: i === 0 ? "Other" : `branch-${i}`, input: 1, ...(i < 7 ? { knownCost: 8 - i } : {}) })));
+  const rows = ledger.branchCosts("app", "2026-11-30T00:00:00.000Z", "2026-12-01T00:00:00.000Z", true);
+  assert.equal(rows.length, 8);
+  const stub = page();
+  const createElement = stub.document.createElement;
+  stub.document.createElement = tag => {
+    const node = createElement(tag);
+    node.attributes = {};
+    node.setAttribute = (name, value) => { node.attributes[name] = value; };
+    return node;
+  };
+  stub.harbor.projectPlan = async () => ({ branches: rows });
+  vm.runInNewContext(APP + "\n;globalThis.app.showProject = showProject;", stub.window);
+  await stub.window.app.showProject("app");
+  const card = stub.get("sheet-body").children.find(node => node.className === "branch-cost-card");
+  const textOf = node => [node.textContent || "", ...(node.children ?? []).map(textOf)].join(" ");
+  assert.match(textOf(card), /Other: \$8\.00/);
+  assert.match(textOf(card), /Other branches \(grouped\): \$2\.00 · 1 call has no price/);
+  assert.doesNotMatch(textOf(card), /branch-6:/);
+  const button = card.children.find(node => node.className === "show-all");
+  assert.equal(button.textContent, "Show all 8 branches");
+  assert.equal(button.type, "button");
+  assert.equal(button.attributes["aria-expanded"], "false");
+  button.listeners.click[0]();
+  assert.match(textOf(card), /branch-6: \$2\.00/);
+  assert.match(textOf(card), /branch-7: Price unavailable/);
+  assert.doesNotMatch(textOf(card), /Other branches \(grouped\)/);
+  assert.equal(button.textContent, "Show fewer");
+  assert.equal(button.attributes["aria-expanded"], "true");
+  button.listeners.click[0]();
+  assert.match(textOf(card), /Other branches \(grouped\): \$2\.00/);
+  assert.doesNotMatch(textOf(card), /branch-6:/);
+  assert.equal(button.attributes["aria-expanded"], "false");
+});
