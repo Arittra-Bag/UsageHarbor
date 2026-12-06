@@ -8,7 +8,7 @@
 const { lookup, costOf } = require("./pricing.cjs");
 const { ROLES, WORK, NOTES, role, sessionLine, startLine, agentLine, defaultsLine, spawnText, pinsLine } = require("./roles.cjs");
 const { limitName } = require("./alerts.cjs");
-const { SOURCES } = require("./sources.cjs");
+const { SOURCES, LIMIT_SOURCES } = require("./sources.cjs");
 
 const MINUTE = 60000;
 const QUARTER = 15 * MINUTE;
@@ -16,7 +16,6 @@ const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
 const PLAN_DAYS = 30;
 // Limit source to the call source it meters, and display names, as in ledger.cjs and app.js.
-const LIMIT_SOURCES = { claude: "claude-code", codex: "codex", copilot: "copilot" };
 const TOOL_NAMES = {
   ...Object.fromEntries(SOURCES.map(s => [s.id, s.name])),
   "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", gemini: "Gemini CLI", copilot: "Copilot CLI",
