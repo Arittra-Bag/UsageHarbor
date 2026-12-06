@@ -5,6 +5,7 @@ const { mkdtempSync, mkdirSync, readFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { openLedger } = require("../desktop/ledger.cjs");
+const { weeklyDigestFilename } = require("../desktop/export.cjs");
 const { runCli, settingsSaver } = require("./weekly-digest-test-support.cjs");
 
 test("saved digests account for component-only records without identifiers", async t => {
@@ -28,7 +29,7 @@ test("saved digests account for component-only records without identifiers", asy
   for (const html of [false, true]) {
     const result = runCli(dir, home, html);
     assert.equal(result.status, 0, result.stderr);
-    check(readFileSync(join(dir, `usage-harbor-weekly-digest.${html ? "html" : "md"}`), "utf8"), html);
+    check(readFileSync(join(dir, weeklyDigestFilename(new Date(), html)), "utf8"), html);
   }
   const call = await settingsSaver(dir, home, fn => { cleanup = fn; });
   for (const html of [false, true]) {

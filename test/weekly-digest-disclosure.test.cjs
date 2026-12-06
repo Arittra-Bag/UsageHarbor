@@ -5,6 +5,7 @@ const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require(
 const { join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { openLedger } = require("../desktop/ledger.cjs");
+const { weeklyDigestFilename } = require("../desktop/export.cjs");
 const { finalizeWeeklyDigest } = require("../desktop/export.cjs");
 const { runCli, settingsSaver } = require("./weekly-digest-test-support.cjs");
 
@@ -38,7 +39,7 @@ test("CLI files disclose known subtotals for missing and zero counts", t => {
     const dir = fixture(t, rows);
     for (const html of [false, true]) {
       const run = () => runCli(dir, dir, html);
-      const file = join(dir, `usage-harbor-weekly-digest.${html ? "html" : "md"}`);
+      const file = join(dir, weeklyDigestFilename(new Date(), html));
       const result = run();
       assert.equal(result.status, 0, result.stderr);
       const text = readFileSync(file, "utf8");
@@ -68,7 +69,10 @@ async function checkSettings(t, rows, totals) {
   for (const html of [false, true]) {
     const path = join(dir, `saved.${html ? "html" : "md"}`);
     assert.equal(await call({ canceled: false, filePath: path }), path);
-    checkFile(readFileSync(path, "utf8"), html, ...totals);
+    const text = readFileSync(path, "utf8");
+    checkFile(text, html, ...totals);
+    const cost = rows.reduce((sum, row) => sum + (row.knownCost ?? 0), 0);
+    assert.ok(text.includes(`Priced cost at API rates (USD): $${cost.toFixed(2)}`));
   }
   const exporter = require("../desktop/export.cjs");
   const original = exporter.weeklyDigest;

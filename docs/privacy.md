@@ -107,7 +107,7 @@ Only these, and only when you ask, apart from the SQLite side files described un
 - **Show real Claude limits** adds a statusline command to the `settings.json` of the Claude Code folder whose button you click: the default folder, or any other Claude Code folder Usage Harbor lists. Only that folder's file changes. It backs the file up first to `settings.json.usage-harbor-backup`, and **Undo** puts back the statusline you had. The script it adds lives in Usage Harbor's own folder and makes no network calls.
 - **Copy the session file first** copies one session file into another Claude Code, Codex or Gemini CLI folder, as described above. For Gemini CLI it can also make the project's folder under `tmp` there, with its `chats` folder and `.project_root` file.
 - **Export CSV** saves a file where you choose.
-- **Save weekly digest** saves aggregate totals to the file you choose. The CLI saves the digest in its current folder. Neither includes prompts, paths, session IDs or emails.
+- **Save weekly digest** saves aggregate totals to the file you choose. The CLI saves the digest in its current folder with the local ISO week in its filename. Neither includes prompts, paths, session IDs or emails.
 - **Update and restart** downloads the new installer into a temp folder named `usage-harbor-update-…`, and deletes it when the update is done or fails. On a Mac it also copies the new app into a hidden `.usage-harbor-update-…` folder beside the installed one, then swaps the two once Usage Harbor has quit. Leftovers from an update that was cut off are deleted at the next start once they are an hour old.
 
 ## What it keeps

@@ -1150,7 +1150,7 @@ async function initialize() {
   handler("session-detail", (sessionId, source) => ledger.sessionDetail(sessionId, source));
   handler("export-weekly-digest", async () => {
     const { canceled, filePath } = await dialog.showSaveDialog(window, {
-      defaultPath: join(app.getPath("downloads"), "usage-harbor-weekly-digest.md"),
+      defaultPath: join(app.getPath("downloads"), exporter.weeklyDigestFilename()),
       filters: [{ name: "Markdown", extensions: ["md"] }, { name: "HTML", extensions: ["html"] }],
       properties: ["showOverwriteConfirmation"],
     });

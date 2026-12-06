@@ -5,6 +5,7 @@ const { mkdtempSync, mkdirSync, readFileSync, rmSync, writeFileSync } = require(
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { openLedger } = require("../desktop/ledger.cjs");
+const { weeklyDigestFilename } = require("../desktop/export.cjs");
 const { runCli, settingsSaver } = require("./weekly-digest-test-support.cjs");
 
 function fixture(t, first, second) {
@@ -28,7 +29,7 @@ test("CLI rejects cross-day unsafe counts and infinite costs without replacing f
   for (const field of ["input", "cached", "output"]) {
     const { dir, home } = fixture(t, { [field]: Number.MAX_SAFE_INTEGER }, { [field]: 1 });
     for (const html of [false, true]) {
-      const file = join(dir, `usage-harbor-weekly-digest.${html ? "html" : "md"}`);
+      const file = join(dir, weeklyDigestFilename(new Date(), html));
       writeFileSync(file, "existing");
       const result = runCli(dir, home, html);
       assert.equal(result.status, 1);
@@ -37,7 +38,7 @@ test("CLI rejects cross-day unsafe counts and infinite costs without replacing f
     }
   }
   const { dir, home } = fixture(t, { input: 1, knownCost: 1e308 }, { input: 1, knownCost: 1e308 });
-  const file = join(dir, "usage-harbor-weekly-digest.md");
+  const file = join(dir, weeklyDigestFilename());
   writeFileSync(file, "existing");
   const result = runCli(dir, home);
   assert.equal(result.status, 1);
@@ -49,7 +50,7 @@ test("CLI retains the largest safe cross-day token subtotal", t => {
   const { dir, home } = fixture(t, { input: Number.MAX_SAFE_INTEGER - 10 }, { input: 10 });
   const result = runCli(dir, home);
   assert.equal(result.status, 0, result.stderr);
-  assert.match(readFileSync(join(dir, "usage-harbor-weekly-digest.md"), "utf8"), /Input tokens: 9007199254740991\n/);
+  assert.match(readFileSync(join(dir, weeklyDigestFilename()), "utf8"), /Input tokens: 9007199254740991\n/);
 });
 
 test("Settings preserves an existing file when weekly aggregation overflows", async t => {

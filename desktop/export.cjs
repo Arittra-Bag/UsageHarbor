@@ -108,6 +108,14 @@ function formatMarkdownSummary(report) {
   return lines.join("\n");
 }
 
+function weeklyDigestFilename(now = new Date(), html = false) {
+  const date = new Date(Date.UTC(now.getFullYear(), now.getMonth(), now.getDate()));
+  date.setUTCDate(date.getUTCDate() + 4 - (date.getUTCDay() || 7));
+  const year = date.getUTCFullYear();
+  const week = Math.ceil(((date - new Date(Date.UTC(year, 0, 1))) / 86400000 + 1) / 7);
+  return `usage-harbor-weekly-digest-${year}-W${String(week).padStart(2, "0")}.${html ? "html" : "md"}`;
+}
+
 // shortcut: raw output omits the subtotal caveat, use the finalizer for every file export.
 function weeklyDigest(db, { now = new Date(), html = false } = {}) {
   const query = require("./query.cjs");
@@ -128,7 +136,7 @@ function weeklyDigest(db, { now = new Date(), html = false } = {}) {
   }
   const lines = [`Usage Harbor weekly digest (${since} to ${until})`, `Input tokens: ${total.input}`,
     `Cached tokens: ${total.cached}`, `Output tokens: ${total.output}`,
-    `Priced cost at API rates (USD): ${total.cost}`, `Unpriced calls: ${total.unpriced}`];
+    `Priced cost at API rates (USD): ${money(total.cost)}`, `Unpriced calls: ${total.unpriced}`];
   if (html) {
     const items = lines.slice(1).map(line => `<li>${line}</li>`).join("");
     return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>${lines[0]}</title></head><body><h1>${lines[0]}</h1><ul>${items}</ul></body></html>\n`;
@@ -147,4 +155,4 @@ function finalizeWeeklyDigest(text, { html = false } = {}) {
   return `${text.slice(0, -closing.length)}<p>${note}</p>${closing}`;
 }
 
-module.exports = { buildSummary, formatMarkdownSummary, formatJsonSummary, weeklyDigest, finalizeWeeklyDigest };
+module.exports = { buildSummary, formatMarkdownSummary, formatJsonSummary, weeklyDigest, finalizeWeeklyDigest, weeklyDigestFilename };
