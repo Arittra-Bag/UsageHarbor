@@ -2091,7 +2091,8 @@ function renderServers() {
     item.dataset.key = "server:" + server.id;
     const body = el("div", "body");
     const title = el("p", null, server.host);
-    title.append(el("span", server.chip === "Problem" ? "chip stop" : server.chip === "Synced" ? "chip" : "chip off", server.chip));
+    const chip = el("span", server.chip === "Problem" ? "chip stop" : server.chip === "Synced" ? "chip" : "chip off", server.chip);
+    title.append(chip);
     const line = el("p", null, server.lastAt ? null : "Not synced yet");
     if (server.lastAt) {
       const time = el("span", "ago", ago(server.lastAt));
@@ -2111,8 +2112,13 @@ function renderServers() {
     sync.disabled = server.syncing;
     sync.setAttribute("aria-label", `Sync ${server.host} now`);
     sync.dataset.key = "server-sync:" + server.id;
-    sync.addEventListener("click", () => void act(sync, () => harbor.syncServer(server.id), `The sync with ${server.host} ended. Its row shows the result.`)
-      .then(() => refocus(sync.dataset.key, "server-host")));
+    sync.addEventListener("click", () => {
+      // The chip turns at once. Main's change notice comes up to a second later.
+      chip.className = "chip off";
+      chip.textContent = "Syncing";
+      void act(sync, () => harbor.syncServer(server.id), `The sync with ${server.host} ended. Its row shows the result.`)
+        .then(() => refocus(sync.dataset.key, "server-host"));
+    });
     const remove = el("button", "btn small", "Remove");
     remove.type = "button";
     remove.setAttribute("aria-label", `Remove the server ${server.host}`);

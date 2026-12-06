@@ -633,3 +633,13 @@ test("a retried connection test keeps the last error and steps on screen until i
   await settle();
   assert.deepEqual([get("server-error").textContent, get("server-steps").children.length, get("server-steps").hidden], ["", 0, true]);
 });
+
+test("Sync now shows the Syncing chip at once, before main's change notice", () => {
+  const { row } = serverRow({ lastAt: new Date().toISOString(), error: "The server did not answer in time." });
+  const [title] = row().children[0].children;
+  const chip = title.children[0];
+  assert.deepEqual([chip.textContent, chip.className], ["Problem", "chip stop"]);
+  const sync = row().children[1].children[0];
+  sync.listeners.click[0]();
+  assert.deepEqual([chip.textContent, chip.className, sync.disabled], ["Syncing", "chip off", true]);
+});
