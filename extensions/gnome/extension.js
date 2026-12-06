@@ -21,7 +21,6 @@ export default class UsageHarborExtension extends Extension {
       this.refresh();
     });
     this.startTimer();
-    this.readNpmPrefix();
     this.refresh();
   }
 
@@ -33,46 +32,11 @@ export default class UsageHarborExtension extends Extension {
     });
   }
 
-  readNpmPrefix() {
-    this.npmPrefix = '';
-    const npm = GLib.find_program_in_path('npm');
-    if (!npm) return;
-    try {
-      const process = Gio.Subprocess.new([npm, 'config', 'get', 'prefix'], Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
-      this.npmProcess = process;
-      this.npmDeadline = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => {
-        this.npmDeadline = null;
-        this.npmProcess = null;
-        process.force_exit();
-        this.refresh();
-        return GLib.SOURCE_REMOVE;
-      });
-      process.communicate_utf8_async(null, null, (child, result) => {
-        if (this.npmProcess !== process) return;
-        this.npmProcess = null;
-        if (this.npmDeadline) GLib.source_remove(this.npmDeadline);
-        this.npmDeadline = null;
-        try {
-          const [, stdout] = child.communicate_utf8_finish(result);
-          if (child.get_successful() && stdout.trim().startsWith('/')) this.npmPrefix = stdout.trim();
-        } catch (_) {
-          // An unreadable npm result falls back to the remaining search paths.
-          this.npmPrefix = '';
-        }
-        this.refresh();
-      });
-    } catch (_) {
-      // An unavailable npm process does not prevent the remaining search.
-      this.npmPrefix = '';
-    }
-  }
-
   refresh() {
-    if (this.npmProcess) return;
     if (this.process) { this.refreshPending = true; return; }
     this.refreshPending = false;
     try {
-      const cli = findCli({ override: this.settings.get_string('cli-path'), path: GLib.getenv('PATH') || '', home: GLib.get_home_dir(), prefix: this.npmPrefix, scoop: GLib.getenv('SCOOP') || '', executable: file => GLib.file_test(file, GLib.FileTest.IS_REGULAR) && GLib.file_test(file, GLib.FileTest.IS_EXECUTABLE) });
+      const cli = findCli({ override: this.settings.get_string('cli-path'), path: GLib.getenv('PATH') || '', home: GLib.get_home_dir(), prefix: GLib.getenv('npm_config_prefix') || '', nvmBin: GLib.getenv('NVM_BIN') || '', scoop: GLib.getenv('SCOOP') || '', executable: file => GLib.file_test(file, GLib.FileTest.IS_REGULAR) && GLib.file_test(file, GLib.FileTest.IS_EXECUTABLE) });
       if (!cli) throw new Error('CLI not found');
       this.process = Gio.Subprocess.new([cli, 'limits', '--json'], Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
       const process = this.process;
@@ -112,10 +76,6 @@ export default class UsageHarborExtension extends Extension {
   disable() {
     this.settings.disconnect(this.settingsChanged);
     this.settings = null;
-    if (this.npmDeadline) GLib.source_remove(this.npmDeadline);
-    this.npmDeadline = null;
-    if (this.npmProcess) this.npmProcess.force_exit();
-    this.npmProcess = null;
     if (this.timer) GLib.source_remove(this.timer);
     this.timer = null;
     if (this.deadline) GLib.source_remove(this.deadline);
