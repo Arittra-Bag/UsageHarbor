@@ -280,6 +280,8 @@ function render() {
   renderBudgets();
   renderSettings();
   for (const button of document.querySelectorAll("[data-new-target]")) button.disabled = !newFeatureAvailable(button.dataset.newTarget);
+  get("new-account-help").hidden = newFeatureAvailable("account-list");
+  get("new-spend-help").hidden = newFeatureAvailable("spend-warning-list");
   if (activeKey) refocus(activeKey);
 }
 
@@ -2403,6 +2405,23 @@ function openNewFeature(id) {
   if (id === "phone-interface" && target.showPicker) target.showPicker();
 }
 for (const button of document.querySelectorAll("[data-new-target]")) button.addEventListener("click", () => openNewFeature(button.dataset.newTarget));
+function openNewPrerequisite(id) {
+  location.hash = "#settings";
+  route(false);
+  const target = id === "account" && (state.accounts ?? []).some(a => a.kind === "codex" && a.found) ? "account-list"
+    : id === "spend" && (state.statusline?.folders ?? []).length ? "statusline-list" : "add-folder";
+  const control = document.getElementById(target);
+  if (target === "add-folder") return control.click();
+  control.scrollIntoView({ block: "center" });
+  control.tabIndex = -1;
+  control.focus({ preventScroll: true });
+}
+for (const id of ["account", "spend"]) get(`new-${id}-prerequisite`).addEventListener("click", () => openNewPrerequisite(id));
+for (const id of ["vscode", "gnome"]) get(`new-${id}-setup`).addEventListener("click", event => {
+  const details = get(`new-${id}-instructions`);
+  details.hidden = !details.hidden;
+  event.currentTarget.setAttribute("aria-expanded", String(!details.hidden));
+});
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {

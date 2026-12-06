@@ -39,12 +39,15 @@
           <h2 id="whats-new-title">What's new in 2.3</h2>
           <p>These features are optional. Choose one to see its setup and turn it on.</p>
           <ul>
-            <li>Codex account checks <button type="button" class="btn small" data-new-target="account-list">Choose account</button></li>
-            <li>Session spend warning <button type="button" class="btn small" data-new-target="spend-warning-list">Choose folder</button></li>
+            <li>Codex account checks <button type="button" class="btn small" data-new-target="account-list">Choose account</button><span id="new-account-help" hidden> Add a Codex folder first. <button type="button" class="btn small" id="new-account-prerequisite">Find or add folder</button></span></li>
+            <li>Session spend warning <button type="button" class="btn small" data-new-target="spend-warning-list">Choose folder</button><span id="new-spend-help" hidden> Add a Claude Code folder and turn on its limits line first. <button type="button" class="btn small" id="new-spend-prerequisite">See what is needed</button></span></li>
             <li>Provider status <button type="button" class="btn small" data-new-target="provider-status">Turn on</button></li>
             <li>Phone view <button type="button" class="btn small" data-new-target="phone-interface">Choose network</button></li>
             <li>Weekly digest auto-save <button type="button" class="btn small" data-new-target="digest-auto">Choose folder</button></li>
-            <li>VS Code and GNOME add-ons require separate installation. Availability and setup instructions depend on the release package.</li>
+            <li>VS Code add-on <button type="button" class="btn small" id="new-vscode-setup" aria-expanded="false" aria-controls="new-vscode-instructions">See setup</button>
+              <div id="new-vscode-instructions" hidden>Install the Usage Harbor CLI first. The add-on source is in <code>extensions/vscode</code>. VS Code installation instructions are not yet provided. Once installed, use its status item to set the CLI path if it cannot find it.</div></li>
+            <li>GNOME add-on <button type="button" class="btn small" id="new-gnome-setup" aria-expanded="false" aria-controls="new-gnome-instructions">See setup</button>
+              <div id="new-gnome-instructions" hidden>Install the Usage Harbor CLI first. In a source checkout, copy <code>extensions/gnome</code> to <code>~/.local/share/gnome-shell/extensions/usage-harbor@local</code>. Run <code>glib-compile-schemas ~/.local/share/gnome-shell/extensions/usage-harbor@local/schemas</code>, then enable it in the GNOME Extensions app. Restart the shell session if it is not listed.</div></li>
           </ul>
           <p id="whats-new-warning">The run-out warning is now on. <button type="button" class="btn small" id="whats-new-warning-off">Turn off</button></p>
           <button type="button" class="btn small" id="whats-new-dismiss">Dismiss</button>

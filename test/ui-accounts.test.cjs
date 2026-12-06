@@ -257,3 +257,43 @@ test("release notice setup actions require usable controls and never select a pr
   assert.equal(context.newFeatureAvailable("digest-auto"), false);
   assert.equal(context.location.hash, "#settings");
 });
+
+
+test("release notice gives add-on instructions and routes missing prerequisites without changing settings", () => {
+  assert.match(html, /id="new-vscode-setup"/);
+  assert.match(html, /id="new-gnome-setup"/);
+  assert.match(html, /id="new-vscode-instructions"[^>]*hidden/);
+  assert.match(html, /id="new-gnome-instructions"[^>]*hidden/);
+  assert.match(html, /glib-compile-schemas/);
+  assert.match(html, /VS Code installation instructions are not yet provided/);
+  const code = js.match(/function openNewPrerequisite\(id\) \{[\s\S]*?\n\}/)[0];
+  const calls = [];
+  const nodes = { "add-folder": { click: () => calls.push("choose folder") },
+    "account-list": { scrollIntoView() {}, focus: () => calls.push("choose account") },
+    "statusline-list": { scrollIntoView() {}, focus: () => calls.push("choose limits line") } };
+  const context = { state: { statusline: { folders: [] } }, document: { getElementById: id => nodes[id] }, location: {}, route() {} };
+  vm.runInNewContext(code, context);
+  context.openNewPrerequisite("account");
+  context.openNewPrerequisite("spend");
+  context.state.accounts = [{ kind: "codex", found: true, added: false }];
+  context.openNewPrerequisite("account");
+  context.state.statusline.folders = [{ installed: false }];
+  context.openNewPrerequisite("spend");
+  assert.deepEqual(calls, ["choose folder", "choose folder", "choose account", "choose limits line"]);
+  assert.equal(context.location.hash, "#settings");
+});
+
+
+test("each add-on setup button reveals and hides its own local instructions", () => {
+  const { get } = load();
+  for (const id of ["vscode", "gnome"]) {
+    const button = get(`new-${id}-setup`), details = get(`new-${id}-instructions`), expanded = [];
+    button.setAttribute = (name, value) => expanded.push([name, value]);
+    details.hidden = true;
+    button.listeners.click[0]({ currentTarget: button });
+    assert.equal(details.hidden, false);
+    button.listeners.click[0]({ currentTarget: button });
+    assert.equal(details.hidden, true);
+    assert.deepEqual(expanded, [["aria-expanded", "true"], ["aria-expanded", "false"]]);
+  }
+});
