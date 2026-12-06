@@ -113,7 +113,7 @@ test("comparison shows exclusions when no rows are eligible", async () => {
 });
 
 // The Suggestions card holds the picker, so its tests draw Suggestions. A failed state read stands in for the redraw.
-function pins(models, options = ["one", "two", "three"]) {
+function pins(models, options = ["one", "two", "three"], providers) {
   const stub = page();
   const sent = [];
   let compared = 0;
@@ -121,7 +121,7 @@ function pins(models, options = ["one", "two", "three"]) {
   stub.harbor.setSetting = async (name, value) => { sent.push([name, [...value]]); };
   stub.harbor.state = async () => { throw new Error("not drawn here"); };
   vm.runInNewContext(APP + "\n;globalThis.app.renderSuggestions = renderSuggestions;", stub.window, { filename: "app.js" });
-  stub.window.app.state = { settings: { compareModels: models, compareModelOptions: options } };
+  stub.window.app.state = { settings: { compareModels: models, compareModelOptions: options, compareModelProviders: providers } };
   stub.window.app.renderSuggestions();
   let focused = null;
   stub.get("compare-model-picker").focus = () => { focused = "picker"; };
@@ -151,7 +151,15 @@ test("added models show as rows with a Remove button and a count", () => {
   assert.equal(row.children[0].textContent, "one");
   assert.equal(row.children[1].textContent, "Remove");
   assert.equal(stub.get("compare-model-count").textContent, "1 of 10 added.");
-  assert.deepEqual(stub.get("compare-model-picker").children.map(option => option.value), ["two", "three"]);
+  assert.deepEqual(stub.get("compare-model-picker").children.flatMap(group => group.children).map(option => option.value), ["two", "three"]);
+});
+
+test("the picker groups its models by provider and keeps each model's place in its group", () => {
+  const { stub } = pins(["b1"], ["a1", "b1", "o1", "b2", "a2", "own"], { a1: "anthropic", b1: "bedrock", b2: "bedrock", a2: "anthropic", o1: "openai" });
+  const groups = stub.get("compare-model-picker").children;
+  assert.deepEqual(groups.map(group => [group.label, group.children.map(option => option.value)]),
+    [["anthropic", ["a1", "a2"]], ["openai", ["o1"]], ["bedrock", ["b2"]], ["Your own prices", ["own"]]]);
+  assert.ok(groups.flatMap(group => group.children).every(option => option.textContent === option.value));
 });
 
 test("Add saves the model, keeps focus on the picker and redraws a shown comparison", async () => {

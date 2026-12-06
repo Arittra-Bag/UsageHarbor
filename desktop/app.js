@@ -1974,11 +1974,20 @@ function renderCompareModels(settings) {
   const picker = get("compare-model-picker");
   const selected = picker.value;
   const options = (settings.compareModelOptions ?? []).filter(model => !pinned.includes(model));
-  picker.replaceChildren(...options.map(model => {
+  // Grouped by the price list's provider, in the order each first appears. A model priced only by the person has none.
+  const groups = new Map();
+  for (const model of options) {
+    const provider = settings.compareModelProviders?.[model] ?? "Your own prices";
+    if (!groups.has(provider)) {
+      const group = el("optgroup");
+      group.label = provider;
+      groups.set(provider, group);
+    }
     const option = el("option", null, model);
     option.value = model;
-    return option;
-  }));
+    groups.get(provider).append(option);
+  }
+  picker.replaceChildren(...groups.values());
   if (options.includes(selected)) picker.value = selected;
   get("compare-model-add").disabled = pinned.length >= 10 || !picker.value;
   text("compare-model-count", `${pinned.length} of 10 added.`);

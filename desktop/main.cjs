@@ -827,6 +827,7 @@ function state(range) {
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
       alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
       theme: settings.theme, syncFolder: settings.syncFolder, compareModelOptions: compareModelOptionsList,
+      compareModelProviders: Object.fromEntries(compareModelOptionsList.map(model => [model, catalog.models[model]?.provider])),
       compareModels: validCompareModels(settings.compareModels, compareModelOptionsList) ? settings.compareModels : [],
     },
     sync: syncStatus,

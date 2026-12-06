@@ -662,8 +662,9 @@ test("the main process wiring", async t => {
       assert.equal((await call("state", 30)).settings.trayTitleMode, "both");
       await assert.rejects(call("set-setting", "trayTitleMode", "invalid"), /menu bar mode/);
 
-      const options = (await call("state", 30)).settings.compareModelOptions;
+      const { compareModelOptions: options, compareModelProviders: providers } = (await call("state", 30)).settings;
       assert.ok(options.length > 10);
+      assert.ok(options.some(model => typeof providers[model] === "string"), "the picker gets each listed model's provider");
       await call("set-setting", "compareModels", options.slice(0, 10));
       assert.deepEqual((await call("state", 30)).settings.compareModels, options.slice(0, 10));
       await assert.rejects(call("set-setting", "compareModels", options.slice(0, 11)), /model/i);
