@@ -793,7 +793,9 @@ function codexCheckDue(lastAt, seat, account, isDefault) {
 
 function runExtraCodexChecks() {
   let started = false;
-  for (const folder of settings.extraFolders) {
+  // The folder that waited longest goes first, so folders sharing a seat take turns at its cooldown.
+  const waited = folder => extraCodexStartedAt.get(folder.id) ?? 0;
+  for (const folder of [...settings.extraFolders].sort((a, b) => waited(a) - waited(b))) {
     const seat = folderSeat(folder);
     const lastAt = codexLatestStart(extraCodexStartedAt.get(folder.id), seat, codexSeatStartedAt);
     if (folder.source === "codex" && folder.codexCheck === true && codexCheckDue(lastAt, seat, folder.label, false)) {
@@ -831,8 +833,17 @@ function scheduleCodexChecks(minDelay = 0) {
     codexTimer = null;
     if (!windowOpen()) return;
     const wasRunning = Boolean(codexRun);
-    if (settings.codexCheck && codexCheckDue(codexLatestStart(codexCheckStartedAt, defaultCodexSeat(), codexSeatStartedAt), defaultCodexSeat(), null, true)) void runCodexCheck();
-    const started = runExtraCodexChecks() || (!wasRunning && Boolean(codexRun));
+    const seat = defaultCodexSeat();
+    const runDefault = () => {
+      if (settings.codexCheck && codexCheckDue(codexLatestStart(codexCheckStartedAt, seat, codexSeatStartedAt), seat, null, true)) void runCodexCheck();
+    };
+    // A folder on the default seat that waited longer goes first, so the default check cannot take every shared turn.
+    const folderFirst = Boolean(seat) && settings.extraFolders.some(folder => folder.source === "codex" && folder.codexCheck === true
+      && !folder.codexCheckBlocked && folderSeat(folder) === seat && (extraCodexStartedAt.get(folder.id) ?? 0) < (codexCheckStartedAt ?? 0));
+    if (!folderFirst) runDefault();
+    const extraStarted = runExtraCodexChecks();
+    if (folderFirst) runDefault();
+    const started = extraStarted || (!wasRunning && Boolean(codexRun));
     scheduleCodexChecks(started ? 0 : 300000);
   }, Math.max(1, typeof minDelay === "number" ? minDelay : 0, Math.min(...delays))).unref();
 }

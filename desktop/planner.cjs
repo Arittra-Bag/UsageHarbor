@@ -425,8 +425,12 @@ function waste(rows, prices) {
     const gap = t - session.last;
     session.last = t;
     if (gap > 5 * MINUTE && gap <= HOUR) session.mid = true;
-    // lookup tries several spellings of a name, so each model is resolved once.
-    if (!entries.has(row.model)) entries.set(row.model, lookup(prices, row.model));
+    // lookup tries several spellings of a name, so each model is resolved once. These sums price no output, so a
+    // price without an output rate still counts.
+    if (!entries.has(row.model)) {
+      const entry = lookup(prices, row.model);
+      entries.set(row.model, entry && { ...entry, output: 0 });
+    }
     const price = entries.get(row.model);
     // Anthropic keeps a cache 5 minutes, or an hour once the session writes with the 1 hour option. Models with no
     // price here are left out, since their misses cannot be priced.
