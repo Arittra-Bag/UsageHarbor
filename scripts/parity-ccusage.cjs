@@ -64,20 +64,33 @@ function pinnedDaily(execute) {
   return execute(['daily', '--json', '--offline', '--timezone', 'UTC']);
 }
 
-function discoverNpmCache({ pathValue = process.env.PATH || '', callerHome = os.userInfo().homedir, sandbox = '/usr/bin/sandbox-exec' } = {}) {
+function discoverNpmCache({ pathValue = process.env.PATH || '', callerHome = os.userInfo().homedir, cwd = process.cwd(), configEnv = process.env, sandbox = '/usr/bin/sandbox-exec' } = {}) {
   let npm;
   for (const dir of pathValue.split(path.delimiter).filter(Boolean)) {
     try { npm = fs.realpathSync(path.resolve(dir, 'npm')); fs.accessSync(npm, fs.constants.X_OK); break; }
     catch { npm = null; }
   }
   if (!npm) return '';
-  const config = path.join(callerHome, '.npmrc');
-  let configPath = config;
-  try { configPath = fs.realpathSync(config); } catch { /* A missing config is normal. */ }
-  const profile = `(version 1) (deny default) (allow process*) (allow sysctl-read) (allow file-read* (literal "/") (subpath "/usr") (subpath "/opt") (subpath "/bin") (subpath "/System") (literal "/private/etc/localtime") (literal "/dev/null") (literal ${JSON.stringify(npm)}) (literal ${JSON.stringify(configPath)})) (allow file-write* (literal "/dev/null")) (deny network*)`;
+  const configs = [path.join(callerHome, '.npmrc')];
+  const directories = [];
+  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
+    directories.push(dir);
+    configs.push(path.join(dir, '.npmrc'), path.join(dir, 'package.json'));
+    if (dir === path.dirname(dir)) break;
+  }
   const env = { HOME: callerHome, USERPROFILE: callerHome, PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin', npm_config_update_notifier: 'false', npm_config_loglevel: 'silent' };
-  for (const key of ['npm_config_cache', 'NPM_CONFIG_CACHE']) if (process.env[key]) env[key] = process.env[key];
-  const result = spawnSync(sandbox, ['-p', profile, npm, 'config', 'get', 'cache'], { cwd: '/', env, encoding: 'utf8', timeout: 5000, maxBuffer: 8192 });
+  for (const key of ['npm_config_cache', 'NPM_CONFIG_CACHE', 'npm_config_userconfig', 'NPM_CONFIG_USERCONFIG', 'npm_config_globalconfig', 'NPM_CONFIG_GLOBALCONFIG']) {
+    if (configEnv[key]) {
+      env[key] = configEnv[key];
+      if (/config$/i.test(key)) configs.push(path.resolve(cwd, configEnv[key]));
+    }
+  }
+  const allowedConfigs = configs.map(file => {
+    try { return fs.realpathSync(file); } catch { return file; }
+  }).map(file => `(literal ${JSON.stringify(file)})`).join(' ');
+  const allowedDirectories = directories.map(dir => `(literal ${JSON.stringify(dir)})`).join(' ');
+  const profile = `(version 1) (deny default) (allow process*) (allow sysctl-read) (allow file-read* (literal "/") (subpath "/usr") (subpath "/opt") (subpath "/bin") (subpath "/System") (literal "/private/etc/localtime") (literal "/dev/null") (literal ${JSON.stringify(npm)}) ${allowedConfigs}) (allow file-read* ${allowedDirectories}) (allow file-write* (literal "/dev/null")) (deny network*)`;
+  const result = spawnSync(sandbox, ['-p', profile, npm, 'config', 'get', 'cache'], { cwd, env, encoding: 'utf8', timeout: 5000, maxBuffer: 8192 });
   return result.status === 0 && path.isAbsolute(result.stdout.trim()) ? result.stdout.trim() : '';
 }
 

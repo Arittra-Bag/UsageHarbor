@@ -35,3 +35,20 @@ test('cache discovery confines an untrusted npm executable', { skip: process.pla
   assert.equal(discoverNpmCache({ pathValue: root, callerHome }), path.join(root, 'cache'));
   assert.equal(fs.existsSync(path.join(callerHome, 'leak')), false);
 });
+
+test('discovers cache from synthetic project and selected user configuration', { skip: process.platform !== 'darwin' }, t => {
+  const { discoverNpmCache } = require('../scripts/parity-ccusage.cjs');
+  const root = fs.realpathSync(fs.mkdtempSync(path.join(os.tmpdir(), 'harbor-config-')));
+  t.after(() => fs.rmSync(root, { recursive: true, force: true }));
+  const callerHome = path.join(root, 'home');
+  const cwd = path.join(root, 'project');
+  fs.mkdirSync(callerHome);
+  fs.mkdirSync(cwd);
+  fs.writeFileSync(path.join(cwd, 'package.json'), '{}');
+  fs.writeFileSync(path.join(cwd, '.npmrc'), `cache=${root}/project-cache\n`);
+  assert.equal(discoverNpmCache({ callerHome, cwd, configEnv: {} }), `${root}/project-cache`);
+  fs.unlinkSync(path.join(cwd, '.npmrc'));
+  const userconfig = path.join(root, 'custom.npmrc');
+  fs.writeFileSync(userconfig, `cache=${root}/custom-cache\n`);
+  assert.equal(discoverNpmCache({ callerHome, cwd, configEnv: { npm_config_userconfig: userconfig } }), `${root}/custom-cache`);
+});
