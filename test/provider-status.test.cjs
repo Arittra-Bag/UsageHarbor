@@ -41,7 +41,14 @@ test("rate limits honor Retry-After seconds and HTTP dates with a minimum interv
   assert.deepEqual(await rate("3600"), { retryAt: now + 3600000 });
   assert.deepEqual(await rate("Sat, 05 Dec 2026 02:00:00 GMT"), { retryAt: now + 7200000 });
   assert.deepEqual(await rate("invalid"), { retryAt: now + EVERY });
-  assert.deepEqual(await rate("9".repeat(400)), { retryAt: Number.MAX_SAFE_INTEGER });
+  assert.deepEqual(await rate("9".repeat(400)), { retryAt: now + 24 * 60 * 60 * 1000 });
+  assert.deepEqual(await rate("Fri, 04 Dec 2026 00:00:00 GMT"), { retryAt: now + EVERY });
+});
+
+test("rate limits cap distant HTTP dates at 24 hours", async () => {
+  const now = Date.parse("2026-12-05T00:00:00Z");
+  const result = await check(endpoint.url, endpoint.component, { now: () => now, fetch: async () => response(null, { status: 429, headers: { "Retry-After": "Mon, 07 Dec 2026 00:00:00 GMT" } }) });
+  assert.deepEqual(result, { retryAt: now + 24 * 60 * 60 * 1000 });
 });
 
 test("GitHub Copilot is matched to its own component", async () => {

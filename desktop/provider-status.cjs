@@ -6,6 +6,7 @@ const ENDPOINTS = Object.freeze({
 });
 const EVERY = 15 * 60 * 1000;
 const MAX_BYTES = 256 * 1024;
+const MAX_RETRY = 24 * 60 * 60 * 1000;
 
 async function readStatus(response, component, controller) {
   const reader = response.body.getReader();
@@ -29,11 +30,11 @@ async function readStatus(response, component, controller) {
 
 function retryAt(header, receivedAt) {
   if (header && /^\d+$/.test(header)) {
-    const delay = Math.min(Number(header) * 1000, Number.MAX_SAFE_INTEGER - receivedAt);
+    const delay = Math.min(Number(header) * 1000, MAX_RETRY);
     return receivedAt + Math.max(EVERY, delay);
   }
   const date = Date.parse(header || "");
-  return Math.max(receivedAt + EVERY, Number.isFinite(date) ? date : 0);
+  return Math.min(receivedAt + MAX_RETRY, Math.max(receivedAt + EVERY, Number.isFinite(date) ? date : 0));
 }
 
 async function check(url, component, { fetch: request = fetch, timeout = 10000, now = Date.now } = {}) {
