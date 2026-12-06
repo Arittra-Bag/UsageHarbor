@@ -130,7 +130,15 @@ function readSettings() {
     const servers = (Array.isArray(saved.servers) ? saved.servers : []).filter(server => {
       try { return server.id === remote.hostId(remote.checkHost(server.host)); } catch { return false; }
     });
-    return { ...DEFAULTS, ...saved, sources: { ...DEFAULTS.sources, ...saved.sources }, servers };
+    const themes = typeof THEMES !== "undefined" ? THEMES : ["system", "light", "dark"];
+    const trayModes = typeof TRAY_MODES !== "undefined" ? TRAY_MODES : ["cost", "limit", "both", "off"];
+    const thresholds = saved.alertThresholds;
+    const validThresholds = Array.isArray(thresholds) && thresholds.length <= 6
+      && thresholds.every((level, index) => Number.isInteger(level) && level >= 1 && level <= 100 && (index === 0 || level > thresholds[index - 1]));
+    const alertThresholds = validThresholds ? [...thresholds] : [...(DEFAULTS.alertThresholds ?? [80, 95])];
+    const theme = themes.includes(saved.theme) ? saved.theme : (DEFAULTS.theme ?? "system");
+    const trayTitleMode = trayModes.includes(saved.trayTitleMode) ? saved.trayTitleMode : (DEFAULTS.trayTitleMode ?? null);
+    return { ...DEFAULTS, ...saved, sources: { ...DEFAULTS.sources, ...saved.sources }, servers, alertThresholds, theme, trayTitleMode };
   } catch {
     // A missing or damaged settings file falls back to the defaults instead of stopping the app.
     return { ...DEFAULTS };
