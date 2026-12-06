@@ -41,7 +41,7 @@ function start(context, vscode, run = execFile, platform = process.platform, tim
   function refresh() {
     if (running || disposed) return;
     const config = vscode.workspace.getConfiguration("usageHarbor");
-    const cli = discover({ configured: config.get("cliPath"), platform });
+    const cli = discover({ configured: config.inspect("cliPath")?.globalValue, platform });
     if (!cli || (platform === "win32" && /["%!\r\n&|<>^]/.test(cli))) {
       missingCli();
       return;

@@ -21,7 +21,7 @@ test("discovers each location in order and honors an explicit path", (t) => {
 test("settings change refreshes immediately, resets timer and exposes missing CLI action", () => {
   let config = { cliPath: "", refresh: 3 }, change, command, tick, nextId = 0, cleared = [], launches = [], opened;
   const item = { show() {}, dispose() {} }, context = { subscriptions: [] };
-  const vscode = { StatusBarAlignment: { Right: 1 }, window: { createStatusBarItem: () => item }, workspace: { getConfiguration: () => ({ get: (name) => config[name] }), onDidChangeConfiguration: (fn) => { change = fn; return { dispose() {} }; } }, commands: { registerCommand: (id, fn) => { command = fn; return { dispose() {} }; }, executeCommand: (...args) => { opened = args; } } };
+  const vscode = { StatusBarAlignment: { Right: 1 }, window: { createStatusBarItem: () => item }, workspace: { getConfiguration: () => ({ get: (name) => config[name], inspect: () => ({ globalValue: config.cliPath }) }), onDidChangeConfiguration: (fn) => { change = fn; return { dispose() {} }; } }, commands: { registerCommand: (id, fn) => { command = fn; return { dispose() {} }; }, executeCommand: (...args) => { opened = args; } } };
   const timers = { setInterval: (fn, ms) => { tick = fn; launches.push(ms); return ++nextId; }, clearInterval: (id) => cleared.push(id) };
   let found = null, runs = 0;
   start(context, vscode, (file, args, opts, done) => { runs++; done(null, "[]"); return { kill() {} }; }, "linux", timers, () => found);
@@ -49,7 +49,7 @@ test("settings change refreshes immediately, resets timer and exposes missing CL
 test("a settings change cancels the previous command and ignores its callback", () => {
   let change, value = 3, killed = 0, callbacks = [];
   const item = { show() {}, dispose() {} }, context = { subscriptions: [] };
-  const vscode = { StatusBarAlignment: { Right: 1 }, window: { createStatusBarItem: () => item }, workspace: { getConfiguration: () => ({ get: (key) => key === "refresh" ? value : "" }), onDidChangeConfiguration: (fn) => { change = fn; return { dispose() {} }; } }, commands: { registerCommand: () => ({ dispose() {} }), executeCommand() {} } };
+  const vscode = { StatusBarAlignment: { Right: 1 }, window: { createStatusBarItem: () => item }, workspace: { getConfiguration: () => ({ get: (key) => key === "refresh" ? value : "", inspect: () => ({ globalValue: "" }) }), onDidChangeConfiguration: (fn) => { change = fn; return { dispose() {} }; } }, commands: { registerCommand: () => ({ dispose() {} }), executeCommand() {} } };
   const timers = { setInterval: () => 1, clearInterval() {} };
   start(context, vscode, (file, args, opts, done) => { callbacks.push(done); return { kill() { killed++; } }; }, "linux", timers, () => "/tmp/cli");
   value = 1;
@@ -60,4 +60,16 @@ test("a settings change cancels the previous command and ignores its callback", 
   callbacks[1]({ code: "ENOENT" }, "");
   assert.equal(item.text, "Usage: CLI unavailable");
   assert.equal(item.command, "usageHarbor.setCliPath");
+});
+
+test("ignores workspace CLI paths and honors only the user override", () => {
+  assert.equal(require("../extensions/vscode/package.json").contributes.configuration.properties["usageHarbor.cliPath"].scope, "machine");
+  for (const globalValue of [undefined, "/user/cli"]) {
+    let selected;
+    const item = { show() {}, dispose() {} };
+    const config = { get: (key) => key === "refresh" ? 3 : "/workspace/evil", inspect: () => ({ globalValue, workspaceValue: "/workspace/evil", workspaceFolderValue: "/workspace/folder/evil" }) };
+    const vscode = { StatusBarAlignment: { Right: 1 }, window: { createStatusBarItem: () => item }, workspace: { getConfiguration: () => config, onDidChangeConfiguration: () => ({ dispose() {} }) }, commands: { registerCommand: () => ({ dispose() {} }), executeCommand() {} } };
+    start({ subscriptions: [] }, vscode, () => { throw new Error("unexpected launch"); }, "linux", { setInterval: () => 1, clearInterval() {} }, ({ configured }) => { selected = configured; return null; });
+    assert.equal(selected, globalValue);
+  }
 });

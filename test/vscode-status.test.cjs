@@ -38,7 +38,7 @@ test("distinguishes missing, unlimited, estimated and stale data", () => {
 const { start } = require("../extensions/vscode/extension.cjs");
 function editor(item) {
   return { window: { createStatusBarItem: () => item }, StatusBarAlignment: { Right: 1 },
-    workspace: { getConfiguration: () => ({ get: (key) => key === "refresh" ? 3 : "" }), onDidChangeConfiguration: () => ({ dispose() {} }) },
+    workspace: { getConfiguration: () => ({ get: (key) => key === "refresh" ? 3 : "", inspect: () => ({ globalValue: "" }) }), onDidChangeConfiguration: () => ({ dispose() {} }) },
     commands: { registerCommand: () => ({ dispose() {} }), executeCommand() {} } };
 }
 test("activation launches a fixed command on each platform and handles refresh, errors and disposal", () => {

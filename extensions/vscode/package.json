@@ -16,6 +16,7 @@
       "title": "Usage Harbor",
       "properties": {
         "usageHarbor.cliPath": {
+          "scope": "machine",
           "type": "string",
           "default": "",
           "description": "CLI path. Leave empty for Auto discovery. Use Reset Setting to restore the default."
