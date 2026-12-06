@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Usage Harbor</title>
   <link rel="stylesheet" href="app.css">
+  <script src="phone-qr.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -441,6 +442,13 @@
                 <span class="actions"><button type="button" class="btn small" id="sync-choose">Choose folder</button><button type="button" class="btn small" id="sync-now" hidden>Sync now</button><button type="button" class="btn small" id="sync-clear" hidden>Stop</button></span></div>
               <p class="note" id="sync-peers-note"></p>
             </div>
+          </section>
+
+          <section class="card" aria-labelledby="phone-title">
+            <h2 id="phone-title">Phone view</h2>
+            <label class="line"><span>Phone view on this network<span class="note block">Choose a trusted network. Private addresses can include VPNs and routed networks. Anyone with the link on that subnet can see individual limit readings and today's and this month's usage totals. The connection is unencrypted.</span></span><input type="checkbox" role="switch" id="phone-view"></label>
+            <label class="field">Local network address<select id="phone-interface"><option value="">Select a network</option></select></label>
+            <p class="note" id="phone-link"></p><svg id="phone-qr" role="img" aria-label="Phone pairing QR code" width="245" height="245" hidden></svg>
           </section>
 
           <section class="card" aria-labelledby="general-title">
