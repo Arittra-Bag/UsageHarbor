@@ -80,3 +80,23 @@ test("branch costs distinguish free, partially priced and entirely unpriced call
     { branch: "mixed", cost: 2, unpriced: 1 }, { branch: "free", cost: 0, unpriced: 0 }, { branch: "unknown", cost: null, unpriced: 1 },
   ]);
 });
+
+test("long branch lists group the remainder without losing costs or unpriced calls", t => {
+  const home = mkdtempSync(join(tmpdir(), "harbor-branch-cap-"));
+  const ledger = openLedger(join(home, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(home, { recursive: true, force: true }); });
+  ledger.insert(Array.from({ length: 8 }, (_, i) => ({ source: "gemini", extId: String(i), at, project: "app",
+    branch: `branch-${i}`, input: 1, ...(i < 7 ? { knownCost: 8 - i } : {}) })));
+  const rows = ledger.branchCosts("app", "2026-11-30T00:00:00.000Z", "2026-12-01T00:00:00.000Z").map(row => ({ ...row }));
+  assert.equal(rows.length, 7);
+  assert.deepEqual(rows.slice(0, 6).map(row => row.branch), Array.from({ length: 6 }, (_, i) => `branch-${i}`));
+  assert.deepEqual(rows[6], { branch: "Other", cost: 2, unpriced: 1 });
+  assert.equal(rows.reduce((sum, row) => sum + (row.cost ?? 0), 0), 35);
+  ledger.insert(Array.from({ length: 8 }, (_, i) => ({ source: "gemini", extId: `unknown-${i}`, at, project: "unknown",
+    branch: `branch-${i}`, input: 1 })));
+  const unknown = ledger.branchCosts("unknown", "2026-11-30T00:00:00.000Z", "2026-12-01T00:00:00.000Z");
+  assert.deepEqual({ ...unknown[6] }, { branch: "Other", cost: null, unpriced: 2 });
+  ledger.insert(Array.from({ length: 7 }, (_, i) => ({ source: "gemini", extId: `small-${i}`, at, project: "small",
+    branch: `branch-${i}`, input: 1, knownCost: 1 })));
+  assert.equal(ledger.branchCosts("small", "2026-11-30T00:00:00.000Z", "2026-12-01T00:00:00.000Z")[6].branch, "branch-6");
+});
