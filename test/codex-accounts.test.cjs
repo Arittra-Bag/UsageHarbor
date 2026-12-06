@@ -8,6 +8,7 @@ const { tmpdir } = require("node:os");
 const vm = require("node:vm");
 const { openLedger } = require("../desktop/ledger.cjs");
 const { alertsToSend } = require("../desktop/alerts.cjs");
+const { LIMIT_SOURCES } = require("../desktop/sources.cjs");
 
 const hash = id => createHash("sha256").update(id).digest("hex").slice(0, 16);
 const tick = () => new Promise(done => setImmediate(done));
@@ -48,7 +49,7 @@ test("extra account checks require independent consent and discard revoked answe
   Object.assign(context, { directory: dir, readFileSync, writeFileSync, renameSync,
     DEFAULTS: { sources: {}, extraFolders: [] }, remote: {} });
   const settingsCode = between(main, "function readSettings()", "\nfunction applyLoginItem()");
-  vm.runInNewContext(settingsCode + "\n" + runner + "\n" + handler + "\n" + remove, context);
+  vm.runInNewContext((main.match(/^const (?:RUN_OUT_WARNINGS|ADVICE_LEVELS) = .*;$/gm) ?? []).join("\n") + "\n" + settingsCode + "\n" + runner + "\n" + handler + "\n" + remove, context);
   const set = handlers["set-codex-folder-check"];
   assert.throws(() => set(true, "default"), /Unknown folder/);
   assert.throws(() => set("yes", "home-first"), /Unknown folder/);
@@ -299,7 +300,7 @@ test("two authorized folders sharing one seat suppress anonymous readings withou
 test("an anonymous folder reading names the folder and says the account is unknown", () => {
   const { page, APP } = require("./page.cjs");
   const stub = page();
-  vm.runInNewContext(APP + `\n;globalThis.drawLimits = value => { state = value; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); };`, stub.window);
+  vm.runInNewContext(APP + `\n;globalThis.drawLimits = value => { state = { limitSources: LIMIT_SOURCES, ...value }; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); };`, Object.assign(stub.window, { LIMIT_SOURCES }));
   const seat = hash("codex-folder:first");
   stub.window.drawLimits({ accounts: [{ kind: "codex", label: "first", isDefault: false, seats: [{ seat, folderOnly: true }] }],
     limits: { codex: { kind: "none", windows: [], bySeat: [{ seat, origin: "log", unverified: true, windows: [] }] } } });

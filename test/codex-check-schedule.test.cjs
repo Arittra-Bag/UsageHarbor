@@ -41,7 +41,7 @@ test("saved unknown or missing frequency falls back to auto", () => {
   const code = main.slice(main.indexOf("function readSettings()"), main.indexOf("\nfunction saveSettings("));
   const context = { DEFAULTS: { sources: {}, codexCheckEvery: "auto" }, directory: "/fixture", join, remote: {}, saved: {} };
   context.readFileSync = () => JSON.stringify(context.saved);
-  const readSettings = vm.runInNewContext(code + "\nreadSettings", context);
+  const readSettings = vm.runInNewContext((main.match(/^const (?:RUN_OUT_WARNINGS|ADVICE_LEVELS) = .*;$/gm) ?? []).join("\n") + "\n" + code + "\nreadSettings", context);
   assert.equal(readSettings().codexCheckEvery, "auto");
   context.saved.codexCheckEvery = "invalid";
   assert.equal(readSettings().codexCheckEvery, "auto");
@@ -146,7 +146,7 @@ test("automatic checks arm a deadline relative to an off-grid start", () => {
     setTimeout: (fn, ms) => { scheduled = { fn, ms, unref() { return this; } }; return scheduled; }, clearTimeout() {},
     runCodexCheck: () => { started++; context.codexCheckStartedAt = now; }, runExtraCodexChecks() {} };
   const due = main.slice(main.indexOf("function defaultCodexSeat()"), main.indexOf("\nfunction runExtraCodexChecks()"));
-  const schedule = main.slice(main.indexOf("function scheduleCodexChecks()"), main.indexOf("\n// A symlinked folder"));
+  const schedule = main.slice(main.indexOf("function scheduleCodexChecks("), main.indexOf("\n// A symlinked folder"));
   vm.runInNewContext(due + "\n" + schedule, context);
   context.scheduleCodexChecks();
   assert.equal(scheduled.ms, 300000);
@@ -205,4 +205,33 @@ test("two folders with the same verified seat cannot start checks together", () 
   context.runExtraCodexCheck(folders[0]);
   context.runExtraCodexCheck(folders[1]);
   assert.equal(runs, 1);
+});
+
+test("re-enabled folders use their remembered seat and no-run timers back off", () => {
+  const vm = require("node:vm");
+  const { readFileSync } = require("node:fs");
+  const { resolve, join } = require("node:path");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  let now = Date.parse("2026-12-01T12:00:00Z"), scheduled, runs = 0, allowRun = true;
+  class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
+  const folder = { id: "fixture", source: "codex", path: "/fixture/account", label: "fixture", codexCheck: true };
+  const context = { Date: Clock, resolve, codexTimer: null, codexRun: null, codexCheckStartedAt: null,
+    settings: { codexCheck: false, codexCheckEvery: "auto", alertThresholds: [80], extraFolders: [folder] },
+    ledger: { limits: () => ({ codex: { bySeat: [{ seat: "remembered", windows: [{ usedPercent: 95 }] }] } }), codexUsedRecently: () => false },
+    homes: [], homeSeats: new Map([[folder.path, { seat: "remembered" }]]), extraCodexRuns: new Map(), extraCodexStartedAt: new Map([[folder.id, now]]),
+    codexSeatStartedAt: new Map(), windowOpen: () => true, powerMonitor: { isOnBatteryPower: () => false },
+    codexCheckInterval, codexCheckDelay, codexLatestStart,
+    setTimeout: (fn, ms) => (scheduled = { fn, ms, unref() { return this; } }), clearTimeout() {},
+    runExtraCodexCheck: () => { if (allowRun) { runs++; context.extraCodexStartedAt.set(folder.id, now); context.extraCodexRuns.set(folder.id, {}); } } };
+  vm.runInNewContext(main.slice(main.indexOf("function defaultCodexSeat()"), main.indexOf("\n// A symlinked folder")), context);
+  context.scheduleCodexChecks();
+  assert.equal(scheduled.ms, minutes(5));
+  now += minutes(5); scheduled.fn();
+  assert.equal(runs, 1);
+  context.extraCodexRuns.clear();
+  allowRun = false;
+  context.scheduleCodexChecks();
+  now += minutes(5); scheduled.fn();
+  assert.equal(runs, 1);
+  assert.ok(scheduled.ms >= minutes(5));
 });

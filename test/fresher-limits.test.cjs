@@ -6,6 +6,7 @@ const { join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { openLedger } = require("../desktop/ledger.cjs");
 const { alertsToSend } = require("../desktop/alerts.cjs");
+const { LIMIT_SOURCES } = require("../desktop/sources.cjs");
 
 test("old per-seat windows are shown separately from live limits and alerts", t => {
   const dir = mkdtempSync(join(tmpdir(), "harbor-freshness-"));
@@ -29,7 +30,7 @@ test("the limit card labels an old reading even when no live limit remains", () 
   const vm = require("node:vm");
   const { page, APP } = require("./page.cjs");
   const stub = page();
-  vm.runInNewContext(APP + `\n;globalThis.drawLimits = value => { state = value; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); };`, stub.window);
+  vm.runInNewContext(APP + `\n;globalThis.drawLimits = value => { state = { limitSources: LIMIT_SOURCES, ...value }; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); };`, Object.assign(stub.window, { LIMIT_SOURCES }));
   const observedAt = new Date(Date.now() - 6 * 3600000).toISOString();
   stub.window.drawLimits({ limits: {}, accounts: [], staleLimits: { codex: [{ seat: null, origin: "log", observedAt, windows: ["5 hour"] }] } });
   const nodes = node => [node, ...node.children.flatMap(child => typeof child === "object" ? nodes(child) : [])];
@@ -75,7 +76,7 @@ test("bridge consent exposes sanitized expired windows without changing the ledg
   assert.deepEqual(Array.from(result.claude, row => Array.from(row.windows)), [["5 hour"]]);
   const { page, APP } = require("./page.cjs");
   const stub = page();
-  vm.runInNewContext(APP + `\n;globalThis.drawLimits = value => { state = value; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); };`, stub.window);
+  vm.runInNewContext(APP + `\n;globalThis.drawLimits = value => { state = { limitSources: LIMIT_SOURCES, ...value }; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); };`, Object.assign(stub.window, { LIMIT_SOURCES }));
   stub.window.drawLimits({ limits: {}, accounts: [], staleLimits: result });
   const nodes = node => [node, ...node.children.flatMap(child => typeof child === "object" ? nodes(child) : [])];
   assert.match(nodes(stub.get("limit-list")).map(node => node.textContent).join(" "), /5 hour.*Statusline.*stale/);
@@ -142,7 +143,7 @@ test("limit cards retain their status labels", () => {
   const vm = require("node:vm");
   const { page, APP } = require("./page.cjs");
   const stub = page();
-  vm.runInNewContext(APP + `\n;globalThis.drawLimits = value => { state = value; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); };`, stub.window);
+  vm.runInNewContext(APP + `\n;globalThis.drawLimits = value => { state = { limitSources: LIMIT_SOURCES, ...value }; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); };`, Object.assign(stub.window, { LIMIT_SOURCES }));
   const nodes = node => [node, ...node.children.flatMap(child => typeof child === "object" ? nodes(child) : [])];
   for (const [limit, label] of [
     [{ kind: "none", windows: [] }, "Stale"],

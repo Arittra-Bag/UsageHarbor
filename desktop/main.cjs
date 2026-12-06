@@ -724,6 +724,10 @@ function defaultCodexSeat() {
   return ledger.limits(new Date()).codex?.seat ?? homeSeats.get(homes.find(home => home.kind === "codex" && home.isDefault)?.dir)?.seat;
 }
 
+function folderSeat(folder) {
+  return folder.codexCheckSeat ?? homeSeats.get(resolve(folder.path))?.seat;
+}
+
 function codexCheckDue(lastAt, seat, account, isDefault) {
   if (!lastAt) return true;
   const now = new Date();
@@ -736,16 +740,21 @@ function codexCheckDue(lastAt, seat, account, isDefault) {
 }
 
 function runExtraCodexChecks() {
+  let started = false;
   for (const folder of settings.extraFolders) {
-    const lastAt = codexLatestStart(extraCodexStartedAt.get(folder.id), folder.codexCheckSeat ?? homeSeats.get(resolve(folder.path))?.seat, codexSeatStartedAt);
-    if (folder.source === "codex" && folder.codexCheck === true && codexCheckDue(lastAt, folder.codexCheckSeat, folder.label, false)) {
+    const seat = folderSeat(folder);
+    const lastAt = codexLatestStart(extraCodexStartedAt.get(folder.id), seat, codexSeatStartedAt);
+    if (folder.source === "codex" && folder.codexCheck === true && codexCheckDue(lastAt, seat, folder.label, false)) {
+      const running = extraCodexRuns.has(folder.id);
       runExtraCodexCheck(folder);
+      started ||= !running && extraCodexRuns.has(folder.id);
     }
   }
+  return started;
 }
 
 // Arm one timer for the earliest account deadline; changes to usage, settings or power re-arm it.
-function scheduleCodexChecks() {
+function scheduleCodexChecks(minDelay = 0) {
   clearTimeout(codexTimer);
   codexTimer = null;
   if (!windowOpen() || !ledger || !settings) return;
@@ -762,17 +771,18 @@ function scheduleCodexChecks() {
   if (settings.codexCheck && !codexRun) delays.push(delay(codexCheckStartedAt, defaultCodexSeat(), null, true));
   for (const folder of settings.extraFolders) {
     if (folder.source === "codex" && folder.codexCheck === true && !folder.codexCheckBlocked && !extraCodexRuns.has(folder.id)) {
-      delays.push(delay(extraCodexStartedAt.get(folder.id), folder.codexCheckSeat ?? homeSeats.get(resolve(folder.path))?.seat, folder.label, false));
+      delays.push(delay(extraCodexStartedAt.get(folder.id), folderSeat(folder), folder.label, false));
     }
   }
   if (!delays.length) return;
   codexTimer = setTimeout(() => {
     codexTimer = null;
     if (!windowOpen()) return;
+    const wasRunning = Boolean(codexRun);
     if (settings.codexCheck && codexCheckDue(codexLatestStart(codexCheckStartedAt, defaultCodexSeat(), codexSeatStartedAt), defaultCodexSeat(), null, true)) void runCodexCheck();
-    runExtraCodexChecks();
-    scheduleCodexChecks();
-  }, Math.max(1, Math.min(...delays))).unref();
+    const started = runExtraCodexChecks() || (!wasRunning && Boolean(codexRun));
+    scheduleCodexChecks(started ? 0 : 300000);
+  }, Math.max(1, typeof minDelay === "number" ? minDelay : 0, Math.min(...delays))).unref();
 }
 
 // A symlinked folder and its target are one folder.
