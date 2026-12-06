@@ -3,8 +3,8 @@
 // test drives the code the window runs. Nodes keep what is set on them and draw nothing. The smoke test covers the look.
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
-const { LIMIT_SOURCES } = require("../desktop/sources.cjs");
-const { SUBSCRIPTION_SOURCES } = require("../desktop/subscription-sources.cjs");
+const { SOURCES, LIMIT_SOURCES } = require("../desktop/sources.cjs");
+const SUBSCRIPTION_SOURCES = Object.fromEntries(SOURCES.filter(source => source.subscriptionProvider).map(source => [source.subscriptionProvider, source.id]));
 
 // app.js with the names the tests read or set handed out on globalThis.app. A test runs it against page().window.
 const APP = readFileSync(join(__dirname, "..", "desktop", "limit-pace.js"), "utf8") + "\n"

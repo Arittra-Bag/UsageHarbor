@@ -4,8 +4,8 @@
 // process and the window cannot disagree. prefix: how the source's saved read positions start, so a clean read can
 // forget them. folders: the person can add a second folder for it, for a second account.
 const SOURCES = [
-  { id: 'claude-code', name: 'Claude Code', prefix: 'claude:', folders: true },
-  { id: 'codex', name: 'Codex', prefix: 'codex:', folders: true },
+  { id: 'claude-code', name: 'Claude Code', prefix: 'claude:', folders: true, subscriptionProvider: 'anthropic' },
+  { id: 'codex', name: 'Codex', prefix: 'codex:', folders: true, subscriptionProvider: 'openai' },
   { id: 'opencode', name: 'OpenCode', prefix: 'opencode:' },
   { id: 'gemini', name: 'Gemini CLI', prefix: 'gemini:', folders: true },
   { id: 'copilot', name: 'Copilot CLI', prefix: 'copilot:', folders: true },
