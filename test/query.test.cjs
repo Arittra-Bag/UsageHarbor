@@ -228,3 +228,22 @@ test("table costs use the existing currency format", t => {
     assert.doesNotMatch(result.stdout, /0\.123456/);
   }
 });
+
+
+test("maximum until excludes the next local year in a positive offset", t => {
+  const { dir } = fixture(t);
+  const db = track(t, new DatabaseSync(join(dir, "usage.sqlite")));
+  const insert = db.prepare("INSERT INTO calls (source, at, endpoint, status, session, model, input, cost) VALUES ('codex', ?, 'codex', 200, ?, ?, 1, 1)");
+  insert.run("9999-12-30T09:00:00.000Z", "last-valid", "last-valid");
+  insert.run("9999-12-31T23:59:59.999Z", "next-year", "next-year");
+  close(t, db);
+  const env = { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, USAGE_HARBOR_DATA: dir, TZ: "Pacific/Kiritimati", NODE_NO_WARNINGS: "1" };
+  for (const until of ["9999-12-30", "9999-12-31"]) {
+    const result = spawnSync(process.execPath, [cli, "daily", "--json", "--until", until], { encoding: "utf8", env });
+    assert.equal(result.status, 0, result.stderr);
+    assert.deepEqual(JSON.parse(result.stdout).map(row => row.model), ["model-a", "last-valid"]);
+  }
+  const since = spawnSync(process.execPath, [cli, "daily", "--json", "--since", "9999-12-31"], { encoding: "utf8", env });
+  assert.equal(since.status, 0, since.stderr);
+  assert.deepEqual(JSON.parse(since.stdout).map(row => row.model), ["next-year"]);
+});

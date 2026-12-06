@@ -33,7 +33,9 @@ function* selected(db, { since, until, tool } = {}) {
     .iterate(tool ?? null, tool ?? null, from, from, to, to);
   for (const row of rows) {
     const day = localDay(row.at);
-    if ((!since || day >= since) && (!until || day <= until)) {
+    // Five-digit local years sort before four-digit years as strings.
+    const afterMaxYear = /^\d{5,}-/.test(day);
+    if ((!since || afterMaxYear || day >= since) && (!until || (!afterMaxYear && day <= until))) {
       validateRow(row);
       yield row;
     }
