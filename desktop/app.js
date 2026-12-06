@@ -2018,7 +2018,6 @@ function renderAccounts() {
   text("codex-check-auto", autoMinutes ? `Auto (now: every ${autoMinutes} minutes)` : "Auto (5 to 60 minutes, faster near the limit)");
   const checksOn = Boolean(check.enabled) || accounts.some(a => a.kind === "codex" && a.codexCheck);
   get("codex-check-every").disabled = !checksOn;
-  get("codex-check-default").disabled = !checksOn;
   get("codex-check-now").disabled = !check.enabled;
   let checkState = "Off. Codex limits come from its logs.";
   if (check.enabled && check.error) checkState = CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"];
@@ -2515,7 +2514,6 @@ get("switch-copy").addEventListener("click", async event => {
 get("codex-check").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheck", event.target.checked),
   event.target.checked ? "The Codex check is on." : "The Codex check is off."));
 get("codex-check-every").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheckEvery", event.target.value)));
-get("codex-check-default").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("codexCheckEvery", "auto")));
 get("codex-check-now").addEventListener("click", event => void act(event.currentTarget, async () => {
   const check = await harbor.checkCodexNow();
   say(check?.throttledUntil ? `Please wait until ${new Date(check.throttledUntil).toLocaleTimeString()} to check again.`

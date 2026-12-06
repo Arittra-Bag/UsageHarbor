@@ -280,13 +280,11 @@ test("renderAccounts disables frequency controls while account checks are off", 
   stub.window.app.state = { accounts: [], sources: [], settings: { codexCheckEvery: "auto" }, codexCheck: { enabled: false, autoIntervalMs: null } };
   stub.window.app.render();
   assert.equal(stub.get("codex-check-every").disabled, true);
-  assert.equal(stub.get("codex-check-default").disabled, true);
   assert.equal(stub.get("codex-check-now").disabled, true);
 
   stub.window.app.state = { accounts: [], sources: [], settings: { codexCheckEvery: "auto" }, codexCheck: { enabled: true, autoIntervalMs: minutes(15) } };
   stub.window.app.render();
   assert.equal(stub.get("codex-check-every").disabled, false);
-  assert.equal(stub.get("codex-check-default").disabled, false);
   assert.equal(stub.get("codex-check-now").disabled, false);
 
   stub.window.app.state = {
@@ -295,6 +293,5 @@ test("renderAccounts disables frequency controls while account checks are off", 
   };
   stub.window.app.render();
   assert.equal(stub.get("codex-check-every").disabled, false);
-  assert.equal(stub.get("codex-check-default").disabled, false);
   assert.equal(stub.get("codex-check-now").disabled, true);
 });
