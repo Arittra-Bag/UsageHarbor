@@ -1257,6 +1257,11 @@ function openLedger(filename) {
         readings: plannerReadings(since, every),
       };
     },
+    codexUsedRecently(seat, account, isDefault, now = new Date()) {
+      return Boolean(db.prepare(`SELECT 1 FROM calls WHERE source = 'codex' AND at > ? AND at <= ? AND ${HAS_USAGE}
+        AND (seat = ? OR (seat IS NULL AND account IS ?)) LIMIT 1`)
+        .get(iso(now.getTime() - 3600000), iso(now.getTime()), seat, isDefault ? null : account));
+    },
     // Old readings are shown separately and never enter the live limits used by alerts and forecasts.
     staleLimits(now = new Date()) {
       const nowMs = now.getTime();

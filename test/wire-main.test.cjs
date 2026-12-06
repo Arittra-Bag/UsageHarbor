@@ -457,6 +457,16 @@ test("the main process wiring", async t => {
     assert.deepEqual(opened, [latestRelease.download, latestRelease.url]);
   });
 
+  await t.test("Codex check frequency accepts and saves only named choices", async () => {
+    assert.equal((await call("state", 30)).settings.codexCheckEvery, "auto");
+    for (const choice of ["15min", "hour", "auto"]) {
+      await call("set-setting", "codexCheckEvery", choice);
+      assert.equal((await call("state", 30)).settings.codexCheckEvery, choice);
+      assert.equal(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).codexCheckEvery, choice);
+    }
+    await assert.rejects(call("set-setting", "codexCheckEvery", "5min"), /Unknown Codex check interval/);
+  });
+
   await t.test("the Codex check is off until the setting turns it on", async () => {
     assert.deepEqual(state.codexCheck, { enabled: false, lastAt: null, error: null });
     await assert.rejects(call("check-codex-now"), /Turn on the Codex check/);

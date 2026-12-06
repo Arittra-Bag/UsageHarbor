@@ -2013,6 +2013,7 @@ function renderAccounts() {
     || (state.sources ?? []).some(s => s.id === "codex" && s.found);
   get("codex-check-rows").hidden = !hasCodex && !check.enabled;
   get("codex-check").checked = !!check.enabled;
+  get("codex-check-every").value = state.settings?.codexCheckEvery ?? "auto";
   get("codex-check-now").disabled = !check.enabled;
   let checkState = "Off. Codex limits come from its logs.";
   if (check.enabled && check.error) checkState = CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"];
@@ -2508,6 +2509,8 @@ get("switch-copy").addEventListener("click", async event => {
 });
 get("codex-check").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheck", event.target.checked),
   event.target.checked ? "The Codex check is on." : "The Codex check is off."));
+get("codex-check-every").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheckEvery", event.target.value)));
+get("codex-check-default").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("codexCheckEvery", "auto")));
 get("codex-check-now").addEventListener("click", event => void act(event.currentTarget, async () => {
   const check = await harbor.checkCodexNow();
   say(check?.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"] : "Codex limits updated.", !!check?.error);

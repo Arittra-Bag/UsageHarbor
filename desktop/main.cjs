@@ -19,6 +19,7 @@ const { runImport } = require("./importers/host.cjs");
 const { findHomes, dataDir, readClaudeAccount } = require("./accounts.cjs");
 const { readClaudeCache, readClaudeAppHistory } = require("./claude-cache.cjs");
 const { checkCodex } = require("./codex-check.cjs");
+const { codexCheckInterval } = require("./codex-check-schedule.cjs");
 const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
@@ -39,7 +40,7 @@ const UPDATES_EVERY = 3600000;
 // A launch, a wake from sleep and a return to the window check sooner, so a new release shows up soon after.
 const UPDATES_SOON = 600000;
 const CLAUDE_LIMITS_EVERY = 300000;
-const CODEX_CHECK_EVERY = 900000;
+const CODEX_CHECK_EVERY = 300000;
 const PLAN_DAYS = 30;
 const RELEASES = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
 // The fit survey is a GitHub issue form. The app only opens it in the browser and sends nothing itself.
@@ -67,7 +68,7 @@ const loginItemSupported = (process.platform === "darwin" || process.platform ==
 const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, trayTitleMode: null, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
-  codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {},
+  codexCheck: false, codexCheckEvery: "auto", firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {},
   pricedBy: null, syncFolder: null, deviceId: null };
 const THEMES = ["system", "light", "dark"];
 const TRAY_MODES = ["cost", "limit", "both", "off"];
@@ -132,7 +133,8 @@ function readSettings() {
     const servers = (Array.isArray(saved.servers) ? saved.servers : []).filter(server => {
       try { return server.id === remote.hostId(remote.checkHost(server.host)); } catch { return false; }
     });
-    return { ...DEFAULTS, ...saved, sources: { ...DEFAULTS.sources, ...saved.sources }, servers };
+    return { ...DEFAULTS, ...saved, codexCheckEvery: ["auto", "15min", "hour"].includes(saved.codexCheckEvery) ? saved.codexCheckEvery : "auto",
+      sources: { ...DEFAULTS.sources, ...saved.sources }, servers };
   } catch {
     // A missing or damaged settings file falls back to the defaults instead of stopping the app.
     return { ...DEFAULTS };
@@ -700,10 +702,21 @@ function revokeExtraCodexCheck(folder) {
   if (!(own || other) || !ledger.rebindCodexCheck(seat, folder.label, other?.label, Boolean(own))) ledger.revokeCodexCheck(seat);
 }
 
+function codexCheckDue(lastAt, seat, account, isDefault) {
+  if (!lastAt) return true;
+  const now = new Date();
+  const limits = ledger.limits(now).codex;
+  const reading = isDefault ? limits : limits?.bySeat?.find(item => item.seat === seat);
+  const recent = ledger.codexUsedRecently(seat ?? null, account ?? null, isDefault, now);
+  const interval = codexCheckInterval(settings.codexCheckEvery, reading?.windows ?? [], recent,
+    settings.alertThresholds?.[0] ?? 80, powerMonitor?.isOnBatteryPower?.() ?? false);
+  return now.getTime() - Date.parse(lastAt) >= interval;
+}
+
 function runExtraCodexChecks() {
   for (const folder of settings.extraFolders) {
     const lastAt = extraCodexStatus.get(folder.id)?.lastAt;
-    if (folder.source === "codex" && folder.codexCheck === true && (!lastAt || Date.now() - Date.parse(lastAt) >= CODEX_CHECK_EVERY)) {
+    if (folder.source === "codex" && folder.codexCheck === true && codexCheckDue(lastAt, folder.codexCheckSeat, folder.label, false)) {
       runExtraCodexCheck(folder);
     }
   }
@@ -812,7 +825,7 @@ function showWindow() {
   });
   window.loadFile(index);
   readClaudeLimits();
-  if (!codexCheck.lastAt || Date.now() - Date.parse(codexCheck.lastAt) >= CODEX_CHECK_EVERY) void runCodexCheck();
+  if (codexCheckDue(codexCheck.lastAt, ledger.limits(new Date()).codex?.seat, null, true)) void runCodexCheck();
   runExtraCodexChecks();
 }
 
@@ -964,7 +977,7 @@ function state(range) {
       trayTitleMode: settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off"), autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
       alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
-      theme: settings.theme, syncFolder: settings.syncFolder,
+      theme: settings.theme, syncFolder: settings.syncFolder, codexCheckEvery: settings.codexCheckEvery,
     },
     sync: syncStatus,
     issue: ledgerIssue || importError,
@@ -983,6 +996,11 @@ function setSetting(name, value) {
     saveSettings({ trayTitleMode: value, trayTitle: value !== "off" });
     notify();
     return refreshSummary();
+  }
+  if (name === "codexCheckEvery") {
+    if (!["auto", "15min", "hour"].includes(value)) throw new Error("Unknown Codex check interval.");
+    saveSettings({ codexCheckEvery: value });
+    return notify();
   }
   if (typeof value !== "boolean") throw new Error("Unknown setting.");
   if (name.startsWith("source:")) {
@@ -1392,7 +1410,10 @@ async function initialize() {
   void importNow();
   syncServers();
   setInterval(readClaudeLimits, CLAUDE_LIMITS_EVERY).unref();
-  setInterval(() => { if (windowOpen()) { void runCodexCheck(); runExtraCodexChecks(); } }, CODEX_CHECK_EVERY).unref();
+  setInterval(() => { if (windowOpen()) {
+    if (codexCheckDue(codexCheck.lastAt, ledger.limits(new Date()).codex?.seat, null, true)) void runCodexCheck();
+    runExtraCodexChecks();
+  } }, CODEX_CHECK_EVERY).unref();
   setInterval(importChanged, QUICK_EVERY).unref();
   // Servers are asked for new logs on the same 10 minutes, and each sync that brought files starts a read itself.
   setInterval(() => { void importNow(); syncServers(); }, FULL_EVERY).unref();
