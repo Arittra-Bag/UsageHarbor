@@ -1641,9 +1641,10 @@ function otherToolCard(item) {
 function logAdviceCard(finding) {
   const card = el("section", "card");
   const title = finding.kind === "tiny-output" ? "Higher-priced model calls with tiny output" : "Low measured cache reuse";
+  const thresholds = finding.thresholds ?? { output: 32, inputPrice: 5, minimums: [1024], reuse: 0.5 };
   const detail = finding.kind === "tiny-output"
-    ? `Output was 1 to ${count(finding.thresholds.output)} tokens and the model input price was at least ${money(finding.thresholds.inputPrice)} per million tokens.`
-    : `Applicable cache minimums were ${finding.thresholds.minimums.map(count).join(", ")} input tokens excluding cache writes, with measured cache read below ${percent(finding.thresholds.reuse)}.`;
+    ? `Output was 1 to ${count(thresholds.output)} tokens and the model input price was at least ${money(thresholds.inputPrice)} per million tokens.`
+    : `Applicable cache minimums were ${thresholds.minimums.map(count).join(", ")} input tokens excluding cache writes, with measured cache read below ${percent(thresholds.reuse)}.`;
   let cost = "Cost unavailable.";
   if (finding.cost != null) {
     const label = finding.unpriced ? "Known cost" : "Cost";

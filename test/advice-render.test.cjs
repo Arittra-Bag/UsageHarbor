@@ -11,7 +11,7 @@ test("advice cards retain cost labels, text safety and session actions", () => {
   let opened;
   stub.window.app.onSession(session => { opened = session; });
   const session = { id: "fixture", source: "tool", folder: "<fixture>" };
-  const make = (cost, unpriced) => stub.window.app.card({ kind: "tiny-output", count: 1, cost, unpriced, sessions: [session], thresholds: { output: 32, inputPrice: 5 } });
+  const make = (cost, unpriced) => stub.window.app.card({ kind: "tiny-output", count: 1, cost, unpriced, sessions: [session] });
   const unavailable = make(null, true);
   assert.equal(unavailable.children[2].textContent, "Cost unavailable.");
   assert.equal(make(1, false).children[2].textContent, "Cost: $1.00.");
