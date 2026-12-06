@@ -209,3 +209,16 @@ test("an incident banner appears even without a limit reading", () => {
   run();
   assert.equal(node.hidden, true);
 });
+
+
+test("incident banner uses the shared limit mapping after provider summary integration", () => {
+  const vm = require("node:vm");
+  const source = require("node:fs").readFileSync(require.resolve("../desktop/app.js"), "utf8");
+  const render = source.match(/function renderProviderStatus\(\) \{[\s\S]*?\n\}/)[0];
+  const node = { hidden: true, textContent: "" };
+  const context = { state: { providerStatus: { claude: true } },
+    limitTools: () => [["claude", "claude-code", "Claude Code"]], get: () => node };
+  vm.runInNewContext(`${render}; renderProviderStatus()`, context);
+  assert.equal(node.hidden, false);
+  assert.match(node.textContent, /Claude Code/);
+});

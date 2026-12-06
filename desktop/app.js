@@ -412,7 +412,8 @@ function planRatio(ratio) {
 const LIMIT_TOOLS = [["claude", "claude-code", "Claude Code"], ["codex", "codex", "Codex"], ["copilot", "copilot", "Copilot CLI"]];
 
 function renderProviderStatus() {
-  const incidents = LIMIT_TOOLS.filter(([key]) => state.providerStatus?.[key] === true).map(([, , name]) => name);
+  const tools = typeof limitTools === "function" ? limitTools() : LIMIT_TOOLS;
+  const incidents = tools.filter(([key]) => state.providerStatus?.[key] === true).map(([, , name]) => name);
   const banner = get("provider-status-banner");
   banner.hidden = incidents.length === 0;
   banner.textContent = incidents.length ? `Service incident: ${incidents.join(", ")}` : "";
