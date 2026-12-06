@@ -15,6 +15,7 @@ contextBridge.exposeInMainWorld("harbor", {
   exportCsv: () => ipcRenderer.invoke("harbor:export-csv"),
   showDataFolder: () => ipcRenderer.invoke("harbor:show-data-folder"),
   setStatusline: (on, folderId) => ipcRenderer.invoke("harbor:set-statusline", on, folderId),
+  setCodexFolderCheck: (on, folderId) => ipcRenderer.invoke("harbor:set-codex-folder-check", on, folderId),
   addFolder: (source, label) => ipcRenderer.invoke("harbor:add-folder", source, label),
   addHome: (tool, id) => ipcRenderer.invoke("harbor:add-home", tool, id),
   removeFolder: id => ipcRenderer.invoke("harbor:remove-folder", id),

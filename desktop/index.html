@@ -357,7 +357,8 @@
             <div><h2 id="accounts-title">Accounts</h2><p class="note">Each Claude Code and Codex folder on this computer and the account it is signed in to. The email shows only here.</p></div>
             <ul class="list" id="account-list"></ul>
             <div class="rows" id="codex-check-rows">
-              <label class="line"><span>Codex check<span class="note block">Opt-in. Runs your own Codex about every 15 minutes while this window is open and asks it for your plan limits.</span></span><input type="checkbox" role="switch" id="codex-check"></label>
+              <label class="line"><span>Codex check<span class="note block">Opt-in. Runs your own Codex while this window is open and asks it for your plan limits.</span></span><input type="checkbox" role="switch" id="codex-check"></label>
+              <div class="line"><label for="codex-check-every">Check frequency</label><span class="select"><select id="codex-check-every"><option value="auto" id="codex-check-auto">Auto (5 to 60 minutes, faster near the limit)</option><option value="15min">Every 15 minutes</option><option value="hour">Every hour</option></select></span></div>
               <div class="line"><span class="note" id="codex-check-state" role="status"></span><button type="button" class="btn" id="codex-check-now">Check now</button></div>
             </div>
           </section>
