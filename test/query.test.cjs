@@ -272,3 +272,19 @@ test("CLI data directory is reusable without running a command", t => {
   assert.equal(result.stdout, dir);
   assert.equal(result.stderr, "");
 });
+
+test("CLI prints usage for help and no arguments, and points unknown commands to --help", t => {
+  const { dir } = fixture(t);
+  for (const args of [[], ["--help"], ["-h"], ["help"]]) {
+    const result = run(dir, args);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(result.stderr, "");
+    for (const token of ["daily", "monthly", "session", "limits", "--json", "--since YYYY-MM-DD", "--until YYYY-MM-DD", "--tool <id>", "USAGE_HARBOR_DATA"]) {
+      assert.ok(result.stdout.includes(token), `Missing ${token} for args ${JSON.stringify(args)}`);
+    }
+  }
+  const bad = run(dir, ["bogus"]);
+  assert.equal(bad.status, 2);
+  assert.match(bad.stderr, /Unknown command\./);
+  assert.match(bad.stderr, /--help/);
+});

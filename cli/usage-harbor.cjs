@@ -30,10 +30,36 @@ function dataDirectory() {
   if (process.platform === "win32") return join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "Usage Harbor");
   return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "Usage Harbor");
 }
+function usage() {
+  return [
+    "Usage: usage-harbor <command> [options]",
+    "",
+    "Commands:",
+    "  daily      Daily token and cost totals",
+    "  monthly    Monthly token and cost totals",
+    "  session    Session totals",
+    "  limits     Latest stored plan limit readings",
+    "  help       Show this help text",
+    "",
+    "Options:",
+    "  --json                 Print JSON output",
+    "  --since YYYY-MM-DD     Include local dates from this date",
+    "  --until YYYY-MM-DD     Include local dates through this date",
+    "  --tool <id>            Filter by source id",
+    "  --help, -h             Show this help text",
+    "",
+    "Environment:",
+    "  USAGE_HARBOR_DATA      Override the ledger data folder",
+  ].join("\n");
+}
 function main(args) {
   const commands = { daily: query.daily, monthly: query.monthly, session: query.sessions, limits: query.limits };
   const command = args.shift();
-  if (!Object.hasOwn(commands, command)) throw new TypeError("Unknown command.");
+  if (!command || command === "--help" || command === "-h" || command === "help") {
+    console.log(usage());
+    return;
+  }
+  if (!Object.hasOwn(commands, command)) throw new TypeError("Unknown command. Run with --help to see usage.");
   const { options, seen } = parseOptions(args);
   const db = query.open(dataDirectory());
   try {
