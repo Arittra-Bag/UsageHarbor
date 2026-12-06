@@ -23,9 +23,9 @@ function findCli({ configured = "", env = process.env, platform = process.platfo
   if (fromPath) return fromPath;
   let prefix;
   try {
-    prefix = npmPrefix ? npmPrefix() : platform === "win32"
-      ? execFileSync("cmd.exe", ["/d", "/s", "/c", "npm config get prefix"], { encoding: "utf8", timeout: 3000, env, windowsHide: true }).trim()
-      : execFileSync("npm", ["config", "get", "prefix"], { encoding: "utf8", timeout: 3000, env }).trim();
+    if (npmPrefix) prefix = npmPrefix();
+    else if (platform === "win32") prefix = execFileSync("cmd.exe", ["/d", "/s", "/c", "npm config get prefix"], { encoding: "utf8", timeout: 3000, env, windowsHide: true }).trim();
+    else prefix = execFileSync("npm", ["config", "get", "prefix"], { encoding: "utf8", timeout: 3000, env }).trim();
   } catch { prefix = ""; }
   return inDirs([prefix && (platform === "win32" ? prefix : paths.join(prefix, "bin")), paths.join(env.SCOOP || paths.join(home, "scoop"), "shims"), ...brewDirs, paths.join(home, ".local", "bin")]);
 }
