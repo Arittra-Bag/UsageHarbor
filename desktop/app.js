@@ -1102,7 +1102,7 @@ async function showProject(name) {
     const branches = planCard("Branch costs, last 30 days", (plan.branches ?? []).map(branch => {
       const cost = branch.cost == null ? "Price unavailable" : money(branch.cost);
       const missing = branch.unpriced && branch.cost != null ? ` · ${plural(branch.unpriced, "call has", "calls have")} no price` : "";
-      return `${branch.branch || "No branch"}: ${cost}${missing}`;
+      return `${branch.grouped ? "Other branches (grouped)" : branch.branch || "No branch"}: ${cost}${missing}`;
     }));
     branches.className = "branch-cost-card";
     get("sheet-body").replaceChildren(

@@ -1196,9 +1196,9 @@ function openLedger(filename) {
         WHERE project = ? AND at >= ? AND at <= ? AND ${HAS_USAGE}
         GROUP BY branch ORDER BY cost DESC, branch`).all(project, since, until);
       if (rows.length <= 7) return rows;
-      const other = rows.slice(6).reduce((sum, row) => ({ branch: "Other",
+      const other = rows.slice(6).reduce((sum, row) => ({ branch: "Other", grouped: true,
         cost: row.cost == null ? sum.cost : (sum.cost ?? 0) + row.cost, unpriced: sum.unpriced + row.unpriced }),
-      { branch: "Other", cost: null, unpriced: 0 });
+      { branch: "Other", grouped: true, cost: null, unpriced: 0 });
       return [...rows.slice(0, 6), other];
     },
     // Rows this connection has written, deleted or changed since it opened. Every write goes through it, so a reader can

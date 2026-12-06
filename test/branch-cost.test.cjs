@@ -90,13 +90,33 @@ test("long branch lists group the remainder without losing costs or unpriced cal
   const rows = ledger.branchCosts("app", "2026-11-30T00:00:00.000Z", "2026-12-01T00:00:00.000Z").map(row => ({ ...row }));
   assert.equal(rows.length, 7);
   assert.deepEqual(rows.slice(0, 6).map(row => row.branch), Array.from({ length: 6 }, (_, i) => `branch-${i}`));
-  assert.deepEqual(rows[6], { branch: "Other", cost: 2, unpriced: 1 });
+  assert.deepEqual(rows[6], { branch: "Other", grouped: true, cost: 2, unpriced: 1 });
   assert.equal(rows.reduce((sum, row) => sum + (row.cost ?? 0), 0), 35);
   ledger.insert(Array.from({ length: 8 }, (_, i) => ({ source: "gemini", extId: `unknown-${i}`, at, project: "unknown",
     branch: `branch-${i}`, input: 1 })));
   const unknown = ledger.branchCosts("unknown", "2026-11-30T00:00:00.000Z", "2026-12-01T00:00:00.000Z");
-  assert.deepEqual({ ...unknown[6] }, { branch: "Other", cost: null, unpriced: 2 });
+  assert.deepEqual({ ...unknown[6] }, { branch: "Other", grouped: true, cost: null, unpriced: 2 });
   ledger.insert(Array.from({ length: 7 }, (_, i) => ({ source: "gemini", extId: `small-${i}`, at, project: "small",
     branch: `branch-${i}`, input: 1, knownCost: 1 })));
   assert.equal(ledger.branchCosts("small", "2026-11-30T00:00:00.000Z", "2026-12-01T00:00:00.000Z")[6].branch, "branch-6");
+});
+
+test("a branch named Other stays distinct from the grouped remainder", async t => {
+  const home = mkdtempSync(join(tmpdir(), "harbor-branch-other-"));
+  const ledger = openLedger(join(home, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(home, { recursive: true, force: true }); });
+  ledger.insert(Array.from({ length: 8 }, (_, i) => ({ source: "gemini", extId: `row-${i}`, at, project: "app",
+    branch: i === 0 ? "Other" : `branch-${i}`, input: 1, knownCost: 8 - i })));
+  const branches = ledger.branchCosts("app", "2026-11-30T00:00:00.000Z", "2026-12-01T00:00:00.000Z");
+  assert.equal(branches[0].branch, "Other");
+  assert.equal(branches[0].grouped, undefined);
+  assert.equal(branches[6].grouped, true);
+  const stub = page();
+  stub.harbor.projectPlan = async () => ({ branches });
+  vm.runInNewContext(APP + "\n;globalThis.app.showProject = showProject;", stub.window);
+  await stub.window.app.showProject("app");
+  const textOf = node => [node.textContent || "", ...(node.children ?? []).map(textOf)].join(" ");
+  const text = textOf(stub.get("sheet-body"));
+  assert.match(text, /Other: \$8\.00/);
+  assert.match(text, /Other branches \(grouped\): \$3\.00/);
 });
