@@ -5,6 +5,7 @@ const vm = require("node:vm");
 const http = require("node:http");
 const phone = require("../desktop/phone.cjs");
 const query = require("../desktop/query.cjs");
+const { runPhoneScript, settle } = require("./phone-test-helper.cjs");
 
 test("phone page selects current periods and omits private limit fields", () => {
   const originalMonthly = query.monthly, originalLimits = query.limits;
@@ -27,11 +28,10 @@ test("phone page renders untrusted values as text in three sections", async t =>
   const get = path => new Promise((resolve, reject) => http.get(`http://127.0.0.1:${running.server.address().port}${path}?token=${running.token}`, res => { let body = ""; res.on("data", c => body += c); res.on("end", () => resolve(body)); }).on("error", reject));
   const html = await get("/");
   for (const id of ["limits", "today", "monthly"]) assert.match(html, new RegExp(`id="${id}"`));
-  const nodes = Object.fromEntries(["limits", "today", "monthly"].map(id => [id, { textContent: "" }]));
   const script = await get("/phone.js");
   const payload = { limits: [{ provider: "<img src=x onerror=alert(1)>" }], today: [{ tool: "today" }], monthly: [{ tool: "month" }] };
-  vm.runInNewContext(script, { fetch: async () => ({ ok: true, json: async () => payload }), location: { search: "?token=test" }, document: { getElementById: id => nodes[id] } });
-  await new Promise(resolve => setImmediate(resolve));
+  const { nodes } = runPhoneScript(vm, script, payload);
+  await settle();
   assert.match(nodes.limits.textContent, /<img/);
   assert.match(nodes.today.textContent, /today/);
   assert.match(nodes.monthly.textContent, /month/);
@@ -65,12 +65,87 @@ test("phone limits retain snapshot, unlimited and estimate meaning", async t => 
   const running = await phone.start({ data: () => payload });
   t.after(() => new Promise(resolve => running.server.close(resolve)));
   const script = await new Promise((resolve, reject) => http.get(`http://127.0.0.1:${running.server.address().port}/phone.js?token=${running.token}`, res => { let body = ""; res.on("data", c => body += c); res.on("end", () => resolve(body)); }).on("error", reject));
-  const nodes = Object.fromEntries(["limits", "today", "monthly"].map(id => [id, { textContent: "" }]));
-  vm.runInNewContext(script, { fetch: async () => ({ ok: true, json: async () => payload }), location: { search: "?token=test" }, document: { getElementById: id => nodes[id] } });
-  await new Promise(resolve => setImmediate(resolve));
+  const { nodes } = runPhoneScript(vm, script, payload);
+  await settle();
   assert.match(nodes.limits.textContent, /snapshot.*more.*used since/i);
   assert.match(nodes.limits.textContent, /unlimited/i);
   assert.match(nodes.limits.textContent, /estimated/i);
   assert.match(nodes.limits.textContent, /1\.5/);
   assert.match(nodes.limits.textContent, /3 calls/i);
+});
+
+test("phone switch waits for a network and never asks main to share on none", () => {
+  const { page, APP } = require("./page.cjs");
+  const stub = page();
+  stub.window.phoneQr = require("../desktop/phone-qr.js").phoneQr;
+  vm.runInNewContext(APP, stub.window, { filename: "app.js" });
+  const network = { name: "en0", address: "192.168.1.3", netmask: "255.255.255.0" };
+  stub.window.app.state = { settings: {}, phoneInterfaces: [network], phone: null };
+  stub.window.app.renderSettings();
+  const toggle = stub.get("phone-view"), picker = stub.get("phone-interface");
+  assert.equal(toggle.disabled, true);
+  assert.equal(stub.get("phone-link").textContent, "Choose a network first.");
+  picker.value = JSON.stringify([network.name, network.address, network.netmask]);
+  for (const listener of picker.listeners.change) listener({ target: picker });
+  assert.equal(toggle.disabled, false);
+  assert.equal(stub.get("phone-link").textContent, "Phone view is off.");
+  // While sharing, the switch stays live so it can be turned off, and the picker is locked.
+  stub.window.app.state = { settings: {}, phoneInterfaces: [network], phone: { url: "http://192.168.1.3:1/?token=x" } };
+  stub.window.app.renderSettings();
+  assert.equal(toggle.disabled, false);
+  assert.equal(picker.disabled, true);
+  const html = require("node:fs").readFileSync(require("node:path").join(__dirname, "../desktop/index.html"), "utf8");
+  assert.match(html, /<span class="select"><select id="phone-interface">/);
+  assert.match(html, /id="phone-view"[^>]*\bdisabled\b/);
+});
+
+test("phone page draws cards, labelled bars and large totals in the app colours, and refreshes", async t => {
+  const fs = require("node:fs"), path = require("node:path");
+  const running = await phone.start({ data: () => ({}) });
+  t.after(() => new Promise(resolve => running.server.close(resolve)));
+  const get = file => new Promise((resolve, reject) => http.get(`http://127.0.0.1:${running.server.address().port}${file}?token=${running.token}`, res => { let body = ""; res.on("data", c => body += c); res.on("end", () => resolve(body)); }).on("error", reject));
+  const [html, css, script] = await Promise.all(["/", "/phone.css", "/phone.js"].map(get));
+  assert.equal(html.match(/<section class="card"/g).length, 3);
+  assert.match(html, /id="updated"/);
+  assert.match(html, /name="viewport" content="width=device-width/);
+  // No external assets: nothing loads from another origin.
+  for (const body of [html, css, script]) assert.doesNotMatch(body, /https?:|url\(|@import/);
+  // Every colour is one the app itself uses, in both schemes.
+  const app = fs.readFileSync(path.join(__dirname, "../desktop/app.css"), "utf8");
+  assert.match(css, /prefers-color-scheme: dark/);
+  for (const [, name, value] of css.matchAll(/(--[a-z]+):(#[0-9A-F]{6})/g)) assert.ok(app.includes(`${name}: ${value}`), `${name} ${value}`);
+
+  const payload = {
+    limits: [{ provider: "sample", window: "five hour", kind: "actual", usedPercent: 82, resetsAt: "2026-06-15T15:00:00Z" }],
+    today: [{ month: "2026-06", tool: "codex", cost: 1.25, tokens: 1200, unpriced: 2, partial: true, missingInput: 1 }],
+    monthly: [{ month: "2026-06", tool: "codex", cost: 10, tokens: 5000, unpriced: 0, partial: false }, { month: "2026-06", tool: "qwen", cost: null, tokens: 7, unpriced: 3, partial: false }]
+  };
+  const page = runPhoneScript(vm, script, payload);
+  await settle();
+  const [bar] = page.nodes.limits.children[0].children.filter(node => node.className.includes("track"));
+  assert.equal(bar.attributes.role, "meter");
+  assert.equal(bar.attributes["aria-valuenow"], "82");
+  assert.equal(bar.children[0].style.width, "82%");
+  assert.equal(bar.children[0].className, "amber");
+  assert.match(page.nodes.limits.textContent, /82% used[\s\S]*Resets /);
+  assert.equal(page.nodes.today.children[0].className, "big");
+  assert.equal(page.nodes.today.children[0].textContent, "$1.25");
+  assert.match(page.nodes.today.textContent, /At least 1,200 tokens · 2 calls without a price · 1 call without an input count/);
+  assert.equal(page.nodes.monthly.children[0].textContent, "$10.00");
+  assert.match(page.nodes.monthly.textContent, /qwen\nNo price/);
+  assert.match(page.nodes.updated.textContent, /^Updated \d/);
+
+  // Every minute while shown, never while hidden, and at once when shown again.
+  assert.equal(page.fetches, 1);
+  assert.deepEqual(page.timers.map(([, ms]) => ms), [60000]);
+  page.timers[0][0](); await settle();
+  assert.equal(page.fetches, 2);
+  page.document.visibilityState = "hidden";
+  page.timers[0][0](); await settle();
+  assert.equal(page.fetches, 2);
+  page.document.visibilityState = "visible";
+  page.payload = { ...payload, today: [] };
+  page.listeners.visibilitychange(); await settle();
+  assert.equal(page.fetches, 3);
+  assert.match(page.nodes.today.textContent, /No usage yet/);
 });
