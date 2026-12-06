@@ -149,3 +149,15 @@ test("phone page draws cards, labelled bars and large totals in the app colours,
   assert.equal(page.fetches, 3);
   assert.match(page.nodes.today.textContent, /No usage yet/);
 });
+
+test("phone page shows the app's tool names and keeps unknown ids", () => {
+  const originalMonthly = query.monthly, originalLimits = query.limits;
+  query.monthly = () => [{ month: "2026-06", tool: "claude-code", cost: 1, tokens: 1 }, { month: "2026-06", tool: "codex", cost: 1, tokens: 1 }, { month: "2026-06", tool: "mystery", cost: 1, tokens: 1 }];
+  query.limits = () => [{ provider: "claude", window: "5 hour" }, { provider: "codex", window: "week" }, { provider: "copilot", window: "month" }, { provider: "mystery", window: "day" }];
+  try {
+    const result = phone.pageData({}, new Date(2026, 5, 15, 12));
+    assert.deepEqual(result.today.map(row => row.tool), ["Claude Code", "Codex", "mystery"]);
+    assert.deepEqual(result.monthly.map(row => row.tool), ["Claude Code", "Codex", "mystery"]);
+    assert.deepEqual(result.limits.map(row => row.provider), ["Claude Code", "Codex", "Copilot CLI", "mystery"]);
+  } finally { query.monthly = originalMonthly; query.limits = originalLimits; }
+});

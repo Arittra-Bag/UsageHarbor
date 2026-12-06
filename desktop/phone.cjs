@@ -2,6 +2,7 @@
 const http = require("node:http");
 const { randomBytes, timingSafeEqual } = require("node:crypto");
 const query = require("./query.cjs");
+const { SOURCES } = require("./sources.cjs");
 
 const headers = {
   "Content-Security-Policy": "default-src 'none'; script-src 'self'; style-src 'self'; img-src 'self'; connect-src 'self'; base-uri 'none'; form-action 'none'; frame-ancestors 'none'",
@@ -164,6 +165,8 @@ function peerAllowed(peer, address, netmask) {
   const range = subnet(address, netmask), ip = ipv4(peer);
   return !!range && privateAddress(peer) && ip !== null && ((ip & range.mask) >>> 0) === range.network;
 }
+// The app's own tool names. Limit rows carry the ledger's short key (claude), which is the source's read prefix.
+const toolName = id => (SOURCES.find(source => source.id === id) ?? SOURCES.find(source => source.prefix === id + ":"))?.name ?? id;
 function monthlyData(db, options) {
   return { monthly: query.monthly(db, options).map(({ month, tool, cost, tokens, unpriced, partial, missingInput, missingOutput, cacheWrite, cacheWrite1h, reasoning }) => ({
     month, tool, cost, tokens, unpriced, partial,
@@ -177,9 +180,9 @@ function monthlyData(db, options) {
 function pageData(db, now = new Date()) {
   const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   return {
-    limits: query.limits(db, { now }).map(({ provider, window, usedPercent, resetsAt, source, readAt, runOutAt, usedSince, kind, unlimited, used, entitlement, cost, calls }) => ({ provider, window, usedPercent, resetsAt, source, readAt, runOutAt, usedSince, kind, unlimited, used, entitlement, cost, calls })),
-    today: monthlyData(db, { since: day, until: day }).monthly,
-    monthly: monthlyData(db, { since: `${day.slice(0, 7)}-01`, until: day }).monthly
+    limits: query.limits(db, { now }).map(({ provider, window, usedPercent, resetsAt, source, readAt, runOutAt, usedSince, kind, unlimited, used, entitlement, cost, calls }) => ({ provider: toolName(provider), window, usedPercent, resetsAt, source, readAt, runOutAt, usedSince, kind, unlimited, used, entitlement, cost, calls })),
+    today: monthlyData(db, { since: day, until: day }).monthly.map(row => ({ ...row, tool: toolName(row.tool) })),
+    monthly: monthlyData(db, { since: `${day.slice(0, 7)}-01`, until: day }).monthly.map(row => ({ ...row, tool: toolName(row.tool) }))
   };
 }
 function start({ address = "127.0.0.1", netmask, port = 0, data }) {
