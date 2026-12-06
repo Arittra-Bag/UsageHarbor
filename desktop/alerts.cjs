@@ -46,7 +46,7 @@ function isNewer(candidate, current) {
 // The installer for this system in a GitHub release, named the way the release workflow names them
 // (UsageHarbor-<version>-macOS-arm64.dmg, -Windows-x64.exe, -Ubuntu-amd64.deb). Only a download from this
 // repository's releases is returned, so a release can never send the person somewhere else.
-const DOWNLOADS = "https://github.com/Arittra-Bag/UsageHarbor/releases/download/";
+const { DOWNLOADS } = require("./updater.cjs");
 const SYSTEMS = { darwin: ["macOS", ".dmg"], win32: ["Windows", ".exe"], linux: ["Ubuntu", ".deb"] };
 function installerFor(assets, platform, arch) {
   const system = SYSTEMS[platform];

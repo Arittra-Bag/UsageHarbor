@@ -41,7 +41,7 @@ const UPDATES_SOON = 600000;
 const CLAUDE_LIMITS_EVERY = 300000;
 const CODEX_CHECK_EVERY = 900000;
 const PLAN_DAYS = 30;
-const RELEASES = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
+const RELEASES = `${require("../package.json").homepage}/releases/`;
 // The fit survey is a GitHub issue form. The app only opens it in the browser and sends nothing itself.
 const SURVEY = "https://github.com/Arittra-Bag/UsageHarbor/issues/new?template=fit-survey.yml";
 const SURVEY_AFTER = 7 * 86400000;
@@ -252,12 +252,25 @@ async function installUpdate() {
   app.quit();
 }
 
+function notifyNewRelease(latest, download, sums) {
+  saveSettings({ notifiedRelease: latest });
+  if (!Notification.isSupported()) return;
+  const restart = Boolean(sums && canRestart());
+  const scoop = updater.isScoop(process.platform, process.execPath);
+  let body = download ? "Click to download the installer for this computer." : "Click to see what is new.";
+  if (restart) body = "Open Usage Harbor to update and restart.";
+  if (scoop) body = `Update with ${updater.SCOOP_UPDATE}`;
+  updateNote = new Notification({ title: `Usage Harbor ${latest} is out`, body });
+  updateNote.on?.("click", () => (restart || scoop ? showWindow() : void openUpdate().catch(() => {})));
+  updateNote.show();
+}
+
 // Tells the person about a newer release. Downloading and installing it waits for their click.
 async function checkForUpdate(every = UPDATES_EVERY, { force = false } = {}) {
   if (!force && (!settings.checkUpdates || Date.now() - settings.updatesCheckedAt < every)) return { checked: false, skipped: true };
   saveSettings({ updatesCheckedAt: Date.now() });
   try {
-    const response = await fetch("https://api.github.com/repos/Arittra-Bag/UsageHarbor/releases/latest", {
+    const response = await fetch(`${RELEASES.replace("https://github.com/", "https://api.github.com/repos/")}latest`, {
       headers: { accept: "application/vnd.github+json", "user-agent": "UsageHarbor" }, signal: AbortSignal.timeout(15000),
     });
     if (!response.ok) return { checked: false, update: null, upToDate: false, error: `GitHub answered ${response.status}.` };
@@ -273,18 +286,7 @@ async function checkForUpdate(every = UPDATES_EVERY, { force = false } = {}) {
     const sums = download ? sumsFor(release.assets) : null;
     const nextRelease = newer ? { version: latest, url, download, sums } : null;
     saveSettings({ latestRelease: nextRelease });
-    // One system notification per new version, so a person who lives in the menu bar still hears of it.
-    if (newer && settings.notifiedRelease !== latest) {
-      saveSettings({ notifiedRelease: latest });
-      if (Notification.isSupported()) {
-        // A click on the notice opens the window, where Update and restart waits. It never installs by itself.
-        const restart = Boolean(sums && canRestart());
-        updateNote = new Notification({ title: `Usage Harbor ${latest} is out`,
-          body: restart ? "Open Usage Harbor to update and restart." : download ? "Click to download the installer for this computer." : "Click to see what is new." });
-        updateNote.on?.("click", () => (restart ? showWindow() : void openUpdate().catch(() => {})));
-        updateNote.show();
-      }
-    }
+    if (newer && settings.notifiedRelease !== latest) notifyNewRelease(latest, download, sums);
     refreshSummary();
     notify();
     return { checked: true, update: nextRelease, upToDate: !newer, error: null };
@@ -648,7 +650,7 @@ function refreshSummary() {
     const update = settings.latestRelease && isNewer(settings.latestRelease.version, version) ? settings.latestRelease.version : null;
     const titleMode = settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off");
     tray.update({ today: today.totals.cost, tools: today.tools, limits, update, restart: Boolean(update && settings.latestRelease.sums && canRestart()),
-      relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle, titleMode });
+      scoop: updater.isScoop(process.platform, process.execPath), scoopCommand: updater.SCOOP_UPDATE, relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle, titleMode });
   }
   const parts = [`Today ${money(today.totals.cost)}`];
   for (const [source, label] of LIMIT_LABELS) {
@@ -801,7 +803,7 @@ function state(range) {
     },
     statusline: statuslineView(),
     update: settings.latestRelease && isNewer(settings.latestRelease.version, version)
-      ? { ...settings.latestRelease, restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
+      ? { ...settings.latestRelease, ...(updater.isScoop(process.platform, process.execPath) ? { scoop: true, scoopCommand: updater.SCOOP_UPDATE } : {}), restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
     survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
@@ -1187,6 +1189,7 @@ async function initialize() {
         // With Update and restart on offer the menu item starts it and shows the window, where its progress and any
         // error appear. Otherwise it opens the download.
         openUpdate: () => {
+          if (updater.isScoop(process.platform, process.execPath)) return showWindow();
           if (!(settings.latestRelease?.sums && canRestart())) return void openUpdate().catch(() => {});
           showWindow();
           void installUpdate().catch(() => {});
