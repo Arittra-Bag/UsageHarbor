@@ -49,6 +49,7 @@
               <button type="button" class="btn btn-icon" id="export-summary-btn" aria-label="Share or export summary" title="Share or export summary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg></button>
             </div>
           </header>
+          <div id="provider-status-banner" class="banner" role="status" hidden></div>
           <div id="no-sources" class="banner" hidden>
             <p><b>No AI tool logs found on this computer yet.</b> Usage Harbor looks for Claude Code, Codex, OpenCode, Gemini CLI, Copilot CLI, Cline, Roo Code, Kilo Code and Qwen Code. Use one of them and its numbers appear here.</p>
             <p><a href="#settings">See where it looks</a></p>
@@ -444,6 +445,7 @@
                 <label><input type="radio" name="tray-title-mode" value="both">Both</label>
                 <label><input type="radio" name="tray-title-mode" value="off">Off</label>
               </div></div>
+              <label class="line"><span>Check provider status<span class="note block">Checks Claude and GitHub for service incidents at most every 15 minutes. Nothing about your usage is sent.</span></span><input type="checkbox" role="switch" id="provider-status"></label>
               <div class="line"><label for="check-updates"><span>Check for updates<span class="note block">Looks for a newer release when the app starts, every hour and when the computer wakes. Nothing about your usage is sent.</span></span></label>
                 <span class="actions"><button type="button" class="btn small" id="check-updates-now">Check now</button><input type="checkbox" role="switch" aria-checked="true" id="check-updates"></span></div>
               <div class="line"><span>Your data</span><span class="actions"><button type="button" class="btn" id="settings-export-summary">Export summary</button><button type="button" class="btn" id="export-csv">Export CSV</button><button type="button" class="btn" id="show-folder">Show folder</button></span></div>

@@ -1201,6 +1201,9 @@ function openLedger(filename) {
     sources() {
       return db.prepare("SELECT source, account, count(*) AS rows, max(at) AS lastAt FROM calls GROUP BY source, account").all();
     },
+    recentSources(since, until) {
+      return db.prepare("SELECT DISTINCT source FROM calls WHERE at >= ? AND at <= ?").all(since, until);
+    },
     // Cost and calls per added folder or server in a range, counted as the report counts them, for the overview's line about servers.
     // The report filters quarter-hour rollup slots, so the bounds widen to whole slots the same way.
     accountTotals(since, until) {

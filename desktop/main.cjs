@@ -11,6 +11,7 @@ const { startRelay } = require("./relay.cjs");
 const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
 const { createTray } = require("./tray.cjs");
+const providerStatus = require("./provider-status.cjs");
 const statusline = require("./statusline.cjs");
 const { alertsToSend, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
 const updater = require("./updater.cjs");
@@ -68,7 +69,7 @@ const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, trayTit
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
   codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {},
-  pricedBy: null, syncFolder: null, deviceId: null };
+  pricedBy: null, syncFolder: null, deviceId: null, providerStatus: false, statusNext: {} };
 const THEMES = ["system", "light", "dark"];
 const TRAY_MODES = ["cost", "limit", "both", "off"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
@@ -117,11 +118,32 @@ const homeSeats = new Map();
 // The last Suggestions answer and what it was worked out from.
 let suggestionsKept = null;
 let syncStatus = null;
+let statusReadings = {};
+const statusRunning = new Set();
 const capped = new Set();
 // Server id to its running sync.
 const syncing = new Map();
 const watchers = new Map();
 const changed = new Set();
+
+async function refreshProviderStatus() {
+  if (!settings.providerStatus) return;
+  for (const [key, endpoint] of Object.entries(providerStatus.ENDPOINTS)) {
+    const now = Date.now();
+    if (statusRunning.has(key) || now < (settings.statusNext?.[key] || 0)) continue;
+    statusRunning.add(key);
+    saveSettings({ statusNext: { ...settings.statusNext, [key]: now + providerStatus.EVERY } });
+    void providerStatus.check(endpoint.url, endpoint.component).then(result => {
+      if (result.retryAt) {
+        saveSettings({ statusNext: { ...settings.statusNext, [key]: result.retryAt } });
+        delete statusReadings[key];
+      }
+      if (settings.providerStatus && Object.hasOwn(result, "incident")) statusReadings = { ...statusReadings, [key]: result.incident };
+    }).catch(() => {
+      delete statusReadings[key];
+    }).finally(() => { statusRunning.delete(key); notify(); });
+  }
+}
 
 function readSettings() {
   try {
@@ -130,7 +152,7 @@ function readSettings() {
     const servers = (Array.isArray(saved.servers) ? saved.servers : []).filter(server => {
       try { return server.id === remote.hostId(remote.checkHost(server.host)); } catch { return false; }
     });
-    return { ...DEFAULTS, ...saved, sources: { ...DEFAULTS.sources, ...saved.sources }, servers };
+    return { ...DEFAULTS, ...saved, providerStatus: saved.providerStatus === true, sources: { ...DEFAULTS.sources, ...saved.sources }, servers };
   } catch {
     // A missing or damaged settings file falls back to the defaults instead of stopping the app.
     return { ...DEFAULTS };
@@ -773,6 +795,11 @@ function accountsView() {
     seats: seats.filter(seat => seat.seat === homeSeats.get(dir)?.seat) }));
 }
 
+function recentProviderStatus(readings, rows) {
+  const sources = { claude: [HOME_SOURCES.claude], copilot: ["copilot", "copilot-chat"] };
+  return Object.fromEntries(Object.entries(readings).filter(([key]) => rows.some(row => sources[key]?.includes(row.source))));
+}
+
 function state(range) {
   const days = [1, 7, 30, 90].includes(range) ? range : 30;
   const now = new Date();
@@ -790,6 +817,7 @@ function state(range) {
     // The last synced OpenAI bill, shown in Sources and settings.
     official: ledger.official(),
     codexCheck: { enabled: settings.codexCheck, ...codexCheck },
+    providerStatus: settings.providerStatus ? recentProviderStatus(statusReadings, ledger.recentSources(new Date(now.getTime() - 7 * 86400000).toISOString(), now.toISOString())) : {},
     importing: importProgress,
     relay: {
       recent: ledger.recent(50), running: Boolean(relay), port, paused: settings.relayPaused, error: relayError,
@@ -804,6 +832,7 @@ function state(range) {
       ? { ...settings.latestRelease, restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
     survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
+      providerStatus: settings.providerStatus,
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
       trayTitleMode: settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off"), autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
@@ -829,6 +858,13 @@ function setSetting(name, value) {
     return refreshSummary();
   }
   if (typeof value !== "boolean") throw new Error("Unknown setting.");
+  if (name === "providerStatus") {
+    saveSettings({ providerStatus: value });
+    if (value) void refreshProviderStatus();
+    else statusReadings = {};
+    notify();
+    return refreshSummary();
+  }
   if (name.startsWith("source:")) {
     const id = name.slice(7);
     if (!(id in DEFAULTS.sources)) throw new Error("Unknown source.");
@@ -1215,6 +1251,8 @@ async function initialize() {
   if (!settings.onboarded || !openedAtLogin()) showWindow();
   void importNow();
   syncServers();
+  void refreshProviderStatus();
+  setInterval(() => void refreshProviderStatus(), 60000).unref();
   setInterval(readClaudeLimits, CLAUDE_LIMITS_EVERY).unref();
   setInterval(() => { if (windowOpen()) void runCodexCheck(); }, CODEX_CHECK_EVERY).unref();
   setInterval(importChanged, QUICK_EVERY).unref();

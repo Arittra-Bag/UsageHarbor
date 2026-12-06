@@ -313,6 +313,7 @@ function renderStatus() {
 // Overview
 
 function renderOverview() {
+  renderProviderStatus();
   const { totals = {}, insights = {} } = state;
   text("today", weekdayDate.format(new Date()));
   for (const radio of document.querySelectorAll("[name=range]")) radio.checked = Number(radio.value) === range;
@@ -409,6 +410,14 @@ function planRatio(ratio) {
 }
 
 const LIMIT_TOOLS = [["claude", "claude-code", "Claude Code"], ["codex", "codex", "Codex"], ["copilot", "copilot", "Copilot CLI"]];
+
+function renderProviderStatus() {
+  const tools = typeof limitTools === "function" ? limitTools() : LIMIT_TOOLS;
+  const incidents = tools.filter(([key]) => state.providerStatus?.[key] === true).map(([, , name]) => name);
+  const banner = get("provider-status-banner");
+  banner.hidden = incidents.length === 0;
+  banner.textContent = incidents.length ? `Service incident: ${incidents.join(", ")}` : "";
+}
 
 function fillMeter(track, value, label, tone) {
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
@@ -588,6 +597,7 @@ function renderLimits() {
     const statusLabel = !actual ? "Estimated" : limit.usedSince ? "Snapshot" : "Live";
     tag.append(swatch(sourceId), logo(sourceId, toolName), toolName, el("span", actual ? "chip" : "chip off", statusLabel));
     if (limit.kind === "actual" && !perSeat) tag.append(sourceChip(limit));
+    if (state.providerStatus?.[key] === true) tag.append(el("span", "chip stop", "Service incident"));
     head.append(tag, el("span", "note", planLabel(key, limit)));
     item.append(head);
 
@@ -1830,6 +1840,7 @@ function renderSettings() {
   renderAccounts();
   renderFolderTools();
   renderServers();
+  get("provider-status").checked = !!settings.providerStatus;
   const checkUpdates = get("check-updates");
   checkUpdates.checked = settings.checkUpdates !== false;
   checkUpdates.setAttribute("aria-checked", String(checkUpdates.checked));
@@ -2367,6 +2378,8 @@ get("bill-form").addEventListener("submit", event => {
 });
 get("open-at-login").addEventListener("change", event => void act(null, () => harbor.setSetting("openAtLogin", event.target.checked),
   event.target.checked ? "Usage Harbor opens when you log in." : "Usage Harbor no longer opens when you log in."));
+get("provider-status").addEventListener("change", event => void act(null, () => harbor.setSetting("providerStatus", event.target.checked),
+  event.target.checked ? "Provider status checks are on." : "Provider status checks are off."));
 get("check-updates").addEventListener("change", event => {
   event.target.setAttribute?.("aria-checked", String(event.target.checked));
   void act(null, () => harbor.setSetting("checkUpdates", event.target.checked),

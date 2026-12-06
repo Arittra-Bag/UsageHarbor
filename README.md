@@ -356,6 +356,12 @@ No. Your usage stays on your computer, and prompts and answers are never stored.
 Only if you want a hard daily cap for an app that uses an API key. Everything else works from the logs your tools already keep.
 </details>
 
+<details>
+<summary><b>Does Usage Harbor check provider status?</b></summary>
+<br>
+Only if you turn on <b>Check provider status</b>. It then requests public status from Claude and GitHub at most every 15 minutes per service until you turn it off. Those requests send nothing about your usage.
+</details>
+
 ## Build and test
 
 Development requires Node 22.12 or newer. Users of packaged installers do not need a development runtime.
