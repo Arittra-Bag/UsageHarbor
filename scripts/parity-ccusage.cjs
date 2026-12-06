@@ -22,17 +22,17 @@ function pinnedDaily(execute) {
 
 function availability({ binary = process.env.CCUSAGE_BIN, platform = process.platform, sandbox = '/usr/bin/sandbox-exec' } = {}) {
   if (!binary) return { reason: 'ccusage was not specified with --ccusage or CCUSAGE_BIN' };
-  if (platform !== 'darwin') return { reason: 'offline isolation is only supported on macOS' };
-  try { fs.accessSync(sandbox, fs.constants.X_OK); }
-  catch { return { reason: 'macOS sandbox-exec is unavailable' }; }
   let tool;
   try { tool = fs.realpathSync(binary); }
   catch { return { reason: `specified ccusage executable does not exist: ${binary}`, error: true }; }
   if (!fs.statSync(tool).isFile()) return { reason: `specified ccusage path is not a file: ${binary}`, error: true };
+  try { fs.accessSync(tool, fs.constants.X_OK); }
+  catch { return { reason: `specified ccusage path is not executable: ${binary}`, error: true }; }
+  if (platform !== 'darwin') return { reason: 'offline isolation is only supported on macOS' };
   try {
-    fs.accessSync(tool, fs.constants.X_OK);
+    fs.accessSync(sandbox, fs.constants.X_OK);
     return { tool };
-  } catch { return { reason: `specified ccusage path is not executable: ${binary}`, error: true }; }
+  } catch { return { reason: 'macOS sandbox-exec is unavailable' }; }
 }
 
 function selectedBinary(args, env = process.env) {

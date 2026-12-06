@@ -60,12 +60,17 @@ test('availability distinguishes missing tools, platforms and sandbox access', t
   const missing = availability({ ...options, binary: path.join(dir, 'nope') });
   assert.equal(missing.error, true);
   assert.match(missing.reason, /does not exist/);
+  const missingLinux = availability({ ...options, binary: path.join(dir, 'nope'), platform: 'linux' });
+  assert.equal(missingLinux.error, true);
+  assert.match(missingLinux.reason, /does not exist/);
   const notFile = availability({ ...options, binary: dir });
   assert.equal(notFile.error, true);
   assert.match(notFile.reason, /not a file/);
-  const noExec = availability({ ...options, binary: nonExec });
-  assert.equal(noExec.error, true);
-  assert.match(noExec.reason, /not executable/);
+  if (process.platform !== 'win32') {
+    const noExec = availability({ ...options, binary: nonExec });
+    assert.equal(noExec.error, true);
+    assert.match(noExec.reason, /not executable/);
+  }
   assert.equal(availability(options).tool, fs.realpathSync(tool));
 });
 
@@ -83,11 +88,12 @@ test('parity script exits 0 when no binary is named and 1 when a named binary is
   assert.equal(skipped.status, 0, skipped.stderr);
   assert.match(skipped.stdout, /^Skipped:/);
 
-  for (const [args, extraEnv, pattern] of [
+  const cases = [
     [['--ccusage', path.join(dir, 'missing')], {}, /does not exist/],
     [[], { CCUSAGE_BIN: dir }, /not a file/],
-    [['--ccusage', nonExec], {}, /not executable/],
-  ]) {
+  ];
+  if (process.platform !== 'win32') cases.push([['--ccusage', nonExec], {}, /not executable/]);
+  for (const [args, extraEnv, pattern] of cases) {
     const res = spawnSync(process.execPath, [script, ...args], { encoding: 'utf8', env: { ...env, ...extraEnv } });
     assert.equal(res.status, 1);
     assert.equal(res.stdout, '');
