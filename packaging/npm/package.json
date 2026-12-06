@@ -13,6 +13,7 @@
   "files": [
     "cli/usage-harbor.cjs",
     "desktop/query.cjs",
+    "desktop/export.cjs",
     "desktop/ledger.cjs",
     "desktop/sources.cjs",
     "LICENSE"
