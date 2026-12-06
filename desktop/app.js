@@ -281,7 +281,6 @@ function render() {
   renderSettings();
   for (const button of document.querySelectorAll("[data-new-target]")) button.disabled = !newFeatureAvailable(button.dataset.newTarget);
   get("new-account-help").hidden = newFeatureAvailable("account-list");
-  get("new-spend-help").hidden = newFeatureAvailable("spend-warning-list");
   if (activeKey) refocus(activeKey);
 }
 
@@ -2389,7 +2388,6 @@ function newFeatureAvailable(id) {
   const target = document.getElementById(id);
   if (!target || target.disabled) return false;
   if (id === "account-list") return !!document.getElementById("codex-check") && (state.accounts ?? []).some(a => a.kind === "codex" && a.found && a.added);
-  if (id === "spend-warning-list") return (state.statusline?.folders ?? []).some(folder => folder.installed);
   if (id === "phone-interface") return !state.phone && (state.phoneInterfaces ?? []).length > 0;
   return !target.checked;
 }
@@ -2400,23 +2398,22 @@ function openNewFeature(id) {
   location.hash = "#settings";
   route(false);
   target.scrollIntoView({ block: "center" });
-  if (id === "account-list" || id === "spend-warning-list") target.tabIndex = -1;
+  if (id === "account-list") target.tabIndex = -1;
   target.focus({ preventScroll: true });
   if (id === "phone-interface" && target.showPicker) target.showPicker();
 }
 for (const button of document.querySelectorAll("[data-new-target]")) button.addEventListener("click", () => openNewFeature(button.dataset.newTarget));
-function openNewPrerequisite(id) {
+function openNewPrerequisite() {
   location.hash = "#settings";
   route(false);
-  const target = id === "account" && (state.accounts ?? []).some(a => a.kind === "codex" && a.found) ? "account-list"
-    : id === "spend" && (state.statusline?.folders ?? []).length ? "statusline-list" : "add-folder";
+  const target = (state.accounts ?? []).some(a => a.kind === "codex" && a.found) ? "account-list" : "add-folder";
   const control = document.getElementById(target);
   if (target === "add-folder") return control.click();
   control.scrollIntoView({ block: "center" });
   control.tabIndex = -1;
   control.focus({ preventScroll: true });
 }
-for (const id of ["account", "spend"]) get(`new-${id}-prerequisite`).addEventListener("click", () => openNewPrerequisite(id));
+get("new-account-prerequisite").addEventListener("click", openNewPrerequisite);
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {
