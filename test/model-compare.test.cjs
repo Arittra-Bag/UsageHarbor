@@ -115,3 +115,28 @@ test("a different connection changing the ledger also discards the comparison", 
   other.insert([row("external", "2026-01-01T12:00:00.000Z")]);
   await assert.rejects(pending, /ledger changed.*try again/i);
 });
+
+test("comparison groups calls once while retaining tier and multiplier pricing", async () => {
+  let reads = 0;
+  const catalog = { models: Object.fromEntries(Array.from({ length: 20 }, (_, i) => [String(i), {
+    input: 2, output: 4, cacheRead: 1, cacheWrite: 3, cacheWrite1h: 5, fast: 2, us: 1.5,
+    tiers: [{ above: 100, input: 8, output: 12 }],
+  }])) };
+  const plain = Array.from({ length: 100 }, (_, i) => ({ input: i % 2 ? 101 : 100, output: 10, cached: 20,
+    cacheWrite: 30, cacheWrite1h: 10, speed: i % 3 ? "fast" : null, geo: i % 5 ? "us" : null }));
+  const rows = plain.map(row => new Proxy(row, { get(target, key) { if (key === "input") reads++; return target[key]; } }));
+  const results = await compare(rows, catalog);
+  const price = createPricer({ catalog });
+  const expected = plain.reduce((sum, row) => sum + price({ ...row, model: "0" }).cost, 0);
+  assert.ok(Math.abs(results[0].cost - expected) < 1e-12);
+  assert.ok(reads < rows.length * 10, `read each call ${reads} times`);
+});
+
+test("comparison reads current price overrides on every request", async () => {
+  let overrides = [];
+  const ledger = { comparisonRows: () => [{ input: 1000000, output: 0 }], prices: () => overrides };
+  const catalog = { models: { example: { input: 2, output: 4 } } };
+  assert.equal((await comparison(7, ledger, catalog)).models[0].cost, 2);
+  overrides = [{ model: "example", input: 5, output: 4 }];
+  assert.equal((await comparison(7, ledger, catalog)).models[0].cost, 5);
+});

@@ -4,15 +4,37 @@ const { createPricer, lookup } = require("./pricing.cjs");
 
 async function compare(rows, catalog, overrides = []) {
   const price = createPricer({ catalog, overrides });
+  const boundaries = [...new Set(Object.values(catalog.models).flatMap(entry => (entry.tiers ?? []).map(tier => tier.above)))].sort((a, b) => a - b);
+  const groups = new Map();
+  for (let i = 0; i < rows.length; i++) {
+    const row = rows[i];
+    const tier = boundaries.findIndex(boundary => row.input <= boundary);
+    const key = `${tier}:${row.input === 0}:${row.speed === "fast"}:${row.geo === "us"}:${row.granularity === "session"}`;
+    let group = groups.get(key);
+    if (!group) groups.set(key, group = { input: row.input, speed: row.speed, geo: row.geo, granularity: row.granularity, uncached: 0, cached: 0, write: 0, write1h: 0, output: 0 });
+    const cached = Number.isFinite(row.cached) && row.cached > 0 ? row.cached : 0;
+    const write = Number.isFinite(row.cacheWrite) && row.cacheWrite > 0 ? row.cacheWrite : 0;
+    const write1h = Math.min(Number.isFinite(row.cacheWrite1h) && row.cacheWrite1h > 0 ? row.cacheWrite1h : 0, write);
+    group.uncached += Math.max(0, row.input - cached - write);
+    group.cached += cached;
+    group.write += write - write1h;
+    group.write1h += write1h;
+    group.output += Number.isFinite(row.output) && row.output > 0 ? row.output : 0;
+    if (i % 4096 === 4095) await new Promise(resolve => setImmediate(resolve));
+  }
   const models = [];
-  let work = 0;
   for (const model of Object.keys(catalog.models)) {
     let cost = 0;
-    for (const row of rows) {
-      const result = price({ ...row, model, knownCost: null });
-      if (result.cost == null || !Number.isFinite(result.cost)) { cost = null; break; }
-      cost += result.cost;
-      if (++work % 4096 === 0) await new Promise(resolve => setImmediate(resolve));
+    for (const group of groups.values()) {
+      const input = Math.max(1, group.input);
+      const base = { model, input: group.input, output: 0, speed: group.speed, geo: group.geo, granularity: group.granularity };
+      const plain = price(base).cost;
+      if (plain == null || !Number.isFinite(plain)) { cost = null; break; }
+      const read = price({ ...base, cached: input }).cost;
+      const write = price({ ...base, cacheWrite: input }).cost;
+      const write1h = price({ ...base, cacheWrite: input, cacheWrite1h: input }).cost;
+      const output = price({ ...base, output: input }).cost - plain;
+      cost += (group.uncached * plain + group.cached * read + group.write * write + group.write1h * write1h + group.output * output) / input;
     }
     models.push({ model, cost: price({ model, input: 0, output: 0 }).cost == null ? null : cost });
   }
