@@ -55,10 +55,16 @@ export default class UsageHarborExtension extends Extension {
         try {
           const [, stdout] = child.communicate_utf8_finish(result);
           if (child.get_successful() && stdout.trim().startsWith('/')) this.npmPrefix = stdout.trim();
-        } catch (_) { this.npmPrefix = ''; }
+        } catch (_) {
+          // An unreadable npm result falls back to the remaining search paths.
+          this.npmPrefix = '';
+        }
         this.refresh();
       });
-    } catch (_) { this.npmPrefix = ''; }
+    } catch (_) {
+      // An unavailable npm process does not prevent the remaining search.
+      this.npmPrefix = '';
+    }
   }
 
   refresh() {
@@ -85,11 +91,13 @@ export default class UsageHarborExtension extends Extension {
           if (!child.get_successful()) throw new Error('CLI failed');
           this.show(formatLimits(parseLimits(stdout)));
         } catch (_) {
+          // Do not leave an old reading visible after a failed refresh.
           this.show({ panel: 'Usage: unavailable', lines: ['Could not read limits from the CLI'] });
         }
         if (this.refreshPending) this.refresh();
       });
     } catch (_) {
+      // Show an unavailable state when the CLI cannot be started.
       this.process = null;
       this.show({ panel: 'Usage: unavailable', lines: ['Could not run usage-harbor. Set its path in extension preferences.'] });
     }
