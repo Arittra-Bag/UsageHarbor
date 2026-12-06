@@ -78,7 +78,6 @@ function start(context, vscode, run = execFile, platform = process.platform, tim
     timer = timers.setInterval(refresh, minutes * 60000);
   }
   item.text = "Usage: loading";
-  item.accessibilityInformation = { name: "Usage Harbor limits" };
   item.show();
   context.subscriptions.push(item, { dispose() { disposed = true; generation++; timers.clearInterval(timer); child?.kill(); child = undefined; } },
     vscode.commands.registerCommand("usageHarbor.setCliPath", () => vscode.commands.executeCommand("workbench.action.openSettings", "usageHarbor.cliPath")),
