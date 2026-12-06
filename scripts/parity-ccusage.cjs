@@ -10,50 +10,6 @@ const { createPricer } = require('../desktop/pricing.cjs');
 const query = require('../desktop/query.cjs');
 const CCUSAGE_VERSION = '20.1.2';
 
-function cachedModules(modules, cache) {
-  try {
-    const root = fs.realpathSync(cache);
-    const relative = path.relative(root, modules);
-    return /^_npx\/[a-f0-9]+\/node_modules$/.test(relative) && fs.realpathSync(modules) === modules;
-  } catch { return false; }
-}
-
-function pinnedTemporaryNative(file, cache) {
-  const match = file.match(/^(.*\/node_modules)\/@ccusage\/(ccusage-darwin-(?:arm64|x64))\/bin\/ccusage$/);
-  if (!match || !(cachedModules(match[1], cache) || /^\/private\/tmp\/[^/]+\/cache\/npm\/_npx\/[a-f0-9]+\/node_modules$/.test(match[1]))) return false;
-  if (cache && cachedModules(match[1], cache)) return pinnedManifest(path.dirname(path.dirname(file)), `@ccusage/${match[2]}`);
-  const manifest = path.join(path.dirname(path.dirname(file)), 'package.json');
-  try {
-    if (fs.realpathSync(manifest) !== manifest) return false;
-    return JSON.parse(fs.readFileSync(manifest, 'utf8')).version === CCUSAGE_VERSION;
-  } catch { return false; }
-}
-
-function pinnedManifest(folder, name) {
-  const manifest = path.join(folder, 'package.json');
-  try {
-    if (fs.realpathSync(manifest) !== manifest) return false;
-    const data = JSON.parse(fs.readFileSync(manifest, 'utf8'));
-    return data.name === name && data.version === CCUSAGE_VERSION;
-  } catch { return false; }
-}
-
-function resolveNpmNative(file, cache) {
-  const suffix = '/node_modules/ccusage/src/cli.js';
-  if (!file.endsWith(suffix)) return undefined;
-  const modules = file.slice(0, -'/ccusage/src/cli.js'.length);
-  const temporary = /^\/private\/tmp\/[^/]+\/cache\/npm\/_npx\/[a-f0-9]+\/node_modules$/.test(modules);
-  if (!['/usr/', '/opt/'].some(root => file.startsWith(root)) && !temporary && !cachedModules(modules, cache)) return null;
-  const name = `@ccusage/ccusage-darwin-${process.arch}`;
-  const native = path.join(modules, name);
-  const binary = path.join(native, 'bin', 'ccusage');
-  try {
-    if (!pinnedManifest(path.join(modules, 'ccusage'), 'ccusage') || !pinnedManifest(native, name) || fs.realpathSync(binary) !== binary) return null;
-    fs.accessSync(binary, fs.constants.X_OK);
-    return binary;
-  } catch { return null; }
-}
-
 function validateVersion(result) {
   if (result.error || result.status !== 0) throw new Error('Could not verify ccusage version in the offline sandbox.');
   if (result.stdout.trim() !== `ccusage ${CCUSAGE_VERSION}`) throw new Error(`Expected ccusage version ${CCUSAGE_VERSION}.`);
@@ -64,60 +20,23 @@ function pinnedDaily(execute) {
   return execute(['daily', '--json', '--offline', '--timezone', 'UTC']);
 }
 
-function discoverNpmCache({ pathValue = process.env.PATH || '', callerHome = os.userInfo().homedir, cwd = process.cwd(), configEnv = process.env, sandbox = '/usr/bin/sandbox-exec' } = {}) {
-  let npm;
-  for (const dir of pathValue.split(path.delimiter).filter(Boolean)) {
-    try { npm = fs.realpathSync(path.resolve(dir, 'npm')); fs.accessSync(npm, fs.constants.X_OK); break; }
-    catch { npm = null; }
-  }
-  if (!npm) return '';
-  const configs = [path.join(callerHome, '.npmrc')];
-  const directories = [];
-  for (let dir = path.resolve(cwd); ; dir = path.dirname(dir)) {
-    directories.push(dir);
-    configs.push(path.join(dir, '.npmrc'), path.join(dir, 'package.json'));
-    if (dir === path.dirname(dir)) break;
-  }
-  const env = { HOME: callerHome, USERPROFILE: callerHome, PATH: '/opt/homebrew/bin:/usr/local/bin:/usr/bin:/bin', npm_config_update_notifier: 'false', npm_config_loglevel: 'silent' };
-  for (const key of ['npm_config_cache', 'NPM_CONFIG_CACHE', 'npm_config_userconfig', 'NPM_CONFIG_USERCONFIG', 'npm_config_globalconfig', 'NPM_CONFIG_GLOBALCONFIG']) {
-    if (configEnv[key]) {
-      env[key] = configEnv[key];
-      if (/config$/i.test(key)) configs.push(path.resolve(cwd, configEnv[key]));
-    }
-  }
-  const allowedConfigs = configs.map(file => {
-    try { return fs.realpathSync(file); } catch { return file; }
-  }).map(file => `(literal ${JSON.stringify(file)})`).join(' ');
-  const allowedDirectories = directories.map(dir => `(literal ${JSON.stringify(dir)})`).join(' ');
-  const profile = `(version 1) (deny default) (allow process*) (allow sysctl-read) (allow file-read* (literal "/") (subpath "/usr") (subpath "/opt") (subpath "/bin") (subpath "/System") (literal "/private/etc/localtime") (literal "/dev/null") (literal ${JSON.stringify(npm)}) ${allowedConfigs}) (allow file-read* ${allowedDirectories}) (allow file-write* (literal "/dev/null")) (deny network*)`;
-  const result = spawnSync(sandbox, ['-p', profile, npm, 'config', 'get', 'cache'], { cwd, env, encoding: 'utf8', timeout: 5000, maxBuffer: 8192 });
-  return result.status === 0 && path.isAbsolute(result.stdout.trim()) ? result.stdout.trim() : '';
-}
-
-function availability({ pathValue = process.env.PATH || '', platform = process.platform, sandbox = '/usr/bin/sandbox-exec', npmCache } = {}) {
-  let tool = null;
-  for (const dir of pathValue.split(path.delimiter).filter(Boolean)) {
-    try {
-      const file = fs.realpathSync(path.resolve(dir, 'ccusage'));
-      fs.accessSync(file, fs.constants.X_OK);
-      tool = file;
-      break;
-    } catch { /* Try the next PATH entry. */ }
-  }
-  if (!tool) return { reason: 'ccusage was not found on PATH' };
+function availability({ binary = process.env.CCUSAGE_BIN, platform = process.platform, sandbox = '/usr/bin/sandbox-exec' } = {}) {
+  if (!binary) return { reason: 'ccusage was not specified with --ccusage or CCUSAGE_BIN' };
   if (platform !== 'darwin') return { reason: 'offline isolation is only supported on macOS' };
   try { fs.accessSync(sandbox, fs.constants.X_OK); }
   catch { return { reason: 'macOS sandbox-exec is unavailable' }; }
-  if (npmCache === undefined) {
-    npmCache = discoverNpmCache({ pathValue, sandbox });
-  }
-  const native = resolveNpmNative(tool, npmCache);
-  if (native === null) return { reason: 'ccusage npm launcher has no matching pinned native executable' };
-  if (native) tool = native;
-  if (!['/usr/', '/opt/'].some(root => tool.startsWith(root)) && !pinnedTemporaryNative(tool, npmCache)) {
-    return { reason: 'ccusage is outside supported system paths and cannot be isolated from the real home' };
-  }
-  return { tool };
+  try {
+    const tool = fs.realpathSync(binary);
+    if (!fs.statSync(tool).isFile()) throw new Error('not a file');
+    fs.accessSync(tool, fs.constants.X_OK);
+    return { tool };
+  } catch { return { reason: 'specified ccusage executable is unavailable' }; }
+}
+
+function selectedBinary(args, env = process.env) {
+  if (!args.length) return env.CCUSAGE_BIN;
+  if (args.length !== 2 || args[0] !== '--ccusage' || !args[1]) throw new Error('Usage: node scripts/parity-ccusage.cjs [--ccusage <path>]');
+  return args[1];
 }
 
 function differences(harbor, other) {
@@ -212,19 +131,16 @@ async function withFixture(compare) {
   } finally { fs.rmSync(home, { recursive: true, force: true }); }
 }
 
-async function run() {
-  const { tool, reason } = availability();
+async function run(binary = selectedBinary(process.argv.slice(2))) {
+  const { tool, reason } = availability({ binary });
   if (reason) {
     console.log(`Skipped: ${reason}.`);
     return null;
   }
   return withFixture(async ({ home, harbor }) => {
-    let isolatedTool = tool;
-    if (tool.startsWith(`${os.userInfo().homedir}/`)) {
-      isolatedTool = path.join(home, 'ccusage');
-      fs.copyFileSync(tool, isolatedTool);
-      fs.chmodSync(isolatedTool, 0o700);
-    }
+    const isolatedTool = path.join(home, 'ccusage');
+    fs.copyFileSync(tool, isolatedTool);
+    fs.chmodSync(isolatedTool, 0o700);
     const profile = `(version 1) (deny default) (allow process*) (allow sysctl-read) (allow file-read* (literal "/") (subpath "/usr/lib") (subpath "/usr/share") (subpath "/System") (literal "/private/etc/localtime") (literal "/dev/null") (literal "/dev/random") (literal "/dev/urandom") (literal ${JSON.stringify(isolatedTool)}) (subpath ${JSON.stringify(home)})) (allow file-write* (subpath ${JSON.stringify(home)}) (literal "/dev/null")) (deny file-read* (subpath ${JSON.stringify(os.userInfo().homedir)})) (deny network*)`;
     const execute = args => spawnSync('/usr/bin/sandbox-exec', ['-p', profile, isolatedTool, ...args], {
       cwd: home, encoding: 'utf8', timeout: 60000, maxBuffer: 4 * 1024 * 1024,
@@ -244,4 +160,4 @@ async function run() {
 }
 
 if (require.main === module) run().then(diff => { if (diff?.length) process.exitCode = 1; }).catch(error => { console.error(error.message); process.exitCode = 1; });
-module.exports = { CCUSAGE_VERSION, discoverNpmCache, availability, validateVersion, pinnedDaily, differences, normalizeDaily, harborDaily, validateFixture, withFixture, run };
+module.exports = { CCUSAGE_VERSION, availability, selectedBinary, validateVersion, pinnedDaily, differences, normalizeDaily, harborDaily, validateFixture, withFixture, run };

@@ -49,15 +49,16 @@ test('synthetic report uses bundled prices and removes its temporary home', asyn
 test('availability distinguishes missing tools, platforms and sandbox access', t => {
   const dir = fs.mkdtempSync(path.join(os.tmpdir(), 'harbor-parity-path-'));
   t.after(() => fs.rmSync(dir, { recursive: true, force: true }));
-  const options = { pathValue: dir, platform: 'darwin', sandbox: process.execPath };
-  assert.match(availability(options).reason, /not found on PATH/);
   const tool = path.join(dir, 'ccusage');
   fs.writeFileSync(tool, '#!/bin/sh\nexit 0\n', { mode: 0o755 });
+  const options = { binary: tool, platform: 'darwin', sandbox: process.execPath };
+  assert.match(availability({ ...options, binary: '' }).reason, /not specified/);
   assert.match(availability({ ...options, platform: 'linux' }).reason, /only supported on macOS/);
   assert.match(availability({ ...options, sandbox: path.join(dir, 'missing') }).reason, /sandbox-exec is unavailable/);
-  assert.match(availability(options).reason, /outside supported system paths/);
+  assert.match(availability({ ...options, binary: dir }).reason, /unavailable/);
+  assert.equal(availability(options).tool, fs.realpathSync(tool));
 });
 
-test('synthetic daily totals match the installed tool offline', { skip: availability().reason || false }, async () => {
-  assert.deepEqual(await run(), []);
+test('synthetic daily totals match the installed tool offline', { skip: availability({ binary: process.env.CCUSAGE_BIN }).reason || false }, async () => {
+  assert.deepEqual(await run(process.env.CCUSAGE_BIN), []);
 });
