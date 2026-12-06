@@ -12,7 +12,7 @@ const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
 const { createTray } = require("./tray.cjs");
 const statusline = require("./statusline.cjs");
-const { alertsToSend, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
+const { alertsToSend, alertTitle, alertTimeFormatter, alertBody, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
 const updater = require("./updater.cjs");
 const pricing = require("./pricing.cjs");
 const { runImport } = require("./importers/host.cjs");
@@ -66,15 +66,16 @@ const canWatch = process.platform !== "linux";
 const loginItemSupported = (process.platform === "darwin" || process.platform === "win32") && app.isPackaged;
 const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, trayTitleMode: null, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
-  alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
+  alerted: {}, runOutWarning: "auto", runOutAlerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
   codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {},
   pricedBy: null, syncFolder: null, deviceId: null };
 const THEMES = ["system", "light", "dark"];
+const RUN_OUT_WARNINGS = ["off", "auto", "early"];
 const TRAY_MODES = ["cost", "limit", "both", "off"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const money = value => dollars.format(value || 0);
-const when = new Intl.DateTimeFormat(undefined, { weekday: "long", hour: "2-digit", minute: "2-digit" });
+const when = alertTimeFormatter();
 
 let directory;
 let window;
@@ -130,7 +131,10 @@ function readSettings() {
     const servers = (Array.isArray(saved.servers) ? saved.servers : []).filter(server => {
       try { return server.id === remote.hostId(remote.checkHost(server.host)); } catch { return false; }
     });
-    return { ...DEFAULTS, ...saved, sources: { ...DEFAULTS.sources, ...saved.sources }, servers };
+    const runOutWarning = RUN_OUT_WARNINGS.includes(saved.runOutWarning) ? saved.runOutWarning
+      : saved.runOutWarning === undefined && saved.runOutAlert === false ? "off" : "auto";
+    delete saved.runOutAlert;
+    return { ...DEFAULTS, ...saved, runOutWarning, sources: { ...DEFAULTS.sources, ...saved.sources }, servers };
   } catch {
     // A missing or damaged settings file falls back to the defaults instead of stopping the app.
     return { ...DEFAULTS };
@@ -625,18 +629,26 @@ function statuslineView() {
 }
 
 function checkAlerts() {
-  const { send, alerted } = alertsToSend(ledger.limits(new Date()), settings.alertThresholds, settings.alerted, LIMIT_LABELS);
-  const seats = send.length ? ledger.seats() : [];
-  for (const { label, seat, window: limit } of send) {
+  const now = new Date();
+  const limits = ledger.limits(now);
+  const { send, alerted } = alertsToSend(limits, settings.alertThresholds, settings.alerted, LIMIT_LABELS);
+  const runOut = alertsToSend(limits, [], settings.runOutAlerted, LIMIT_LABELS, true, settings.runOutWarning, (source, seat, window) => ledger.hasLimitReadings(source, seat, window, now));
+  const notices = [...send, ...runOut.send.filter(alert => !send.some(sent => sent.source === alert.source && sent.seat === alert.seat && sent.window === alert.window))
+    .map(alert => ({ ...alert, runOutOnly: true }))];
+  const seats = notices.length ? ledger.seats() : [];
+  for (const alert of notices) {
+    const { seat } = alert;
     // Another folder's seat is named, so two seats of one tool can be told apart.
     // An added Codex folder's seat has no organization label, so it goes by the folder's name.
     const found = seats.find(one => one.seat === seat);
     const name = found?.label ?? found?.account;
-    tell(`${label}${name && name !== "default" ? ` (${name})` : ""} ${limitName(limit.name)} limit at ${Math.round(limit.usedPercent)}%`, limit.runOutAt
-      ? `At this pace it runs out ${when.format(new Date(limit.runOutAt))}, before it resets ${when.format(new Date(limit.resetsAt))}.`
-      : `It resets ${when.format(new Date(limit.resetsAt))}.`);
+    const account = name && name !== "default" ? ` (${name})` : "";
+    tell(alertTitle(alert, account), alertBody(alert, when));
   }
-  if (JSON.stringify(alerted) !== JSON.stringify(settings.alerted)) saveSettings({ alerted });
+  const runOutAlerted = runOut.alerted;
+  if (JSON.stringify(alerted) !== JSON.stringify(settings.alerted) || JSON.stringify(runOutAlerted) !== JSON.stringify(settings.runOutAlerted)) {
+    saveSettings({ alerted, runOutAlerted });
+  }
 }
 
 // Today's line for the menu bar and the statusline script.
@@ -807,7 +819,7 @@ function state(range) {
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
       trayTitleMode: settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off"), autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
-      alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
+      alertThresholds: settings.alertThresholds, runOutWarning: settings.runOutWarning, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
       theme: settings.theme, syncFolder: settings.syncFolder,
     },
     sync: syncStatus,
@@ -827,6 +839,11 @@ function setSetting(name, value) {
     saveSettings({ trayTitleMode: value, trayTitle: value !== "off" });
     notify();
     return refreshSummary();
+  }
+  if (name === "runOutWarning") {
+    if (!RUN_OUT_WARNINGS.includes(value)) throw new Error("Unknown run-out warning.");
+    saveSettings({ runOutWarning: value });
+    return notify();
   }
   if (typeof value !== "boolean") throw new Error("Unknown setting.");
   if (name.startsWith("source:")) {
