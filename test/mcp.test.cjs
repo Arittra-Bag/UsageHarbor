@@ -1,7 +1,7 @@
 "use strict";
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
-const { mkdtempSync, rmSync } = require("node:fs");
+const { mkdtempSync, readFileSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
 const { spawnSync } = require("node:child_process");
@@ -145,4 +145,38 @@ test("initialize reports the package version", t => {
   const result = spawnSync(process.execPath, ["-e", script], { cwd: join(__dirname, ".."), input: JSON.stringify(initialize) + "\n", encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, NODE_NO_WARNINGS: "1" } });
   assert.equal(result.status, 0, result.stderr);
   assert.equal(JSON.parse(result.stdout).result.serverInfo.version, "9.8.7-test");
+});
+
+test("shares the CLI data directory and provider map", t => {
+  const dir = mkdtempSync(join(tmpdir(), "mcp-shared-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledger = openLedger(join(dir, "usage.sqlite"));
+  ledger.setLimit("codex", { at: new Date().toISOString(), windows: [{ name: "5 hour", windowMinutes: 300, usedPercent: 40, resetsAt: new Date(Date.now() + 3600000).toISOString() }] });
+  ledger.close();
+  const script = `const cli = require("./cli/usage-harbor.cjs"); cli.dataDirectory = () => process.env.TEST_DATA; delete require("./desktop/sources.cjs").LIMIT_SOURCES.codex; require("./cli/mcp.cjs").serve();`;
+  const call = request(2, "tools/call", { name: "limits", arguments: {} });
+  const result = spawnSync(process.execPath, ["-e", script], { cwd: join(__dirname, ".."), input: [initialize, initialized, call].map(JSON.stringify).join("\n") + "\n", encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, TEST_DATA: dir, USAGE_HARBOR_DATA: join(dir, "missing"), NODE_NO_WARNINGS: "1" } });
+  assert.equal(result.status, 0, result.stderr);
+  const rows = JSON.parse(JSON.parse(result.stdout.trim().split("\n")[1]).result.content[0].text);
+  assert.ok(rows.length);
+  assert.equal(rows[0].provider, null);
+});
+
+test("reports stored costs after a saved price override and reprice", t => {
+  const dir = mkdtempSync(join(tmpdir(), "mcp-prices-"));
+  t.after(() => rmSync(dir, { recursive: true, force: true }));
+  const ledger = openLedger(join(dir, "usage.sqlite"));
+  const model = "Qwen/Qwen2-1.5B-Instruct";
+  ledger.insert([{ source: "codex", at: new Date().toISOString(), model, input: 1000000, output: 0 }, { source: "codex", at: new Date().toISOString(), model: "secret-session-id", input: 1, output: 0 }]);
+  ledger.savePrice(model, 7, null, 0);
+  ledger.savePrice("secret-session-id", 2, null, 0);
+  ledger.setPricer(require("../desktop/pricing.cjs").createPricer({ overrides: ledger.prices() }));
+  ledger.reprice();
+  ledger.close();
+  const range = { since: "2020-01-01", until: "2099-12-31" };
+  const before = readFileSync(join(dir, "usage.sqlite"));
+  const responses = run(dir, [initialize, initialized, request(2, "tools/call", { name: "top_models", arguments: range })]);
+  assert.equal(JSON.parse(responses[1].result.content[0].text).rows.find(row => row.model === model).cost, 7);
+  assert.doesNotMatch(JSON.stringify(responses), /secret-session-id/);
+  assert.deepEqual(readFileSync(join(dir, "usage.sqlite")), before);
 });

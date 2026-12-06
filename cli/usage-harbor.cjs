@@ -3,7 +3,7 @@
 const { homedir } = require("node:os");
 const { join } = require("node:path");
 const query = require("../desktop/query.cjs");
-const { SOURCES } = require("../desktop/sources.cjs");
+const { SOURCES, LIMIT_SOURCES } = require("../desktop/sources.cjs");
 
 function parseOptions(args) {
   const options = {}, seen = new Set();
@@ -38,7 +38,7 @@ function main(args) {
   const db = query.open(dataDirectory());
   try {
     let rows = commands[command](db, options);
-    if (command === "limits") rows = rows.filter(row => (!options.tool || ({ claude: "claude-code", codex: "codex", copilot: "copilot" })[row.provider] === options.tool) && (!options.since || localDay(row.readAt ?? row.end) >= options.since) && (!options.until || localDay(row.readAt ?? row.start) <= options.until));
+    if (command === "limits") rows = rows.filter(row => (!options.tool || LIMIT_SOURCES[row.provider] === options.tool) && (!options.since || localDay(row.readAt ?? row.end) >= options.since) && (!options.until || localDay(row.readAt ?? row.start) <= options.until));
     if (seen.has("--json")) console.log(JSON.stringify(rows));
     else if (rows.length) {
       const columns = new Set();
@@ -54,7 +54,9 @@ function localDay(at) {
   const d = new Date(at);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
-try { main(process.argv.slice(2)); } catch (error) {
+if (require.main === module) try { main(process.argv.slice(2)); } catch (error) {
   console.error(error.message.replace(/[\r\n]+/g, " "));
   process.exitCode = error instanceof TypeError ? 2 : 1;
 }
+
+module.exports = { dataDirectory };

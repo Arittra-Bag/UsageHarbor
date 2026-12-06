@@ -33,8 +33,7 @@ test("component subtotals survive anonymous usage aggregation without inventing 
       static now() { return NativeDate.parse("2026-12-05T12:00:00Z"); }
     };
     const cli = process.argv[1];
-    process.argv = [process.execPath, cli, "mcp"];
-    require(cli);`;
+    require(require("node:path").join(require("node:path").dirname(cli), "mcp.cjs")).serve();`;
   const result = spawnSync(process.execPath, ["-e", child, join(__dirname, "../cli/usage-harbor.cjs")], { input: requests.map(JSON.stringify).join("\n") + "\n", encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, USAGE_HARBOR_DATA: dir, TZ: "UTC", NODE_NO_WARNINGS: "1" } });
   assert.equal(result.status, 0, result.stderr);
   assert.doesNotMatch(result.stdout, /private\/path|secret-prompt|hidden-session|unknown-/);

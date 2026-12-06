@@ -1,10 +1,8 @@
 "use strict";
 const query = require("../desktop/query.cjs");
-const { SOURCES } = require("../desktop/sources.cjs");
+const { SOURCES, LIMIT_SOURCES } = require("../desktop/sources.cjs");
 const models = require("../desktop/prices.json").models;
 const { version } = require("../package.json");
-const { homedir } = require("node:os");
-const { join } = require("node:path");
 
 const tools = [
   { name: "limits", description: "Current limit readings without account labels.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
@@ -57,7 +55,7 @@ function aggregateUsage(rows, name) {
 }
 function report(name, args, db) {
   if (name === "limits") return query.limits(db, {}).map(row => ({
-    provider: ["claude", "codex", "copilot"].includes(row.provider) ? row.provider : null,
+    provider: Object.hasOwn(LIMIT_SOURCES, row.provider) ? row.provider : null,
     window: typeof row.window === "string" && (/^\d+(?:\.\d+)? hour$/.test(row.window) || ["weekly", "premium requests"].includes(row.window)) ? row.window : null,
     usedPercent: number(row.usedPercent), used: number(row.used), entitlement: number(row.entitlement), unlimited: row.unlimited === true, resetsAt: safeTime(row.resetsAt), readAt: safeTime(row.readAt), runOutAt: safeTime(row.runOutAt)
   }));
@@ -90,11 +88,7 @@ function serve(input = process.stdin, output = process.stdout) {
     const range = name === "usage_range" || name === "top_models";
     if (!keys(args, range ? ["since", "until"] : []) || (range && (!validDate(args.since) || !validDate(args.until) || args.since > args.until))) return error(id, -32602, "Invalid arguments");
     try {
-      let base = process.env.USAGE_HARBOR_DATA || process.env.USAGE_HARBOR_HOME;
-      if (!base && process.platform === "darwin") base = join(homedir(), "Library", "Application Support", "Usage Harbor");
-      else if (!base && process.platform === "win32") base = join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "Usage Harbor");
-      else if (!base) base = join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "Usage Harbor");
-      const db = query.open(base);
+      const db = query.open(require("./usage-harbor.cjs").dataDirectory());
       let result;
       try { result = report(name, args, db); } finally { db.close(); }
       return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });
