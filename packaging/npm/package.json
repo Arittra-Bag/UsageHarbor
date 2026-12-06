@@ -1,6 +1,6 @@
 {
   "name": "usage-harbor",
-  "version": "2.2.0",
+  "version": "2.3.0",
   "description": "Local usage reports for Usage Harbor",
   "license": "MIT",
   "repository": "github:Arittra-Bag/UsageHarbor",
