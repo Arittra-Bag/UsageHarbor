@@ -34,6 +34,7 @@ export default class UsageHarborExtension extends Extension {
   }
 
   readNpmPrefix() {
+    this.npmPrefix = '';
     const npm = GLib.find_program_in_path('npm');
     if (!npm) return;
     try {
@@ -41,7 +42,9 @@ export default class UsageHarborExtension extends Extension {
       this.npmProcess = process;
       this.npmDeadline = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => {
         this.npmDeadline = null;
+        this.npmProcess = null;
         process.force_exit();
+        this.refresh();
         return GLib.SOURCE_REMOVE;
       });
       process.communicate_utf8_async(null, null, (child, result) => {
@@ -59,6 +62,7 @@ export default class UsageHarborExtension extends Extension {
   }
 
   refresh() {
+    if (this.npmProcess) return;
     if (this.process) { this.refreshPending = true; return; }
     this.refreshPending = false;
     try {
