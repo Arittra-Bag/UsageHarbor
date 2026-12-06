@@ -36,3 +36,19 @@ test("used aliases and excluded rows select providers without losing tier pricin
   assert.deepEqual(result.models.map(item => item.model), ["used", "tiered"]);
   assert.ok(Math.abs(result.models[1].cost - 404 / 1e6) < 1e-12);
 });
+
+test("pinned alias keeps its provider and inherited cache prices with an override", async () => {
+  const catalog = { models: {
+    alpha: { provider: "first", mode: "chat", input: 1, output: 1, cacheWrite: 3, tiers: [{ above: 100, input: 2 }] },
+    mini: { provider: "first", mode: "responses", input: 0.5, output: 0.5 },
+    other: { provider: "second", mode: "chat", input: 1, output: 1 },
+  } };
+  const ledger = {
+    comparisonRows: async () => [100, 101].map(input => ({ model: "alpha-high", input, output: 0, cached: 0, cacheWrite: 10, cacheWrite1h: 0 })),
+    prices: () => [{ model: "alpha-high", input: 3, output: 3 }],
+  };
+  const result = await comparisonForUi(7, ledger, catalog, Date.now(), ["alpha-high"]);
+  assert.deepEqual(result.models.map(item => item.model), ["mini", "alpha", "alpha-high"]);
+  assert.ok(Math.abs(result.models[1].cost - 332 / 1e6) < 1e-12);
+  assert.ok(Math.abs(result.models[2].cost - 603 / 1e6) < 1e-12);
+});
