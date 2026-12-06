@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { alertsToSend, alertTitle, alertBody, limitName, isNewer, installerFor } = require("../desktop/alerts.cjs");
+const { alertsToSend, alertTitle, alertTimeFormatter, alertBody, limitName, isNewer, installerFor } = require("../desktop/alerts.cjs");
 
 const LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
 const weekly = (usedPercent, resetsAt = "2026-12-04T15:00:20.000Z") =>
@@ -146,4 +146,17 @@ test("run-out alerts get their own title while threshold alerts keep percentage 
   assert.equal(alertTitle({ label: "Codex", window, runOutOnly: true }, ""), "Codex 5 hour limit may run out before it resets");
   assert.equal(alertTitle({ label: "Codex", window, runOutOnly: true }, " (Work)"), "Codex (Work) 5 hour limit may run out before it resets");
   assert.equal(alertTitle({ label: "Codex", window }, " (Work)"), "Codex (Work) 5 hour limit at 26%");
+});
+
+test("alertTimeFormatter includes month and day when reset is 6 or more days away", () => {
+  const base = Date.parse("2026-12-06T12:00:00.000Z");
+  const when = alertTimeFormatter(() => base, "en-US", "UTC");
+  const near = when.format(new Date("2026-12-08T15:30:00.000Z"));
+  const far = when.format(new Date("2027-01-01T05:30:00.000Z"));
+  assert.match(near, /Tuesday/);
+  assert.doesNotMatch(near, /Dec/);
+  assert.match(far, /Jan 1/);
+  assert.doesNotMatch(far, /Friday/);
+  const body = alertBody({ window: { resetsAt: "2027-01-01T05:30:00.000Z", runOutAt: null }, usedSince: false }, when);
+  assert.match(body, /Jan 1/);
 });

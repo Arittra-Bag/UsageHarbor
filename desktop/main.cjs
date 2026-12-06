@@ -12,7 +12,7 @@ const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
 const { createTray } = require("./tray.cjs");
 const statusline = require("./statusline.cjs");
-const { alertsToSend, alertTitle, alertBody, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
+const { alertsToSend, alertTitle, alertTimeFormatter, alertBody, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
 const updater = require("./updater.cjs");
 const pricing = require("./pricing.cjs");
 const { runImport } = require("./importers/host.cjs");
@@ -75,7 +75,7 @@ const TRAY_MODES = ["cost", "limit", "both", "off"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
 const money = value => dollars.format(value || 0);
-const when = new Intl.DateTimeFormat(undefined, { weekday: "long", hour: "2-digit", minute: "2-digit" });
+const when = alertTimeFormatter();
 
 let directory;
 let window;

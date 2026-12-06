@@ -47,6 +47,17 @@ function alertTitle({ label, window, runOutOnly }, account = "") {
     : `${label}${account} ${limitName(window.name)} limit at ${Math.round(window.usedPercent)}%`;
 }
 
+function alertTimeFormatter(now = () => Date.now(), locale, timeZone) {
+  const near = new Intl.DateTimeFormat(locale, { weekday: "long", hour: "2-digit", minute: "2-digit", ...(timeZone && { timeZone }) });
+  const far = new Intl.DateTimeFormat(locale, { month: "short", day: "numeric", hour: "2-digit", minute: "2-digit", ...(timeZone && { timeZone }) });
+  return {
+    format(value) {
+      const date = value instanceof Date ? value : new Date(value);
+      return Math.abs(date.getTime() - now()) >= 6 * 86400000 ? far.format(date) : near.format(date);
+    },
+  };
+}
+
 function alertBody({ window, usedSince }, when) {
   return !usedSince && window.runOutAt
     ? `At this pace it runs out ${when.format(new Date(window.runOutAt))}, before it resets ${when.format(new Date(window.resetsAt))}.`
@@ -85,4 +96,4 @@ function releaseUrl(asset) {
 // Copilot's monthly window keeps the name its stored readings have, and shows under the name GitHub gives the allowance now.
 const limitName = name => name === "premium requests" ? "AI credits" : name;
 
-module.exports = { alertsToSend, alertTitle, alertBody, limitName, isNewer, installerFor, sumsFor };
+module.exports = { alertsToSend, alertTitle, alertTimeFormatter, alertBody, limitName, isNewer, installerFor, sumsFor };
