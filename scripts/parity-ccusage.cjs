@@ -25,12 +25,14 @@ function availability({ binary = process.env.CCUSAGE_BIN, platform = process.pla
   if (platform !== 'darwin') return { reason: 'offline isolation is only supported on macOS' };
   try { fs.accessSync(sandbox, fs.constants.X_OK); }
   catch { return { reason: 'macOS sandbox-exec is unavailable' }; }
+  let tool;
+  try { tool = fs.realpathSync(binary); }
+  catch { return { reason: `specified ccusage executable does not exist: ${binary}`, error: true }; }
+  if (!fs.statSync(tool).isFile()) return { reason: `specified ccusage path is not a file: ${binary}`, error: true };
   try {
-    const tool = fs.realpathSync(binary);
-    if (!fs.statSync(tool).isFile()) throw new Error('not a file');
     fs.accessSync(tool, fs.constants.X_OK);
     return { tool };
-  } catch { return { reason: 'specified ccusage executable is unavailable' }; }
+  } catch { return { reason: `specified ccusage path is not executable: ${binary}`, error: true }; }
 }
 
 function selectedBinary(args, env = process.env) {
@@ -132,7 +134,8 @@ async function withFixture(compare) {
 }
 
 async function run(binary = selectedBinary(process.argv.slice(2))) {
-  const { tool, reason } = availability({ binary });
+  const { tool, reason, error } = availability({ binary });
+  if (error) throw new Error(reason);
   if (reason) {
     console.log(`Skipped: ${reason}.`);
     return null;
