@@ -529,7 +529,9 @@ function openLedger(filename, { database = null } = {}) {
     // A quick read can meet an old file, so an older reading never replaces a newer one.
     const seat = seatHash(value.seat);
     const old = storedLimit(source, seat);
-    const stored = toIso(old?.at);
+    const stored = old?.revokedCheck && old.origin === "codex-check" ? null : toIso(old?.at);
+    // The same bridge payload can lose expired windows between reads, so never replace its original snapshot.
+    if (source === "claude" && stored === at && old?.origin === "statusline" && (value.origin ?? origin) === "statusline") return;
     // Saved with the time it was compared by, so a reading without one cannot slip past this check next time.
     const reading = { origin: LIMIT_ORIGINS.includes(value.origin) ? value.origin : origin, observedAt: past(toIso(value.observedAt)) ?? at,
       seat };
@@ -537,14 +539,39 @@ function openLedger(filename, { database = null } = {}) {
     const keep = reading.origin === "claude-app" && old && liveLimit(source, Date.parse(now), old)?.windows.some(window => window.resetsAt);
     if (!stored || (at >= stored && !keep)) {
       // A log reading on the Codex check's seat keeps the resets the check banked, with when the check saw them.
-      const banked = !("resetCredits" in value) && old?.resetCredits ? { resetCredits: old.resetCredits, resetsCheckedAt: old.resetsCheckedAt ?? old.observedAt } : {};
-      const json = JSON.stringify({ ...banked, ...value, at, ...reading });
+      const banked = !old?.revokedCheck && !("resetCredits" in value) && old?.resetCredits ? { resetCredits: old.resetCredits, resetsCheckedAt: old.resetsCheckedAt ?? old.observedAt } : {};
+      const extraCheck = source === "codex" && reading.origin === "codex-check" && value.isDefault === false && value.account;
+      let fallbackLog = null;
+      if (extraCheck) fallbackLog = old?.origin === "log" ? old : old?.fallbackLog;
+      let defaultCheck = old?.defaultCheck ?? null;
+      if (source === "codex" && reading.origin === "codex-check" && value.isDefault !== false) defaultCheck = { ...value, at, ...reading };
+      else if (defaultCheck == null && extraCheck && old?.origin === "codex-check" && old?.isDefault !== false) {
+        defaultCheck = { origin: old.origin, at: old.at, observedAt: old.observedAt, seat: old.seat, plan: old.plan, windows: old.windows,
+          resetCredits: old.resetCredits };
+      }
+      const previousChecks = old?.extraChecks ?? (old?.extraCheckAccount && old?.origin === "codex-check"
+        ? [{ account: old.extraCheckAccount, reading: old }] : []);
+      const extraChecks = extraCheck ? [...previousChecks.filter(check => check.account !== value.account),
+        { account: value.account, reading: { ...value, at, ...reading } }] : previousChecks;
+      const revokedCheck = source === "codex" && reading.origin !== "codex-check" && old?.revokedCheck === true;
+      const json = JSON.stringify({ ...banked, ...value, at, ...reading, ...(fallbackLog && { fallbackLog }),
+        ...(extraChecks.length && { extraChecks }), ...(defaultCheck && { defaultCheck }),
+        ...(old?.revokedExtraChecks?.length && { revokedExtraChecks: old.revokedExtraChecks }), ...(revokedCheck && { revokedCheck }) });
       // An added folder signed in to the default account's seat leaves that seat the default.
       const isDefault = value.isDefault !== false || Boolean(value.account && getSeatLimit.get(source, seat)?.isDefault);
       if (seat) putSeatLimit.run(source, seat, isDefault ? 1 : 0, json);
       else putLimit.run(source, json);
       // The check reads the account ~/.codex signs in with now, so an account it read before is no longer the default.
-      if (seat && reading.origin === "codex-check") otherCodexSeats.run(seat);
+      if (seat && reading.origin === "codex-check" && value.isDefault !== false) otherCodexSeats.run(seat);
+    } else if (source === "codex" && reading.origin === "codex-check" && value.isDefault === false && value.account && seat) {
+      // Concurrent folder checks can arrive out of order, so retain each folder's own verified timestamp.
+      const checks = old?.extraChecks ?? [];
+      const previous = checks.find(check => check.account === value.account);
+      if (!previous || at >= previous.reading.at) {
+        const extraChecks = [...checks.filter(check => check.account !== value.account), { account: value.account, reading: { ...value, at, ...reading } }];
+        const current = getSeatLimit.get(source, seat);
+        putSeatLimit.run(source, seat, current.isDefault, JSON.stringify({ ...old, extraChecks }));
+      }
     }
     for (const window of limitWindows(source, value)) {
       const last = lastReading.get(source, window.name, seat);
@@ -602,6 +629,7 @@ function openLedger(filename, { database = null } = {}) {
 
   // A live limit in the shape of section 2: expired or stale windows dropped, the fullest live one binding.
   function liveLimit(source, nowMs, value) {
+    if (value.revokedCheck && value.origin === "codex-check") return null;
     const atMs = Date.parse(toIso(value.at));
     const measured = Number.isFinite(atMs) ? atMs : nowMs;
     const windows = limitWindows(source, value).filter(window => !(window.resetsAt && Date.parse(window.resetsAt) <= nowMs)
@@ -630,24 +658,46 @@ function openLedger(filename, { database = null } = {}) {
 
   // The default account's calls have no account. Another seat's calls carry the folder label its seat was stored with.
   const callAfter = db.prepare(`SELECT 1 FROM calls WHERE source = ? AND at > ? AND at <= ? AND ${HAS_USAGE}
-    AND (CASE WHEN ? THEN account IS NULL ELSE account = (SELECT account FROM seats WHERE seat = ?) END) LIMIT 1`);
+    AND (? IS NOT NULL OR CASE WHEN ? THEN account IS NULL ELSE account = (SELECT account FROM seats WHERE seat = ?) END)
+    AND (? IS NULL OR seat = ?) LIMIT 1`);
   // The Claude app saves its numbers only every few hours, so an old reading after more calls is marked, not shown as now.
   function usedSince(source, row, nowMs) {
     const at = Date.parse(row.limit.observedAt);
     if (!(nowMs - at > BEHIND_AFTER)) return false;
-    return Boolean(callAfter.get(LIMIT_SOURCES[source], iso(at), iso(nowMs), row.isDefault ? 1 : 0, row.limit.seat ?? null));
+    const verified = source === "codex" && row.limit.seat && (!row.value.account
+      || row.value.seat !== seatHash(`codex-folder:${row.value.account}`)) ? row.limit.seat : null;
+    return Boolean(callAfter.get(LIMIT_SOURCES[source], iso(at), iso(nowMs), verified, row.isDefault ? 1 : 0, row.limit.seat ?? null, verified, verified));
   }
 
   // One source's limit in its 1.x shape for the default account, plus bySeat with one live reading per account.
   function sourceLimit(source, nowMs) {
-    const live = storedLimits(source).map(row => ({ ...row, limit: liveLimit(source, nowMs, row.value) })).filter(row => row.limit)
-      .map(row => ({ ...row, limit: { ...row.limit, usedSince: usedSince(source, row, nowMs) } }));
+    const stored = storedLimits(source);
+    let live = stored.map(row => {
+      const values = source === "codex" && !row.value.revokedCheck
+        ? [row.value, ...(row.value.extraChecks ?? []).map(check => check.reading), ...(row.value.defaultCheck ? [row.value.defaultCheck] : [])] : [row.value];
+      const limit = values.map(value => liveLimit(source, nowMs, value)).filter(Boolean)
+        .reduce((best, item) => !best || item.at > best.at ? item : best, null);
+      return { ...row, limit };
+    }).filter(row => row.limit)
+      .map(row => ({ ...row, limit: { ...row.limit, usedSince: usedSince(source, row, nowMs),
+        ...(source === "codex" && row.value.account && row.value.seat === seatHash(`codex-folder:${row.value.account}`) ? { unverified: true } : {}) } }));
+    if (source === "codex") {
+      const visibleSeats = new Set(live.map(row => row.value.seat));
+      const checked = new Set(stored.flatMap(row => {
+        if (row.value.revokedCheck || !visibleSeats.has(row.value.seat)) return [];
+        const checks = row.value.extraChecks ?? (row.value.extraCheckAccount && row.value.origin === "codex-check"
+          ? [{ account: row.value.extraCheckAccount, reading: row.value }] : []);
+        return checks.filter(check => liveLimit(source, nowMs, check.reading)).map(check => check.account);
+      }));
+      live = live.filter(row => !(checked.has(row.value.account) && row.value.seat === seatHash(`codex-folder:${row.value.account}`)));
+    }
     // The desktop app's samples carry no reset times, so a reading that has them comes first. Then the freshest wins.
     const rank = limit => (limit.windows.some(window => window.resetsAt) ? "1" : "0") + (limit.at ?? "");
     const top = live.filter(row => row.isDefault).map(row => row.limit).reduce((best, limit) => !best || rank(limit) > rank(best) ? limit : best, null);
     // The default account can hold a reading with a seat and one without: a log beside a live check, or a reading
     // stored by 1.x. Only the winner stands for it, so one account never shows or alerts twice.
-    const bySeat = live.filter(row => !row.isDefault || row.limit === top).map(({ limit }) => ({ seat: limit.seat, windows: limit.windows, origin: limit.origin, observedAt: limit.observedAt, kind: limit.kind, usedSince: limit.usedSince }));
+    const bySeat = live.filter(row => !row.isDefault || row.limit === top).map(({ limit }) => ({ seat: limit.seat, windows: limit.windows, origin: limit.origin, observedAt: limit.observedAt, kind: limit.kind, usedSince: limit.usedSince,
+      ...(limit.unverified ? { unverified: true } : {}) }));
     // Only other seats have readings: the default account's part is empty and kind says so.
     const limit = top ?? (source === "claude" ? claudeEstimate(nowMs) : null)
       ?? (bySeat.length ? { kind: "none", at: null, plan: null, name: null, usedPercent: null, windows: [] } : null);
@@ -970,6 +1020,23 @@ function openLedger(filename, { database = null } = {}) {
     };
   }
 
+  function plannerReadings(since, every) {
+    const stored = storedLimits("codex");
+    const revoked = new Set(stored.filter(row => row.value.revokedCheck).map(row => row.value.seat));
+    const revokedReadings = new Set();
+    for (const row of stored) for (const reading of row.value.revokedExtraChecks ?? []) {
+      for (const window of limitWindows("codex", reading)) {
+        revokedReadings.add(JSON.stringify([row.value.seat, reading.at, window.name, window.usedPercent, window.resetsAt]));
+      }
+    }
+    return db.prepare(`SELECT source, name, used_percent AS usedPercent, resets_at AS resetsAt, seat, ${DEFAULT_ACCOUNT} AS mine, at, origin
+      FROM limit_history WHERE at >= ? AND origin IS NOT 'claude-app' ORDER BY at`).all(since).flatMap(({ origin, ...row }) => {
+      if (row.source === "codex" && origin === "codex-check" && (revoked.has(row.seat)
+        || revokedReadings.has(JSON.stringify([row.seat, row.at, row.name, row.usedPercent, row.resetsAt])))) return [];
+      return every || row.mine ? [row] : [];
+    });
+  }
+
   return {
     migrated,
     // Stores rows in one transaction and returns how many were new.
@@ -1197,10 +1264,9 @@ function openLedger(filename, { database = null } = {}) {
     plannerRows(since, every = false) {
       return {
         calls: db.prepare(`SELECT source, model, project, session, agent, input, cached, cache_write AS cacheWrite,
-          cache_write_1h AS cacheWrite1h, output, cost, granularity, account, at FROM calls WHERE at >= ?
+          cache_write_1h AS cacheWrite1h, output, cost, granularity, account, seat, at FROM calls WHERE at >= ?
           ${every ? "" : "AND account IS NULL"} ORDER BY at`).all(since),
-        readings: db.prepare(`SELECT source, name, used_percent AS usedPercent, resets_at AS resetsAt, seat, ${DEFAULT_ACCOUNT} AS mine, at
-          FROM limit_history WHERE at >= ? ${every ? "" : `AND ${DEFAULT_ACCOUNT}`} AND origin IS NOT 'claude-app' ORDER BY at`).all(since),
+        readings: plannerReadings(since, every),
       };
     },
     branchCosts(project, since, until, all = false) {
@@ -1212,6 +1278,69 @@ function openLedger(filename, { database = null } = {}) {
         cost: row.cost == null ? sum.cost : (sum.cost ?? 0) + row.cost, unpriced: sum.unpriced + row.unpriced }),
       { branch: "Other", grouped: true, cost: null, unpriced: 0 });
       return [...rows.slice(0, 6), other];
+    },
+    codexUsedRecently(seat, account, isDefault, now = new Date()) {
+      return Boolean(db.prepare(`SELECT 1 FROM calls WHERE source = 'codex' AND at > ? AND at <= ? AND ${HAS_USAGE}
+        AND (seat = ? OR (seat IS NULL AND account IS ?)) LIMIT 1`)
+        .get(iso(now.getTime() - 3600000), iso(now.getTime()), seat, isDefault ? null : account));
+    },
+    // Old readings are shown separately and never enter the live limits used by alerts and forecasts.
+    staleLimits(now = new Date()) {
+      const nowMs = now.getTime();
+      return Object.fromEntries(Object.keys(LIMIT_SOURCES).map(source => [source, storedLimits(source).flatMap(({ value }) => {
+        const at = toIso(value.at) ?? toIso(value.observedAt);
+        if (!at || (value.revokedCheck && value.origin === "codex-check")) return [];
+        const windows = limitWindows(source, value).filter(window => (window.resetsAt && Date.parse(window.resetsAt) <= nowMs)
+          || (window.windowMinutes !== null && nowMs - Date.parse(at) > window.windowMinutes * MINUTE)).map(window => window.name);
+        return windows.length ? [{ seat: value.seat ?? null, origin: value.origin ?? (source === "claude" ? "statusline" : "log"), observedAt: at, windows }] : [];
+      })]));
+    },
+    // A shared seat remains valid, but a revoked folder must no longer supply its anonymous log alias.
+    rebindCodexCheck(seat, oldAccount, newAccount, allowDefault = false) {
+      const hash = seatHash(seat);
+      const stored = hash && getSeatLimit.get("codex", hash);
+      const value = stored && JSON.parse(stored.value);
+      if (!value) return false;
+      const checks = value.extraChecks ?? (value.extraCheckAccount && value.origin === "codex-check"
+        ? [{ account: value.extraCheckAccount, reading: value }] : []);
+      const remaining = checks.filter(check => check.account !== oldAccount);
+      const candidates = [...remaining.map(check => check.reading), ...(allowDefault && value.defaultCheck ? [value.defaultCheck] : [])];
+      const now = Date.now();
+      const selected = candidates.reduce((best, candidate) => {
+        if (!best) return candidate;
+        const live = Boolean(liveLimit("codex", now, candidate));
+        const bestLive = Boolean(liveLimit("codex", now, best));
+        return (live && !bestLive) || (live === bestLive && String(candidate.at).localeCompare(String(best.at)) > 0) ? candidate : best;
+      }, null);
+      if (!selected) return false;
+      const { extraChecks, extraCheckAccount, extraCheckAccounts, lastExtraCheck, resetCredits, resetsCheckedAt, ...rest } = value;
+      const removed = checks.find(check => check.account === oldAccount)?.reading;
+      const next = { ...rest, ...selected, extraChecks: remaining,
+        ...(removed ? { revokedExtraChecks: [...(value.revokedExtraChecks ?? []), removed] } : {}) };
+      if (!allowDefault) delete next.defaultCheck;
+      if (next.account === oldAccount) next.account = newAccount ?? null;
+      putSeatLimit.run("codex", hash, stored.isDefault, JSON.stringify(next));
+      return true;
+    },
+    // Revoke only this folder's own check, retaining its earlier log and all historical rows.
+    revokeCodexCheck(seat) {
+      const hash = seatHash(seat);
+      if (!hash) return;
+      const stored = getSeatLimit.get("codex", hash);
+      const value = stored && JSON.parse(stored.value);
+      if (!(value?.extraChecks?.length || value?.extraCheckAccount || value?.extraCheckAccounts?.length)) return;
+      const { extraChecks, extraCheckAccounts, extraCheckAccount, lastExtraCheck, fallbackLog, resetCredits, resetsCheckedAt, ...rest } = value;
+      const next = { ...(value.origin === "codex-check" && fallbackLog ? fallbackLog : rest),
+        ...(value.revokedExtraChecks?.length && { revokedExtraChecks: value.revokedExtraChecks }), revokedCheck: true };
+      delete next.extraChecks;
+      delete next.extraCheckAccounts;
+      delete next.extraCheckAccount;
+      delete next.lastExtraCheck;
+      delete next.defaultCheck;
+      delete next.fallbackLog;
+      delete next.resetCredits;
+      delete next.resetsCheckedAt;
+      putSeatLimit.run("codex", hash, stored.isDefault, JSON.stringify(next));
     },
     // Rows this connection has written, deleted or changed since it opened. Every write goes through it, so a reader can
     // tell the ledger has not changed without reading it again.

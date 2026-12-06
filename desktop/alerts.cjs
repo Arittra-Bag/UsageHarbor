@@ -12,7 +12,9 @@ function alertsToSend(limits, thresholds, alerted, labels, runOut = false, enabl
   const next = {};
   const send = [];
   for (const [source, label] of labels) {
-    const limit = limits?.[source];
+    const original = limits?.[source];
+    const limit = original?.bySeat?.some(reading => reading.unverified)
+      ? { ...original, bySeat: original.bySeat.filter(reading => !reading.unverified), windows: [] } : original;
     // bySeat holds one reading per account, the default account's among them. A limit without it is one reading.
     for (const { seat = null, windows, usedSince } of limit?.bySeat?.length ? limit.bySeat : [{ windows: limit?.windows ?? [], usedSince: limit?.usedSince }]) {
       for (const window of windows) {
