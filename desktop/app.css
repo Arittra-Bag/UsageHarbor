@@ -443,6 +443,9 @@ pre { margin: 0; padding: 12px 84px 12px 14px; border-radius: 10px; background: 
 /* Model price comparison: a long model name must not stretch the picker, and the results keep the card's spacing. */
 #compare-model-picker { width: 320px; max-width: 100%; }
 #comparison-results { display: flex; flex-direction: column; gap: 10px; }
+/* A redraw keeps the old table and dims it. With motion on, the dim waits a moment so a quick redraw never flickers. */
+#comparison-results[aria-busy="true"] { opacity: 0.6; }
+@media (prefers-reduced-motion: no-preference) { #comparison-results[aria-busy="true"] { transition: opacity var(--t-quick) var(--ease) 150ms; } }
 #comparison-results > input[type="search"] { width: 240px; max-width: 100%; }
 
 /* Settings */

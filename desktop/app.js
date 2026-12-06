@@ -1544,14 +1544,22 @@ async function loadSuggestions() {
   if (state) renderSuggestions();
 }
 
+// Each run takes a number, so an older run that ends late neither draws over a newer table nor turns the button on.
+let comparisonRun = 0;
+// A table already on screen stays, dimmed and busy, until the new one swaps in, so the card keeps its height.
+let comparisonTable = false;
 async function runComparison() {
+  const run = ++comparisonRun;
   const button = get("comparison-run");
   const results = get("comparison-results");
   button.disabled = true;
-  results.replaceChildren(el("p", "note", "Calculating price comparison…"));
+  if (comparisonTable) results.setAttribute("aria-busy", "true");
+  else results.replaceChildren(el("p", "note", "Calculating price comparison…"));
   try {
     const data = await harbor.modelComparison(Number(get("comparison-range").value));
+    if (run !== comparisonRun) return;
     const coverage = `${count(data.calls)} eligible calls · ${count(data.snapshots)} session snapshots excluded · ${count(data.incomplete)} incomplete rows excluded`;
+    comparisonTable = data.calls > 0;
     if (!data.calls) {
       results.replaceChildren(el("p", "note", coverage));
     } else {
@@ -1597,9 +1605,15 @@ async function runComparison() {
       results.replaceChildren(el("p", "note", coverage), search, scroll, pager);
     }
   } catch (error) {
-    results.replaceChildren(el("p", "note", errorText(error)));
+    if (run === comparisonRun) {
+      comparisonTable = false;
+      results.replaceChildren(el("p", "note", errorText(error)));
+    }
   } finally {
-    button.disabled = false;
+    if (run === comparisonRun) {
+      button.disabled = false;
+      results.removeAttribute("aria-busy");
+    }
   }
 }
 get("comparison-run").addEventListener("click", runComparison);
@@ -2108,16 +2122,41 @@ function renderSettings() {
   renderPrices(settings);
 }
 
+// Plain names for the provider ids in the price list. Bedrock's two price lists share a name, and so do Vertex AI's two
+// Gemini lists, so each pair shows as one group. An id not named here is tidied: words split and capitalised.
+const PROVIDER_NAMES = {
+  anthropic: "Anthropic", openai: "OpenAI", gemini: "Google Gemini", xai: "xAI", deepseek: "DeepSeek", moonshot: "Moonshot AI",
+  dashscope: "Alibaba Cloud (DashScope)", mistral: "Mistral", codestral: "Mistral Codestral", zai: "Z.ai", bigmodel: "Zhipu BigModel",
+  vertex_ai: "Google Vertex AI (Gemini models)", "vertex_ai-language-models": "Google Vertex AI (Gemini models)",
+  "vertex_ai-anthropic_models": "Google Vertex AI (Anthropic models)", "vertex_ai-openai_models": "Google Vertex AI (OpenAI models)",
+  "vertex_ai-deepseek_models": "Google Vertex AI (DeepSeek models)", "vertex_ai-moonshot_models": "Google Vertex AI (Moonshot models)",
+  "vertex_ai-qwen_models": "Google Vertex AI (Qwen models)", "vertex_ai-mistral_models": "Google Vertex AI (Mistral models)",
+  "vertex_ai-zai_models": "Google Vertex AI (Z.ai models)", bedrock: "Amazon Bedrock", bedrock_converse: "Amazon Bedrock",
+  groq: "Groq", fireworks_ai: "Fireworks AI", together_ai: "Together AI", openrouter: "OpenRouter",
+};
+const providerName = id => PROVIDER_NAMES[id] ?? id.split(/[_-]+/).filter(Boolean).map(word => word[0].toUpperCase() + word.slice(1)).join(" ");
+const OWN_PRICES = "Your own prices";
+
 function renderCompareModels(settings) {
   const pinned = settings.compareModels ?? [];
   const picker = get("compare-model-picker");
   const selected = picker.value;
   const options = (settings.compareModelOptions ?? []).filter(model => !pinned.includes(model));
-  picker.replaceChildren(...options.map(model => {
+  // Grouped by provider name, A to Z after the person's own prices. A model priced only by the person has no provider.
+  const groups = new Map();
+  for (const model of options) {
+    const id = settings.compareModelProviders?.[model];
+    const provider = id ? providerName(id) : OWN_PRICES;
+    if (!groups.has(provider)) {
+      const group = el("optgroup");
+      group.label = provider;
+      groups.set(provider, group);
+    }
     const option = el("option", null, model);
     option.value = model;
-    return option;
-  }));
+    groups.get(provider).append(option);
+  }
+  picker.replaceChildren(...[...groups.values()].sort((a, b) => (b.label === OWN_PRICES) - (a.label === OWN_PRICES) || a.label.localeCompare(b.label, "en")));
   if (options.includes(selected)) picker.value = selected;
   get("compare-model-add").disabled = pinned.length >= 10 || !picker.value;
   text("compare-model-count", `${pinned.length} of 10 added.`);

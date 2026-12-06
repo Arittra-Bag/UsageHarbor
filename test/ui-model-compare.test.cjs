@@ -56,6 +56,56 @@ test("comparison disables its button while pending and displays errors", async (
   assert.equal(get("comparison-results").children[0].textContent, "Comparison failed");
 });
 
+test("an older comparison that ends late neither draws over the newer one nor turns the button on", async () => {
+  const pending = [];
+  const { get } = setup(() => new Promise((done, fail) => pending.push({ done, fail })));
+  const button = get("comparison-run");
+  const first = button.listeners.click[0]();
+  const second = button.listeners.click[0]();
+  pending[0].done({ calls: 1, snapshots: 0, incomplete: 0, models: [{ model: "old", cost: 1 }] });
+  await first;
+  assert.equal(button.disabled, true);
+  assert.match(get("comparison-results").children[0].textContent, /Calculating/);
+  pending[1].done({ calls: 2, snapshots: 0, incomplete: 0, models: [{ model: "new", cost: 1 }] });
+  await second;
+  assert.equal(button.disabled, false);
+  assert.equal(get("comparison-results").children[2].children[0].children[1].children[0].children[0].textContent, "new");
+  // A late failure of an older run is dropped too.
+  const third = button.listeners.click[0]();
+  const fourth = button.listeners.click[0]();
+  pending[2].fail(new Error("old failure"));
+  await third;
+  assert.equal(button.disabled, true);
+  pending[3].done({ calls: 0, snapshots: 0, incomplete: 0, models: [] });
+  await fourth;
+  assert.match(get("comparison-results").children[0].textContent, /0 eligible calls/);
+});
+
+test("a redraw keeps the old rows on screen, marked busy, until the new result arrives", async () => {
+  const pending = [];
+  const { get } = setup(() => new Promise(done => pending.push(done)));
+  const results = get("comparison-results");
+  const attributes = {};
+  results.setAttribute = (name, value) => { attributes[name] = value; };
+  results.removeAttribute = name => { delete attributes[name]; };
+  const firstModel = () => results.children[2].children[0].children[1].children[0].children[0].textContent;
+  const button = get("comparison-run");
+  const first = button.listeners.click[0]();
+  // With no table yet, the message shows as before.
+  assert.match(results.children[0].textContent, /Calculating/);
+  pending[0]({ calls: 1, snapshots: 0, incomplete: 0, models: [{ model: "old", cost: 1 }] });
+  await first;
+  const shown = results.children;
+  const second = button.listeners.click[0]();
+  assert.equal(results.children, shown, "the old table stays while the new comparison runs");
+  assert.equal(firstModel(), "old");
+  assert.equal(attributes["aria-busy"], "true");
+  pending[1]({ calls: 1, snapshots: 0, incomplete: 0, models: [{ model: "new", cost: 1 }] });
+  await second;
+  assert.equal(firstModel(), "new");
+  assert.equal(attributes["aria-busy"], undefined);
+});
+
 test("comparison shows exclusions when no rows are eligible", async () => {
   const { get } = setup(async () => ({ calls: 0, snapshots: 3, incomplete: 2, models: [] }));
   await get("comparison-run").listeners.click[0]();
@@ -63,7 +113,7 @@ test("comparison shows exclusions when no rows are eligible", async () => {
 });
 
 // The Suggestions card holds the picker, so its tests draw Suggestions. A failed state read stands in for the redraw.
-function pins(models, options = ["one", "two", "three"]) {
+function pins(models, options = ["one", "two", "three"], providers) {
   const stub = page();
   const sent = [];
   let compared = 0;
@@ -71,7 +121,7 @@ function pins(models, options = ["one", "two", "three"]) {
   stub.harbor.setSetting = async (name, value) => { sent.push([name, [...value]]); };
   stub.harbor.state = async () => { throw new Error("not drawn here"); };
   vm.runInNewContext(APP + "\n;globalThis.app.renderSuggestions = renderSuggestions;", stub.window, { filename: "app.js" });
-  stub.window.app.state = { settings: { compareModels: models, compareModelOptions: options } };
+  stub.window.app.state = { settings: { compareModels: models, compareModelOptions: options, compareModelProviders: providers } };
   stub.window.app.renderSuggestions();
   let focused = null;
   stub.get("compare-model-picker").focus = () => { focused = "picker"; };
@@ -101,7 +151,18 @@ test("added models show as rows with a Remove button and a count", () => {
   assert.equal(row.children[0].textContent, "one");
   assert.equal(row.children[1].textContent, "Remove");
   assert.equal(stub.get("compare-model-count").textContent, "1 of 10 added.");
-  assert.deepEqual(stub.get("compare-model-picker").children.map(option => option.value), ["two", "three"]);
+  assert.deepEqual(stub.get("compare-model-picker").children.flatMap(group => group.children).map(option => option.value), ["two", "three"]);
+});
+
+test("the picker groups its models under plain provider names and keeps each model's place in its group", () => {
+  const { stub } = pins(["b1"], ["o1", "b1", "v1", "c1", "a1", "b2", "n1", "own", "a2"], { a1: "anthropic", b1: "bedrock", b2: "bedrock_converse",
+    c1: "bedrock", a2: "anthropic", o1: "openai", v1: "vertex_ai-anthropic_models", n1: "new_cloud-ai" });
+  const groups = stub.get("compare-model-picker").children;
+  // Own prices first, then A to Z by name. Bedrock's two lists share one group, and an unknown id is tidied.
+  assert.deepEqual(groups.map(group => [group.label, group.children.map(option => option.value)]),
+    [["Your own prices", ["own"]], ["Amazon Bedrock", ["c1", "b2"]], ["Anthropic", ["a1", "a2"]],
+      ["Google Vertex AI (Anthropic models)", ["v1"]], ["New Cloud Ai", ["n1"]], ["OpenAI", ["o1"]]]);
+  assert.ok(groups.flatMap(group => group.children).every(option => option.textContent === option.value));
 });
 
 test("Add saves the model, keeps focus on the picker and redraws a shown comparison", async () => {
@@ -155,4 +216,12 @@ test("comparison range choices follow the ledger and preserve the selected range
   stub.window.app.render();
   assert.deepEqual(stub.get("comparison-range").children.map(option => option.value), ["1", "7", "30", "90"]);
   assert.equal(stub.get("comparison-range").value, "7");
+});
+
+test("every provider in the price list has a plain name", () => {
+  const { models } = JSON.parse(readFileSync(join(__dirname, "../desktop/prices.json"), "utf8"));
+  const js = readFileSync(join(__dirname, "../desktop/app.js"), "utf8");
+  const names = vm.runInNewContext(js.match(/const PROVIDER_NAMES = \{[\s\S]*?\n\};/)[0] + "\nPROVIDER_NAMES");
+  const missing = [...new Set(Object.values(models).map(model => model.provider))].filter(id => !names[id]);
+  assert.deepEqual(missing, []);
 });

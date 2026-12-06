@@ -1151,6 +1151,7 @@ function state(range) {
       digestAuto: settings.digestAuto === true && typeof settings.digestFolder === "string" && !!settings.digestFolder,
       digestFolder: typeof settings.digestFolder === "string" ? settings.digestFolder : null, digestError,
       compareModelOptions: compareModelOptionsList,
+      compareModelProviders: Object.fromEntries(compareModelOptionsList.map(model => [model, catalog.models[model]?.provider])),
       compareModels: validCompareModels(settings.compareModels, compareModelOptionsList) ? settings.compareModels : [],
       adviceLevel: settings.adviceLevel,
     },
