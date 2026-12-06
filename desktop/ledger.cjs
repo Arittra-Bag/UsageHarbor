@@ -4,6 +4,7 @@ const { openSync, writeSync, closeSync } = require("node:fs");
 const { createHash } = require("node:crypto");
 const { providerUsage } = require("./provider-usage.cjs");
 
+const RANGES = Object.freeze([1, 7, 30, 90]);
 const HOUR = 3600000;
 const DAY = 86400000;
 const QUARTER = 900000;
@@ -771,7 +772,7 @@ function openLedger(filename, { database = null } = {}) {
   }
 
   function report({ now = new Date(), days = 7, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone } = {}) {
-    if (![1, 7, 30, 90].includes(days)) throw new Error("Unknown range.");
+    if (!RANGES.includes(days)) throw new Error("Unknown range.");
     const nowMs = now.getTime();
     const offset = zoneOffset(timeZone);
     const localDay = ms => dayString(ms + offset(ms));
@@ -1235,6 +1236,30 @@ function openLedger(filename, { database = null } = {}) {
       }
       db.prepare("INSERT OR REPLACE INTO prices(model,input,cached,output) VALUES(?,?,?,?)").run(model, input, cached, output);
     },
+    async comparisonRows(since, until) {
+      const query = db.prepare(`SELECT id, at, model, input, cached, cache_write AS cacheWrite, cache_write_1h AS cacheWrite1h,
+        output, speed, geo, granularity FROM calls WHERE (at, id) > (?, ?) AND at < ? ORDER BY at, id LIMIT 512`);
+      const changes = db.prepare("SELECT total_changes() AS n");
+      const version = db.prepare("PRAGMA data_version");
+      const initialChanges = changes.get().n;
+      const initialVersion = version.get().data_version;
+      const rows = [];
+      let at = since;
+      let id = 0;
+      while (true) {
+        if (changes.get().n !== initialChanges || version.get().data_version !== initialVersion) {
+          throw new Error("The ledger changed during the price comparison. Please try again.");
+        }
+        const batch = query.all(at, id, until);
+        if (changes.get().n !== initialChanges || version.get().data_version !== initialVersion) {
+          throw new Error("The ledger changed during the price comparison. Please try again.");
+        }
+        rows.push(...batch);
+        if (batch.length < 512) return rows;
+        ({ at, id } = batch.at(-1));
+        await new Promise(resolve => setImmediate(resolve));
+      }
+    },
     // Only the limits, for alerts and the menu bar, without building a whole report.
     limits(now = new Date()) {
       return allLimits(now.getTime());
@@ -1403,4 +1428,4 @@ function openLedger(filename, { database = null } = {}) {
   };
 }
 
-module.exports = { openLedger, forecast, pareto, paretoSummary, windowName };
+module.exports = { openLedger, forecast, pareto, paretoSummary, windowName, RANGES };

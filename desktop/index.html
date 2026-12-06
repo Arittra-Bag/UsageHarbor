@@ -269,6 +269,14 @@
             <h2 id="suggest-summary-title">For your next long task</h2>
             <p id="suggest-summary">Working out suggestions.</p>
           </section>
+          <section class="card">
+            <h2>Model price comparison</h2>
+            <p class="note">Estimated API prices for the same past token counts. Some sources may record unreported cache counts as zero, so these prices are estimates. This does not compare model quality.</p>
+            <label for="comparison-range">Past range</label>
+            <select id="comparison-range"></select>
+            <button id="comparison-run" type="button">Compare prices</button>
+            <div id="comparison-results" aria-live="polite"></div>
+          </section>
           <div class="suggest-list" id="suggest-tools"></div>
           <p class="note">Model advice comes from each vendor's docs, and each row says when its page was checked. Hours, costs and shares come from your last 14 days at API prices. Each provider counts its limits in its own way, so treat them as a rough guide.</p>
           <p class="note"><span id="suggest-prices"></span> <button class="btn small" id="suggest-update-prices" type="button">Update prices</button></p>
@@ -405,6 +413,16 @@
               <option value="off">Off</option><option value="auto" selected>Auto (now: 10% of the window)</option><option value="early">Early (25% of the window)</option>
             </select></span></label>
             <button type="button" class="text-button" id="run-out-default">Use default for run-out warning</button>
+          </section>
+
+          <section class="card" aria-labelledby="compare-settings-title">
+            <h2 id="compare-settings-title">Model price comparison</h2>
+            <p class="note">Auto compares models from your usage. Add up to 10 priced models.</p>
+            <label for="compare-model-picker">Add a model</label>
+            <select id="compare-model-picker"></select>
+            <button id="compare-model-add" type="button">Add model</button>
+            <button id="compare-model-default" type="button" class="link">Use default</button>
+            <ul id="compare-model-pins" aria-label="Added comparison models"></ul>
           </section>
 
           <section class="card" aria-labelledby="prices-title">

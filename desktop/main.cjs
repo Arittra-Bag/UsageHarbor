@@ -6,7 +6,7 @@ const { accessSync, chmodSync, constants: fsConstants, existsSync, mkdirSync, re
 const { mkdtemp, rm } = require("node:fs/promises");
 const { pathToFileURL } = require("node:url");
 const { app, BrowserWindow, Menu, Notification, nativeTheme, ipcMain, dialog, shell, powerMonitor } = require("electron");
-const { openLedger } = require("./ledger.cjs");
+const { openLedger, RANGES } = require("./ledger.cjs");
 const { startRelay } = require("./relay.cjs");
 const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
@@ -72,7 +72,7 @@ const DEFAULTS = { codexCheckEvery: "auto",
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, runOutWarning: "auto", runOutAlerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
   codexCheck: false, firstRunAt: 0, surveyDismissed: false, whatsNewSeen: null, limitsByFolder: false, servers: [], copiedSessions: {},
-  pricedBy: null, syncFolder: null, deviceId: null, digestAuto: false, digestFolder: null };
+  pricedBy: null, syncFolder: null, deviceId: null, digestAuto: false, digestFolder: null, compareModels: [] };
 const THEMES = ["system", "light", "dark"];
 const RUN_OUT_WARNINGS = ["off", "auto", "early"];
 const TRAY_MODES = ["cost", "limit", "both", "off"];
@@ -1031,16 +1031,34 @@ function staleLimitView(now, limits) {
   return stale;
 }
 
+function compareModelOptions() {
+  const overrides = Object.fromEntries(ledger.prices().map(price => [price.model, price]));
+  const models = { ...Object.fromEntries(Object.keys(overrides).map(model => [model, { mode: "chat" }])), ...catalog.models };
+  return Object.entries(models).filter(([model, entry]) => {
+    if (entry.mode === "embedding") return false;
+    const price = overrides[model] ?? entry;
+    return Number.isFinite(price.input) && Number.isFinite(price.output)
+      && [price, ...(overrides[model] ? [] : entry.tiers ?? [])].some(rate => [rate.input, rate.output, rate.cached, rate.cacheRead, rate.cacheWrite, rate.cacheWrite1h].some(value => value > 0));
+  }).map(([model]) => model);
+}
+
+function validCompareModels(value, options = compareModelOptions()) {
+  return Array.isArray(value) && value.length <= 10 && new Set(value).size === value.length
+    && value.every(model => typeof model === "string" && options.includes(model));
+}
+
 function state(range) {
-  const days = [1, 7, 30, 90].includes(range) ? range : 30;
+  const days = RANGES.includes(range) ? range : 30;
   const now = new Date();
   const report = ledger.report({ now, days, timeZone });
+  const compareModelOptionsList = compareModelOptions();
   return {
     ...report,
     staleLimits: staleLimitView(now, report.limits),
     version,
     firstRun: !settings.onboarded,
     range: days,
+    comparisonRanges: RANGES,
     updatedAt: lastUpdate,
     sources: sourcesView(),
     servers: serversView(report.rangeStart, now.toISOString()),
@@ -1071,6 +1089,8 @@ function state(range) {
       theme: settings.theme, syncFolder: settings.syncFolder,
       digestAuto: settings.digestAuto === true && typeof settings.digestFolder === "string" && !!settings.digestFolder,
       digestFolder: typeof settings.digestFolder === "string" ? settings.digestFolder : null, digestError,
+      compareModelOptions: compareModelOptionsList,
+      compareModels: validCompareModels(settings.compareModels, compareModelOptionsList) ? settings.compareModels : [],
     },
     phone: phoneView ? { url: phoneView.url } : null,
     phoneInterfaces: phone.localInterfaces(networkInterfaces()),
@@ -1088,6 +1108,11 @@ function setSetting(name, value) {
   if (name === "codexCheckEvery") {
     if (!["auto", "15min", "hour"].includes(value)) throw new Error("Unknown Codex check interval.");
     saveSettings({ codexCheckEvery: value });
+    return notify();
+  }
+  if (name === "compareModels") {
+    if (!validCompareModels(value)) throw new Error("Choose up to 10 priced models.");
+    saveSettings({ compareModels: value });
     return notify();
   }
   if (name === "theme") {
@@ -1458,6 +1483,8 @@ async function initialize() {
     suggestionsKept = { key, value };
     return value;
   });
+  handler("model-comparison", days => require("./model-compare.cjs").comparisonForUi(days, ledger, catalog, Date.now(),
+    validCompareModels(settings.compareModels) ? settings.compareModels : []));
   // Only the fixed documentation addresses open, whatever the window passes.
   handler("open-source", url => {
     if (!ROLE_PAGES.has(url) && url !== `${homepage}#editor-add-ons`) throw new Error("Unknown page.");
@@ -1509,7 +1536,7 @@ async function initialize() {
   });
   handler("export-summary", async (format = "markdown", span = 30, save = true) => {
     const kind = format === "json" ? "json" : "markdown";
-    const days = [1, 7, 30, 90].includes(span) ? span : 30;
+    const days = RANGES.includes(span) ? span : 30;
     const report = ledger.report({ now: new Date(), days, timeZone });
     const text = kind === "json" ? exporter.formatJsonSummary(report) : exporter.formatMarkdownSummary(report);
     if (save === false) return { text };

@@ -244,6 +244,16 @@ async function refresh(moved = false) {
 }
 
 function render() {
+  if (state.comparisonRanges) {
+    const picker = get("comparison-range");
+    const selected = Number(picker.value) || 30;
+    picker.replaceChildren(...state.comparisonRanges.map(days => {
+      const option = el("option", null, days === 1 ? "24 hours" : `${days} days`);
+      option.value = String(days);
+      return option;
+    }));
+    picker.value = String(state.comparisonRanges.includes(selected) ? selected : 30);
+  }
   const activeKey = document.activeElement?.dataset?.key;
   const firstRun = !!state.firstRun;
   get("shell").hidden = firstRun;
@@ -1500,6 +1510,63 @@ async function loadSuggestions() {
   if (state) renderSuggestions();
 }
 
+get("comparison-run").addEventListener("click", async () => {
+  const button = get("comparison-run");
+  const results = get("comparison-results");
+  button.disabled = true;
+  results.replaceChildren(el("p", "note", "Calculating price comparison…"));
+  try {
+    const data = await harbor.modelComparison(Number(get("comparison-range").value));
+    const coverage = `${count(data.calls)} eligible calls · ${count(data.snapshots)} session snapshots excluded · ${count(data.incomplete)} incomplete rows excluded`;
+    if (!data.calls) {
+      results.replaceChildren(el("p", "note", coverage));
+    } else {
+      const table = el("table", "roles");
+      const head = el("tr");
+      for (const name of ["Model", "Estimated price"]) {
+        const th = el("th", null, name);
+        th.scope = "col";
+        head.append(th);
+      }
+      const thead = el("thead");
+      thead.append(head);
+      const body = el("tbody");
+      let page = 0;
+      const search = el("input");
+      search.type = "search";
+      search.placeholder = "Search models";
+      search.setAttribute("aria-label", "Search comparison models");
+      const previous = el("button", null, "Previous");
+      const next = el("button", null, "Next");
+      const pageLabel = el("span", "note");
+      const showPage = () => {
+        body.replaceChildren();
+        const models = data.models.filter(item => item.model.toLowerCase().includes(search.value.toLowerCase()));
+        for (const item of models.slice(page * 50, (page + 1) * 50)) {
+          const row = el("tr");
+          row.append(el("td", null, item.model), el("td", "num", item.cost == null ? "No price" : money(item.cost)));
+          body.append(row);
+        }
+        previous.disabled = page === 0;
+        next.disabled = (page + 1) * 50 >= models.length;
+        pageLabel.textContent = `Page ${page + 1} of ${Math.max(1, Math.ceil(models.length / 50))}`;
+      };
+      search.addEventListener("input", () => { page = 0; showPage(); });
+      previous.addEventListener("click", () => { page--; showPage(); });
+      next.addEventListener("click", () => { page++; showPage(); });
+      showPage();
+      table.append(thead, body);
+      const scroll = el("div", "scroll");
+      scroll.append(table);
+      results.replaceChildren(el("p", "note", coverage), search, scroll, previous, pageLabel, next);
+    }
+  } catch (error) {
+    results.replaceChildren(el("p", "note", errorText(error)));
+  } finally {
+    button.disabled = false;
+  }
+});
+
 // Where each copied line goes, in each tool's own terms. {dir} is the folder of the seat the card plans for.
 const WHERE = {
   "claude-code": { main: "Type it in Claude Code. It switches this session and becomes the default for new ones.",
@@ -1961,6 +2028,31 @@ function renderSettings() {
   relayItem.append(logo("relay", "API"), relayBody);
   get("sources").replaceChildren(...items, relayItem);
   renderPrices(settings);
+  renderCompareModels(settings);
+}
+
+function renderCompareModels(settings) {
+  const pinned = settings.compareModels ?? [];
+  const picker = get("compare-model-picker");
+  const selected = picker.value;
+  const options = (settings.compareModelOptions ?? []).filter(model => !pinned.includes(model));
+  picker.replaceChildren(...options.map(model => {
+    const option = el("option", null, model);
+    option.value = model;
+    return option;
+  }));
+  if (options.includes(selected)) picker.value = selected;
+  get("compare-model-add").disabled = pinned.length >= 10 || !picker.value;
+  get("compare-model-default").disabled = pinned.length === 0;
+  get("compare-model-pins").replaceChildren(...pinned.map(model => {
+    const item = el("li");
+    const remove = el("button", "btn small", "Remove");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Remove ${model}`);
+    remove.addEventListener("click", () => void act(remove, () => harbor.setSetting("compareModels", pinned.filter(value => value !== model))));
+    item.append(el("span", null, model), remove);
+    return item;
+  }));
 }
 
 function renderPrices(settings) {
@@ -2488,6 +2580,9 @@ get("plans-form").addEventListener("submit", event => {
 });
 
 get("import-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.importNow(), "Logs updated just now."));
+get("compare-model-add").addEventListener("click", event => void act(event.currentTarget, () =>
+  harbor.setSetting("compareModels", [...(state.settings?.compareModels ?? []), get("compare-model-picker").value])));
+get("compare-model-default").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("compareModels", [])));
 get("auto-prices").addEventListener("change", event => void act(null, () => harbor.setSetting("autoPrices", event.target.checked),
   event.target.checked ? "Prices update once a day." : "Prices stay as they are until you update them."));
 get("update-prices").addEventListener("click", event => void act(event.currentTarget, () => harbor.updatePrices(), "Prices updated."));
