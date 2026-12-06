@@ -11,7 +11,7 @@ const headers = {
 const assets = {
   "/": ["text/html; charset=utf-8", '<!doctype html><html><head><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/phone.css?token=TOKEN"></head><body><h1>Usage Harbor</h1><section><h2>Limits</h2><pre id="limits">Loading</pre></section><section><h2>Today</h2><pre id="today">Loading</pre></section><section><h2>This month</h2><pre id="monthly">Loading</pre></section><script src="/phone.js?token=TOKEN"></script></body></html>'],
   "/phone.css": ["text/css; charset=utf-8", "body{font:16px system-ui;margin:2rem}pre{white-space:pre-wrap}"],
-  "/phone.js": ["text/javascript; charset=utf-8", 'fetch("/data.json"+location.search).then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{for(const id of ["limits","today","monthly"])document.getElementById(id).textContent=data[id].length?data[id].map(row=>Object.entries(row).map(([key,value])=>key+": "+(value??"unknown")).join("\\n")).join("\\n\\n"):"No data."}).catch(()=>{for(const id of ["limits","today","monthly"])document.getElementById(id).textContent="Could not load usage."})']
+  "/phone.js": ["text/javascript; charset=utf-8", 'function limit(row){const lines=[row.provider+" — "+row.window];if(row.kind==="estimate")lines.push("Estimated");if(row.usedSince)lines.push("Snapshot as of "+(row.readAt??"unknown")+" — more was used since.");if(row.unlimited)lines.push("Unlimited");else if(row.usedPercent!=null)lines.push(row.usedPercent+"% used");else if(row.kind!=="estimate")lines.push("Usage unknown");if(row.used!=null&&row.entitlement!=null)lines.push(row.used+" of "+row.entitlement+" used");if(row.kind==="estimate"){lines.push("Cost: "+(row.cost==null?"unknown":"$"+row.cost));if(row.calls!=null)lines.push(row.calls+" calls")}if(row.resetsAt)lines.push("Resets: "+row.resetsAt);if(row.runOutAt&&!row.usedSince)lines.push("Run out: "+row.runOutAt);if(row.source)lines.push("Source: "+row.source);if(row.readAt&&!row.usedSince)lines.push("Read: "+row.readAt);return lines.join("\\n")}fetch("/data.json"+location.search).then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{for(const id of ["limits","today","monthly"])document.getElementById(id).textContent=data[id].length?data[id].map(row=>id==="limits"?limit(row):Object.entries(row).map(([key,value])=>key+": "+(value??"unknown")).join("\\n")).join("\\n\\n"):"No data."}).catch(()=>{for(const id of ["limits","today","monthly"])document.getElementById(id).textContent="Could not load usage."})']
 };
 function ipv4(value) {
   if (typeof value !== "string" || !/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(value)) return null;
@@ -54,7 +54,7 @@ function monthlyData(db, options) {
 function pageData(db, now = new Date()) {
   const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   return {
-    limits: query.limits(db, { now }).map(({ provider, window, usedPercent, resetsAt, source, readAt, runOutAt }) => ({ provider, window, usedPercent, resetsAt, source, readAt, runOutAt })),
+    limits: query.limits(db, { now }).map(({ provider, window, usedPercent, resetsAt, source, readAt, runOutAt, usedSince, kind, unlimited, used, entitlement, cost, calls }) => ({ provider, window, usedPercent, resetsAt, source, readAt, runOutAt, usedSince, kind, unlimited, used, entitlement, cost, calls })),
     today: monthlyData(db, { since: day, until: day }).monthly,
     monthly: monthlyData(db, { since: `${day.slice(0, 7)}-01`, until: day }).monthly
   };

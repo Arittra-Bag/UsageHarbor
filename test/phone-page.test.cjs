@@ -44,3 +44,33 @@ test("phone switch describes shared limits, totals and unencrypted connection", 
   assert.match(label, /today(?:'s)? and (?:this )?month/i);
   assert.match(label, /unencrypted/i);
 });
+
+test("phone limits retain snapshot, unlimited and estimate meaning", async t => {
+  const originalLimits = query.limits, originalMonthly = query.monthly;
+  query.monthly = () => [];
+  query.limits = () => [
+    { provider: "sample", account: "private@example.test", window: "five hour", kind: "actual", usedPercent: 70, usedSince: true, readAt: "2026-06-15T10:00:00Z" },
+    { provider: "sample", account: "private@example.test", window: "month", kind: "actual", usedPercent: null, unlimited: true, used: 42, entitlement: 300 },
+    { provider: "sample", account: "private@example.test", window: "five hour", kind: "estimate", cost: 1.5, calls: 3 }
+  ];
+  let payload;
+  try { payload = phone.pageData({}, new Date(2026, 5, 15, 12)); }
+  finally { query.limits = originalLimits; query.monthly = originalMonthly; }
+  assert.deepEqual(payload.limits.map(row => [row.usedSince, row.unlimited, row.kind, row.cost, row.calls, row.used, row.entitlement]), [
+    [true, undefined, "actual", undefined, undefined, undefined, undefined],
+    [undefined, true, "actual", undefined, undefined, 42, 300],
+    [undefined, undefined, "estimate", 1.5, 3, undefined, undefined]
+  ]);
+  assert.doesNotMatch(JSON.stringify(payload), /private@example/);
+  const running = await phone.start({ data: () => payload });
+  t.after(() => new Promise(resolve => running.server.close(resolve)));
+  const script = await new Promise((resolve, reject) => http.get(`http://127.0.0.1:${running.server.address().port}/phone.js?token=${running.token}`, res => { let body = ""; res.on("data", c => body += c); res.on("end", () => resolve(body)); }).on("error", reject));
+  const nodes = Object.fromEntries(["limits", "today", "monthly"].map(id => [id, { textContent: "" }]));
+  vm.runInNewContext(script, { fetch: async () => ({ ok: true, json: async () => payload }), location: { search: "?token=test" }, document: { getElementById: id => nodes[id] } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(nodes.limits.textContent, /snapshot.*more.*used since/i);
+  assert.match(nodes.limits.textContent, /unlimited/i);
+  assert.match(nodes.limits.textContent, /estimated/i);
+  assert.match(nodes.limits.textContent, /1\.5/);
+  assert.match(nodes.limits.textContent, /3 calls/i);
+});
