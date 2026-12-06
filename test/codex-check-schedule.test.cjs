@@ -37,7 +37,7 @@ test("saved unknown or missing frequency falls back to auto", () => {
   const vm = require("node:vm");
   const { readFileSync } = require("node:fs");
   const { join } = require("node:path");
-  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
   const code = main.slice(main.indexOf("function readSettings()"), main.indexOf("\nfunction saveSettings("));
   const context = { DEFAULTS: { sources: {}, codexCheckEvery: "auto" }, directory: "/fixture", join, remote: {}, saved: {} };
   context.readFileSync = () => JSON.stringify(context.saved);
@@ -53,7 +53,7 @@ test("due checks use the selected account's windows and recent usage", () => {
   const vm = require("node:vm");
   const { readFileSync } = require("node:fs");
   const { join } = require("node:path");
-  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
   const code = main.slice(main.indexOf("function codexCheckDue("), main.indexOf("\nfunction runExtraCodexChecks()"));
   let battery = false;
   const now = Date.now();
@@ -75,7 +75,7 @@ test("checks schedule from their start and recover a default seat without a live
   const vm = require("node:vm");
   const { readFileSync } = require("node:fs");
   const { join, resolve } = require("node:path");
-  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
   const part = (start, end) => { const a = main.indexOf(start); const b = main.indexOf(end, a); assert.ok(a >= 0 && b > a); return main.slice(a, b); };
   let now = Date.parse("2026-12-01T12:00:00Z"), finish;
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
@@ -100,7 +100,7 @@ test("extra account checks retain start time after completion", async () => {
   const vm = require("node:vm");
   const { readFileSync } = require("node:fs");
   const { resolve, join } = require("node:path");
-  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
   const start = main.indexOf("function runExtraCodexCheck(folder)");
   const end = main.indexOf("\nfunction stopExtraCodexCheck", start);
   let now = Date.parse("2026-12-01T12:00:00Z"), finish;
@@ -135,7 +135,7 @@ test("automatic checks arm a deadline relative to an off-grid start", () => {
   const vm = require("node:vm");
   const { readFileSync } = require("node:fs");
   const { join } = require("node:path");
-  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
   let now = Date.parse("2026-12-01T12:01:00Z"), scheduled, started = 0;
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
   const context = { Date: Clock, codexTimer: null, codexRun: null, codexCheckStartedAt: now,
@@ -160,7 +160,7 @@ test("manual repeats and re-enabling remain throttled on battery", async () => {
   const vm = require("node:vm");
   const { readFileSync } = require("node:fs");
   const { join } = require("node:path");
-  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
   const code = main.slice(main.indexOf("function runCodexCheck()"), main.indexOf("\n\n// Bind consent"));
   let now = Date.parse("2026-12-01T12:01:00Z"), runs = 0;
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
@@ -193,7 +193,7 @@ test("two folders with the same verified seat cannot start checks together", () 
   const vm = require("node:vm");
   const { readFileSync } = require("node:fs");
   const { resolve, join } = require("node:path");
-  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
   const code = main.slice(main.indexOf("function runExtraCodexCheck(folder)"), main.indexOf("\nfunction stopExtraCodexCheck"));
   const folders = ["first", "second"].map(id => ({ id, source: "codex", path: "/fixture/" + id, codexCheck: true, codexCheckSeat: "shared" }));
   let runs = 0;
@@ -211,14 +211,14 @@ test("re-enabled folders use their remembered seat and no-run timers back off", 
   const vm = require("node:vm");
   const { readFileSync } = require("node:fs");
   const { resolve, join } = require("node:path");
-  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
   let now = Date.parse("2026-12-01T12:00:00Z"), scheduled, runs = 0, allowRun = true;
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
   const folder = { id: "fixture", source: "codex", path: "/fixture/account", label: "fixture", codexCheck: true };
   const context = { Date: Clock, resolve, codexTimer: null, codexRun: null, codexCheckStartedAt: null,
     settings: { codexCheck: false, codexCheckEvery: "auto", alertThresholds: [80], extraFolders: [folder] },
     ledger: { limits: () => ({ codex: { bySeat: [{ seat: "remembered", windows: [{ usedPercent: 95 }] }] } }), codexUsedRecently: () => false },
-    homes: [], homeSeats: new Map([[folder.path, { seat: "remembered" }]]), extraCodexRuns: new Map(), extraCodexStartedAt: new Map([[folder.id, now]]),
+    homes: [], homeSeats: new Map([[resolve(folder.path), { seat: "remembered" }]]), extraCodexRuns: new Map(), extraCodexStartedAt: new Map([[folder.id, now]]),
     codexSeatStartedAt: new Map(), windowOpen: () => true, powerMonitor: { isOnBatteryPower: () => false },
     codexCheckInterval, codexCheckDelay, codexLatestStart,
     setTimeout: (fn, ms) => (scheduled = { fn, ms, unref() { return this; } }), clearTimeout() {},
