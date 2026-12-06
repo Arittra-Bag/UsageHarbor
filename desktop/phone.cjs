@@ -9,9 +9,9 @@ const headers = {
   "Cross-Origin-Resource-Policy": "same-origin"
 };
 const assets = {
-  "/": ["text/html; charset=utf-8", '<!doctype html><html><head><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/phone.css?token=TOKEN"></head><body><h1>Usage Harbor</h1><pre id="data">Loading</pre><script src="/phone.js?token=TOKEN"></script></body></html>'],
+  "/": ["text/html; charset=utf-8", '<!doctype html><html><head><meta name="viewport" content="width=device-width"><link rel="stylesheet" href="/phone.css?token=TOKEN"></head><body><h1>Usage Harbor</h1><section><h2>Limits</h2><pre id="limits">Loading</pre></section><section><h2>Today</h2><pre id="today">Loading</pre></section><section><h2>This month</h2><pre id="monthly">Loading</pre></section><script src="/phone.js?token=TOKEN"></script></body></html>'],
   "/phone.css": ["text/css; charset=utf-8", "body{font:16px system-ui;margin:2rem}pre{white-space:pre-wrap}"],
-  "/phone.js": ["text/javascript; charset=utf-8", 'fetch("/data.json"+location.search).then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{document.getElementById("data").textContent=JSON.stringify(data,null,2)}).catch(()=>{document.getElementById("data").textContent="Could not load usage."})']
+  "/phone.js": ["text/javascript; charset=utf-8", 'fetch("/data.json"+location.search).then(r=>{if(!r.ok)throw Error();return r.json()}).then(data=>{for(const id of ["limits","today","monthly"])document.getElementById(id).textContent=data[id].length?data[id].map(row=>Object.entries(row).map(([key,value])=>key+": "+(value??"unknown")).join("\\n")).join("\\n\\n"):"No data."}).catch(()=>{for(const id of ["limits","today","monthly"])document.getElementById(id).textContent="Could not load usage."})']
 };
 function ipv4(value) {
   if (typeof value !== "string" || !/^(?:0|[1-9]\d{0,2})(?:\.(?:0|[1-9]\d{0,2})){3}$/.test(value)) return null;
@@ -41,8 +41,8 @@ function peerAllowed(peer, address, netmask) {
   const range = subnet(address, netmask), ip = ipv4(peer);
   return !!range && privateAddress(peer) && ip !== null && ((ip & range.mask) >>> 0) === range.network;
 }
-function monthlyData(db) {
-  return { monthly: query.monthly(db).map(({ month, tool, cost, tokens, unpriced, partial, missingInput, missingOutput, cacheWrite, cacheWrite1h, reasoning }) => ({
+function monthlyData(db, options) {
+  return { monthly: query.monthly(db, options).map(({ month, tool, cost, tokens, unpriced, partial, missingInput, missingOutput, cacheWrite, cacheWrite1h, reasoning }) => ({
     month, tool, cost, tokens, unpriced, partial,
     ...(missingInput !== undefined ? { missingInput } : {}),
     ...(missingOutput !== undefined ? { missingOutput } : {}),
@@ -50,6 +50,14 @@ function monthlyData(db) {
     ...(cacheWrite1h !== undefined ? { cacheWrite1h } : {}),
     ...(reasoning !== undefined ? { reasoning } : {})
   })) };
+}
+function pageData(db, now = new Date()) {
+  const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
+  return {
+    limits: query.limits(db, { now }).map(({ provider, window, usedPercent, resetsAt, source, readAt, runOutAt }) => ({ provider, window, usedPercent, resetsAt, source, readAt, runOutAt })),
+    today: monthlyData(db, { since: day, until: day }).monthly,
+    monthly: monthlyData(db, { since: `${day.slice(0, 7)}-01`, until: day }).monthly
+  };
 }
 function start({ address = "127.0.0.1", netmask, port = 0, data }) {
   if (address !== "127.0.0.1" && (!privateAddress(address) || !subnet(address, netmask))) throw new Error("Invalid local network address.");
@@ -129,4 +137,4 @@ function start({ address = "127.0.0.1", netmask, port = 0, data }) {
     server.listen(port, address, () => { server.removeListener("error", reject); resolve({ server, token, url: `http://${address}:${server.address().port}/?token=${token}` }); });
   });
 }
-module.exports = { start, headers, localInterfaces, peerAllowed, monthlyData };
+module.exports = { start, headers, localInterfaces, peerAllowed, monthlyData, pageData };

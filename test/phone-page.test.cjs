@@ -1,0 +1,38 @@
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const vm = require("node:vm");
+const http = require("node:http");
+const phone = require("../desktop/phone.cjs");
+const query = require("../desktop/query.cjs");
+
+test("phone page selects current periods and omits private limit fields", () => {
+  const originalMonthly = query.monthly, originalLimits = query.limits;
+  const ranges = [];
+  query.monthly = (db, range) => { ranges.push(range); return [{ month: "2026-06", tool: "sample", cost: 1, tokens: 3, unpriced: 0, partial: false, session: "secret-session" }]; };
+  query.limits = () => [{ provider: "sample", account: "secret@example.test", window: "5 hour", usedPercent: 50, resetsAt: "2026-06-16T00:00:00Z", source: "local", readAt: null, runOutAt: null }];
+  try {
+    const result = phone.pageData({}, new Date(2026, 5, 15, 12));
+    assert.deepEqual(ranges, [{ since: "2026-06-15", until: "2026-06-15" }, { since: "2026-06-01", until: "2026-06-15" }]);
+    assert.equal(result.today[0].tokens, 3);
+    assert.equal(result.monthly[0].cost, 1);
+    assert.equal(result.limits[0].usedPercent, 50);
+    assert.doesNotMatch(JSON.stringify(result), /secret/);
+  } finally { query.monthly = originalMonthly; query.limits = originalLimits; }
+});
+
+test("phone page renders untrusted values as text in three sections", async t => {
+  const running = await phone.start({ data: () => ({}) });
+  t.after(() => new Promise(resolve => running.server.close(resolve)));
+  const get = path => new Promise((resolve, reject) => http.get(`http://127.0.0.1:${running.server.address().port}${path}?token=${running.token}`, res => { let body = ""; res.on("data", c => body += c); res.on("end", () => resolve(body)); }).on("error", reject));
+  const html = await get("/");
+  for (const id of ["limits", "today", "monthly"]) assert.match(html, new RegExp(`id="${id}"`));
+  const nodes = Object.fromEntries(["limits", "today", "monthly"].map(id => [id, { textContent: "" }]));
+  const script = await get("/phone.js");
+  const payload = { limits: [{ provider: "<img src=x onerror=alert(1)>" }], today: [{ tool: "today" }], monthly: [{ tool: "month" }] };
+  vm.runInNewContext(script, { fetch: async () => ({ ok: true, json: async () => payload }), location: { search: "?token=test" }, document: { getElementById: id => nodes[id] } });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.match(nodes.limits.textContent, /<img/);
+  assert.match(nodes.today.textContent, /today/);
+  assert.match(nodes.monthly.textContent, /month/);
+});

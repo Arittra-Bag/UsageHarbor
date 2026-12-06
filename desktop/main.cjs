@@ -937,7 +937,7 @@ async function initialize() {
         if (!local) throw new Error("Select an available private local network.");
         phoneView = await phone.start({ address: local.address, netmask: local.netmask, data: () => {
           const db = query.open(directory);
-          try { return phone.monthlyData(db); }
+          try { return phone.pageData(db); }
           finally { db.close(); }
         } });
       } else if (!enabled && phoneView) {
