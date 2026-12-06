@@ -475,9 +475,11 @@ test("the main process wiring", async t => {
     await call("set-setting", "codexCheck", true);
     assert.equal(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).codexCheck, true);
     const result = await call("check-codex-now");
-    assert.deepEqual([result.enabled, result.error, Date.parse(result.lastAt) > 0], [true, null, true]);
-    // Turning the setting on checks at once and the request checks again. The binary comes from PATH.
-    assert.deepEqual(checks.map(given => given.codexPath), [join(bin, codexName), join(bin, codexName)]);
+    assert.equal(result.enabled, true);
+    assert.ok(Date.parse(result.throttledUntil) > Date.now());
+    await new Promise(done => setImmediate(done));
+    // The immediate repeat is throttled; the first binary comes from PATH.
+    assert.deepEqual(checks.map(given => given.codexPath), [join(bin, codexName)]);
     state = await call("state", 30);
     assert.deepEqual([state.limits.codex.origin, state.limits.codex.plan, state.limits.codex.usedPercent, state.limits.codex.seat],
       ["codex-check", "pro", 30, hash("acct-codex-raw")]);
@@ -492,7 +494,7 @@ test("the main process wiring", async t => {
     assert.ok(readings.includes("codex-check") && !readings.includes("example.com") && !readings.includes("Acme"));
     await call("set-setting", "codexCheck", false);
     await assert.rejects(call("check-codex-now"), /Turn on the Codex check/);
-    assert.equal(checks.length, 2);
+    assert.equal(checks.length, 1);
   });
 
   await t.test("switchCommand resumes the newest session of the folder being left, by home ids only", async () => {

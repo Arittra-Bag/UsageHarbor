@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { codexCheckInterval } = require("../desktop/codex-check-schedule.cjs");
+const { codexCheckInterval, codexCheckDelay } = require("../desktop/codex-check-schedule.cjs");
 
 const minutes = n => n * 60000;
 test("check intervals follow each account's usage, alerts, choice and battery", () => {
@@ -85,7 +85,7 @@ test("checks schedule from their start and recover a default seat without a live
     codexRun: null, codexCheck: {}, codexCheckStartedAt: null, quitting: { signal: {} }, codexPath: () => "/fixture/codex",
     checkCodex: () => new Promise(done => { finish = done; }), notify() {}, checkAlerts() {},
     ledger: { limits: () => ({ codex: null }), codexUsedRecently: seat => seat === "verified" },
-    codexCheckInterval, powerMonitor: { isOnBatteryPower: () => false } };
+    codexCheckInterval, codexCheckDelay, powerMonitor: { isOnBatteryPower: () => false } };
   vm.runInNewContext(part("function runCodexCheck()", "\n\n// Bind consent") + "\n" +
     part("function defaultCodexSeat()", "\nfunction runExtraCodexChecks()"), context);
   const pending = context.runCodexCheck();
@@ -107,7 +107,8 @@ test("extra account checks retain start time after completion", async () => {
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
   const folder = { id: "fixture", source: "codex", path: "/fixture", codexCheck: true };
   const context = { Date: Clock, AbortController, AbortSignal, resolve, settings: { extraFolders: [folder] },
-    extraCodexRuns: new Map(), extraCodexStatus: new Map(), quitting: { signal: new AbortController().signal },
+    extraCodexRuns: new Map(), extraCodexStatus: new Map(), extraCodexStartedAt: new Map(), codexCheckDelay,
+    powerMonitor: { isOnBatteryPower: () => false }, quitting: { signal: new AbortController().signal },
     sameCodexFolder: () => true, codexPath: () => "/fixture/codex", notify() {},
     checkCodex: () => new Promise(done => { finish = done; }) };
   vm.runInNewContext(main.slice(start, end), context);
@@ -117,4 +118,65 @@ test("extra account checks retain start time after completion", async () => {
   const status = context.extraCodexStatus.get("fixture");
   assert.equal(status.startedAt, now - 1000);
   assert.equal(Date.parse(status.lastAt), now);
+});
+
+test("off-grid deadlines and manual retries respect the power-aware floor", () => {
+  const { codexCheckDelay } = require("../desktop/codex-check-schedule.cjs");
+  const started = Date.parse("2026-12-01T12:01:00Z");
+  assert.equal(codexCheckDelay(started, started, 300000, false), 300000);
+  assert.equal(codexCheckDelay(started, started + 299000, 300000, false), 1000);
+  assert.equal(codexCheckDelay(started, started + 300000, 300000, false), 0);
+  assert.equal(codexCheckDelay(started, started + 300000, 300000, true), 600000);
+  assert.equal(codexCheckDelay(started, started + 900000, 300000, true), 0);
+  assert.equal(codexCheckDelay(null, started, 300000, false), 0);
+});
+
+test("automatic checks arm a deadline relative to an off-grid start", () => {
+  const vm = require("node:vm");
+  const { readFileSync } = require("node:fs");
+  const { join } = require("node:path");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  let now = Date.parse("2026-12-01T12:01:00Z"), scheduled, started = 0;
+  class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
+  const context = { Date: Clock, codexTimer: null, codexRun: null, codexCheckStartedAt: now,
+    settings: { codexCheck: true, codexCheckEvery: "auto", alertThresholds: [80], extraFolders: [] },
+    ledger: { limits: () => ({ codex: { windows: [{ usedPercent: 95 }] } }), codexUsedRecently: () => false },
+    homes: [], homeSeats: new Map(), extraCodexRuns: new Map(), extraCodexStartedAt: new Map(),
+    windowOpen: () => true, powerMonitor: { isOnBatteryPower: () => false }, codexCheckInterval, codexCheckDelay,
+    setTimeout: (fn, ms) => { scheduled = { fn, ms, unref() { return this; } }; return scheduled; }, clearTimeout() {},
+    runCodexCheck: () => { started++; context.codexCheckStartedAt = now; }, runExtraCodexChecks() {} };
+  const due = main.slice(main.indexOf("function defaultCodexSeat()"), main.indexOf("\nfunction runExtraCodexChecks()"));
+  const schedule = main.slice(main.indexOf("function scheduleCodexChecks()"), main.indexOf("\n// A symlinked folder"));
+  vm.runInNewContext(due + "\n" + schedule, context);
+  context.scheduleCodexChecks();
+  assert.equal(scheduled.ms, 300000);
+  now += 300000; scheduled.fn();
+  assert.equal(started, 1);
+  assert.equal(new Date(now).toISOString(), "2026-12-01T12:06:00.000Z");
+  assert.equal(scheduled.ms, 300000);
+});
+
+test("manual repeats and re-enabling remain throttled on battery", async () => {
+  const vm = require("node:vm");
+  const { readFileSync } = require("node:fs");
+  const { join } = require("node:path");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const code = main.slice(main.indexOf("function runCodexCheck()"), main.indexOf("\n\n// Bind consent"));
+  let now = Date.parse("2026-12-01T12:01:00Z"), runs = 0;
+  class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
+  const context = { Date: Clock, Promise, codexCheckDelay, codexRun: null, codexCheck: {}, codexCheckStartedAt: null,
+    settings: { codexCheck: true }, powerMonitor: { isOnBatteryPower: () => true }, quitting: { signal: {} },
+    codexPath: () => "/fixture", checkCodex: async () => { runs++; return { error: "fixture" }; }, notify() {} };
+  vm.runInNewContext(code, context);
+  await context.runCodexCheck();
+  now += 300000;
+  assert.ok((await context.runCodexCheck()).throttledUntil);
+  context.settings.codexCheck = false;
+  await context.runCodexCheck();
+  context.settings.codexCheck = true;
+  assert.ok((await context.runCodexCheck()).throttledUntil);
+  assert.equal(runs, 1);
+  now += 600000;
+  await context.runCodexCheck();
+  assert.equal(runs, 2);
 });

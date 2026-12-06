@@ -19,7 +19,7 @@ const { runImport } = require("./importers/host.cjs");
 const { findHomes, dataDir, readClaudeAccount } = require("./accounts.cjs");
 const { readClaudeCache, readClaudeAppHistory } = require("./claude-cache.cjs");
 const { checkCodex } = require("./codex-check.cjs");
-const { codexCheckInterval } = require("./codex-check-schedule.cjs");
+const { codexCheckInterval, codexCheckDelay } = require("./codex-check-schedule.cjs");
 const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
@@ -40,7 +40,6 @@ const UPDATES_EVERY = 3600000;
 // A launch, a wake from sleep and a return to the window check sooner, so a new release shows up soon after.
 const UPDATES_SOON = 600000;
 const CLAUDE_LIMITS_EVERY = 300000;
-const CODEX_CHECK_EVERY = 300000;
 const { PLAN_DAYS } = planner;
 const RELEASES = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
 // The fit survey is a GitHub issue form. The app only opens it in the browser and sends nothing itself.
@@ -113,6 +112,8 @@ let homes = [];
 let codexRun = null;
 const extraCodexRuns = new Map();
 const extraCodexStatus = new Map();
+const extraCodexStartedAt = new Map();
+let codexTimer = null;
 // Aborted when the app quits, so a Codex check still waiting is told to stop its child.
 const quitting = new AbortController();
 let codexCheck = { lastAt: null, error: null };
@@ -164,6 +165,7 @@ function tell(title, body) {
 }
 
 function notify() {
+  if (ledger && settings && windowOpen()) scheduleCodexChecks();
   notice ??= setTimeout(() => {
     notice = null;
     if (window && !window.isDestroyed()) window.webContents.send("harbor:changed");
@@ -589,6 +591,8 @@ const windowOpen = () => Boolean(window && !window.isDestroyed());
 // Opt-in: asks the person's own Codex for its plan limits. One check runs at a time.
 function runCodexCheck() {
   if (!settings.codexCheck) return Promise.resolve();
+  const wait = codexCheckDelay(codexCheckStartedAt, Date.now(), 0, powerMonitor?.isOnBatteryPower?.() ?? false);
+  if (wait) return Promise.resolve({ throttledUntil: new Date(Date.now() + wait).toISOString() });
   if (!codexRun) codexCheckStartedAt = Date.now();
   codexRun ??= (async () => {
     const file = codexPath();
@@ -640,6 +644,7 @@ function blockExtraCodexFolder(folder, error) {
 // Extra checks use only folders whose own switch is on, and a revoked run cannot write its answer.
 function runExtraCodexCheck(folder) {
   if (folder.codexCheck !== true || folder.codexCheckBlocked === true || extraCodexRuns.has(folder.id)) return;
+  if (codexCheckDelay(extraCodexStartedAt.get(folder.id), Date.now(), 0, powerMonitor?.isOnBatteryPower?.() ?? false)) return;
   if (!sameCodexFolder(folder)) {
     blockExtraCodexFolder(folder, "codex-home-changed");
     extraCodexStatus.set(folder.id, { lastAt: new Date().toISOString(), error: "codex-home-changed" });
@@ -648,6 +653,7 @@ function runExtraCodexCheck(folder) {
   }
   const controller = new AbortController();
   const run = { controller, startedAt: Date.now() };
+  extraCodexStartedAt.set(folder.id, run.startedAt);
   extraCodexRuns.set(folder.id, run);
   void (async () => {
     const file = codexPath();
@@ -722,11 +728,42 @@ function codexCheckDue(lastAt, seat, account, isDefault) {
 
 function runExtraCodexChecks() {
   for (const folder of settings.extraFolders) {
-    const lastAt = extraCodexStatus.get(folder.id)?.startedAt;
+    const lastAt = extraCodexStartedAt.get(folder.id);
     if (folder.source === "codex" && folder.codexCheck === true && codexCheckDue(lastAt, folder.codexCheckSeat, folder.label, false)) {
       runExtraCodexCheck(folder);
     }
   }
+}
+
+// Arm one timer for the earliest account deadline; changes to usage, settings or power re-arm it.
+function scheduleCodexChecks() {
+  clearTimeout(codexTimer);
+  codexTimer = null;
+  if (!windowOpen() || !ledger || !settings) return;
+  const now = Date.now();
+  const battery = powerMonitor?.isOnBatteryPower?.() ?? false;
+  const limits = ledger.limits(new Date(now)).codex;
+  const delay = (started, seat, account, isDefault) => {
+    const reading = isDefault ? limits : limits?.bySeat?.find(item => item.seat === seat);
+    const recent = ledger.codexUsedRecently(seat ?? null, account ?? null, isDefault, new Date(now));
+    const interval = codexCheckInterval(settings.codexCheckEvery, reading?.windows ?? [], recent, settings.alertThresholds?.[0] ?? 80, battery);
+    return codexCheckDelay(started, now, interval, battery);
+  };
+  const delays = [];
+  if (settings.codexCheck && !codexRun) delays.push(delay(codexCheckStartedAt, defaultCodexSeat(), null, true));
+  for (const folder of settings.extraFolders) {
+    if (folder.source === "codex" && folder.codexCheck === true && !folder.codexCheckBlocked && !extraCodexRuns.has(folder.id)) {
+      delays.push(delay(extraCodexStartedAt.get(folder.id), folder.codexCheckSeat, folder.label, false));
+    }
+  }
+  if (!delays.length) return;
+  codexTimer = setTimeout(() => {
+    codexTimer = null;
+    if (!windowOpen()) return;
+    if (settings.codexCheck && codexCheckDue(codexCheckStartedAt, defaultCodexSeat(), null, true)) void runCodexCheck();
+    runExtraCodexChecks();
+    scheduleCodexChecks();
+  }, Math.max(1, Math.min(...delays))).unref();
 }
 
 // A symlinked folder and its target are one folder.
@@ -834,6 +871,7 @@ function showWindow() {
   readClaudeLimits();
   if (codexCheckDue(codexCheckStartedAt, defaultCodexSeat(), null, true)) void runCodexCheck();
   runExtraCodexChecks();
+  scheduleCodexChecks();
 }
 
 // The window names a folder by its id and only a home that findHomes found on disk answers, so a command or a copy
@@ -1246,8 +1284,8 @@ async function initialize() {
   });
   handler("check-codex-now", async () => {
     if (!settings.codexCheck) throw new Error("Turn on the Codex check first.");
-    await runCodexCheck();
-    return { enabled: settings.codexCheck, ...codexCheck };
+    const result = await runCodexCheck();
+    return { enabled: settings.codexCheck, ...codexCheck, ...result };
   });
   // Only text for the person to run. Nothing here starts a tool or touches a login.
   // The session is the newest of the folder being left, found among its own files, never one the window names.
@@ -1417,10 +1455,7 @@ async function initialize() {
   void importNow();
   syncServers();
   setInterval(readClaudeLimits, CLAUDE_LIMITS_EVERY).unref();
-  setInterval(() => { if (windowOpen()) {
-    if (codexCheckDue(codexCheckStartedAt, defaultCodexSeat(), null, true)) void runCodexCheck();
-    runExtraCodexChecks();
-  } }, CODEX_CHECK_EVERY).unref();
+  scheduleCodexChecks();
   setInterval(importChanged, QUICK_EVERY).unref();
   // Servers are asked for new logs on the same 10 minutes, and each sync that brought files starts a read itself.
   setInterval(() => { void importNow(); syncServers(); }, FULL_EVERY).unref();
@@ -1429,7 +1464,9 @@ async function initialize() {
   setInterval(() => void refreshPrices(false), 3600000).unref();
   void checkForUpdate(UPDATES_SOON);
   setInterval(() => void checkForUpdate(), UPDATES_SOON).unref();
-  powerMonitor?.on("resume", () => void checkForUpdate(UPDATES_SOON));
+  powerMonitor?.on("resume", () => { void checkForUpdate(UPDATES_SOON); scheduleCodexChecks(); });
+  powerMonitor?.on("on-ac", scheduleCodexChecks);
+  powerMonitor?.on("on-battery", scheduleCodexChecks);
   // Clears what an earlier update left behind once it is over an hour old.
   const plan = canRestart();
   void updater.sweep([tmpdir(), ...(plan?.kind === "mac" ? [dirname(plan.bundle)] : [])], process.execPath).catch(() => {});
@@ -1458,6 +1495,7 @@ else {
   app.on("window-all-closed", () => { if (!keepsRunning) app.quit(); });
   app.on("will-quit", () => {
     quitting.abort();
+    clearTimeout(codexTimer);
     for (const watcher of watchers.values()) watcher.close();
     relay?.close();
     relay?.closeAllConnections();

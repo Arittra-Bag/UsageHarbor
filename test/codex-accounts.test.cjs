@@ -37,11 +37,13 @@ test("extra account checks require independent consent and discard revoked answe
   const runner = between(main, "function codexFolderIdentity(", "\n// A symlinked folder");
   const handler = between(main, '  handler("set-codex-folder-check"', '  handler("add-folder"');
   const remove = between(main, '  handler("remove-folder"', '  // The host is checked');
-  const context = { ledger, createHash, join, resolve, statSync, realpathSync, AbortController, AbortSignal, Date, Map, homes,
-    settings: { extraFolders: folders }, extraCodexRuns: new Map(), extraCodexStatus: new Map(), quitting: new AbortController(),
+  let clockNow = Date.now();
+  class Clock extends Date { static now() { return clockNow; } }
+  const context = { ledger, createHash, join, resolve, statSync, realpathSync, AbortController, AbortSignal, Date: Clock, Map, homes,
+    settings: { extraFolders: folders }, extraCodexRuns: new Map(), extraCodexStatus: new Map(), extraCodexStartedAt: new Map(), quitting: new AbortController(),
     homeSeats: new Map([[homes[0].dir, { seat: hash("fixture-default") }]]),
     codexPath: () => "/fixture/codex", checkCodex: input => new Promise(done => pending.push({ input, done })),
-    CODEX_CHECK_EVERY: 900000, codexCheckInterval: require("../desktop/codex-check-schedule.cjs").codexCheckInterval,
+    codexCheckDelay: require("../desktop/codex-check-schedule.cjs").codexCheckDelay, codexCheckInterval: require("../desktop/codex-check-schedule.cjs").codexCheckInterval,
     powerMonitor: { isOnBatteryPower: () => false }, notify() {}, checkAlerts() {}, readAccounts() {}, handler: (name, fn) => { handlers[name] = fn; } };
   Object.assign(context, { directory: dir, readFileSync, writeFileSync, renameSync,
     DEFAULTS: { sources: {}, extraFolders: [] }, remote: {} });
@@ -61,6 +63,9 @@ test("extra account checks require independent consent and discard revoked answe
   set(false, "home-second");
   assert.equal(pending[1].input.signal.aborted, true);
   set(true, "home-second");
+  assert.equal(pending.length, 2);
+  clockNow += 300000;
+  context.runExtraCodexCheck(context.settings.extraFolders[1]);
   assert.equal(pending.length, 3);
   const answer = (id, usedPercent) => ({ origin: "codex-check", observedAt: new Date().toISOString(), planType: "pro",
     account: { id, email: null, workspace: null }, windows: windows(usedPercent), resetCredits: null });
@@ -74,6 +79,7 @@ test("extra account checks require independent consent and discard revoked answe
   assert.ok(!ledger.seats().some(row => row.seat === hash("fixture-revoked")));
   assert.deepEqual(JSON.parse(JSON.stringify(context.settings.extraFolders)).map(folder => folder.codexCheck), [true, true]);
   assert.equal(context.readSettings().extraFolders[0].codexCheckSeat, hash("fixture-first"));
+  clockNow += 300000;
   context.runExtraCodexCheck(context.settings.extraFolders[0]);
   pending[3].done(answer("fixture-other", 99));
   await tick();
@@ -91,12 +97,14 @@ test("extra account checks require independent consent and discard revoked answe
   assert.ok(afterRevoke.some(row => row.seat === hash("fixture-second")));
   assert.deepEqual(JSON.parse(JSON.stringify(context.settings.extraFolders)).map(folder => folder.codexCheck), [false, true]);
   assert.deepEqual(JSON.parse(JSON.stringify(context.readSettings().extraFolders)).map(folder => folder.codexCheck), [false, true]);
+  clockNow += 300000;
   set(true, "home-first");
   pending[4].done(answer("fixture-default", 45));
   await tick();
   assert.equal(ledger.limits(new Date()).codex.seat, hash("fixture-default"));
   assert.equal(ledger.seats().find(row => row.seat === hash("fixture-default")).account, null);
   set(false, "home-second");
+  clockNow += 300000;
   set(true, "home-second");
   pending[5].done(answer(null, 90));
   await tick();
@@ -110,6 +118,7 @@ test("extra account checks require independent consent and discard revoked answe
   assert.equal(pending.length, 6);
   assert.equal(context.readSettings().extraFolders.find(folder => folder.id === "replacement").codexCheck, undefined);
   set(false, "home-first");
+  clockNow += 300000;
   set(true, "home-first");
   assert.equal(pending.length, 7);
   const moved = folders[0].path + "-old";

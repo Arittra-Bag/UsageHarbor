@@ -8,4 +8,9 @@ function codexCheckInterval(choice, windows, recent, firstAlert, battery) {
   return battery ? Math.max(900000, interval) : interval;
 }
 
-module.exports = { codexCheckInterval };
+function codexCheckDelay(startedAt, now, interval, battery) {
+  if (startedAt == null) return 0;
+  return Math.max(0, startedAt + Math.max(interval, battery ? 900000 : 300000) - now);
+}
+
+module.exports = { codexCheckInterval, codexCheckDelay };

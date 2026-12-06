@@ -2513,7 +2513,8 @@ get("codex-check-every").addEventListener("change", event => void act(null, () =
 get("codex-check-default").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("codexCheckEvery", "auto")));
 get("codex-check-now").addEventListener("click", event => void act(event.currentTarget, async () => {
   const check = await harbor.checkCodexNow();
-  say(check?.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"] : "Codex limits updated.", !!check?.error);
+  say(check?.throttledUntil ? `Please wait until ${new Date(check.throttledUntil).toLocaleTimeString()} to check again.`
+    : check?.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"] : "Codex limits updated.", !!check?.error);
 }));
 get("plan-accounts-toggle").addEventListener("click", () => {
   const accounts = state.planAccounts ?? [];
