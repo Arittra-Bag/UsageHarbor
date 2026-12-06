@@ -7,7 +7,7 @@ const SAME_WINDOW = 3600000;
 // Which limit alerts to send: one per window and level, the highest level crossed, and again only when a higher
 // level is crossed. alerted maps source|window|reset time in ms to the level already sent, with the seat after the
 // source for another account's reading, so two seats of one tool alert on their own. Windows that are gone drop out.
-function alertsToSend(limits, thresholds, alerted, labels, runOut = false, enabled = true) {
+function alertsToSend(limits, thresholds, alerted, labels, runOut = false, enabled = true, hasReadings = () => true) {
   const levels = [...thresholds].sort((a, b) => a - b);
   const next = {};
   const send = [];
@@ -16,14 +16,14 @@ function alertsToSend(limits, thresholds, alerted, labels, runOut = false, enabl
     // bySeat holds one reading per account, the default account's among them. A limit without it is one reading.
     for (const { seat = null, windows, usedSince } of limit?.bySeat?.length ? limit.bySeat : [{ windows: limit?.windows ?? [], usedSince: limit?.usedSince }]) {
       for (const window of windows) {
-        recordWindow({ source, label, seat, window, usedSince, defaultSeat: limit.seat }, { levels, alerted, next, send, runOut, enabled });
+        recordWindow({ source, label, seat, window, usedSince, defaultSeat: limit.seat }, { levels, alerted, next, send, runOut, enabled, hasReadings });
       }
     }
   }
   return { send, alerted: next };
 }
 
-function recordWindow({ source, label, seat, window, usedSince, defaultSeat }, { levels, alerted, next, send, runOut, enabled }) {
+function recordWindow({ source, label, seat, window, usedSince, defaultSeat }, { levels, alerted, next, send, runOut, enabled, hasReadings }) {
   if (window.usedPercent == null || !window.resetsAt) return;
   const resets = Date.parse(window.resetsAt);
   if (!Number.isFinite(resets)) return;
@@ -31,7 +31,7 @@ function recordWindow({ source, label, seat, window, usedSince, defaultSeat }, {
   const prefix = `${source}|${seat && seat !== defaultSeat ? seat + "|" : ""}${window.name}|`;
   const same = Object.keys(alerted ?? {}).find(key => key.startsWith(prefix) && Math.abs(Number(key.slice(prefix.length)) - resets) < SAME_WINDOW);
   let level = 0;
-  if (enabled && runOut && !usedSince && Date.parse(window.runOutAt) < resets) level = 1;
+  if (enabled && runOut && !usedSince && Date.parse(window.runOutAt) < resets && hasReadings(source, seat, window)) level = 1;
   if (enabled && !runOut) level = levels.findLast(threshold => window.usedPercent >= threshold) ?? 0;
   const before = same ? alerted[same] : 0;
   // Saved under the newest reset time, so slow drift never adds up to a new window.

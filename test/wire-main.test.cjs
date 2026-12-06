@@ -236,6 +236,7 @@ test("the main process wiring", async t => {
   // A 2.0.1 ledger filed every statusline reading under the default seat, whichever folder's session sent it.
   const seeded = openLedger(join(profile, "usage.sqlite"));
   seeded.setLimit("claude", { at: iso(now - 10000), seat: "org-home", windows: [{ name: "5 hour", usedPercent: 62, resetsAt: iso(now + HOUR), windowMinutes: 300 }] });
+  seeded.setLimit("claude", { at: iso(now - 120000), seat: "org-work", isDefault: false, windows: [{ name: "5 hour", usedPercent: 94, resetsAt: iso(now + 2 * HOUR), windowMinutes: 300 }] });
   const bill = { checkedAt: iso(now), end: iso(now), project: null, costs: [{ micros: 1500000 }], usage: { requests: 3, input: 10, output: 5 } };
   seeded.saveReport(bill);
   seeded.close();
