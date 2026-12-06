@@ -130,3 +130,24 @@ test("the setting saves the choice, starts checks and clears readings when disab
   assert.equal(Object.keys(context.statusReadings).length, 0);
   assert.equal(starts, 1);
 });
+
+
+test("incident indicators only include providers used within the last seven days", () => {
+  const vm = require("node:vm");
+  const source = require("node:fs").readFileSync(require.resolve("../desktop/main.cjs"), "utf8");
+  assert.match(source, /providerStatus: settings\.providerStatus \? recentProviderStatus\(statusReadings, storedSources\.rows, now\.getTime\(\)\) : \{\}/);
+  const filter = source.match(/function recentProviderStatus\(readings, rows, now\) \{[\s\S]*?\n\}/)[0];
+  const recentProviderStatus = vm.runInNewContext(`${filter}; recentProviderStatus`, { HOME_SOURCES: { claude: "claude-code", codex: "codex" } });
+  const now = Date.parse("2026-12-06T12:00:00Z");
+  const day = 86400000;
+  const rows = [
+    { source: "claude-code", account: "second", lastAt: new Date(now - 7 * day).toISOString() },
+    { source: "copilot", lastAt: new Date(now - 7 * day - 1).toISOString() },
+    { source: "codex", lastAt: new Date(now + day).toISOString() },
+  ];
+  const readings = { claude: true, copilot: true, codex: true };
+  assert.equal(JSON.stringify(recentProviderStatus(readings, rows, now)), JSON.stringify({ claude: true }));
+  rows.push({ source: "copilot", account: "remote", lastAt: new Date(now - day).toISOString() });
+  assert.equal(JSON.stringify(recentProviderStatus(readings, rows, now)), JSON.stringify({ claude: true, copilot: true }));
+  assert.equal(JSON.stringify(recentProviderStatus(readings, [], now)), "{}");
+});

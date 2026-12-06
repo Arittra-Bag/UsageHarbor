@@ -795,6 +795,14 @@ function accountsView() {
     seats: seats.filter(seat => seat.seat === homeSeats.get(dir)?.seat) }));
 }
 
+function recentProviderStatus(readings, rows, now) {
+  const sources = { ...HOME_SOURCES, copilot: "copilot" };
+  return Object.fromEntries(Object.entries(readings).filter(([key]) => rows.some(row => {
+    const at = Date.parse(row.lastAt);
+    return row.source === sources[key] && at >= now - 7 * 86400000 && at <= now;
+  })));
+}
+
 function state(range) {
   const days = [1, 7, 30, 90].includes(range) ? range : 30;
   const now = new Date();
@@ -812,7 +820,7 @@ function state(range) {
     // The last synced OpenAI bill, shown in Sources and settings.
     official: ledger.official(),
     codexCheck: { enabled: settings.codexCheck, ...codexCheck },
-    providerStatus: settings.providerStatus ? statusReadings : {},
+    providerStatus: settings.providerStatus ? recentProviderStatus(statusReadings, storedSources.rows, now.getTime()) : {},
     importing: importProgress,
     relay: {
       recent: ledger.recent(50), running: Boolean(relay), port, paused: settings.relayPaused, error: relayError,
