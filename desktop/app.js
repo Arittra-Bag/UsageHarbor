@@ -2014,6 +2014,8 @@ function renderAccounts() {
   get("codex-check-rows").hidden = !hasCodex && !check.enabled;
   get("codex-check").checked = !!check.enabled;
   get("codex-check-every").value = state.settings?.codexCheckEvery ?? "auto";
+  const autoMinutes = Number.isFinite(check.autoIntervalMs) && check.autoIntervalMs > 0 ? Math.round(check.autoIntervalMs / 60000) : null;
+  text("codex-check-auto", autoMinutes ? `Auto (now: every ${autoMinutes} minutes)` : "Auto (5 to 60 minutes, faster near the limit)");
   get("codex-check-now").disabled = !check.enabled;
   let checkState = "Off. Codex limits come from its logs.";
   if (check.enabled && check.error) checkState = CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"];

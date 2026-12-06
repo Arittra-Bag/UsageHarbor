@@ -468,7 +468,7 @@ test("the main process wiring", async t => {
   });
 
   await t.test("the Codex check is off until the setting turns it on", async () => {
-    assert.deepEqual(state.codexCheck, { enabled: false, lastAt: null, error: null });
+    assert.deepEqual(state.codexCheck, { enabled: false, lastAt: null, error: null, autoIntervalMs: null });
     await assert.rejects(call("check-codex-now"), /Turn on the Codex check/);
     await assert.rejects(call("set-setting", "codexCheck", "yes"), /Unknown setting/);
     assert.equal(checks.length, 0);
@@ -486,6 +486,7 @@ test("the main process wiring", async t => {
     const [seat] = account(state, "codex", "default").seats;
     assert.deepEqual([seat.seat, seat.orgName, seat.seatTier, seat.email], [hash("acct-codex-raw"), "Acme", "pro", "codex@example.com"]);
     assert.equal(state.codexCheck.enabled, true);
+    assert.ok(Number.isFinite(state.codexCheck.autoIntervalMs) && state.codexCheck.autoIntervalMs > 0);
     assert.ok(!stored().includes("acct-codex-raw"));
     // The email and workspace are kept in the seats table only, never inside a limit reading.
     const db = new DatabaseSync(join(profile, "usage.sqlite"), { readOnly: true });

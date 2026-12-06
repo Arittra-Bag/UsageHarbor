@@ -785,6 +785,25 @@ function scheduleCodexChecks(minDelay = 0) {
   }, Math.max(1, typeof minDelay === "number" ? minDelay : 0, Math.min(...delays))).unref();
 }
 
+function autoCheckInterval(now = new Date()) {
+  if (!ledger || !settings) return null;
+  const battery = powerMonitor?.isOnBatteryPower?.() ?? false;
+  const limits = ledger.limits(now).codex;
+  const intervalFor = (seat, account, isDefault) => {
+    const reading = isDefault ? limits : limits?.bySeat?.find(item => item.seat === seat);
+    const recent = ledger.codexUsedRecently(seat ?? null, account ?? null, isDefault, now);
+    return codexCheckInterval("auto", reading?.windows ?? [], recent, settings.alertThresholds?.[0] ?? 80, battery);
+  };
+  const intervals = [];
+  if (settings.codexCheck) intervals.push(intervalFor(defaultCodexSeat(), null, true));
+  for (const folder of settings.extraFolders) {
+    if (folder.source === "codex" && folder.codexCheck === true && !folder.codexCheckBlocked) {
+      intervals.push(intervalFor(folderSeat(folder), folder.label, false));
+    }
+  }
+  return intervals.length ? Math.min(...intervals) : null;
+}
+
 // A symlinked folder and its target are one folder.
 function realDir(dir) {
   try { return realpathSync(dir); } catch { return resolve(dir); }
@@ -1022,7 +1041,7 @@ function state(range) {
     accounts: accountsView(),
     // The last synced OpenAI bill, shown in Sources and settings.
     official: ledger.official(),
-    codexCheck: { enabled: settings.codexCheck, ...codexCheck },
+    codexCheck: { enabled: settings.codexCheck, ...codexCheck, autoIntervalMs: autoCheckInterval(now) },
     importing: importProgress,
     relay: {
       recent: ledger.recent(50), running: Boolean(relay), port, paused: settings.relayPaused, error: relayError,
