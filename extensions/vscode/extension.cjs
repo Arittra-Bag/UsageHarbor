@@ -2,10 +2,14 @@
 const fs = require("node:fs");
 const os = require("node:os");
 const path = require("node:path");
-const { execFile, execFileSync } = require("node:child_process");
+const { execFile } = require("node:child_process");
 const { parseLimits, formatLimits } = require("./limits.cjs");
 
-function findCli({ configured = "", env = process.env, platform = process.platform, home = env.HOME || env.USERPROFILE || os.homedir(), npmPrefix, brewDirs = ["/opt/homebrew/bin", "/usr/local/bin"] } = {}) {
+function absolute(file, platform) {
+  return (platform === "win32" ? path.win32 : path.posix).isAbsolute(file) && (platform !== "win32" || /^(?:[a-z]:[\\/]|[\\/]{2}[^\\/]+[\\/][^\\/]+[\\/])/i.test(file));
+}
+
+function findCli({ configured = "", env = process.env, platform = process.platform, home = env.HOME || env.USERPROFILE || os.homedir(), brewDirs = ["/opt/homebrew/bin", "/usr/local/bin"] } = {}) {
   const paths = platform === "win32" ? path.win32 : path.posix;
   const names = platform === "win32" ? ["usage-harbor.cmd", "usage-harbor.exe"] : ["usage-harbor"];
   function executable(file) {
@@ -14,23 +18,21 @@ function findCli({ configured = "", env = process.env, platform = process.platfo
   function inDirs(dirs) {
     for (const dir of dirs.filter(Boolean)) for (const name of names) {
       const file = paths.join(dir, name);
-      if (executable(file)) return file;
+      if (absolute(file, platform) && executable(file)) return file;
     }
     return null;
   }
-  if (typeof configured === "string" && configured.trim()) return executable(configured.trim()) ? configured.trim() : null;
+  if (typeof configured === "string" && configured.trim()) return absolute(configured.trim(), platform) && executable(configured.trim()) ? configured.trim() : null;
   const fromPath = inDirs((env.PATH || env.Path || "").split(platform === "win32" ? ";" : ":"));
   if (fromPath) return fromPath;
-  let prefix;
-  try {
-    if (npmPrefix) prefix = npmPrefix();
-    else if (platform === "win32") prefix = execFileSync("cmd.exe", ["/d", "/s", "/c", "npm config get prefix"], { encoding: "utf8", timeout: 3000, env, windowsHide: true }).trim();
-    else prefix = execFileSync("npm", ["config", "get", "prefix"], { encoding: "utf8", timeout: 3000, env }).trim();
-  } catch { prefix = ""; }
-  return inDirs([prefix && (platform === "win32" ? prefix : paths.join(prefix, "bin")), paths.join(env.SCOOP || paths.join(home, "scoop"), "shims"), ...brewDirs, paths.join(home, ".local", "bin")]);
+  const prefix = env.npm_config_prefix;
+  return inDirs([prefix && (platform === "win32" ? prefix : paths.join(prefix, "bin")),
+    platform === "win32" && env.APPDATA && paths.join(env.APPDATA, "npm"), env.NVM_BIN,
+    paths.join(home, ".npm-global", "bin"), paths.join(home, ".volta", "bin"),
+    paths.join(env.SCOOP || paths.join(home, "scoop"), "shims"), ...brewDirs, paths.join(home, ".local", "bin")]);
 }
 
-function start(context, vscode, run = execFile, platform = process.platform, timers = globalThis, discover = findCli) {
+function start(context, vscode, run = execFile, platform = process.platform, timers = globalThis, discover = findCli, env = process.env) {
   const item = vscode.window.createStatusBarItem(vscode.StatusBarAlignment.Right);
   let running = false, disposed = false, child, timer, generation = 0;
   function missingCli() {
@@ -42,7 +44,7 @@ function start(context, vscode, run = execFile, platform = process.platform, tim
     if (running || disposed) return;
     const config = vscode.workspace.getConfiguration("usageHarbor");
     const cli = discover({ configured: config.inspect("cliPath")?.globalValue, platform });
-    if (!cli || (platform === "win32" && /["%!\r\n&|<>^]/.test(cli))) {
+    if (!cli || !absolute(cli, platform) || (platform === "win32" && /["%!\r\n&|<>^]/.test(cli))) {
       missingCli();
       return;
     }
@@ -50,7 +52,8 @@ function start(context, vscode, run = execFile, platform = process.platform, tim
     running = true;
     const current = generation;
     const windowsScript = platform === "win32" && /\.(cmd|bat)$/i.test(cli);
-    const command = windowsScript ? "cmd.exe" : cli;
+    const command = windowsScript ? path.win32.join(env.SystemRoot || env.SYSTEMROOT || "", "System32", "cmd.exe") : cli;
+    if (!absolute(command, platform) || (windowsScript && /["%!\r\n&|<>^]/.test(command))) { running = false; missingCli(); return; }
     const args = windowsScript ? ["/d", "/s", "/c", `""${cli}" limits --json"`] : ["limits", "--json"];
     child = run(command, args, { timeout: 30000, maxBuffer: 1024 * 1024 }, (error, stdout) => {
       if (disposed || current !== generation) return;

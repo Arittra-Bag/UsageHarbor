@@ -12,10 +12,10 @@ test("discovers each location in order and honors an explicit path", (t) => {
   const windows = process.platform === "win32";
   const name = windows ? "usage-harbor.cmd" : "usage-harbor";
   const npmBin = windows ? path.join(home, "npm") : path.join(home, "npm", "bin");
-  const locations = [path.join(home, "path", name), path.join(npmBin, name), path.join(home, "scoop", "shims", name), path.join(home, "brew", name), path.join(home, ".local", "bin", name)];
+  const locations = [path.join(home, "path", name), path.join(npmBin, name), path.join(home, "nvm", name), path.join(home, ".npm-global", "bin", name), path.join(home, ".volta", "bin", name), path.join(home, "scoop", "shims", name), path.join(home, "brew", name), path.join(home, ".local", "bin", name)];
   for (const file of locations) { fs.mkdirSync(path.dirname(file), { recursive: true }); fs.writeFileSync(file, "", { mode: 0o755 }); }
-  const options = { home, env: { PATH: path.join(home, "path"), SCOOP: path.join(home, "scoop") }, platform: process.platform, npmPrefix: () => path.join(home, "npm"), brewDirs: [path.join(home, "brew")] };
-  assert.equal(findCli({ ...options, configured: locations[4] }), locations[4]);
+  const options = { home, env: { PATH: path.join(home, "path"), SCOOP: path.join(home, "scoop"), npm_config_prefix: path.join(home, "npm"), NVM_BIN: path.join(home, "nvm") }, platform: process.platform, brewDirs: [path.join(home, "brew")] };
+  assert.equal(findCli({ ...options, configured: locations.at(-1) }), locations.at(-1));
   assert.equal(findCli({ ...options, configured: path.join(home, "missing") }), null);
   for (const file of locations) { assert.equal(findCli(options), file); fs.unlinkSync(file); }
   assert.equal(findCli(options), null);
@@ -75,4 +75,27 @@ test("ignores workspace CLI paths and honors only the user override", () => {
     start({ subscriptions: [] }, vscode, () => { throw new Error("unexpected launch"); }, "linux", { setInterval: () => 1, clearInterval() {} }, ({ configured }) => { selected = configured; return null; });
     assert.equal(selected, globalValue);
   }
+});
+
+test("discovers Windows locations in order without running npm", () => {
+  const vm = require("node:vm");
+  const source = fs.readFileSync(path.join(__dirname, "../extensions/vscode/extension.cjs"), "utf8");
+  const locations = ["C:\\path", "C:\\prefix", "C:\\appdata\\npm", "C:\\nvm", "C:\\home\\.npm-global\\bin", "C:\\home\\.volta\\bin", "C:\\scoop\\shims", "C:\\brew", "C:\\home\\.local\\bin"].map((dir) => `${dir}\\usage-harbor.cmd`);
+  const files = new Set(locations);
+  let subprocesses = 0;
+  const fakeFs = { constants: fs.constants, accessSync(file) { if (!files.has(file)) throw new Error("missing"); }, statSync() { return { isFile: () => true }; } };
+  const module = { exports: {} };
+  vm.runInNewContext(source, { module, process, globalThis, require(name) {
+    if (name === "node:fs") return fakeFs;
+    if (name === "node:child_process") return { execFile() {}, execFileSync() { subprocesses++; throw new Error("unexpected subprocess"); } };
+    if (name === "./limits.cjs") return {};
+    return require(name);
+  } });
+  const options = { platform: "win32", home: "C:\\home", env: { PATH: "C:\\path", npm_config_prefix: "C:\\prefix", APPDATA: "C:\\appdata", NVM_BIN: "C:\\nvm", SCOOP: "C:\\scoop" }, brewDirs: ["C:\\brew"] };
+  for (const file of locations) { assert.equal(module.exports.findCli(options), file); files.delete(file); }
+  assert.equal(module.exports.findCli(options), null);
+  assert.equal(subprocesses, 0);
+  files.add("relative\\usage-harbor.cmd");
+  assert.equal(module.exports.findCli({ ...options, configured: "relative\\usage-harbor.cmd" }), null);
+  assert.equal(module.exports.findCli({ ...options, env: { PATH: "relative" } }), null);
 });

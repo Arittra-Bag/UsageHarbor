@@ -48,11 +48,11 @@ test("activation launches a fixed command on each platform and handles refresh, 
     const vscode = editor(item);
     let tick, cleared;
     const timers = { setInterval(fn, ms) { tick = fn; assert.equal(ms, 180000); return 7; }, clearInterval(id) { cleared = id; } };
-    start(context, vscode, (...args) => { calls.push(args); return { kill() {} }; }, platform, timers, () => platform === "win32" ? "C:\\bin\\usage-harbor.cmd" : "/bin/usage-harbor");
+    start(context, vscode, (...args) => { calls.push(args); return { kill() {} }; }, platform, timers, () => platform === "win32" ? "C:\\bin\\usage-harbor.cmd" : "/bin/usage-harbor", { SystemRoot: "C:\\Windows" });
     assert.equal(item.shown, true);
     assert.equal(item.text, "Usage: loading");
     assert.deepEqual(calls[0].slice(0, 3), platform === "win32"
-      ? ["cmd.exe", ["/d", "/s", "/c", '""C:\\bin\\usage-harbor.cmd" limits --json"'], { timeout: 30000, maxBuffer: 1048576 }]
+      ? ["C:\\Windows\\System32\\cmd.exe", ["/d", "/s", "/c", '""C:\\bin\\usage-harbor.cmd" limits --json"'], { timeout: 30000, maxBuffer: 1048576 }]
       : ["/bin/usage-harbor", ["limits", "--json"], { timeout: 30000, maxBuffer: 1048576 }]);
     tick();
     assert.equal(calls.length, 1);
@@ -92,4 +92,12 @@ test("disposal kills a pending command and ignores its late callback", () => {
   assert.equal(item.text, "Usage: loading");
   tick();
   assert.equal(launches, 1);
+});
+
+test("refuses relative and shell-injected CLI and interpreter paths", () => {
+  for (const [cli, SystemRoot] of [["relative\\usage-harbor.cmd", "C:\\Windows"], ["\\bin\\usage-harbor.cmd", "C:\\Windows"], ["C:\\bin\\bad&name.cmd", "C:\\Windows"], ["C:\\bin\\usage-harbor.cmd", "relative"], ["C:\\bin\\usage-harbor.cmd", "C:\\bad&root"]]) {
+    const item = { show() {}, dispose() {} };
+    start({ subscriptions: [] }, editor(item), () => { throw new Error("unexpected launch"); }, "win32", { setInterval: () => 1, clearInterval() {} }, () => cli, { SystemRoot });
+    assert.equal(item.text, "Usage: CLI unavailable");
+  }
 });
