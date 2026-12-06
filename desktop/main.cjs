@@ -22,6 +22,7 @@ const { checkCodex } = require("./codex-check.cjs");
 const { codexCheckInterval, codexCheckDelay, codexLatestStart } = require("./codex-check-schedule.cjs");
 const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
+const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
 const exporter = require("./export.cjs");
@@ -72,9 +73,10 @@ const DEFAULTS = { codexCheckEvery: "auto",
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, runOutWarning: "auto", runOutAlerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
   codexCheck: false, firstRunAt: 0, surveyDismissed: false, whatsNewSeen: null, limitsByFolder: false, servers: [], copiedSessions: {},
-  pricedBy: null, syncFolder: null, deviceId: null, digestAuto: false, digestFolder: null, compareModels: [] };
+  pricedBy: null, syncFolder: null, deviceId: null, digestAuto: false, digestFolder: null, compareModels: [], adviceLevel: "balanced" };
 const THEMES = ["system", "light", "dark"];
 const RUN_OUT_WARNINGS = ["off", "auto", "early"];
+const ADVICE_LEVELS = ["off", "fewer", "balanced", "more"];
 const TRAY_MODES = ["cost", "limit", "both", "off"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
 const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
@@ -149,7 +151,8 @@ function readSettings() {
     const runOutWarning = RUN_OUT_WARNINGS.includes(saved.runOutWarning) ? saved.runOutWarning
       : saved.runOutWarning === undefined && saved.runOutAlert === false ? "off" : "auto";
     delete saved.runOutAlert;
-    return { ...DEFAULTS, ...saved, runOutWarning, sources: { ...DEFAULTS.sources, ...saved.sources }, servers };
+    return { ...DEFAULTS, ...saved, runOutWarning, sources: { ...DEFAULTS.sources, ...saved.sources }, servers,
+      adviceLevel: ADVICE_LEVELS.includes(saved.adviceLevel) ? saved.adviceLevel : DEFAULTS.adviceLevel };
   } catch {
     // A missing or damaged settings file falls back to the defaults instead of stopping the app.
     return { ...DEFAULTS };
@@ -1091,6 +1094,7 @@ function state(range) {
       digestFolder: typeof settings.digestFolder === "string" ? settings.digestFolder : null, digestError,
       compareModelOptions: compareModelOptionsList,
       compareModels: validCompareModels(settings.compareModels, compareModelOptionsList) ? settings.compareModels : [],
+      adviceLevel: settings.adviceLevel,
     },
     phone: phoneView ? { url: phoneView.url } : null,
     phoneInterfaces: phone.localInterfaces(networkInterfaces()),
@@ -1119,6 +1123,11 @@ function setSetting(name, value) {
     if (!THEMES.includes(value)) throw new Error("Unknown theme.");
     saveSettings({ theme: value });
     nativeTheme.themeSource = value;
+    return notify();
+  }
+  if (name === "adviceLevel") {
+    if (!ADVICE_LEVELS.includes(value)) throw new Error("Unknown advice level.");
+    saveSettings({ adviceLevel: value });
     return notify();
   }
   if (name === "trayTitleMode") {
@@ -1474,12 +1483,22 @@ async function initialize() {
   // Codex check or the folders change, or a window in it resets or goes stale.
   handler("suggestions", () => {
     const now = Date.now();
-    const key = [ledger.changes(), catalog, settings.alertThresholds, settings.codexCheck, homes];
+    const key = [ledger.changes(), catalog, settings.alertThresholds, settings.codexCheck, settings.adviceLevel, homes];
     if (suggestionsKept && now < suggestionsKept.value.until && key.every((part, i) => part === suggestionsKept.key[i])) return suggestionsKept.value;
-    const value = planner.suggestions({ ...ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString(), true),
+    const rows = ledger.plannerRows(new Date(now - PLAN_DAYS * 86400000).toISOString(), true);
+    const value = planner.suggestions({ ...rows,
       seats: plannerSeats(ledger.limits(new Date(now))), mark: settings.alertThresholds[0] ?? DEFAULTS.alertThresholds[0],
       prices: catalog.models, now, timeZone, locale: app.getLocale() || undefined,
       resets: { codex: ledger.resetCredits("codex") }, checking: Boolean(settings.codexCheck) });
+    value.logAdvice = logAdvice(rows.calls, catalog.models, now, settings.adviceLevel, pricing.createPricer({ catalog, overrides: ledger.prices() }));
+    // The 14-day evidence window changes even when the ledger does not.
+    for (const row of rows.calls) {
+      const at = Date.parse(row.at);
+      if (Number.isFinite(at)) {
+        const changes = at > now ? at : at + 14 * 86400000 + 1;
+        if (changes > now) value.until = Math.min(value.until, changes);
+      }
+    }
     suggestionsKept = { key, value };
     return value;
   });

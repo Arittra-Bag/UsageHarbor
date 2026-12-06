@@ -1293,7 +1293,7 @@ function openLedger(filename, { database = null } = {}) {
     plannerRows(since, every = false) {
       return {
         calls: db.prepare(`SELECT source, model, project, session, agent, input, cached, cache_write AS cacheWrite,
-          cache_write_1h AS cacheWrite1h, output, cost, granularity, account, seat, at FROM calls WHERE at >= ?
+          cache_write_1h AS cacheWrite1h, output, cost, speed, geo, granularity, account, seat, at FROM calls WHERE at >= ?
           ${every ? "" : "AND account IS NULL"} ORDER BY at`).all(since),
         readings: plannerReadings(since, every),
       };
