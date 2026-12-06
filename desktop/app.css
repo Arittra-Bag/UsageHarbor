@@ -497,7 +497,7 @@ label.line { cursor: pointer; }
 }
 
 @media (prefers-color-scheme: dark) {
-  .btn:not(.primary) { background: color-mix(in srgb, var(--ink) 8%, var(--raised)); color: var(--ink); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
+  .btn:not(.primary) { background: color-mix(in srgb, var(--ink) 8%, var(--raised)); box-shadow: 0 1px 2px rgba(0, 0, 0, 0.35); }
   .btn:not(.primary):hover { background: color-mix(in srgb, var(--ink) 14%, var(--raised)); }
   .chips button:not([aria-pressed="true"]) { background: color-mix(in srgb, var(--ink) 7%, var(--raised)); }
   #status.toast:not(.error) { border: 1px solid var(--line-strong); background: color-mix(in srgb, var(--ink) 7%, var(--raised)); box-shadow: 0 10px 28px rgba(0, 0, 0, 0.5); }
