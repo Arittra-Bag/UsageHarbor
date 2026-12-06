@@ -150,3 +150,25 @@ test("interrupted worktree migration rolls back and retries on next open", async
   assert.deepEqual(snapshot(file).projects.map(item => item.project), ["sample-repo", "sample-repo", "sample-repo"]);
   assert.deepEqual(snapshot(file).projectRollup, repairedRollup);
 });
+
+test("multi-project session clears its checkpoint and preserves other sessions", t => {
+  const file = fixture(t);
+  const db = new DatabaseSync(file);
+  db.prepare("UPDATE calls SET session = ?").run("shared-session");
+  db.prepare("INSERT INTO states (key, value) VALUES (?, ?)").run("claude:/synthetic/shared-session.jsonl", "{}");
+  db.prepare("INSERT INTO states (key, value) VALUES (?, ?)").run("claude:/synthetic/other-session.jsonl", "{}");
+  db.close();
+  const before = snapshot(file);
+  assert.equal(new Set(before.projects.map(row => row.project)).size, 3);
+  const ledger = openLedger(file);
+  assert.equal(ledger.getStates()["claude:/synthetic/shared-session.jsonl"], undefined);
+  assert.deepEqual(ledger.getStates()["claude:/synthetic/other-session.jsonl"], {});
+  ledger.close();
+  const after = snapshot(file);
+  assert.deepEqual(after.totals, before.totals);
+  assert.deepEqual(after.rollup, before.rollup);
+  assert.deepEqual(after.flags, [{ name: "worktree-project-v2", value: "pending" }]);
+  const reopened = openLedger(file);
+  reopened.close();
+  assert.deepEqual(snapshot(file), after);
+});
