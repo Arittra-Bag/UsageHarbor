@@ -1,8 +1,11 @@
 "use strict";
 const { readFileSync, writeFileSync } = require("node:fs");
 const { join } = require("node:path");
+const { DOWNLOADS } = require("../desktop/updater.cjs");
+const packageVersion = require("../package.json").version;
 const [version, sumsFile] = process.argv.slice(2);
 if (!/^\d+\.\d+\.\d+$/.test(version || "") || !sumsFile || process.argv.length !== 4) throw new Error("Usage: node scripts/fill-manifests.cjs VERSION SHA256SUMS.txt");
+if (version !== packageVersion) throw new Error("Release version does not match package.json.");
 const sums = new Map();
 for (const line of readFileSync(sumsFile, "utf8").split(/\r?\n/)) {
   if (!line) continue;
@@ -21,18 +24,19 @@ const scoopPath = "packaging/scoop/usage-harbor.json";
 const scoop = JSON.parse(readFileSync(join(root, scoopPath), "utf8"));
 scoop.version = version;
 for (const [arch, suffix] of [["64bit", "Windows-x64.exe"], ["arm64", "Windows-arm64.exe"]]) {
-  scoop.architecture[arch].url = `https://github.com/Arittra-Bag/UsageHarbor/releases/download/v${version}/UsageHarbor-${version}-${suffix}#/setup.exe`;
+  scoop.architecture[arch].url = `${DOWNLOADS}v${version}/UsageHarbor-${version}-${suffix}#/setup.exe`;
   scoop.architecture[arch].hash = hashes[suffix];
 }
 const npmPath = "packaging/npm/package.json";
 const npmPackage = JSON.parse(readFileSync(join(root, npmPath), "utf8"));
-npmPackage.version = version;
+npmPackage.version = packageVersion;
 const files = new Map([[npmPath, JSON.stringify(npmPackage, null, 2) + "\n"], [scoopPath, JSON.stringify(scoop, null, 2) + "\n"]]);
 for (const file of ["ArittraBag.UsageHarbor.yaml", "ArittraBag.UsageHarbor.locale.en-US.yaml", "ArittraBag.UsageHarbor.installer.yaml"]) {
   const path = `packaging/winget/${file}`;
   let text = readFileSync(join(root, path), "utf8").replace(/^PackageVersion: .+$/m, `PackageVersion: ${version}`);
   let replaced = 0;
-  text = text.replace(/(InstallerUrl: https:\/\/github\.com\/Arittra-Bag\/UsageHarbor\/releases\/download\/)v[^/]+\/UsageHarbor-[^/]+-(Windows-(?:x64|arm64)\.exe)(\r?\n)(\s+InstallerSha256:) [a-fA-F0-9]{64}/g,
+  const downloadsPattern = DOWNLOADS.replace(/[.*+?^${}()|[\]\\]/g, "\\$&");
+  text = text.replace(new RegExp(`(InstallerUrl: ${downloadsPattern})v[^/]+/UsageHarbor-[^/]+-(Windows-(?:x64|arm64)\\.exe)(\\r?\\n)(\\s+InstallerSha256:) [a-fA-F0-9]{64}`, "g"),
     (_, prefix, asset, newline, label) => { replaced++; return `${prefix}v${version}/UsageHarbor-${version}-${asset}${newline}${label} ${hashes[asset]}`; });
   if (file.endsWith("installer.yaml") && replaced !== 2) throw new Error("Invalid winget installer manifest.");
   files.set(path, text);

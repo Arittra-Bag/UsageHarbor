@@ -160,8 +160,8 @@ function refocus(key, fallback) {
 // no browser download and no system prompt. Finder will not replace an app that is still running, so the Mac download
 // note says to quit from the menu bar first. The install script is the other way to update. On Linux it runs sudo
 // apt-get, which can ask for a password, so only macOS and Windows say "No prompt".
-function updateWords({ version: next, restart, error, scoop }, platform) {
-  if (scoop) return { text: `Usage Harbor ${next} is out.`, note: "Update with scoop update usage-harbor", command: "scoop update usage-harbor" };
+function updateWords({ version: next, restart, error, scoop, scoopCommand }, platform) {
+  if (scoop) return { text: `Usage Harbor ${next} is out.`, note: `Update with ${scoopCommand}`, command: scoopCommand };
   const mac = /Mac/.test(platform);
   const windows = /Win/.test(platform);
   let about = "";

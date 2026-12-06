@@ -36,9 +36,9 @@ test("Scoop update action rejects before any download or installer handover", as
 test("Scoop update banner gives the package manager command", () => {
   const source = readFileSync(join(root, "desktop/app.js"), "utf8");
   const words = vm.runInNewContext(source.match(/function updateWords\([\s\S]*?\n\}/)[0] + "; updateWords");
-  const result = words({ version: "3.0.0", scoop: true }, "Win32");
-  assert.equal(result.note, "Update with scoop update usage-harbor");
-  assert.equal(result.command, "scoop update usage-harbor");
+  const result = words({ version: "3.0.0", scoop: true, scoopCommand: "scoop update fixture" }, "Win32");
+  assert.equal(result.note, "Update with scoop update fixture");
+  assert.equal(result.command, "scoop update fixture");
 });
 
 test("Scoop manifest receives fixture checksums and only extracts the payload", () => {
@@ -48,7 +48,7 @@ test("Scoop manifest receives fixture checksums and only extracts the payload", 
   const writes = new Map();
   const fs = { readFileSync: (file, ...args) => file === "/fixture/SHA256SUMS.txt" ? sums : readFileSync(file, ...args), writeFileSync: (file, value) => writes.set(file, value) };
   const source = readFileSync(join(root, "scripts/fill-manifests.cjs"), "utf8");
-  vm.runInNewContext(source, { require: name => name === "node:fs" ? fs : require(name), __dirname: join(root, "scripts"), process: { argv: ["node", "script", "3.4.5", "/fixture/SHA256SUMS.txt"] } });
+  vm.runInNewContext(source, { require: name => name === "node:fs" ? fs : name === "../package.json" ? { version: "3.4.5" } : require(name), __dirname: join(root, "scripts"), process: { argv: ["node", "script", "3.4.5", "/fixture/SHA256SUMS.txt"] } });
   const scoop = JSON.parse(writes.get(join(root, "packaging/scoop/usage-harbor.json")));
   assert.equal(scoop.version, "3.4.5");
   for (const [arch, i] of [["64bit", 0], ["arm64", 1]]) {
@@ -72,7 +72,7 @@ test("release notifications keep Scoop and installer actions distinct", () => {
   ]) {
     const calls = [];
     const context = { saveSettings: value => calls.push(value.notifiedRelease), canRestart: () => restart,
-      updater: { isScoop: () => scoop }, process: { platform: "win32", execPath: "fixture" },
+      updater: { isScoop: () => scoop, SCOOP_UPDATE: "scoop update usage-harbor" }, process: { platform: "win32", execPath: "fixture" },
       showWindow: () => calls.push("window"), openUpdate: () => { calls.push("download"); return Promise.resolve(); },
       Notification: class { static isSupported() { return true; } constructor(value) { calls.push(value.body); } on(_name, fn) { this.click = fn; } show() { this.click(); } } };
     vm.runInNewContext(`${code}\nnotifyNewRelease("3.0.0", ${download}, true)`, context);

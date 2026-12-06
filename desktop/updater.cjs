@@ -10,7 +10,8 @@ const { execFile, spawn } = require("node:child_process");
 const { Readable, Transform } = require("node:stream");
 const { pipeline } = require("node:stream/promises");
 
-const DOWNLOADS = "https://github.com/Arittra-Bag/UsageHarbor/releases/download/";
+const DOWNLOADS = `${require("../package.json").homepage}/releases/download/`;
+const SCOOP_UPDATE = "scoop update usage-harbor";
 const APP_ID = "com.usageharbor.desktop";
 const BUNDLE = "Usage Harbor.app";
 // Temp folders and the macOS staging folder start with this, and only folders named so are ever deleted.
@@ -187,4 +188,4 @@ async function sweep(folders, running, now = Date.now()) {
   }
 }
 
-module.exports = { isScoop, inPlace, parseSums, releaseFiles, download, fetchVerified, stageMac, handOver, sweep, SWAP, PREFIX, BUNDLE, FAILED };
+module.exports = { DOWNLOADS, SCOOP_UPDATE, isScoop, inPlace, parseSums, releaseFiles, download, fetchVerified, stageMac, handOver, sweep, SWAP, PREFIX, BUNDLE, FAILED };

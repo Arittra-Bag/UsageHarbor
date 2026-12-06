@@ -41,7 +41,7 @@ const UPDATES_SOON = 600000;
 const CLAUDE_LIMITS_EVERY = 300000;
 const CODEX_CHECK_EVERY = 900000;
 const PLAN_DAYS = 30;
-const RELEASES = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
+const RELEASES = `${require("../package.json").homepage}/releases/`;
 // The fit survey is a GitHub issue form. The app only opens it in the browser and sends nothing itself.
 const SURVEY = "https://github.com/Arittra-Bag/UsageHarbor/issues/new?template=fit-survey.yml";
 const SURVEY_AFTER = 7 * 86400000;
@@ -259,7 +259,7 @@ function notifyNewRelease(latest, download, sums) {
   const scoop = updater.isScoop(process.platform, process.execPath);
   let body = download ? "Click to download the installer for this computer." : "Click to see what is new.";
   if (restart) body = "Open Usage Harbor to update and restart.";
-  if (scoop) body = "Update with scoop update usage-harbor";
+  if (scoop) body = `Update with ${updater.SCOOP_UPDATE}`;
   updateNote = new Notification({ title: `Usage Harbor ${latest} is out`, body });
   updateNote.on?.("click", () => (restart || scoop ? showWindow() : void openUpdate().catch(() => {})));
   updateNote.show();
@@ -650,7 +650,7 @@ function refreshSummary() {
     const update = settings.latestRelease && isNewer(settings.latestRelease.version, version) ? settings.latestRelease.version : null;
     const titleMode = settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off");
     tray.update({ today: today.totals.cost, tools: today.tools, limits, update, restart: Boolean(update && settings.latestRelease.sums && canRestart()),
-      scoop: updater.isScoop(process.platform, process.execPath), relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle, titleMode });
+      scoop: updater.isScoop(process.platform, process.execPath), scoopCommand: updater.SCOOP_UPDATE, relay: { running: Boolean(relay), paused: settings.relayPaused }, showTitle: settings.trayTitle, titleMode });
   }
   const parts = [`Today ${money(today.totals.cost)}`];
   for (const [source, label] of LIMIT_LABELS) {
@@ -803,7 +803,7 @@ function state(range) {
     },
     statusline: statuslineView(),
     update: settings.latestRelease && isNewer(settings.latestRelease.version, version)
-      ? { ...settings.latestRelease, ...(updater.isScoop(process.platform, process.execPath) ? { scoop: true } : {}), restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
+      ? { ...settings.latestRelease, ...(updater.isScoop(process.platform, process.execPath) ? { scoop: true, scoopCommand: updater.SCOOP_UPDATE } : {}), restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
     survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,

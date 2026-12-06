@@ -16,6 +16,9 @@ for (const eol of ["\n", "\r\n"]) test(`release checksums fill ${eol.length === 
       writeFileSync(path, readFileSync(path, "utf8").replace(/\r?\n/g, eol));
     }
     mkdirSync(join(dir, "scripts"));
+    mkdirSync(join(dir, "desktop"));
+    cpSync(join(root, "desktop/updater.cjs"), join(dir, "desktop/updater.cjs"));
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "3.4.5", homepage: require("../package.json").homepage }));
     cpSync(join(root, "scripts/fill-manifests.cjs"), join(dir, "scripts/fill-manifests.cjs"));
     const assets = ["Windows-x64.exe", "Windows-arm64.exe", "macOS-arm64.dmg", "macOS-x64.dmg"];
     const sums = join(dir, "SHA256SUMS.txt");
@@ -24,6 +27,9 @@ for (const eol of ["\n", "\r\n"]) test(`release checksums fill ${eol.length === 
     assert.notEqual(run().status, 0);
     assert.notEqual(JSON.parse(readFileSync(join(dir, "packaging/npm/package.json"))).version, "3.4.5");
     writeFileSync(sums, assets.map((a, i) => `${String(i + 1).repeat(64)}  UsageHarbor-3.4.5-${a}`).join("\n") + "\n");
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "9.9.9", homepage: require("../package.json").homepage }));
+    assert.notEqual(run().status, 0);
+    writeFileSync(join(dir, "package.json"), JSON.stringify({ version: "3.4.5", homepage: require("../package.json").homepage }));
     const result = run();
     assert.equal(result.status, 0, result.stderr);
     assert.equal(JSON.parse(readFileSync(join(dir, "packaging/npm/package.json"))).version, "3.4.5");
