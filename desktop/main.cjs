@@ -625,9 +625,10 @@ function statuslineView() {
 }
 
 function checkAlerts() {
-  const limits = ledger.limits(new Date());
+  const now = new Date();
+  const limits = ledger.limits(now);
   const { send, alerted } = alertsToSend(limits, settings.alertThresholds, settings.alerted, LIMIT_LABELS);
-  const runOut = alertsToSend(limits, [], settings.runOutAlerted, LIMIT_LABELS, true, settings.runOutAlert, (source, seat, window) => ledger.hasLimitReadings(source, seat, window));
+  const runOut = alertsToSend(limits, [], settings.runOutAlerted, LIMIT_LABELS, true, settings.runOutAlert, (source, seat, window) => ledger.hasLimitReadings(source, seat, window, now));
   const notices = [...send, ...runOut.send.filter(alert => !send.some(sent => sent.source === alert.source && sent.seat === alert.seat && sent.window === alert.window))];
   const seats = notices.length ? ledger.seats() : [];
   for (const alert of notices) {

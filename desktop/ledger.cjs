@@ -1164,12 +1164,12 @@ function openLedger(filename) {
     limits(now = new Date()) {
       return allLimits(now.getTime());
     },
-    hasLimitReadings(source, seat, window) {
+    hasLimitReadings(source, seat, window, now = new Date()) {
       if (!window.start || !window.resetsAt) return false;
       const reset = Date.parse(window.resetsAt);
       return Boolean(db.prepare(`SELECT 1 FROM limit_history WHERE source = ? AND seat IS ? AND name = ?
-        AND at >= ? AND at < ? AND used_percent IS NOT NULL AND resets_at > ? AND resets_at < ?
-        GROUP BY at LIMIT 1 OFFSET 1`).get(source, seat, window.name, window.start, window.resetsAt,
+        AND at >= ? AND at <= ? AND at < ? AND used_percent IS NOT NULL AND resets_at > ? AND resets_at > ? AND resets_at < ?
+        GROUP BY at LIMIT 1 OFFSET 1`).get(source, seat, window.name, window.start, now.toISOString(), window.resetsAt, now.toISOString(),
         iso(reset - HOUR), iso(reset + HOUR)));
     },
     // When the newest stored reading of a source was taken, even after its windows have ended. With an origin, when
