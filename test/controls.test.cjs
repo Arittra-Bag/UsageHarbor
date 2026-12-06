@@ -148,3 +148,18 @@ test("By model keeps a model with no price, marked No price, and the empty state
   assert.match(js, /const calls = buckets\.reduce\(\(sum, b\) => sum \+ \(b\.calls \?\? 0\), 0\);/);
   assert.match(js, /const used = days\.filter\(d => d\.calls > 0\)\.length;/);
 });
+
+test("run-out warning has a labelled choice and a default action", () => {
+  assert.match(html, /<label class="field">Run-out warning[\s\S]*?<select id="run-out-warning">/);
+  assert.match(html, /Auto \(now: 10% of the window\)/);
+  assert.match(html, /id="run-out-default">Use default for run-out warning/);
+  const calls = [];
+  const controls = {};
+  const get = id => controls[id] ??= { addEventListener(name, fn) { this.listener = fn; } };
+  const context = { get, harbor: { setSetting: (...args) => calls.push(args) }, act: (button, fn) => fn() };
+  const listeners = js.match(/get\("run-out-warning"\)\.addEventListener[^\n]*\nget\("run-out-default"\)\.addEventListener[^\n]*/)[0];
+  vm.runInNewContext(listeners, context);
+  get("run-out-warning").listener({ target: { value: "early" } });
+  get("run-out-default").listener({ currentTarget: {} });
+  assert.deepStrictEqual(calls, [["runOutWarning", "early"], ["runOutWarning", "auto"]]);
+});

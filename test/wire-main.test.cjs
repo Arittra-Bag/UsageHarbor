@@ -236,6 +236,7 @@ test("the main process wiring", async t => {
   // A 2.0.1 ledger filed every statusline reading under the default seat, whichever folder's session sent it.
   const seeded = openLedger(join(profile, "usage.sqlite"));
   seeded.setLimit("claude", { at: iso(now - 10000), seat: "org-home", windows: [{ name: "5 hour", usedPercent: 62, resetsAt: iso(now + HOUR), windowMinutes: 300 }] });
+  seeded.setLimit("claude", { at: iso(now - 120000), seat: "org-work", isDefault: false, windows: [{ name: "5 hour", usedPercent: 94, resetsAt: iso(now + 2 * HOUR), windowMinutes: 300 }] });
   const bill = { checkedAt: iso(now), end: iso(now), project: null, costs: [{ micros: 1500000 }], usage: { requests: 3, input: 10, output: 5 } };
   seeded.saveReport(bill);
   seeded.close();
@@ -249,6 +250,7 @@ test("the main process wiring", async t => {
   const handlers = new Map();
   const events = new Map();
   const notices = [];
+  const noticeBodies = [];
   const checks = [];
   const options = [];
   const opened = [];
@@ -267,7 +269,7 @@ test("the main process wiring", async t => {
       isDestroyed() { return false; } isMinimized() { return false; } once() {} on() {} loadFile() {} show() {} focus() {} setBackgroundColor() {}
     },
     Menu: { setApplicationMenu() {}, buildFromTemplate: items => items },
-    Notification: class { static isSupported() { return true; } constructor(given) { this.given = given; } on() {} show() { notices.push(this.given.title); } },
+    Notification: class { static isSupported() { return true; } constructor(given) { this.given = given; } on() {} show() { notices.push(this.given.title); noticeBodies.push(this.given.body); } },
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on() {} },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); },
@@ -335,6 +337,19 @@ test("the main process wiring", async t => {
     // Only the usage key and the approved account fields are kept. Raw ids are stored as hashes.
     for (const secret of ["sk-never-kept", "org-home", "org-work", "acct-org-home"]) assert.ok(!stored().includes(secret), secret);
     assert.ok(!JSON.stringify(state).includes("org-home"));
+  });
+
+  await t.test("simultaneous forecast and threshold alerts share one notification per seat", async () => {
+    assert.equal(notices.length, 2);
+    assert.ok(noticeBodies.every(body => body.includes("At this pace it runs out") && body.includes("before it resets")));
+    const saved = JSON.parse(readFileSync(join(profile, "settings.json"), "utf8"));
+    assert.equal(Object.values(saved.alerted).filter(Boolean).length, 2);
+    assert.equal(Object.values(saved.runOutAlerted).filter(Boolean).length, 2);
+    assert.equal(state.settings.runOutWarning, "auto");
+    await call("set-setting", "runOutWarning", "off");
+    assert.equal((await call("state", 30)).settings.runOutWarning, "off");
+    await assert.rejects(call("set-setting", "runOutWarning", "no"), /Unknown run-out warning/);
+    await call("set-setting", "runOutWarning", "auto");
   });
 
   await t.test("desktop app samples go to the seat with their org and keep its reset times, and an unknown org's never land", async () => {

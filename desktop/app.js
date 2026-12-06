@@ -2200,12 +2200,13 @@ function renderStatusline() {
 const thresholdsOf = () => state.settings?.alertThresholds ?? [80, 95];
 function renderThresholds() {
   const on = thresholdsOf();
+  get("run-out-warning").value = ["off", "auto", "early"].includes(state.settings?.runOutWarning) ? state.settings.runOutWarning : "auto";
   for (const chip of document.querySelectorAll("[data-threshold]")) chip.setAttribute("aria-pressed", String(on.includes(Number(chip.dataset.threshold))));
   const line = state.statusline ?? {};
   // An estimate has no percent, so it cannot cross a mark. A cached or statusline reading can.
   const claude = line.available && !line.installed && state.limits?.claude?.kind === "estimate"
     ? " Claude Code alerts need a real reading. Show real Claude limits, above, gives one." : "";
-  text("thresholds-note", (on.length ? `Alerts at ${on.map(n => n + "%").join(", ")} of any plan limit.` : "No alerts. Pick a mark to get one.") + claude);
+  text("thresholds-note", (on.length ? `Alerts at ${on.map(n => n + "%").join(", ")} of any plan limit.` : "No threshold alerts. Pick a mark to get one.") + claude);
 }
 
 function renderOverrides(force) {
@@ -2473,12 +2474,14 @@ function openNewPrerequisite() {
 }
 get("new-account-prerequisite").addEventListener("click", openNewPrerequisite);
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
+get("run-out-warning").addEventListener("change", event => void act(null, () => harbor.setSetting("runOutWarning", event.target.value)));
+get("run-out-default").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("runOutWarning", "auto")));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {
     const value = Number(chip.dataset.threshold);
     const current = thresholdsOf();
     const next = current.includes(value) ? current.filter(n => n !== value) : [...current, value].sort((a, b) => a - b);
-    void act(chip, () => harbor.setThresholds(next), next.length ? `Alerts at ${next.map(n => n + "%").join(", ")}.` : "Alerts are off.");
+    void act(chip, () => harbor.setThresholds(next), next.length ? `Alerts at ${next.map(n => n + "%").join(", ")}.` : "Threshold alerts are off.");
   });
 }
 get("window-switch").addEventListener("change", event => {
