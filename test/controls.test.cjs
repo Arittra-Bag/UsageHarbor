@@ -44,13 +44,21 @@ test("the update banner's words fit each system and each way to update", () => {
   // The function is read out of app.js, so the test runs the code the window runs.
   const words = vm.runInNewContext(js.match(/function updateWords\([\s\S]*?\n\}/)[0] + "; updateWords");
   const systems = ["MacIntel", "Win32", "Linux x86_64", "Linux aarch64"];
+  const dl = "https://github.com/Arittra-Bag/UsageHarbor/releases/download/v9.0.0/app";
   // The download: sudo can ask for a password on Linux, so only macOS and Windows say No prompt.
-  assert.deepStrictEqual(systems.map(platform => words({ version: "9.0.0" }, platform).note), [
+  assert.deepStrictEqual(systems.map(platform => words({ version: "9.0.0", download: dl }, platform).note), [
     "Or skip the download, and the prompt: run this in Terminal to install or update.", "No prompt: run this in PowerShell to install or update.",
     "Run this in Terminal to install or update. sudo may ask for your password.", "Run this in Terminal to install or update. sudo may ask for your password."]);
   // The macOS download note ties the Privacy & Security step to the download.
-  assert.match(words({ version: "9.0.0" }, "MacIntel").text, /With the download, quit Usage Harbor[^"]*Privacy & Security/);
-  assert.equal(words({ version: "9.0.0" }, "Win32").text, "Usage Harbor 9.0.0 is out.");
+  assert.match(words({ version: "9.0.0", download: dl }, "MacIntel").text, /With the download, quit Usage Harbor[^"]*Privacy & Security/);
+  assert.equal(words({ version: "9.0.0", download: dl }, "Win32").text, "Usage Harbor 9.0.0 is out.");
+  // Without an installer for this computer, the banner says so and avoids download wording.
+  for (const platform of systems) {
+    const missing = words({ version: "9.0.0", download: null }, platform);
+    assert.equal(missing.text, "Usage Harbor 9.0.0 is out. This release has no installer for this computer yet.");
+    assert.doesNotMatch(missing.note, /download/i);
+  }
+  assert.equal(words({ version: "9.0.0", download: null }, "MacIntel").note, "No prompt: run this in Terminal to install or update.");
   // Update and restart makes no system prompt, so its text drops the Privacy & Security step and the line is the other way.
   const restart = words({ version: "9.0.0", restart: true }, "MacIntel");
   assert.doesNotMatch(restart.text, /Privacy & Security/);

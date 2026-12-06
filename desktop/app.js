@@ -160,15 +160,17 @@ function refocus(key, fallback) {
 // no browser download and no system prompt. Finder will not replace an app that is still running, so the Mac download
 // note says to quit from the menu bar first. The install script is the other way to update. On Linux it runs sudo
 // apt-get, which can ask for a password, so only macOS and Windows say "No prompt".
-function updateWords({ version: next, restart, error }, platform) {
+function updateWords({ version: next, download, restart, error }, platform) {
   const mac = /Mac/.test(platform);
   const windows = /Win/.test(platform);
   let about = "";
   if (error) about = ` The update did not finish: ${error.replace(/\.?$/, ".")} Nothing changed. Try again, or use the line below.`;
   else if (restart) about = " Update and restart downloads it from GitHub, checks it against the release's checksums and opens the new version. Your history and settings stay.";
+  else if (!download) about = " This release has no installer for this computer yet.";
   else if (mac) about = " With the download, quit Usage Harbor from the menu bar before you replace it in Applications. macOS then asks you to allow it once more in Privacy & Security, as it did the first time.";
   let note = "Run this in Terminal to install or update. sudo may ask for your password.";
   if (restart) note = `Or run this in ${windows ? "PowerShell" : "Terminal"} to install or update.`;
+  else if (!download) note = windows ? "No prompt: run this in PowerShell to install or update." : mac ? "No prompt: run this in Terminal to install or update." : note;
   else if (windows) note = "No prompt: run this in PowerShell to install or update.";
   else if (mac) note = "Or skip the download, and the prompt: run this in Terminal to install or update.";
   const command = windows ? "irm https://usage-harbor.vercel.app/install.ps1 | iex" : "curl -fsSL https://usage-harbor.vercel.app/install.sh | sh";
