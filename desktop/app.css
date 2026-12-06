@@ -585,3 +585,9 @@ label.line { cursor: pointer; }
 .plan-card h3 { display: flex; align-items: center; gap: 8px; margin: 0; color: var(--ink); }
 .plan-card.amber h3 { color: var(--amber); }
 .plan-card p:not(.note) { font-size: 13px; }
+
+.whats-new-head { display: flex; align-items: flex-start; justify-content: space-between; gap: 12px 16px; }
+.whats-new-head h2 { margin-top: 2px; }
+.whats-new .list > li { padding: 12px 0; }
+.whats-new .actions .btn { min-width: 104px; justify-content: center; }
+.whats-new a.btn { text-decoration: none; }

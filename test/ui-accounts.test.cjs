@@ -257,8 +257,11 @@ test("release notice setup actions require usable controls and never select a pr
 
 
 test("release notice gives add-on instructions and routes missing prerequisites without changing settings", () => {
-  for (const name of ["VS Code", "GNOME"]) {
-    assert.match(html, new RegExp(`${name} add-on <a href="https://github\\.com/Arittra-Bag/UsageHarbor#editor-add-ons" data-source aria-label="${name} setup guide">Setup guide</a>`));
+  const css = readFileSync(join(__dirname, "..", "desktop", "app.css"), "utf8").replace(/\r\n/g, "\n");
+  assert.match(html, /<section id="whats-new" class="card whats-new"[^>]*>[\s\S]*?<button type="button" class="btn small" id="whats-new-dismiss">Got it<\/button>/);
+  assert.match(html, /Editor add-ons[\s\S]*?<a class="btn small" href="https:\/\/github\.com\/Arittra-Bag\/UsageHarbor#editor-add-ons" data-source aria-label="Setup guide for the VS Code and GNOME add-ons">Setup guide<\/a>/);
+  for (const selector of [".whats-new-head", ".whats-new .list > li", ".whats-new .actions .btn", ".whats-new a.btn"]) {
+    assert.ok(css.includes(selector), `Missing ${selector}`);
   }
   const code = js.match(/function openNewPrerequisite\(\) \{[\s\S]*?\n\}/)[0];
   const calls = [];
