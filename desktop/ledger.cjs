@@ -1231,6 +1231,32 @@ function openLedger(filename) {
     limits(now = new Date()) {
       return allLimits(now.getTime());
     },
+    // When the newest stored reading of a source was taken, even after its windows have ended. With an origin, when
+    // that origin last gave a reading. History rows from 1.x name no origin and count for any.
+    limitAt(source, origin) {
+      if (origin) return db.prepare("SELECT max(at) AS at FROM limit_history WHERE source = ? AND (origin = ? OR origin IS NULL)").get(source, origin).at;
+      // ISO times compare as plain strings, so the greatest is the newest.
+      return storedLimits(source).map(row => toIso(row.value.at)).filter(Boolean).reduce((newest, at) => (newest === null || at > newest ? at : newest), null);
+    },
+    // Banked resets from the newest Codex check of the source's readings, with when it ran, or null. A log reading
+    // stored over the check's seat keeps them with the check's time, so a fresher one does not hide them.
+    resetCredits(source) {
+      const checkedAt = value => value.resetsCheckedAt ?? value.observedAt;
+      const checked = storedLimits(source).filter(row => row.isDefault).map(row => row.value).filter(value => value.resetCredits)
+        .reduce((newest, value) => !newest || String(checkedAt(value)) > String(checkedAt(newest)) ? value : newest, null);
+      return checked && { count: checked.resetCredits.count, credits: checked.resetCredits.credits ?? null, observedAt: toIso(checkedAt(checked)) };
+    },
+    // What the planner cards read: the default account's calls and limit readings since a time, oldest first, or with
+    // every set those of every account, where mine marks the default account's readings. The desktop app's samples carry
+    // no reset times, which the planner needs to tell one window from the next.
+    plannerRows(since, every = false) {
+      return {
+        calls: db.prepare(`SELECT source, model, project, session, agent, input, cached, cache_write AS cacheWrite,
+          cache_write_1h AS cacheWrite1h, output, cost, granularity, account, seat, at FROM calls WHERE at >= ?
+          ${every ? "" : "AND account IS NULL"} ORDER BY at`).all(since),
+        readings: plannerReadings(since, every),
+      };
+    },
     // Old readings are shown separately and never enter the live limits used by alerts and forecasts.
     staleLimits(now = new Date()) {
       const nowMs = now.getTime();
@@ -1288,32 +1314,6 @@ function openLedger(filename) {
       delete next.resetCredits;
       delete next.resetsCheckedAt;
       putSeatLimit.run("codex", hash, stored.isDefault, JSON.stringify(next));
-    },
-    // When the newest stored reading of a source was taken, even after its windows have ended. With an origin, when
-    // that origin last gave a reading. History rows from 1.x name no origin and count for any.
-    limitAt(source, origin) {
-      if (origin) return db.prepare("SELECT max(at) AS at FROM limit_history WHERE source = ? AND (origin = ? OR origin IS NULL)").get(source, origin).at;
-      // ISO times compare as plain strings, so the greatest is the newest.
-      return storedLimits(source).map(row => toIso(row.value.at)).filter(Boolean).reduce((newest, at) => (newest === null || at > newest ? at : newest), null);
-    },
-    // Banked resets from the newest Codex check of the source's readings, with when it ran, or null. A log reading
-    // stored over the check's seat keeps them with the check's time, so a fresher one does not hide them.
-    resetCredits(source) {
-      const checkedAt = value => value.resetsCheckedAt ?? value.observedAt;
-      const checked = storedLimits(source).filter(row => row.isDefault).map(row => row.value).filter(value => value.resetCredits)
-        .reduce((newest, value) => !newest || String(checkedAt(value)) > String(checkedAt(newest)) ? value : newest, null);
-      return checked && { count: checked.resetCredits.count, credits: checked.resetCredits.credits ?? null, observedAt: toIso(checkedAt(checked)) };
-    },
-    // What the planner cards read: the default account's calls and limit readings since a time, oldest first, or with
-    // every set those of every account, where mine marks the default account's readings. The desktop app's samples carry
-    // no reset times, which the planner needs to tell one window from the next.
-    plannerRows(since, every = false) {
-      return {
-        calls: db.prepare(`SELECT source, model, project, session, agent, input, cached, cache_write AS cacheWrite,
-          cache_write_1h AS cacheWrite1h, output, cost, granularity, account, seat, at FROM calls WHERE at >= ?
-          ${every ? "" : "AND account IS NULL"} ORDER BY at`).all(since),
-        readings: plannerReadings(since, every),
-      };
     },
     // Rows this connection has written, deleted or changed since it opened. Every write goes through it, so a reader can
     // tell the ledger has not changed without reading it again.
