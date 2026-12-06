@@ -7,6 +7,7 @@ import * as Main from 'resource:///org/gnome/shell/ui/main.js';
 import * as PanelMenu from 'resource:///org/gnome/shell/ui/panelMenu.js';
 import * as PopupMenu from 'resource:///org/gnome/shell/ui/popupMenu.js';
 import { formatLimits, parseLimits } from './format.js';
+import { findCli, refreshMinutes } from './settings.js';
 
 export default class UsageHarborExtension extends Extension {
   enable() {
@@ -14,17 +15,56 @@ export default class UsageHarborExtension extends Extension {
     this.label = new St.Label({ text: 'Usage: loading', y_align: 2 });
     this.indicator.add_child(this.label);
     Main.panel.addToStatusArea(this.uuid, this.indicator);
+    this.settings = this.getSettings();
+    this.settingsChanged = this.settings.connect('changed', () => {
+      this.startTimer();
+      this.refresh();
+    });
+    this.startTimer();
+    this.readNpmPrefix();
     this.refresh();
-    this.timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 300, () => {
+  }
+
+  startTimer() {
+    if (this.timer) GLib.source_remove(this.timer);
+    this.timer = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, refreshMinutes(this.settings.get_int('refresh-minutes')) * 60, () => {
       this.refresh();
       return GLib.SOURCE_CONTINUE;
     });
   }
 
-  refresh() {
-    if (this.process) return;
+  readNpmPrefix() {
+    const npm = GLib.find_program_in_path('npm');
+    if (!npm) return;
     try {
-      this.process = Gio.Subprocess.new(['usage-harbor', 'limits', '--json'], Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
+      const process = Gio.Subprocess.new([npm, 'config', 'get', 'prefix'], Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_SILENCE);
+      this.npmProcess = process;
+      this.npmDeadline = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 3, () => {
+        this.npmDeadline = null;
+        process.force_exit();
+        return GLib.SOURCE_REMOVE;
+      });
+      process.communicate_utf8_async(null, null, (child, result) => {
+        if (this.npmProcess !== process) return;
+        this.npmProcess = null;
+        if (this.npmDeadline) GLib.source_remove(this.npmDeadline);
+        this.npmDeadline = null;
+        try {
+          const [, stdout] = child.communicate_utf8_finish(result);
+          if (child.get_successful() && stdout.trim().startsWith('/')) this.npmPrefix = stdout.trim();
+        } catch (_) { this.npmPrefix = ''; }
+        this.refresh();
+      });
+    } catch (_) { this.npmPrefix = ''; }
+  }
+
+  refresh() {
+    if (this.process) { this.refreshPending = true; return; }
+    this.refreshPending = false;
+    try {
+      const cli = findCli({ override: this.settings.get_string('cli-path'), path: GLib.getenv('PATH') || '', home: GLib.get_home_dir(), prefix: this.npmPrefix, scoop: GLib.getenv('SCOOP') || '', executable: file => GLib.file_test(file, GLib.FileTest.IS_REGULAR) && GLib.file_test(file, GLib.FileTest.IS_EXECUTABLE) });
+      if (!cli) throw new Error('CLI not found');
+      this.process = Gio.Subprocess.new([cli, 'limits', '--json'], Gio.SubprocessFlags.STDOUT_PIPE | Gio.SubprocessFlags.STDERR_PIPE);
       const process = this.process;
       this.deadline = GLib.timeout_add_seconds(GLib.PRIORITY_DEFAULT, 30, () => {
         this.deadline = null;
@@ -43,10 +83,11 @@ export default class UsageHarborExtension extends Extension {
         } catch (_) {
           this.show({ panel: 'Usage: unavailable', lines: ['Could not read limits from the CLI'] });
         }
+        if (this.refreshPending) this.refresh();
       });
     } catch (_) {
       this.process = null;
-      this.show({ panel: 'Usage: unavailable', lines: ['Could not run usage-harbor'] });
+      this.show({ panel: 'Usage: unavailable', lines: ['Could not run usage-harbor. Set its path in extension preferences.'] });
     }
   }
 
@@ -57,6 +98,12 @@ export default class UsageHarborExtension extends Extension {
   }
 
   disable() {
+    this.settings.disconnect(this.settingsChanged);
+    this.settings = null;
+    if (this.npmDeadline) GLib.source_remove(this.npmDeadline);
+    this.npmDeadline = null;
+    if (this.npmProcess) this.npmProcess.force_exit();
+    this.npmProcess = null;
     if (this.timer) GLib.source_remove(this.timer);
     this.timer = null;
     if (this.deadline) GLib.source_remove(this.deadline);
