@@ -142,7 +142,7 @@ Optional features can reach the network after you set them up.
 
 | Feature | Where it goes | What it sends | Setting |
 | --- | --- | --- | --- |
-| Phone view | No outbound request. Listens on one local network IPv4 address. | Monthly tool totals to clients holding the session link. | **Phone view on this network** in **Sources and settings**, off by default. |
+| Phone view | No outbound request. Listens on one local network IPv4 address. | Limits and daily and monthly tool totals to clients holding the session link. | **Phone view on this network** in **Sources and settings**, off by default. |
 | Relay | `api.openai.com` or `api.anthropic.com` | The calls your own tools send through it, with their own keys. It listens on 127.0.0.1 only and makes no request of its own. Nothing goes through it until you point a tool's base URL at it. | **Relay on** under Local relay in **Budgets** |
 | OpenAI report | `api.openai.com` | Your OpenAI Admin key, to read your organization's usage and cost for the last seven days. | **Match your OpenAI bill** in **Sources and settings**, or `OPENAI_ADMIN_KEY` |
 | Codex check | None from Usage Harbor. It starts your own `codex app-server` and talks to it over a local pipe. Codex may contact OpenAI with its own login to answer. | Nothing. Codex gets the app's environment without `OPENAI_ADMIN_KEY`. | **Codex check** in **Sources and settings**, off by default |
