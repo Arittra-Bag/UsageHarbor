@@ -429,6 +429,10 @@ pre { margin: 0; padding: 12px 84px 12px 14px; border-radius: 10px; background: 
 #account-list > li > .swatch, #statusline-list > li > .swatch { align-self: flex-start; margin-top: 5px; }
 
 .other-tools-head { margin-top: 8px; }
+/* Model price comparison: a long model name must not stretch the picker, and the results keep the card's spacing. */
+#compare-model-picker { width: 320px; max-width: 100%; }
+#comparison-results { display: flex; flex-direction: column; gap: 10px; }
+#comparison-results > input[type="search"] { width: 240px; max-width: 100%; }
 
 /* Settings */
 .folders { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }

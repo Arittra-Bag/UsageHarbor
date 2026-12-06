@@ -2,6 +2,8 @@
 const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
+const { readFileSync } = require("node:fs");
+const { join } = require("node:path");
 const { page, APP } = require("./page.cjs");
 
 function setup(response) {
@@ -16,7 +18,8 @@ test("comparison displays coverage, missing prices and pagination boundaries", a
   const models = Array.from({ length: 51 }, (_, i) => ({ model: `model-${i}`, cost: i === 0 ? null : 1 }));
   const { get } = setup(async days => { assert.equal(days, 7); return { calls: 3, snapshots: 2, incomplete: 1, models }; });
   await get("comparison-run").listeners.click[0]();
-  const [coverage, search, scroll, previous, label, next] = get("comparison-results").children;
+  const [coverage, search, scroll, pager] = get("comparison-results").children;
+  const [previous, label, next] = pager.children;
   assert.match(coverage.textContent, /3 eligible calls.*2 session snapshots excluded.*1 incomplete rows excluded/);
   const body = scroll.children[0].children[1];
   assert.equal(body.children.length, 50);
@@ -59,23 +62,90 @@ test("comparison shows exclusions when no rows are eligible", async () => {
   assert.match(get("comparison-results").children[0].textContent, /0 eligible calls.*3 session snapshots excluded.*2 incomplete rows excluded/);
 });
 
-test("settings show pinned models and allow adding, removing and resetting", async () => {
-  const stub = setup(async () => ({}));
+// The Suggestions card holds the picker, so its tests draw Suggestions. A failed state read stands in for the redraw.
+function pins(models, options = ["one", "two", "three"]) {
+  const stub = page();
   const sent = [];
+  let compared = 0;
+  stub.harbor.modelComparison = async () => { compared++; return { calls: 0, snapshots: 0, incomplete: 0, models: [] }; };
   stub.harbor.setSetting = async (name, value) => { sent.push([name, [...value]]); };
-  stub.window.app.state = { settings: { compareModels: ["one"], compareModelOptions: ["one", "two"] } };
-  stub.window.app.renderSettings();
-  assert.equal(stub.get("compare-model-pins").children[0].children[0].textContent, "one");
+  stub.harbor.state = async () => { throw new Error("not drawn here"); };
+  vm.runInNewContext(APP + "\n;globalThis.app.renderSuggestions = renderSuggestions;", stub.window, { filename: "app.js" });
+  stub.window.app.state = { settings: { compareModels: models, compareModelOptions: options } };
+  stub.window.app.renderSuggestions();
+  let focused = null;
+  stub.get("compare-model-picker").focus = () => { focused = "picker"; };
+  stub.document.querySelector = selector => {
+    const key = /data-key="(.*)"/.exec(selector)?.[1];
+    const button = stub.get("compare-model-pins").children.map(item => item.children[1]).find(b => b.dataset.key === key);
+    if (button) button.focus = () => { focused = key; };
+    return button ?? null;
+  };
+  return { stub, sent, focused: () => focused, compared: () => compared };
+}
+
+test("the comparison card in Suggestions holds the model picker and Settings has none", () => {
+  const html = readFileSync(join(__dirname, "../desktop/index.html"), "utf8");
+  const view = name => html.slice(html.indexOf(`<section id="view-${name}"`), html.indexOf("<!--", html.indexOf(`<section id="view-${name}"`)));
+  assert.doesNotMatch(html, /compare-settings-title|compare-model-default/);
+  assert.doesNotMatch(view("settings"), /compare-model|Model price comparison/);
+  const suggestions = view("suggestions");
+  for (const id of ["comparison-range", "compare-model-picker"]) assert.match(suggestions, new RegExp(`<span class="select"><select id="${id}">`));
+  assert.match(suggestions, /<button id="compare-model-add" type="button" class="btn small">Add<\/button>/);
+  assert.match(suggestions, /id="compare-model-count"/);
+});
+
+test("added models show as rows with a Remove button and a count", () => {
+  const { stub } = pins(["one"]);
+  const [row] = stub.get("compare-model-pins").children;
+  assert.equal(row.children[0].textContent, "one");
+  assert.equal(row.children[1].textContent, "Remove");
+  assert.equal(stub.get("compare-model-count").textContent, "1 of 10 added.");
+  assert.deepEqual(stub.get("compare-model-picker").children.map(option => option.value), ["two", "three"]);
+});
+
+test("Add saves the model, keeps focus on the picker and redraws a shown comparison", async () => {
+  const { stub, sent, focused, compared } = pins(["one"]);
+  await stub.get("comparison-run").listeners.click[0]();
   stub.get("compare-model-picker").value = "two";
-  stub.get("compare-model-add").listeners.click[0]({ currentTarget: stub.get("compare-model-add") });
+  await stub.get("compare-model-add").listeners.click[0]({ currentTarget: stub.get("compare-model-add") });
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(sent[0], ["compareModels", ["one", "two"]]);
-  stub.get("compare-model-pins").children[0].children[1].listeners.click[0]();
+  assert.deepEqual(sent, [["compareModels", ["one", "two"]]]);
+  assert.equal(focused(), "picker");
+  assert.equal(compared(), 2);
+});
+
+test("Remove saves the rest and moves focus to the next Remove button, else the picker", async () => {
+  const { stub, sent, focused, compared } = pins(["one", "two", "three"]);
+  stub.get("compare-model-pins").children[1].children[1].listeners.click[0]();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(sent[1], ["compareModels", []]);
-  stub.get("compare-model-default").listeners.click[0]({ currentTarget: stub.get("compare-model-default") });
+  assert.deepEqual(sent[0], ["compareModels", ["one", "three"]]);
+  assert.equal(focused(), "compare:three");
+  assert.equal(compared(), 0, "no comparison was on screen, so none runs");
+  stub.get("compare-model-pins").children[2].children[1].listeners.click[0]();
   await new Promise(resolve => setImmediate(resolve));
-  assert.deepEqual(sent[2], ["compareModels", []]);
+  assert.deepEqual(sent[1], ["compareModels", ["one", "two"]]);
+  assert.equal(focused(), "compare:two");
+  const last = pins(["one"]);
+  last.stub.get("compare-model-pins").children[0].children[1].listeners.click[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(last.sent[0], ["compareModels", []]);
+  assert.equal(last.focused(), "picker");
+});
+
+test("Add is disabled once 10 models are added", () => {
+  const ten = Array.from({ length: 10 }, (_, i) => `m${i}`);
+  // The stand-in select keeps the value a test sets, as a real one shows its first option.
+  const draw = models => {
+    const { stub } = pins(models, [...ten, "spare"]);
+    stub.get("compare-model-picker").value = "spare";
+    stub.window.app.renderSuggestions();
+    return stub;
+  };
+  const full = draw(ten);
+  assert.equal(full.get("compare-model-add").disabled, true);
+  assert.equal(full.get("compare-model-count").textContent, "10 of 10 added.");
+  assert.equal(draw(ten.slice(0, 9)).get("compare-model-add").disabled, false);
 });
 
 test("comparison range choices follow the ledger and preserve the selected range", () => {
