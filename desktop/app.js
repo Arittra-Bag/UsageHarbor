@@ -409,6 +409,7 @@ function planRatio(ratio) {
 }
 
 const LIMIT_TOOLS = [["claude", "claude-code", "Claude Code"], ["codex", "codex", "Codex"], ["copilot", "copilot", "Copilot CLI"]];
+const limitTools = () => state.limitSources ? Object.entries(state.limitSources).map(([key, source]) => [key, source, TOOL_NAMES[source] ?? source]) : LIMIT_TOOLS;
 
 function fillMeter(track, value, label, tone) {
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
@@ -582,7 +583,7 @@ function seatRow(kind, reading, toolName, prefix = "", notes = null) {
 
 function renderLimits() {
   const limits = state.limits ?? {};
-  const present = LIMIT_TOOLS.filter(([key]) => limits[key]);
+  const present = limitTools().filter(([key]) => limits[key]);
   get("limits").hidden = !present.length;
   get("limit-list").replaceChildren(...present.map(([key, sourceId, toolName]) => {
     const limit = limits[key];
@@ -620,7 +621,8 @@ function renderLimits() {
     const shownRange = state.range ?? range;
     const period = shownRange === 1 ? "today" : `last ${shownRange} days`;
     const tokens = usage?.tokens == null ? "unavailable" : count(usage.tokens);
-    const cost = usage?.cost == null ? "unavailable" : money(usage.cost);
+    const cost = usage?.cost == null ? (usage?.unpriced && usage.tokens != null ? "No price" : "unavailable") : money(usage.cost);
+    const missingPrices = usage?.tokens != null && usage.unpriced ? ` · ${plural(usage.unpriced, "call has", "calls have")} no price` : "";
     const provider = { claude: "anthropic", codex: "openai" }[key];
     const planAccounts = (state.planAccounts ?? []).filter(account => account.provider === provider);
     const knownSeats = new Set([...homes.flatMap(home => home.seats.map(seat => seat.seat)), ...readingList.map(reading => reading.seat)].filter(Boolean));
@@ -631,8 +633,8 @@ function renderLimits() {
       && planAccounts.every(account => account.seat && knownSeats.has(account.seat)));
     const monthly = provider && mapped ? limitPace.monthly(state.plans?.[provider]?.monthly, planAccounts) : null;
     const planSpend = monthly == null ? "not set or account prices incomplete" : money(monthly) + "/month";
-    item.append(el("p", "note", `Logged tokens (${period}): ${tokens} · API-equivalent cost (${period}, bundled prices, retired models included): ${cost} · Plan spend: ${planSpend}.`));
-    item.append(el("p", "note", "Some sources record unreported cache counts as zero, so API-equivalent cost is an estimate."));
+    item.append(el("p", "note", `Logged tokens (${period}): ${tokens} · Cost (${period}): ${cost}${missingPrices} · Plan spend: ${planSpend}.`));
+    item.append(el("p", "note", "Some sources record unreported cache counts as zero, so cost is an estimate."));
 
     // With a row per seat the default account's reading is one of them, so only an estimate shows on its own.
     if (!perSeat || limit.kind === "estimate") {
@@ -708,7 +710,7 @@ function switchOffers() {
     const rank = home => home.used === null ? 1 : home.used < first ? 0 : 2;
     const targets = homes.filter(home => home.id !== from?.id).sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
     offers.push({ kind, toolName, reading, used, from, homes, targets, urgent: used !== null && used >= first, full: targets.every(home => rank(home) === 2), first,
-      limited: LIMIT_TOOLS.some(([key]) => key === kind) });
+      limited: state.limitSources ? Object.hasOwn(state.limitSources, kind) : LIMIT_TOOLS.some(([key]) => key === kind) });
   }
   return offers.sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
 }
