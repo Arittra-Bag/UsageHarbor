@@ -65,7 +65,7 @@ function start({ address = "127.0.0.1", netmask, port = 0, data }) {
     recent.push(now); clients.set(client, recent);
     return false;
   }
-  function route(req, res, reply, expectation = false) {
+  function route(req, res, reply, expectation = false, oversized = false) {
     const client = req.socket.remoteAddress;
     if (!peerAllowed(client, address, netmask)) return reply(403);
     if (rateLimited(client)) return reply(429);
@@ -82,6 +82,7 @@ function start({ address = "127.0.0.1", netmask, port = 0, data }) {
       const expected = Buffer.from(token);
       if (actual.length !== expected.length || !timingSafeEqual(actual, expected)) return reply(403);
     }
+    if (oversized) return reply(413);
     if (expectation) return reply(417);
     if (url.pathname === "/data.json") {
       try { res.setHeader("Content-Type", "application/json; charset=utf-8"); return reply(200, JSON.stringify(data())); }
@@ -105,11 +106,10 @@ function start({ address = "127.0.0.1", netmask, port = 0, data }) {
       res.setHeader("Connection", "close");
       res.once("finish", () => socket.destroy());
       req.on("error", () => res.destroy());
-      if (Number(req.headers["content-length"]) > 1024) return reply(413);
-      return route(req, res, reply, true);
+      return route(req, res, reply, true, Number(req.headers["content-length"]) > 1024);
     }
     let bytes = 0;
-    req.on("data", chunk => { bytes += chunk.length; if (bytes > 1024 && !res.headersSent) { req.pause(); res.setHeader("Connection", "close"); res.once("finish", () => req.socket.destroy()); reply(413); } });
+    req.on("data", chunk => { bytes += chunk.length; if (bytes > 1024 && !res.headersSent) { req.pause(); closing.add(req.socket); res.setHeader("Connection", "close"); res.once("finish", () => req.socket.destroy()); route(req, res, reply, false, true); } });
     req.on("error", () => res.destroy());
     req.on("end", () => {
       if (bytes <= 1024) route(req, res, reply);

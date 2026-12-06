@@ -45,11 +45,29 @@ test("expectations use fixed headers and retain request guard order", async t =>
     checkReply(await raw(port, prefix("GET", "/unknown")), 404);
     checkReply(await raw(port, prefix("GET", "/")), 403);
     checkReply(await raw(port, prefix("GET", "/", "bad.example")), 421);
-    checkReply(await raw(port, prefix("POST", "/unknown", host, 1025)), 413);
+    checkReply(await raw(port, prefix("POST", "/unknown", host, 1025)), 405);
+    checkReply(await raw(port, prefix("GET", "/", host, 1025)), 403);
+    checkReply(await raw(port, prefix("GET", `/?token=${token}`, host, 1025)), 413);
     const pipelined = await raw(port, prefix("GET", `/?token=${token}`) + `xGET /data.json?token=${token} HTTP/1.1\r\nHost: ${host}\r\n\r\n`);
     checkReply(pipelined, 417);
     assert.equal((pipelined.match(/HTTP\/1\.1 /g) ?? []).length, 1);
     assert.doesNotMatch(pipelined, /must-not-appear/);
+  }
+});
+
+test("oversized bodies still pass request guards before the size response", async t => {
+  const { server, token } = await start({ data: () => ({ private: "must-not-appear" }) });
+  t.after(() => new Promise(resolve => server.close(resolve)));
+  const port = server.address().port, host = `127.0.0.1:${port}`;
+  const request = (method, path, hostValue = host) => `${method} ${path} HTTP/1.1\r\nHost: ${hostValue}\r\nContent-Length: 1025\r\n\r\n${"x".repeat(1025)}`;
+  for (const [method, path, hostValue, status] of [
+    ["GET", "/", host, 403], ["GET", "/", "bad.example", 421],
+    ["POST", "/unknown", host, 405], ["GET", "/unknown", host, 404],
+    ["GET", `/?token=${token}`, host, 413]
+  ]) {
+    const response = await raw(port, request(method, path, hostValue));
+    checkReply(response, status);
+    assert.doesNotMatch(response, /must-not-appear/);
   }
 });
 

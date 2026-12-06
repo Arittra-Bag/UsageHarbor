@@ -61,7 +61,7 @@ test("phone server caps request bodies and rate limits clients", async t => {
     req.on("error", reject); req.end("x".repeat(1025));
   });
   assert.equal(oversized, 413);
-  for (let i = 0; i < 120; i++) await request(server, `/?token=${token}`);
+  for (let i = 0; i < 119; i++) await request(server, `/?token=${token}`);
   assert.equal((await request(server, `/?token=${token}`)).status, 429);
 });
 
