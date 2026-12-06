@@ -132,24 +132,16 @@ test("the setting saves the choice, starts checks and clears readings when disab
 });
 
 
-test("incident indicators only include providers used within the last seven days", () => {
+test("incident indicators map both Copilot sources and exclude unused providers", () => {
   const vm = require("node:vm");
   const source = require("node:fs").readFileSync(require.resolve("../desktop/main.cjs"), "utf8");
-  assert.match(source, /providerStatus: settings\.providerStatus \? recentProviderStatus\(statusReadings, storedSources\.rows, now\.getTime\(\)\) : \{\}/);
-  const filter = source.match(/function recentProviderStatus\(readings, rows, now\) \{[\s\S]*?\n\}/)[0];
-  const recentProviderStatus = vm.runInNewContext(`${filter}; recentProviderStatus`, { HOME_SOURCES: { claude: "claude-code", codex: "codex" } });
-  const now = Date.parse("2026-12-06T12:00:00Z");
-  const day = 86400000;
-  const rows = [
-    { source: "claude-code", account: "second", lastAt: new Date(now - 7 * day).toISOString() },
-    { source: "copilot", lastAt: new Date(now - 7 * day - 1).toISOString() },
-    { source: "codex", lastAt: new Date(now + day).toISOString() },
-  ];
-  const readings = { claude: true, copilot: true, codex: true };
-  assert.equal(JSON.stringify(recentProviderStatus(readings, rows, now)), JSON.stringify({ claude: true }));
-  rows.push({ source: "copilot", account: "remote", lastAt: new Date(now - day).toISOString() });
-  assert.equal(JSON.stringify(recentProviderStatus(readings, rows, now)), JSON.stringify({ claude: true, copilot: true }));
-  assert.equal(JSON.stringify(recentProviderStatus(readings, [], now)), "{}");
+  assert.match(source, /providerStatus: settings\.providerStatus \? recentProviderStatus\(statusReadings, ledger\.recentSources/);
+  const filter = source.match(/function recentProviderStatus\(readings, rows\) \{[\s\S]*?\n\}/)[0];
+  const recentProviderStatus = vm.runInNewContext(`${filter}; recentProviderStatus`, { HOME_SOURCES: { claude: "claude-code" } });
+  const readings = { claude: true, copilot: true };
+  assert.equal(JSON.stringify(recentProviderStatus(readings, [{ source: "claude-code" }, { source: "copilot-chat" }])), JSON.stringify(readings));
+  assert.equal(JSON.stringify(recentProviderStatus(readings, [{ source: "copilot" }])), JSON.stringify({ copilot: true }));
+  assert.equal(JSON.stringify(recentProviderStatus(readings, [])), "{}");
 });
 
 
@@ -177,4 +169,43 @@ test("only a saved boolean true enables status requests", async () => {
   context.settings = readSettings();
   await runRefresh();
   assert.equal(calls, 1);
+});
+
+
+test("recent sources exclude future calls without hiding an earlier recent call", () => {
+  const { openLedger } = require("../desktop/ledger.cjs");
+  const ledger = openLedger(":memory:");
+  try {
+    const now = Date.parse("2026-12-06T12:00:00Z");
+    const day = 86400000;
+    ledger.setPricer(() => ({ cost: null, saved: null }));
+    ledger.insert([
+      { source: "claude-code", at: new Date(now - day).toISOString(), endpoint: "x", status: 200, input: 1 },
+      { source: "claude-code", at: new Date(now + day).toISOString(), endpoint: "x", status: 200, input: 1 },
+      { source: "copilot-chat", at: new Date(now - 7 * day).toISOString(), endpoint: "x", status: 200, input: 1 },
+      { source: "copilot", at: new Date(now - 7 * day - 1).toISOString(), endpoint: "x", status: 200, input: 1 },
+    ]);
+    const sources = ledger.recentSources(new Date(now - 7 * day).toISOString(), new Date(now).toISOString());
+    assert.deepEqual(sources.map(row => row.source).sort(), ["claude-code", "copilot-chat"]);
+  } finally { ledger.close(); }
+});
+
+test("an incident banner appears even without a limit reading", () => {
+  const vm = require("node:vm");
+  const fs = require("node:fs");
+  const source = fs.readFileSync(require.resolve("../desktop/app.js"), "utf8");
+  const html = fs.readFileSync(require.resolve("../desktop/index.html"), "utf8");
+  assert.match(html, /id="provider-status-banner"[^>]*hidden/);
+  assert.match(source, /function renderOverview\(\) \{[\s\S]*?renderProviderStatus\(\)/);
+  const render = source.match(/function renderProviderStatus\(\) \{[\s\S]*?\n\}/)[0];
+  const node = { hidden: true, textContent: "" };
+  const context = { state: { limits: {}, providerStatus: { claude: true, copilot: false } },
+    LIMIT_TOOLS: [["claude", "claude-code", "Claude Code"], ["copilot", "copilot", "Copilot CLI"]], get: () => node };
+  const run = vm.runInNewContext(`${render}; renderProviderStatus`, context);
+  run();
+  assert.equal(node.hidden, false);
+  assert.match(node.textContent, /Claude Code/);
+  context.state.providerStatus = { claude: false };
+  run();
+  assert.equal(node.hidden, true);
 });
