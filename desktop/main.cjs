@@ -6,7 +6,7 @@ const { accessSync, chmodSync, constants: fsConstants, existsSync, mkdirSync, re
 const { mkdtemp, rm } = require("node:fs/promises");
 const { pathToFileURL } = require("node:url");
 const { app, BrowserWindow, Menu, Notification, nativeTheme, ipcMain, dialog, shell, powerMonitor } = require("electron");
-const { openLedger } = require("./ledger.cjs");
+const { openLedger, RANGES } = require("./ledger.cjs");
 const { startRelay } = require("./relay.cjs");
 const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
@@ -790,7 +790,7 @@ function validCompareModels(value, options = compareModelOptions()) {
 }
 
 function state(range) {
-  const days = [1, 7, 30, 90].includes(range) ? range : 30;
+  const days = RANGES.includes(range) ? range : 30;
   const now = new Date();
   const report = ledger.report({ now, days, timeZone });
   const compareModelOptionsList = compareModelOptions();
@@ -799,6 +799,7 @@ function state(range) {
     version,
     firstRun: !settings.onboarded,
     range: days,
+    comparisonRanges: RANGES,
     updatedAt: lastUpdate,
     sources: sourcesView(),
     servers: serversView(report.rangeStart, now.toISOString()),
@@ -1175,7 +1176,7 @@ async function initialize() {
   handler("session-detail", (sessionId, source) => ledger.sessionDetail(sessionId, source));
   handler("export-summary", async (format = "markdown", span = 30, save = true) => {
     const kind = format === "json" ? "json" : "markdown";
-    const days = [1, 7, 30, 90].includes(span) ? span : 30;
+    const days = RANGES.includes(span) ? span : 30;
     const report = ledger.report({ now: new Date(), days, timeZone });
     const text = kind === "json" ? exporter.formatJsonSummary(report) : exporter.formatMarkdownSummary(report);
     if (save === false) return { text };

@@ -1,6 +1,7 @@
 "use strict";
 
 const { createPricer, lookup } = require("./pricing.cjs");
+const { RANGES } = require("./ledger.cjs");
 
 async function compare(rows, catalog, overrides = []) {
   const price = createPricer({ catalog, overrides });
@@ -42,7 +43,7 @@ async function compare(rows, catalog, overrides = []) {
 }
 
 async function calculateComparison(days, ledger, catalog, now, cacheComplete, overrides) {
-  if (![1, 7, 30, 90].includes(days)) throw new Error("Invalid comparison range.");
+  if (!RANGES.includes(days)) throw new Error("Invalid comparison range.");
   const rows = await ledger.comparisonRows(new Date(now - days * 86400000).toISOString(), new Date(now).toISOString());
   const calls = rows.filter(row => row.granularity !== "session" && Number.isFinite(row.input) && Number.isFinite(row.output) && cacheComplete(row));
   const snapshots = rows.filter(row => row.granularity === "session").length;

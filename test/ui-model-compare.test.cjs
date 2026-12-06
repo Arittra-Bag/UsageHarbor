@@ -70,3 +70,12 @@ test("settings show pinned models and allow adding, removing and resetting", asy
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(sent[2], ["compareModels", []]);
 });
+
+test("comparison range choices follow the ledger and preserve the selected range", () => {
+  const stub = setup(async () => ({}));
+  stub.window.app.state = { comparisonRanges: [1, 7, 30, 90], settings: {} };
+  stub.get("comparison-range").value = "7";
+  stub.window.app.render();
+  assert.deepEqual(stub.get("comparison-range").children.map(option => option.value), ["1", "7", "30", "90"]);
+  assert.equal(stub.get("comparison-range").value, "7");
+});

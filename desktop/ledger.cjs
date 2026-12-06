@@ -3,6 +3,7 @@ const { DatabaseSync } = require("node:sqlite");
 const { openSync, writeSync, closeSync } = require("node:fs");
 const { createHash } = require("node:crypto");
 
+const RANGES = Object.freeze([1, 7, 30, 90]);
 const HOUR = 3600000;
 const DAY = 86400000;
 const QUARTER = 900000;
@@ -716,7 +717,7 @@ function openLedger(filename) {
   }
 
   function report({ now = new Date(), days = 7, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone } = {}) {
-    if (![1, 7, 30, 90].includes(days)) throw new Error("Unknown range.");
+    if (!RANGES.includes(days)) throw new Error("Unknown range.");
     const nowMs = now.getTime();
     const offset = zoneOffset(timeZone);
     const localDay = ms => dayString(ms + offset(ms));
@@ -1272,4 +1273,4 @@ function openLedger(filename) {
   };
 }
 
-module.exports = { openLedger, forecast, pareto, paretoSummary, windowName };
+module.exports = { openLedger, forecast, pareto, paretoSummary, windowName, RANGES };

@@ -243,6 +243,16 @@ async function refresh(moved = false) {
 }
 
 function render() {
+  if (state.comparisonRanges) {
+    const picker = get("comparison-range");
+    const selected = Number(picker.value) || 30;
+    picker.replaceChildren(...state.comparisonRanges.map(days => {
+      const option = el("option", null, days === 1 ? "24 hours" : `${days} days`);
+      option.value = String(days);
+      return option;
+    }));
+    picker.value = String(state.comparisonRanges.includes(selected) ? selected : 30);
+  }
   const activeKey = document.activeElement?.dataset?.key;
   const firstRun = !!state.firstRun;
   get("shell").hidden = firstRun;

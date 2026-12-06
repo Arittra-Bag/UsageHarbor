@@ -140,3 +140,10 @@ test("comparison reads current price overrides on every request", async () => {
   overrides = [{ model: "example", input: 5, output: 4 }];
   assert.equal((await comparison(7, ledger, catalog)).models[0].cost, 5);
 });
+
+test("comparison accepts the ledger range list", async () => {
+  const { RANGES } = require("../desktop/ledger.cjs");
+  assert.deepEqual(RANGES, [1, 7, 30, 90]);
+  const ledger = { comparisonRows: () => [], prices: () => [] };
+  for (const range of RANGES) await comparison(range, ledger, { models: {} });
+});
