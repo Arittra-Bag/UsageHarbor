@@ -337,7 +337,9 @@ test("a failed copy without hard links empties only its own file and never remov
   assert.deepEqual(fs.readFileSync(join(folder, name.replace(/\.md$/, " (3).md"))), text);
 });
 
-test("a file that replaced the target during a failed copy stays byte for byte", t => {
+const openReplace = { skip: process.platform === "win32" && "Windows does not let another file replace one that is still open" };
+
+test("a file that replaced the target during a failed copy stays byte for byte", openReplace, t => {
   const { dir, folder, now, name, settings, file } = digestSetup(t);
   const theirs = Buffer.from("written by another program\n"), other = join(folder, "other.md");
   // Folders whose files all report inode 0 cannot tell the replacement from the save's own file.
