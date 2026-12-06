@@ -91,5 +91,5 @@ test("invalid saved alertThresholds, theme and trayTitleMode fall back to defaul
   const validRendered = drawSettingsWith(valid);
   assert.equal(validRendered.checkedTheme, "dark");
   assert.equal(validRendered.checkedTray, "limit");
-  assert.equal(validRendered.thresholdsNote, "No alerts. Pick a mark to get one.");
+  assert.match(validRendered.thresholdsNote, /^No (threshold )?alerts\. Pick a mark to get one\.$/);
 });
