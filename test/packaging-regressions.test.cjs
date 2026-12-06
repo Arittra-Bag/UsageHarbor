@@ -31,6 +31,17 @@ test("CLI package prepares and includes the money formatter module", () => {
     assert.ok(files.includes("desktop/export.cjs"));
     assert.equal(readFileSync(join(dir, "packaging/npm/desktop/money.cjs"), "utf8"), "fixture desktop/money.cjs");
     assert.ok(files.includes("desktop/money.cjs"));
+    for (const [file, path] of [["cli/usage-harbor.cjs", "../desktop/money.cjs"], ["desktop/export.cjs", "./money.cjs"]]) {
+      writeFileSync(join(dir, file), `require("${path}");`);
+      const present = spawnSync(process.execPath, [join(dir, "packaging/npm/prepare.cjs")], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir } });
+      assert.equal(present.status, 0, present.stderr);
+      rmSync(join(dir, "desktop/money.cjs"));
+      const missing = spawnSync(process.execPath, [join(dir, "packaging/npm/prepare.cjs")], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir } });
+      assert.notEqual(missing.status, 0);
+      assert.match(missing.stderr, /money\.cjs/);
+      writeFileSync(join(dir, "desktop/money.cjs"), "fixture desktop/money.cjs");
+      writeFileSync(join(dir, file), `fixture ${file}`);
+    }
     rmSync(join(dir, "desktop/money.cjs"));
     const withoutMoney = spawnSync(process.execPath, [join(dir, "packaging/npm/prepare.cjs")], { encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir } });
     assert.equal(withoutMoney.status, 0, withoutMoney.stderr);
