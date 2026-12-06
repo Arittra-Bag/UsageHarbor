@@ -2984,7 +2984,6 @@ get("settings-export-weekly").addEventListener("click", event => void act(event.
   if (file) say(`Saved weekly digest to ${tilde(file)}.`);
 }));
 get("digest-auto").addEventListener("change", event => void act(null, () => harbor.setDigestAuto(event.target.checked)));
-get("digest-default").addEventListener("click", event => void act(event.currentTarget, () => harbor.setDigestAuto(false)));
 get("settings-export-summary").addEventListener("click", () => void openExportSheet());
 get("export-copy-md").addEventListener("click", event => {
   const button = event.currentTarget;
