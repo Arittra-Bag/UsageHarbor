@@ -217,10 +217,12 @@ function digestSetup(t) {
   fs.mkdirSync(scratch);
   require("../desktop/weekly-digest.cjs").saveWeeklyDigest(dir, { digestAuto: true, digestFolder: scratch }, now);
   const text = fs.readFileSync(join(scratch, name));
-  return { dir, folder, now, name, settings, text, file: join(folder, name), temporary: join(folder, `.${name}.0f6e2a51-stopped.usage-harbor.tmp`) };
+  // The scratch save gave this install its writer id, and its temporary files carry it.
+  const { writer } = JSON.parse(fs.readFileSync(join(dir, "weekly-digest.json"), "utf8"));
+  return { dir, folder, now, name, settings, text, writer, file: join(folder, name), temporary: join(folder, `.${name}.${writer}.usage-harbor.tmp`) };
 }
 
-// What a save that stopped an hour ago left behind. A newer temporary file may still be another machine's save.
+// What a save that stopped an hour ago left behind.
 function leave(file, data) {
   fs.writeFileSync(file, data);
   const at = new Date(Date.now() - 3600000);
@@ -271,15 +273,41 @@ for (const [label, part] of [["an empty file", 0], ["a file holding the digest's
   }
 }
 
-test("a stale temporary digest of an earlier week is removed and a fresh one stays", t => {
-  const { dir, folder, now, name, settings } = digestSetup(t);
+test("this install's temporary digest of an earlier week is removed and another install's stays, whatever its age", t => {
+  const { dir, folder, now, name, settings, writer } = digestSetup(t);
   const { saveWeeklyDigest } = require("../desktop/weekly-digest.cjs");
-  const earlier = `.${weeklyDigestFilename(new Date(2026, 2, 4, 12))}.0f6e2a51.usage-harbor.tmp`;
-  const fresh = `.${weeklyDigestFilename(new Date(2026, 1, 25, 12))}.another-machine.usage-harbor.tmp`;
-  leave(join(folder, earlier), "old week");
-  fs.writeFileSync(join(folder, fresh), "still being written");
+  const earlier = `.${weeklyDigestFilename(new Date(2026, 2, 4, 12))}.${writer}.usage-harbor.tmp`;
+  const theirs = `.${weeklyDigestFilename(new Date(2026, 1, 25, 12))}.0f6e2a51-0000-4000-8000-000000000000.usage-harbor.tmp`;
+  fs.writeFileSync(join(folder, earlier), "old week");
+  leave(join(folder, theirs), "another install's save");
   assert.equal(saveWeeklyDigest(dir, settings, now), true);
-  assert.deepEqual(fs.readdirSync(folder).sort(), [name, fresh].sort());
+  assert.deepEqual(fs.readdirSync(folder).sort(), [name, theirs].sort());
+});
+
+test("a writer paused for an hour keeps its temporary digest and still publishes", t => {
+  const { dir, folder, now, name, settings, text, file } = digestSetup(t);
+  // A second install with its own data folder saves into the same folder.
+  const other = join(dir, "other");
+  fs.mkdirSync(other);
+  fs.copyFileSync(join(dir, "usage.sqlite"), join(other, "usage.sqlite"));
+  const link = fs.linkSync;
+  let paused = true, kept = null;
+  const pausing = loadWith({ linkSync: (temporary, target) => {
+    if (paused) {
+      // This install pauses after writing its temporary file, and the first install saves in the meantime.
+      paused = false;
+      const at = new Date(Date.now() - 3600000);
+      fs.utimesSync(temporary, at, at);
+      assert.equal(require("../desktop/weekly-digest.cjs").saveWeeklyDigest(dir, settings, now), true);
+      kept = fs.existsSync(temporary);
+    }
+    return link(temporary, target);
+  } });
+  assert.equal(pausing(other, settings, now), true);
+  assert.equal(kept, true);
+  assert.deepEqual(fs.readFileSync(file), text);
+  assert.deepEqual(fs.readFileSync(join(folder, numbered(name))), text);
+  assert.deepEqual(fs.readdirSync(folder).sort(), [name, numbered(name)].sort());
 });
 
 const failingCopy = (onFail = () => {}, extra = {}) => {

@@ -1,26 +1,20 @@
 "use strict";
-const { closeSync, fsyncSync, ftruncateSync, linkSync, lstatSync, openSync, readdirSync, readFileSync, unlinkSync, writeFileSync } = require("node:fs");
+const { closeSync, fsyncSync, ftruncateSync, linkSync, lstatSync, openSync, readdirSync, readFileSync, rmSync, writeFileSync } = require("node:fs");
 const { randomUUID } = require("node:crypto");
 const { extname, join } = require("node:path");
 const query = require("./query.cjs");
 const exporter = require("./export.cjs");
 
-const STALE_MS = 10 * 60 * 1000;
 const PREFIX = ".usage-harbor-weekly-digest-", SUFFIX = ".usage-harbor.tmp";
 
-// Removes temporary files that saves of any week which stopped part way left behind. A file at a digest name is
-// never touched.
-function removeStopped(folder) {
+// Removes temporary files of any week that saves of this install left behind. The app runs one instance and saves
+// one digest at a time, so such a file belongs to a save that stopped. Another install's file stays, whatever its
+// age, and a file at a digest name is never touched.
+function removeStopped(folder, writer) {
   for (const entry of readdirSync(folder)) {
-    if (!entry.startsWith(PREFIX) || !entry.endsWith(SUFFIX)) continue;
+    if (!entry.startsWith(PREFIX) || !entry.endsWith(`.${writer}${SUFFIX}`)) continue;
     const left = join(folder, entry);
-    const info = lstatSync(left, { throwIfNoEntry: false });
-    // A real save takes well under a second, so a file this old belongs to a save that stopped.
-    if (!info?.isFile() || Date.now() - info.mtimeMs < STALE_MS) continue;
-    try { unlinkSync(left); } catch (error) {
-      // Another machine cleaned up the same leftover first.
-      if (error.code !== "ENOENT") throw error;
-    }
+    if (lstatSync(left, { throwIfNoEntry: false })?.isFile()) rmSync(left, { force: true });
   }
 }
 
@@ -54,10 +48,16 @@ function saveWeeklyDigest(directory, settings, now = new Date()) {
   try { saved = JSON.parse(readFileSync(record, "utf8")); } catch {}
   // Already delivered counts as done, so the app stops retrying this week's digest.
   if (saved?.folder === folder && saved?.week === name) return true;
-  // Each save writes the whole digest to a temporary file of its own first, so two machines sharing the folder
-  // never touch each other's file.
-  const temporary = join(folder, `.${name}.${randomUUID()}${SUFFIX}`);
-  removeStopped(folder);
+  // A random id for this install, kept before its first temporary file exists, so a leftover is always known as its own.
+  let writer = saved?.writer;
+  if (typeof writer !== "string" || !/^[0-9a-f-]{36}$/.test(writer)) {
+    writer = randomUUID();
+    writeFileSync(record, JSON.stringify({ ...saved, writer }));
+  }
+  // Each save writes the whole digest to a temporary file named for this install first, so two machines sharing the
+  // folder never touch each other's file.
+  const temporary = join(folder, `.${name}.${writer}${SUFFIX}`);
+  removeStopped(folder, writer);
   const db = query.open(directory);
   try {
     const text = exporter.finalizeWeeklyDigest(exporter.weeklyDigest(db, { now }));
@@ -69,11 +69,11 @@ function saveWeeklyDigest(directory, settings, now = new Date()) {
       for (let n = 1; n <= 100; n++) {
         const file = n === 1 ? name : `${stem} (${n})${ext}`;
         if (!publish(temporary, join(folder, file), text)) continue;
-        writeFileSync(record, JSON.stringify({ folder, week: name, file }));
+        writeFileSync(record, JSON.stringify({ writer, folder, week: name, file }));
         return true;
       }
       throw new Error("Every name for the weekly digest is taken.");
-    } finally { unlinkSync(temporary); }
+    } finally { rmSync(temporary, { force: true }); }
   } finally { db.close(); }
 }
 module.exports = { saveWeeklyDigest };
