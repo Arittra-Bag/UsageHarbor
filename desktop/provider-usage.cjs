@@ -41,7 +41,7 @@ function addRow(result, row) {
   }
   if (item.tokens !== null) item.tokens += row.input + row.output;
   if (item.cost === null) return;
-  const entry = lookup(catalog.models, row.model, {});
+  const entry = lookup(catalog.models, row.model);
   if ((row.source === "copilot" && row.granularity === "session") || !entry || !supportedPrice(row, entry)) {
     item.cost = null;
     return;

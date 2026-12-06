@@ -131,7 +131,7 @@ test("bundled pricing ignores stored overrides, stale rates and provider charges
   assert.deepEqual(usage(), { tokens: 6000000, cost: null, entries: 3 });
   ledger.insert([{ ...row, source: "claude-code", extId: "fixture-retired", model: "claude-opus-4" }]);
   const retired = ledger.report({ now: new Date("2026-11-30T13:00:00Z"), days: 1, timeZone: "UTC" }).providerUsage["claude-code"];
-  assert.deepEqual(retired, { tokens: 2000000, cost: null, entries: 1 });
+  assert.deepEqual(retired, { tokens: 2000000, cost: 90, entries: 1 });
 });
 
 test("token totals with unsafe integers are unavailable", t => {
