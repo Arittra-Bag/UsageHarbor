@@ -247,3 +247,18 @@ test("maximum until excludes the next local year in a positive offset", t => {
   assert.equal(since.status, 0, since.stderr);
   assert.deepEqual(JSON.parse(since.stdout).map(row => row.model), ["next-year"]);
 });
+
+test("CLI tells users to upgrade an old ledger without changing it", t => {
+  const { dir } = fixture(t);
+  const db = new DatabaseSync(join(dir, "usage.sqlite"));
+  db.exec("DROP INDEX calls_session_totals; ALTER TABLE calls DROP COLUMN granularity");
+  db.close();
+  for (const command of ["daily", "monthly", "session", "limits"]) {
+    const result = run(dir, [command, "--json"]);
+    assert.equal(result.status, 1);
+    assert.match(result.stderr, /open Usage Harbor once to update its data/i);
+  }
+  const check = new DatabaseSync(join(dir, "usage.sqlite"), { readOnly: true });
+  assert.ok(!check.prepare("PRAGMA table_info(calls)").all().some(column => column.name === "granularity"));
+  check.close();
+});

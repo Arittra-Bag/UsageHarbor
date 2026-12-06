@@ -8,7 +8,24 @@ class LedgerMissing extends Error {
 function open(dataDir) {
   const file = join(dataDir, "usage.sqlite");
   if (!existsSync(file)) throw new LedgerMissing();
-  return new (require("node:sqlite").DatabaseSync)(file, { readOnly: true });
+  const db = new (require("node:sqlite").DatabaseSync)(file, { readOnly: true });
+  try {
+    const required = {
+      calls: ["source", "agent", "account", "via", "seat", "granularity"],
+      limit_history: ["origin", "observed_at", "seat"],
+      seats: ["seat", "source", "account", "label"],
+      seat_limits: ["source", "seat", "is_default", "value"],
+      rollup: ["at", "source", "cost", "calls", "unpriced"],
+    };
+    for (const [table, names] of Object.entries(required)) {
+      const columns = db.prepare(`PRAGMA table_info(${table})`).all().map(column => column.name);
+      if (names.some(name => !columns.includes(name))) throw new Error("Open Usage Harbor once to update its data.");
+    }
+    return db;
+  } catch (error) {
+    db.close();
+    throw error;
+  }
 }
 const localDay = at => {
   const date = new Date(at);
