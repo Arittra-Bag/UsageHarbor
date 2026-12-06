@@ -12,11 +12,14 @@
   },
   "files": [
     "cli/usage-harbor.cjs",
+    "cli/mcp.cjs",
     "desktop/query.cjs",
     "desktop/export.cjs",
     "desktop/money.cjs",
     "desktop/ledger.cjs",
     "desktop/sources.cjs",
+    "desktop/provider-usage.cjs",
+    "desktop/prices.json",
     "LICENSE"
   ],
   "scripts": {
