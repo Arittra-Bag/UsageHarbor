@@ -270,3 +270,31 @@ test("autoCheckInterval reports shortest active interval and renderAccounts upda
   stub.window.app.render();
   assert.equal(stub.get("codex-check-auto").textContent, "Auto (5 to 60 minutes, faster near the limit)");
 });
+
+test("renderAccounts disables frequency controls while account checks are off", () => {
+  const vm = require("node:vm");
+  const { page, APP } = require("./page.cjs");
+  const stub = page();
+  vm.runInNewContext(APP, stub.window);
+
+  stub.window.app.state = { accounts: [], sources: [], settings: { codexCheckEvery: "auto" }, codexCheck: { enabled: false, autoIntervalMs: null } };
+  stub.window.app.render();
+  assert.equal(stub.get("codex-check-every").disabled, true);
+  assert.equal(stub.get("codex-check-default").disabled, true);
+  assert.equal(stub.get("codex-check-now").disabled, true);
+
+  stub.window.app.state = { accounts: [], sources: [], settings: { codexCheckEvery: "auto" }, codexCheck: { enabled: true, autoIntervalMs: minutes(15) } };
+  stub.window.app.render();
+  assert.equal(stub.get("codex-check-every").disabled, false);
+  assert.equal(stub.get("codex-check-default").disabled, false);
+  assert.equal(stub.get("codex-check-now").disabled, false);
+
+  stub.window.app.state = {
+    accounts: [{ id: "work", label: "Work", kind: "codex", found: true, codexCheck: true, seats: [] }],
+    sources: [], settings: { codexCheckEvery: "auto" }, codexCheck: { enabled: false, autoIntervalMs: minutes(5) },
+  };
+  stub.window.app.render();
+  assert.equal(stub.get("codex-check-every").disabled, false);
+  assert.equal(stub.get("codex-check-default").disabled, false);
+  assert.equal(stub.get("codex-check-now").disabled, true);
+});
