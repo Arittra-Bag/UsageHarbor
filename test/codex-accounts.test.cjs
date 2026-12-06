@@ -390,6 +390,20 @@ test("verified planning and snapshot status exclude calls without a matching sea
   assert.deepEqual(Array.from(rows.calls, row => row.seat), [seat, seat]);
 });
 
+test("verified default seat includes only its seatless default calls", () => {
+  const planner = readFileSync(join(__dirname, "..", "desktop", "planner.cjs"), "utf8").replace(/\r\n/g, "\n");
+  const seatRows = vm.runInNewContext(between(planner, "function seatRows(", "\nconst DEFAULT_SEAT") + "\nseatRows", {});
+  const calls = [
+    { source: "codex", seat: "own", account: null },
+    { source: "codex", seat: null, account: null },
+    { source: "codex", seat: null, account: "other" },
+    { source: "codex", seat: "other", account: null },
+  ];
+  const select = isDefault => seatRows({ calls, readings: [] }, "codex", "codex", { seat: "own", isDefault, verified: true }).calls;
+  assert.deepEqual(Array.from(select(true), row => calls.indexOf(row)), [0, 1]);
+  assert.deepEqual(Array.from(select(false), row => calls.indexOf(row)), [0]);
+});
+
 test("revoking or blocking the latest shared check restores the other authorized value", t => {
   const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
   const runner = between(main, "function blockExtraCodexFolder(", "\n// A symlinked folder");

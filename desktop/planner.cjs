@@ -546,7 +546,7 @@ function seatRows({ calls, readings }, source, tool, seat) {
   return {
     calls: calls.filter(call => {
       if (call.source !== tool) return false;
-      if (seat.verified) return call.seat === seat.seat;
+      if (seat.verified) return call.seat === seat.seat || (seat.isDefault && call.seat == null && call.account == null);
       return seat.isDefault ? call.account == null : seat.account != null && call.account === seat.account;
     }),
     readings: readings.filter(reading => reading.source === source && (seat.isDefault ? Boolean(reading.mine ?? !reading.seat) : reading.seat === seat.seat)),
