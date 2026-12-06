@@ -1,6 +1,6 @@
 "use strict";
 
-const { createPricer } = require("./pricing.cjs");
+const { createPricer, lookup } = require("./pricing.cjs");
 
 async function compare(rows, catalog, overrides = []) {
   const price = createPricer({ catalog, overrides });
@@ -19,18 +19,19 @@ async function compare(rows, catalog, overrides = []) {
   return models;
 }
 
-async function calculateComparison(days, ledger, catalog, now, cacheComplete) {
+async function calculateComparison(days, ledger, catalog, now, cacheComplete, overrides) {
   if (![1, 7, 30, 90].includes(days)) throw new Error("Invalid comparison range.");
   const rows = await ledger.comparisonRows(new Date(now - days * 86400000).toISOString(), new Date(now).toISOString());
   const calls = rows.filter(row => row.granularity !== "session" && Number.isFinite(row.input) && Number.isFinite(row.output) && cacheComplete(row));
   const snapshots = rows.filter(row => row.granularity === "session").length;
-  return { calls: calls.length, snapshots, incomplete: rows.length - calls.length - snapshots, models: await compare(calls, catalog, ledger.prices()) };
+  return { calls: calls.length, snapshots, incomplete: rows.length - calls.length - snapshots, models: await compare(calls, catalog, overrides ?? ledger.prices()) };
 }
 
 const comparison = (days, ledger, catalog, now = Date.now()) => calculateComparison(days, ledger, catalog, now, () => true);
 const tokenCount = value => Number.isSafeInteger(value) && value >= 0;
 async function comparisonForUi(days, ledger, catalog, now = Date.now()) {
   try {
+    const overrides = ledger.prices();
     const result = await calculateComparison(days, ledger, catalog, now, row => {
       if (!tokenCount(row.input) || !tokenCount(row.output)
           || ![row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || tokenCount(value))) return false;
@@ -38,8 +39,17 @@ async function comparisonForUi(days, ledger, catalog, now = Date.now()) {
       if (!tokenCount(row.cached) || !tokenCount(row.cacheWrite) || row.cached + row.cacheWrite > row.input) return false;
       if (row.cacheWrite1h == null) return row.cacheWrite === 0;
       return row.cacheWrite1h <= row.cacheWrite;
-    });
-    result.models = result.models.filter(({ model, cost }) => catalog.models[model].mode !== "embedding" && cost !== 0)
+    }, overrides);
+    const custom = Object.fromEntries(overrides.filter(o => o && typeof o.model === "string" && Number.isFinite(o.input) && Number.isFinite(o.output)).map(o => [o.model, o]));
+    const fields = ["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h"];
+    result.models = result.models.filter(({ model, cost }) => {
+      const entry = catalog.models[model];
+      if (entry.mode === "embedding") return false;
+      if (cost === null) return true;
+      const override = lookup(custom, model, {});
+      const rates = override ? [{ ...entry, input: override.input, output: override.output, cacheRead: override.cached }] : [entry, ...(entry.tiers ?? [])];
+      return rates.some(rate => fields.some(field => rate[field] > 0));
+    })
       .sort((a, b) => (a.cost === null) - (b.cost === null) || (a.cost ?? 0) - (b.cost ?? 0));
     return result;
   } catch (error) {
