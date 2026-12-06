@@ -1162,7 +1162,7 @@ function openLedger(filename) {
       db.prepare("INSERT OR REPLACE INTO prices(model,input,cached,output) VALUES(?,?,?,?)").run(model, input, cached, output);
     },
     async comparisonRows(since, until) {
-      const query = db.prepare(`SELECT id, at, input, cached, cache_write AS cacheWrite, cache_write_1h AS cacheWrite1h,
+      const query = db.prepare(`SELECT id, at, model, input, cached, cache_write AS cacheWrite, cache_write_1h AS cacheWrite1h,
         output, speed, geo, granularity FROM calls WHERE (at, id) > (?, ?) AND at < ? ORDER BY at, id LIMIT 512`);
       const changes = db.prepare("SELECT total_changes() AS n");
       const version = db.prepare("PRAGMA data_version");

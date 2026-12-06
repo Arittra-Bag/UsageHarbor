@@ -16,7 +16,7 @@ test("comparison displays coverage, missing prices and pagination boundaries", a
   const models = Array.from({ length: 51 }, (_, i) => ({ model: `model-${i}`, cost: i === 0 ? null : 1 }));
   const { get } = setup(async days => { assert.equal(days, 7); return { calls: 3, snapshots: 2, incomplete: 1, models }; });
   await get("comparison-run").listeners.click[0]();
-  const [coverage, scroll, previous, label, next] = get("comparison-results").children;
+  const [coverage, search, scroll, previous, label, next] = get("comparison-results").children;
   assert.match(coverage.textContent, /3 eligible calls.*2 session snapshots excluded.*1 incomplete rows excluded/);
   const body = scroll.children[0].children[1];
   assert.equal(body.children.length, 50);
@@ -31,6 +31,13 @@ test("comparison displays coverage, missing prices and pagination boundaries", a
   previous.listeners.click[0]();
   assert.equal(label.textContent, "Page 1 of 2");
   assert.equal(previous.disabled, true);
+  next.listeners.click[0]();
+  search.value = "MODEL-1";
+  search.listeners.input[0]();
+  assert.equal(label.textContent, "Page 1 of 1");
+  assert.equal(body.children.length, 11);
+  assert.equal(body.children[0].children[0].textContent, "model-1");
+  assert.equal(next.disabled, true);
 });
 
 test("comparison disables its button while pending and displays errors", async () => {

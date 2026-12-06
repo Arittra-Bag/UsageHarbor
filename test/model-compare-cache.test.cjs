@@ -11,7 +11,7 @@ test("desktop comparison excludes unknown cache data while retaining known zero 
   const folder = mkdtempSync(join(tmpdir(), "comparison-cache-"));
   const ledger = openLedger(join(folder, "ledger.sqlite"));
   t.after(() => { ledger.close(); rmSync(folder, { recursive: true, force: true }); });
-  const base = { source: "claude-code", at: "2026-01-02T00:00:00.000Z", model: "fixture", input: 1000000, output: 0 };
+  const base = { source: "claude-code", at: "2026-01-02T00:00:00.000Z", model: "target", input: 1000000, output: 0 };
   ledger.insert([
     { ...base, extId: "unknown-read", cached: null, cacheWrite: 0 },
     { ...base, extId: "unknown-write", cached: 0, cacheWrite: null },
@@ -24,7 +24,7 @@ test("desktop comparison excludes unknown cache data while retaining known zero 
     { ...base, extId: "read", cached: 1000000, cacheWrite: 0, cacheWrite1h: 0 },
     { ...base, extId: "writes", cached: 0, cacheWrite: 1000000, cacheWrite1h: 250000 },
   ]);
-  const catalog = { models: { target: { input: 10, output: 2, cacheRead: 1, cacheWrite: 20, cacheWrite1h: 30 } } };
+  const catalog = { models: { target: { provider: "test", mode: "chat", input: 10, output: 2, cacheRead: 1, cacheWrite: 20, cacheWrite1h: 30 } } };
   const result = await comparisonForUi(7, ledger, catalog, Date.parse("2026-01-03T00:00:00Z"));
   assert.equal(result.calls, 4);
   assert.equal(result.incomplete, 6);
@@ -37,7 +37,7 @@ test("desktop comparison excludes unknown cache data while retaining known zero 
   stub.get("comparison-range").value = "7";
   vm.runInNewContext(APP, stub.window);
   await stub.get("comparison-run").listeners.click[0]();
-  const [coverage, scroll] = stub.get("comparison-results").children;
+  const [coverage, , scroll] = stub.get("comparison-results").children;
   assert.match(coverage.textContent, /4 eligible calls.*6 incomplete rows excluded/);
   assert.equal(scroll.children[0].children[1].children[0].children[1].textContent, "$34.50");
 });

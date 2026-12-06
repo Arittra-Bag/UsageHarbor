@@ -3,16 +3,36 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { comparisonForUi } = require("../desktop/model-compare.cjs");
 
-test("comparison list hides embeddings and zero costs, sorts prices, and keeps missing prices", async () => {
+test("comparison lists priced models from used providers and pins in cost order", async () => {
   const catalog = { models: {
-    expensive: { mode: "chat", input: 5, output: 5 },
-    embedding: { mode: "embedding", input: 1, output: 1 },
-    missing: { mode: "chat", input: 2 },
-    free: { mode: "chat", input: 0, output: 0 },
-    cheap: { mode: "chat", input: 1, output: 1 },
+    expensive: { provider: "first", mode: "chat", input: 5, output: 5 },
+    embedding: { provider: "first", mode: "embedding", input: 1, output: 1 },
+    missing: { provider: "first", mode: "chat", input: 2 },
+    free: { provider: "first", mode: "chat", input: 0, output: 0 },
+    other: { provider: "second", mode: "chat", input: 3, output: 3 },
+    pinned: { provider: "third", mode: "chat", input: 4, output: 4 },
+    image: { provider: "first", mode: "image", input: 1, output: 1 },
+    cheap: { provider: "first", mode: "chat", input: 1, output: 1 },
   } };
-  const ledger = { comparisonRows: async () => [{ input: 1000000, output: 0, cached: 0, cacheWrite: 0 }], prices: () => [] };
-  const result = await comparisonForUi(7, ledger, catalog, Date.parse("2026-01-08T00:00:00Z"));
-  assert.deepEqual(result.models, [{ model: "cheap", cost: 1 }, { model: "expensive", cost: 5 }, { model: "missing", cost: null }]);
+  const ledger = { comparisonRows: async () => [{ model: "cheap", input: 1000000, output: 0, cached: 0, cacheWrite: 0 }], prices: () => [] };
+  const result = await comparisonForUi(7, ledger, catalog, Date.parse("2026-01-08T00:00:00Z"), ["pinned"]);
+  assert.deepEqual(result.models, [{ model: "cheap", cost: 1 }, { model: "pinned", cost: 4 }, { model: "expensive", cost: 5 }]);
   assert.equal(result.calls, 1);
+});
+
+test("used aliases and excluded rows select providers without losing tier pricing", async () => {
+  const catalog = { models: {
+    used: { provider: "first", mode: "chat", input: 1, output: 1 },
+    tiered: { provider: "second", mode: "responses", input: 1, output: 1, tiers: [{ above: 100, input: 4 }] },
+    third: { provider: "third", mode: "chat", input: 1, output: 1 },
+  } };
+  const ledger = { comparisonRows: async () => [
+    { model: "used-high", input: 101, output: 0, cached: 0, cacheWrite: 0 },
+    { model: "tiered", granularity: "session" },
+  ], prices: () => [] };
+  const result = await comparisonForUi(7, ledger, catalog);
+  assert.equal(result.calls, 1);
+  assert.equal(result.snapshots, 1);
+  assert.deepEqual(result.models.map(item => item.model), ["used", "tiered"]);
+  assert.ok(Math.abs(result.models[1].cost - 404 / 1e6) < 1e-12);
 });

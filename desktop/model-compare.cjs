@@ -3,7 +3,7 @@
 const { createPricer, lookup } = require("./pricing.cjs");
 const { RANGES } = require("./ledger.cjs");
 
-async function compare(rows, catalog, overrides = []) {
+async function compare(rows, catalog, overrides = [], candidates = Object.keys(catalog.models)) {
   const price = createPricer({ catalog, overrides });
   const boundaries = [...new Set(Object.values(catalog.models).flatMap(entry => (entry.tiers ?? []).map(tier => tier.above)))].sort((a, b) => a - b);
   const groups = new Map();
@@ -24,7 +24,7 @@ async function compare(rows, catalog, overrides = []) {
     if (i % 4096 === 4095) await new Promise(resolve => setImmediate(resolve));
   }
   const models = [];
-  for (const model of Object.keys(catalog.models)) {
+  for (const model of candidates) {
     let cost = 0;
     for (const group of groups.values()) {
       const input = Math.max(1, group.input);
@@ -42,12 +42,12 @@ async function compare(rows, catalog, overrides = []) {
   return models;
 }
 
-async function calculateComparison(days, ledger, catalog, now, cacheComplete, overrides) {
+async function calculateComparison(days, ledger, catalog, now, cacheComplete, overrides, candidates) {
   if (!RANGES.includes(days)) throw new Error("Invalid comparison range.");
   const rows = await ledger.comparisonRows(new Date(now - days * 86400000).toISOString(), new Date(now).toISOString());
   const calls = rows.filter(row => row.granularity !== "session" && Number.isFinite(row.input) && Number.isFinite(row.output) && cacheComplete(row));
   const snapshots = rows.filter(row => row.granularity === "session").length;
-  return { calls: calls.length, snapshots, incomplete: rows.length - calls.length - snapshots, models: await compare(calls, catalog, overrides ?? ledger.prices()) };
+  return { calls: calls.length, snapshots, incomplete: rows.length - calls.length - snapshots, models: await compare(calls, catalog, overrides ?? ledger.prices(), candidates?.(rows)) };
 }
 
 const comparison = (days, ledger, catalog, now = Date.now()) => calculateComparison(days, ledger, catalog, now, () => true);
@@ -63,13 +63,16 @@ async function comparisonForUi(days, ledger, catalog, now = Date.now(), pinned =
       if (!tokenCount(row.cached) || !tokenCount(row.cacheWrite) || row.cached + row.cacheWrite > row.input) return false;
       if (row.cacheWrite1h == null) return row.cacheWrite === 0;
       return row.cacheWrite1h <= row.cacheWrite;
-    }, overrides);
+    }, overrides, rows => {
+      const providers = new Set([...new Set(rows.map(row => row.model))].map(model => lookup(catalog.models, model)?.provider).filter(Boolean));
+      return Object.entries(catalog.models).filter(([model, entry]) =>
+        (pinned.includes(model) || providers.has(entry.provider)) && ["chat", "responses"].includes(entry.mode)).map(([model]) => model);
+    });
     const custom = Object.fromEntries(overrides.filter(o => o && typeof o.model === "string" && Number.isFinite(o.input) && Number.isFinite(o.output)).map(o => [o.model, o]));
     const fields = ["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h"];
     result.models = result.models.filter(({ model, cost }) => {
       const entry = catalog.models[model];
-      if (entry.mode === "embedding") return false;
-      if (cost === null) return true;
+      if (cost === null) return false;
       const override = lookup(custom, model, {});
       const rates = override ? [{ ...entry, input: override.input, output: override.output, cacheRead: override.cached }] : [entry, ...(entry.tiers ?? [])];
       return rates.some(rate => fields.some(field => rate[field] > 0));

@@ -1446,27 +1446,33 @@ get("comparison-run").addEventListener("click", async () => {
       thead.append(head);
       const body = el("tbody");
       let page = 0;
+      const search = el("input");
+      search.type = "search";
+      search.placeholder = "Search models";
+      search.setAttribute("aria-label", "Search comparison models");
       const previous = el("button", null, "Previous");
       const next = el("button", null, "Next");
       const pageLabel = el("span", "note");
       const showPage = () => {
         body.replaceChildren();
-        for (const item of data.models.slice(page * 50, (page + 1) * 50)) {
+        const models = data.models.filter(item => item.model.toLowerCase().includes(search.value.toLowerCase()));
+        for (const item of models.slice(page * 50, (page + 1) * 50)) {
           const row = el("tr");
           row.append(el("td", null, item.model), el("td", "num", item.cost == null ? "No price" : money(item.cost)));
           body.append(row);
         }
         previous.disabled = page === 0;
-        next.disabled = (page + 1) * 50 >= data.models.length;
-        pageLabel.textContent = `Page ${page + 1} of ${Math.max(1, Math.ceil(data.models.length / 50))}`;
+        next.disabled = (page + 1) * 50 >= models.length;
+        pageLabel.textContent = `Page ${page + 1} of ${Math.max(1, Math.ceil(models.length / 50))}`;
       };
+      search.addEventListener("input", () => { page = 0; showPage(); });
       previous.addEventListener("click", () => { page--; showPage(); });
       next.addEventListener("click", () => { page++; showPage(); });
       showPage();
       table.append(thead, body);
       const scroll = el("div", "scroll");
       scroll.append(table);
-      results.replaceChildren(el("p", "note", coverage), scroll, previous, pageLabel, next);
+      results.replaceChildren(el("p", "note", coverage), search, scroll, previous, pageLabel, next);
     }
   } catch (error) {
     results.replaceChildren(el("p", "note", errorText(error)));

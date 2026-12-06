@@ -8,7 +8,7 @@ const { DatabaseSync } = require("node:sqlite");
 const { openLedger } = require("../desktop/ledger.cjs");
 const { comparisonForUi } = require("../desktop/model-compare.cjs");
 
-const catalog = { models: { target: { input: 10, output: 2, cacheRead: 1, cacheWrite: 20, cacheWrite1h: 30 } } };
+const catalog = { models: { target: { provider: "test", mode: "chat", input: 10, output: 2, cacheRead: 1, cacheWrite: 20, cacheWrite1h: 30 } } };
 const now = Date.parse("2026-01-03T00:00:00Z");
 
 function fixture(t) {
@@ -20,7 +20,7 @@ function fixture(t) {
   return { ledger, writer };
 }
 
-const row = extId => ({ source: "claude-code", extId, at: "2026-01-02T00:00:00.000Z", model: "fixture", input: 100, output: 10, cached: 20, cacheWrite: 10, cacheWrite1h: 5 });
+const row = extId => ({ source: "claude-code", extId, at: "2026-01-02T00:00:00.000Z", model: "target", input: 100, output: 10, cached: 20, cacheWrite: 10, cacheWrite1h: 5 });
 
 test("desktop comparison excludes negative and fractional stored token components", async t => {
   const { ledger, writer } = fixture(t);
