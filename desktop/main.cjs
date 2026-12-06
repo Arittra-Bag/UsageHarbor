@@ -30,7 +30,7 @@ const sync = require("./sync.cjs");
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
 const port = Number(process.env.USAGE_HARBOR_PORT) || 8766;
 const scanHome = process.env.USAGE_HARBOR_SCAN_HOME || homedir();
-const { version, repository } = require("../package.json");
+const { version } = require("../package.json");
 // Changed files are read every 20 seconds, and everything every 10 minutes catches what a watcher missed.
 const QUICK_EVERY = 20000;
 const FULL_EVERY = 600000;
@@ -802,7 +802,7 @@ function state(range) {
     statusline: statuslineView(),
     update: settings.latestRelease && isNewer(settings.latestRelease.version, version)
       ? { ...settings.latestRelease, restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
-    whatsNew: settings.onboarded && settings.whatsNewSeen !== "2.3.0",
+    whatsNew: !isNewer("2.3.0", version) && settings.onboarded && settings.whatsNewSeen !== "2.3.0",
     survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
@@ -943,7 +943,7 @@ async function initialize() {
   handler("import-now", () => importNow().then(() => undefined));
   handler("update-prices", () => refreshPrices(true));
   handler("finish-onboarding", () => {
-    saveSettings({ onboarded: true, whatsNewSeen: "2.3.0" });
+    saveSettings({ onboarded: true, ...(!isNewer("2.3.0", version) ? { whatsNewSeen: "2.3.0" } : {}) });
     notify();
     applyLoginItem();
   });
@@ -1149,7 +1149,6 @@ async function initialize() {
     saveSettings({ surveyDismissed: true });
     notify();
   });
-  handler("open-addons", () => shell.openExternal(`https://github.com/${repository.slice("github:".length)}/tree/v2.3.0/extensions`));
   handler("open-release-notes", () => openUpdate(false));
   handler("open-release", () => openUpdate());
   handler("install-update", () => installUpdate());

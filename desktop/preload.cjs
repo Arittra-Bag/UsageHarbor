@@ -22,7 +22,6 @@ contextBridge.exposeInMainWorld("harbor", {
   syncServer: id => ipcRenderer.invoke("harbor:sync-server", id),
   removeServer: id => ipcRenderer.invoke("harbor:remove-server", id),
   setThresholds: thresholds => ipcRenderer.invoke("harbor:set-thresholds", thresholds),
-  openAddons: () => ipcRenderer.invoke("harbor:open-addons"),
   openRelease: () => ipcRenderer.invoke("harbor:open-release"),
   openReleaseNotes: () => ipcRenderer.invoke("harbor:open-release-notes"),
   installUpdate: () => ipcRenderer.invoke("harbor:install-update"),

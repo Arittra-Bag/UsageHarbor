@@ -221,25 +221,39 @@ test("a copy that ends after the card moved on to a newer session does not mark 
 });
 
 
-test("release notice actions use existing consent controls and never enable an already enabled feature", () => {
-  const code = js.match(/function openNewFeature\(id\) \{[\s\S]*?\n\}/)[0];
+test("release notice setup actions require usable controls and never select a private target", () => {
+  const available = js.match(/function newFeatureAvailable\(id\) \{[\s\S]*?\n\}/)[0];
+  const open = js.match(/function openNewFeature\(id\) \{[\s\S]*?\n\}/)[0];
   const nodes = new Map();
-  const clicks = [];
-  const focus = [];
-  for (const id of ["provider-status", "digest-auto", "phone-interface", "spend-warning-title", "codex-check"]) {
-    nodes.set(id, { checked: false, click: () => clicks.push(id), scrollIntoView() {}, focus: () => focus.push(id) });
+  const clicks = [], focus = [], pickers = [];
+  for (const id of ["provider-status", "digest-auto", "phone-interface", "spend-warning-list", "account-list", "codex-check"]) {
+    nodes.set(id, { checked: false, disabled: false, click: () => clicks.push(id), scrollIntoView() {}, focus: () => focus.push(id), showPicker: () => pickers.push(id) });
   }
-  const context = { document: { getElementById: id => nodes.get(id) }, location: {}, route() {} };
-  vm.runInNewContext(code, context);
+  const context = { state: { accounts: [], statusline: { folders: [] }, phoneInterfaces: [] },
+    document: { getElementById: id => nodes.get(id) }, location: {}, route() {} };
+  vm.runInNewContext(available + "\n" + open, context);
+  for (const id of ["account-list", "spend-warning-list", "phone-interface"]) assert.equal(context.newFeatureAvailable(id), false);
+  context.openNewFeature("account-list");
+  context.openNewFeature("spend-warning-list");
+  context.openNewFeature("phone-interface");
+  assert.deepEqual(focus, []);
+  context.state.accounts = [{ kind: "codex", found: true, added: true }];
+  context.state.statusline.folders = [{ installed: true }];
+  context.state.phoneInterfaces = [{ name: "fixture" }];
+  for (const id of ["account-list", "spend-warning-list", "phone-interface"]) assert.equal(context.newFeatureAvailable(id), true);
+  context.openNewFeature("account-list");
+  context.openNewFeature("spend-warning-list");
+  context.openNewFeature("phone-interface");
   context.openNewFeature("provider-status");
   context.openNewFeature("digest-auto");
-  nodes.get("provider-status").checked = true;
-  context.openNewFeature("provider-status");
-  context.openNewFeature("phone-interface");
-  context.openNewFeature("spend-warning-title");
-  context.openNewFeature("codex-check");
-  context.openNewFeature("missing");
+  assert.deepEqual(focus, ["account-list", "spend-warning-list", "phone-interface"]);
+  assert.deepEqual(pickers, ["phone-interface"]);
   assert.deepEqual(clicks, ["provider-status", "digest-auto"]);
-  assert.deepEqual(focus, ["provider-status", "phone-interface", "spend-warning-title", "codex-check"]);
+  nodes.get("provider-status").checked = true;
+  assert.equal(context.newFeatureAvailable("provider-status"), false);
+  context.openNewFeature("provider-status");
+  assert.deepEqual(clicks, ["provider-status", "digest-auto"]);
+  nodes.delete("digest-auto");
+  assert.equal(context.newFeatureAvailable("digest-auto"), false);
   assert.equal(context.location.hash, "#settings");
 });

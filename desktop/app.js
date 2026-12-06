@@ -269,9 +269,8 @@ function render() {
   }
   // One banner at a time: the survey prompt waits while a newer release is on offer.
   get("whats-new").hidden = !state.whatsNew;
-  get("whats-new-warning").hidden = state.settings?.runOutWarning === "off";
+  get("whats-new-warning").hidden = !document.getElementById("run-out-warning") || state.settings?.runOutWarning === "off";
   get("whats-new-warning-off").disabled = !document.getElementById("run-out-warning");
-  for (const button of document.querySelectorAll("[data-new-target]")) button.disabled = !document.getElementById(button.dataset.newTarget);
   get("survey").hidden = !state.survey || !!state.update || !!state.whatsNew;
   renderStatus();
   renderOverview();
@@ -280,6 +279,7 @@ function render() {
   void loadSuggestions();
   renderBudgets();
   renderSettings();
+  for (const button of document.querySelectorAll("[data-new-target]")) button.disabled = !newFeatureAvailable(button.dataset.newTarget);
   if (activeKey) refocus(activeKey);
 }
 
@@ -2383,17 +2383,26 @@ get("install-update").addEventListener("click", () => void harbor.installUpdate(
 for (const id of ["survey-answer", "settings-survey"]) get(id).addEventListener("click", event => void act(event.currentTarget, () => harbor.openSurvey()));
 get("whats-new-dismiss").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("whatsNewSeen", "2.3.0")));
 get("whats-new-warning-off").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("runOutWarning", "off")));
-function openNewFeature(id) {
+function newFeatureAvailable(id) {
   const target = document.getElementById(id);
-  if (!target) return;
-  if (["provider-status", "digest-auto"].includes(id) && !target.checked) return target.click();
+  if (!target || target.disabled) return false;
+  if (id === "account-list") return !!document.getElementById("codex-check") && (state.accounts ?? []).some(a => a.kind === "codex" && a.found && a.added);
+  if (id === "spend-warning-list") return (state.statusline?.folders ?? []).some(folder => folder.installed);
+  if (id === "phone-interface") return !state.phone && (state.phoneInterfaces ?? []).length > 0;
+  return !target.checked;
+}
+function openNewFeature(id) {
+  if (!newFeatureAvailable(id)) return;
+  const target = document.getElementById(id);
+  if (["provider-status", "digest-auto"].includes(id)) return target.click();
   location.hash = "#settings";
   route(false);
   target.scrollIntoView({ block: "center" });
-  (id === "spend-warning-title" ? document.getElementById("spend-warning-list")?.querySelector("input") ?? target : target).focus({ preventScroll: true });
+  if (id === "account-list" || id === "spend-warning-list") target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  if (id === "phone-interface" && target.showPicker) target.showPicker();
 }
 for (const button of document.querySelectorAll("[data-new-target]")) button.addEventListener("click", () => openNewFeature(button.dataset.newTarget));
-get("whats-new-addons").addEventListener("click", event => void act(event.currentTarget, () => harbor.openAddons()));
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {
