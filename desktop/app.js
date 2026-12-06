@@ -160,16 +160,18 @@ function refocus(key, fallback) {
 // no browser download and no system prompt. Finder will not replace an app that is still running, so the Mac download
 // note says to quit from the menu bar first. The install script is the other way to update. On Linux it runs sudo
 // apt-get, which can ask for a password, so only macOS and Windows say "No prompt".
-function updateWords({ version: next, restart, error, scoop, scoopCommand }, platform) {
+function updateWords({ version: next, download, restart, error, scoop, scoopCommand }, platform) {
   if (scoop) return { text: `Usage Harbor ${next} is out.`, note: `Update with ${scoopCommand}`, command: scoopCommand };
   const mac = /Mac/.test(platform);
   const windows = /Win/.test(platform);
   let about = "";
   if (error) about = ` The update did not finish: ${error.replace(/\.?$/, ".")} Nothing changed. Try again, or use the line below.`;
   else if (restart) about = " Update and restart downloads it from GitHub, checks it against the release's checksums and opens the new version. Your history and settings stay.";
+  else if (!download) about = " This release has no installer for this computer yet.";
   else if (mac) about = " With the download, quit Usage Harbor from the menu bar before you replace it in Applications. macOS then asks you to allow it once more in Privacy & Security, as it did the first time.";
   let note = "Run this in Terminal to install or update. sudo may ask for your password.";
   if (restart) note = `Or run this in ${windows ? "PowerShell" : "Terminal"} to install or update.`;
+  else if (!download) note = windows ? "No prompt: run this in PowerShell to install or update." : mac ? "No prompt: run this in Terminal to install or update." : note;
   else if (windows) note = "No prompt: run this in PowerShell to install or update.";
   else if (mac) note = "Or skip the download, and the prompt: run this in Terminal to install or update.";
   const command = windows ? "irm https://usage-harbor.vercel.app/install.ps1 | iex" : "curl -fsSL https://usage-harbor.vercel.app/install.sh | sh";
@@ -178,6 +180,13 @@ function updateWords({ version: next, restart, error, scoop, scoopCommand }, pla
 
 // Motion. Only a scope change the person makes morphs. Background redraws, a hidden window and reduced motion land at once.
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+function syncAmbient(focused = typeof document.hasFocus === "function" ? document.hasFocus() : true) {
+  document.body.classList.toggle("ambient-paused", Boolean(document.hidden) || !focused);
+}
+window.addEventListener("blur", () => syncAmbient(false));
+window.addEventListener("focus", () => syncAmbient(true));
+document.addEventListener("visibilitychange", () => syncAmbient());
+syncAmbient();
 let morphing = false;
 function morph(update) {
   if (!document.startViewTransition || document.hidden || reducedMotion.matches) return update();
@@ -1179,7 +1188,9 @@ async function showProject(name) {
     const renderCard = ([id, title]) => {
       if (cards.has(id)) return planCard(cards.get(id).title ?? title, cards.get(id).lines, cards.get(id).tone);
       if (id === "model-mix" && plan.models?.length) {
-        const lines = plan.models.map(m => `${m.model}: ${money(m.cost)} (${percent(m.share)} across ${plural(m.calls, "call", "calls")})`);
+        const lines = plan.models.map(m => noPrice(m)
+          ? `${m.model}: No price (${plural(m.calls, "call", "calls")})`
+          : `${m.model}: ${money(m.cost)} (${percent(m.share)} across ${plural(m.calls, "call", "calls")})`);
         lines.push("Savings comparisons appear once a tool runs two or more models with enough volume here.");
         return planCard(title, lines);
       }
@@ -1655,6 +1666,7 @@ const plannedSeat = new Map();
 function seatPicker(tool, plan) {
   const select = el("select");
   select.id = `sg-${tool.source}-seat`;
+  select.dataset.key = select.id;
   select.append(...tool.plans.map((item, i) => {
     const option = el("option", null, seatName(tool.source, item.seat));
     option.value = String(i);
@@ -1848,9 +1860,11 @@ function renderSuggestions() {
   if (!suggested) return;
   text("suggest-summary", suggested.summary);
   const list = get("suggest-tools");
-  // A redraw replaces every button and link, so keyboard focus moves to the same place in the new ones.
+  // A redraw replaces every button and link, so keyboard focus moves back to the same control or position.
+  const active = document.activeElement;
+  const activeId = active?.id && list.contains(active) ? active.id : null;
   const focusable = () => [...list.querySelectorAll("button, a, select")];
-  const at = focusable().indexOf(document.activeElement);
+  const at = focusable().indexOf(active);
   const items = suggested.tools.map(toolCard);
   items.push(...(suggested.logAdvice ?? []).map(logAdviceCard));
   const others = suggested.otherTools ?? [];
@@ -1860,7 +1874,8 @@ function renderSuggestions() {
   }
   list.replaceChildren(...(items.length ? items
     : [el("p", "empty", "Use any supported AI tool on this computer and suggestions appear here.")]));
-  if (at >= 0) focusable()[at]?.focus({ preventScroll: true });
+  const restored = activeId ? list.querySelector(`#${CSS.escape(activeId)}`) : null;
+  (restored || (at >= 0 ? focusable()[at] : null))?.focus({ preventScroll: true });
 }
 
 // Budgets
@@ -2585,7 +2600,13 @@ get("app-chips").addEventListener("click", event => {
   if (chip) { app = chip.dataset.app; shown = 50; morph(renderSessions); }
 });
 get("session-search").addEventListener("input", () => { shown = 50; renderSessions(); });
-get("more-sessions").addEventListener("click", () => { shown += 50; renderSessions(); });
+get("more-sessions").addEventListener("click", () => {
+  const before = shown;
+  shown += 50;
+  renderSessions();
+  const row = get("sessions").children[before];
+  (row?.querySelector?.("button") ?? row?.children?.[0]?.children?.[0])?.focus();
+});
 
 // The button says Copied in place, then turns back, as copy buttons do elsewhere. The status line tells a screen reader.
 // The selection stays in place, so the shortcut copies it.
@@ -2721,6 +2742,14 @@ function openNewPrerequisite() {
   control.focus({ preventScroll: true });
 }
 get("new-account-prerequisite").addEventListener("click", openNewPrerequisite);
+get("unpriced-link").addEventListener("click", event => {
+  event.preventDefault();
+  showSettings();
+  const target = get("prices-card");
+  target.scrollIntoView({ block: "center" });
+  target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+});
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true))
   .then(() => { if (get("survey").hidden) focusCurrentHeading(); }));
 get("run-out-warning").addEventListener("change", event => void act(null, () => harbor.setSetting("runOutWarning", event.target.value)));

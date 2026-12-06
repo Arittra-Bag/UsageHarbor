@@ -173,8 +173,16 @@ function readSettings() {
     const runOutWarning = RUN_OUT_WARNINGS.includes(saved.runOutWarning) ? saved.runOutWarning
       : saved.runOutWarning === undefined && saved.runOutAlert === false ? "off" : "auto";
     delete saved.runOutAlert;
+    const themes = typeof THEMES !== "undefined" ? THEMES : ["system", "light", "dark"];
+    const trayModes = typeof TRAY_MODES !== "undefined" ? TRAY_MODES : ["cost", "limit", "both", "off"];
+    const thresholds = saved.alertThresholds;
+    const validThresholds = Array.isArray(thresholds) && thresholds.length <= 6
+      && thresholds.every((level, index) => Number.isInteger(level) && level >= 1 && level <= 100 && (index === 0 || level > thresholds[index - 1]));
+    const alertThresholds = validThresholds ? [...thresholds] : [...(DEFAULTS.alertThresholds ?? [80, 95])];
+    const theme = themes.includes(saved.theme) ? saved.theme : (DEFAULTS.theme ?? "system");
+    const trayTitleMode = trayModes.includes(saved.trayTitleMode) ? saved.trayTitleMode : (DEFAULTS.trayTitleMode ?? null);
     return { ...DEFAULTS, ...saved, runOutWarning, providerStatus: saved.providerStatus === true,
-      sources: { ...DEFAULTS.sources, ...saved.sources }, servers,
+      sources: { ...DEFAULTS.sources, ...saved.sources }, servers, alertThresholds, theme, trayTitleMode,
       adviceLevel: ADVICE_LEVELS.includes(saved.adviceLevel) ? saved.adviceLevel : DEFAULTS.adviceLevel };
   } catch {
     // A missing or damaged settings file falls back to the defaults instead of stopping the app.
@@ -1522,9 +1530,10 @@ async function initialize() {
       else if (call.agent != null) mainCost += cost;
       if (!call.model) continue;
       const key = `${call.source ?? ""}\n${call.model}`;
-      const entry = byModel.get(key) ?? byModel.set(key, { model: call.model, source: call.source, calls: 0, cost: 0 }).get(key);
+      const entry = byModel.get(key) ?? byModel.set(key, { model: call.model, source: call.source, calls: 0, cost: 0, unpriced: 0 }).get(key);
       if (call.granularity !== "session") entry.calls++;
       entry.cost += cost;
+      if (call.cost == null && call.input != null) entry.unpriced++;
     }
     const models = [...byModel.values()]
       .sort((a, b) => b.cost - a.cost || b.calls - a.calls)

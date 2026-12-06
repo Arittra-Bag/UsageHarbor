@@ -428,3 +428,122 @@ test("release card and release documents omit the deferred spend warning", () =>
     assert.doesNotMatch(content, /session spend warning|spend.warning.list|new.spend|spend.guard/i);
   }
 });
+
+test("more-sessions, Suggestions Plan for select, and Overview Add a price link preserve focus", async () => {
+  assert.match(html, /<section class="card" id="prices-card" aria-labelledby="prices-title">/);
+  const { window, get, document, harbor } = page();
+  const scrolled = [];
+  const focused = [];
+  const priceTarget = get("prices-card");
+  priceTarget.scrollIntoView = opts => scrolled.push(opts);
+  priceTarget.focus = opts => focused.push(["prices-card", opts]);
+  const overviewH1 = { tabIndex: 0, focus() {} };
+  const settingsH1 = { tabIndex: 0, focus: opts => focused.push(["settings-h1", opts]) };
+  get("view-overview").querySelector = selector => selector === "h1" ? overviewH1 : null;
+  get("view-settings").querySelector = selector => selector === "h1" ? settingsH1 : null;
+  const hashListeners = [];
+  window.addEventListener = (type, fn) => { if (type === "hashchange") hashListeners.push(fn); };
+
+  const adviceItem = line => ({ head: line, text: "why", line });
+  const suggestions = {
+    summary: "Claude has room.",
+    tools: [
+      {
+        source: "codex",
+        tool: "codex",
+        name: "Codex",
+        seat: "cx-1",
+        answer: "Use gpt-6.2-sol",
+        main: adviceItem("codex-main"),
+        subagents: adviceItem("codex-sub"),
+        prompt: "prompt-cx",
+        roles: [],
+        notes: [],
+        resets: ["5 hour"],
+        plans: [{ seat: "cx-1", answer: "Use gpt-6.2-sol", main: adviceItem("codex-main"), subagents: adviceItem("codex-sub"), prompt: "prompt-cx", roles: [], room: [] }],
+      },
+      {
+        source: "claude",
+        tool: "claude-code",
+        name: "Claude Code",
+        seat: "cl-1",
+        answer: "Use opus",
+        main: adviceItem("claude-main"),
+        subagents: adviceItem("claude-sub"),
+        prompt: "prompt-cl",
+        roles: [],
+        notes: [],
+        resets: ["5 hour"],
+        plans: [
+          { seat: "cl-1", answer: "Use opus", main: adviceItem("claude-main"), subagents: adviceItem("claude-sub"), prompt: "prompt-cl", roles: [], room: [] },
+          { seat: "cl-2", answer: "Use sonnet", main: adviceItem("claude-main-2"), subagents: adviceItem("claude-sub-2"), prompt: "prompt-cl-2", roles: [], room: [] },
+        ],
+      },
+    ],
+  };
+  harbor.suggestions = async () => suggestions;
+
+  const sessions = Array.from({ length: 105 }, (_, i) => ({
+    id: `s2-${i}`, source: "claude-code", folder: `/work/q-${i}`,
+    startedAt: "2026-12-01T10:00:00.000Z", input: 100, cached: 0, output: 10, cost: 0.1,
+  }));
+  vm.runInNewContext(APP + "\n;globalThis.app.loadSuggestions = loadSuggestions;", window);
+  window.app.state = {
+    sessions,
+    accounts: [
+      { id: "cl-1", kind: "claude", label: "default", isDefault: true, found: true, seats: [{ seat: "cl-1" }, { seat: "cl-2" }] },
+    ],
+    sources: [],
+    settings: {},
+    limits: {},
+  };
+  const focusedKeys = [];
+  const origCreate = document.createElement;
+  document.createElement = tag => {
+    const node = origCreate(tag);
+    if (String(tag).toLowerCase() === "button") {
+      node.focus = () => focusedKeys.push(node.dataset?.key);
+    }
+    return node;
+  };
+  window.app.render();
+
+  // 1. Show 5 more focuses the 51st session row's button (index 50).
+  assert.equal(get("sessions").children.length, 50);
+  get("more-sessions").listeners.click[0]();
+  assert.deepEqual(focusedKeys, ["claude-code:s2-50"]);
+  document.createElement = origCreate;
+
+  // 2. Suggestions "Plan for" select keeps focus when switching plan even if earlier controls change.
+  get("view-suggestions").hidden = false;
+  await window.app.loadSuggestions();
+  const clSelectBefore = get("suggest-tools").querySelector("#sg-claude-seat");
+  assert.ok(clSelectBefore);
+  document.activeElement = clSelectBefore;
+  // Drop Codex's main copy line or add roles copy buttons to shift focusable indices before Claude's select.
+  suggestions.tools[0].roles = [{ work: "Review", name: "gpt-6.2-sol", line: "r1", own: true, note: "n" }];
+  suggestions.tools[0].plans[0].roles = suggestions.tools[0].roles;
+  let selectRefocused = false;
+  document.createElement = tag => {
+    const node = origCreate(tag);
+    if (String(tag).toLowerCase() === "select") {
+      node.focus = opts => { selectRefocused = node.id === "sg-claude-seat" && Boolean(opts?.preventScroll); };
+    }
+    return node;
+  };
+  clSelectBefore.value = "1";
+  clSelectBefore.listeners.change[0]();
+  assert.equal(selectRefocused, true);
+  document.createElement = origCreate;
+
+  // 3. Overview "Add a price" navigates via pushState without hashchange and focuses prices-card.
+  window.location.hash = "#overview";
+  let prevented = false;
+  get("unpriced-link").listeners.click[0]({ preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(hashListeners.length, 1);
+  assert.equal(window.location.hash, "#settings");
+  assert.equal(priceTarget.tabIndex, -1);
+  assert.deepEqual(scrolled, [{ block: "center" }]);
+  assert.deepEqual(focused, [["prices-card", { preventScroll: true }]]);
+});

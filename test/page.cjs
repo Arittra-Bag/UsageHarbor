@@ -13,15 +13,33 @@ const APP = readFileSync(join(__dirname, "..", "desktop", "limit-pace.js"), "utf
 
 function page() {
   const nodes = new Map();
-  const make = () => {
-    const node = { children: [], dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} }, listeners: {}, hidden: false, textContent: "", value: "",
+  const matches = (node, selector) => {
+    if (!node || typeof node !== "object") return false;
+    return selector.split(",").map(s => s.trim()).some(part => {
+      if (part.startsWith("#")) return node.id === part.slice(1);
+      if (part.startsWith(".")) return String(node.className ?? "").split(/\s+/).includes(part.slice(1));
+      return node.tagName === part.toLowerCase();
+    });
+  };
+  const collect = (node, selector, out = []) => {
+    for (const child of node.children ?? []) {
+      if (!child || typeof child !== "object") continue;
+      if (matches(child, selector)) out.push(child);
+      collect(child, selector, out);
+    }
+    return out;
+  };
+  const make = (tagName = "") => {
+    const node = { tagName: String(tagName).toLowerCase(), children: [], dataset: {}, style: {}, classList: { add() {}, remove() {}, toggle() {} }, listeners: {}, hidden: false, textContent: "", value: "",
       addEventListener(type, fn) { (node.listeners[type] ??= []).push(fn); },
       append(...more) { node.children.push(...more); },
       replaceChildren(...more) { node.children = more; },
-      contains: other => other === node,
-      querySelectorAll: () => [] };
+      querySelector: selector => collect(node, selector)[0] ?? null,
+      querySelectorAll: selector => collect(node, selector) };
     // Any other method a render calls, as setAttribute or focus, does nothing here.
-    return new Proxy(node, { get: (target, key) => key in target || typeof key === "symbol" ? target[key] : (target[key] = () => undefined) });
+    const proxy = new Proxy(node, { get: (target, key) => key in target || typeof key === "symbol" ? target[key] : (target[key] = () => undefined) });
+    node.contains = other => other === proxy || other === node || (node.children ?? []).some(child => child && typeof child === "object" && child.contains?.(other));
+    return proxy;
   };
   const get = id => nodes.get(id) ?? nodes.set(id, make()).get(id);
   // The handoff strip's two ends each hold a mark and a label.

@@ -10,10 +10,11 @@ function buildSummary(report = {}) {
   const tools = (report.tools ?? [])
     .filter(tool => (tool.cost ?? 0) > 0 || (tool.calls ?? 0) > 0)
     .map(tool => ({ id: tool.id, name: tool.name, cost: tool.cost ?? 0, calls: tool.calls ?? 0 }));
-  const models = (report.models ?? [])
-    .filter(model => (model.cost ?? 0) > 0 || (model.unpriced ?? 0) > 0)
+  const activeModels = (report.models ?? [])
+    .filter(model => (model.cost ?? 0) > 0 || (model.unpriced ?? 0) > 0);
+  const models = activeModels
     .slice(0, 15)
-    .map(model => ({ name: model.name, cost: model.cost ?? 0, share: model.share ?? 0, vital: Boolean(model.vital) }));
+    .map(model => ({ name: model.name, cost: model.cost ?? 0, unpriced: model.unpriced ?? 0, share: model.share ?? 0, vital: Boolean(model.vital) }));
 
   // Aggregate limits only: source + window name + percent used. Never emails, org names, account labels or paths.
   const limits = {};
@@ -38,6 +39,7 @@ function buildSummary(report = {}) {
     totals: {
       cost: totals.cost ?? 0,
       calls: totals.calls ?? 0,
+      unpriced: totals.unpriced ?? 0,
       input: totals.input ?? 0,
       cached: totals.cached ?? 0,
       output: totals.output ?? 0,
@@ -47,7 +49,7 @@ function buildSummary(report = {}) {
     pareto: {
       projects: pareto.projects ? { topCount: pareto.projects.topCount, totalCount: pareto.projects.totalCount,
         topShare: pareto.projects.topShare, gini: pareto.projects.gini } : null,
-      models: pareto.models ? { topCount: pareto.models.topCount, totalCount: pareto.models.totalCount,
+      models: pareto.models ? { topCount: pareto.models.topCount, totalCount: Math.max(pareto.models.totalCount, activeModels.length),
         topShare: pareto.models.topShare, topNames: pareto.models.topNames, gini: pareto.models.gini } : null,
     },
     tools,
@@ -63,10 +65,11 @@ function formatJsonSummary(report) {
 function formatMarkdownSummary(report) {
   const data = buildSummary(report);
   const span = data.rangeDays === 1 ? "Today" : `Last ${data.rangeDays} days`;
+  const unpricedNote = data.totals.unpriced > 0 ? ` (${data.totals.unpriced.toLocaleString("en-US")} unpriced)` : "";
   const lines = [
     `# Usage Harbor Summary (${span})`,
     "",
-    `- **Total at API prices:** ${money(data.totals.cost)} across ${data.totals.calls.toLocaleString("en-US")} calls`,
+    `- **Total at API prices:** ${money(data.totals.cost)} across ${data.totals.calls.toLocaleString("en-US")} calls${unpricedNote}`,
   ];
   if (data.totals.cacheRate != null) {
     lines.push(`- **Prompt cache hit rate:** ${pct(data.totals.cacheRate)} (saved ${money(data.totals.cacheSaved)})`);
@@ -74,7 +77,7 @@ function formatMarkdownSummary(report) {
   if (data.pareto.projects && data.pareto.projects.totalCount > 0) {
     lines.push(`- **Project concentration:** ${data.pareto.projects.topCount} of ${data.pareto.projects.totalCount} projects account for ${pct(data.pareto.projects.topShare)} of spend (Gini ${data.pareto.projects.gini.toFixed(2)})`);
   }
-  if (data.pareto.models && data.pareto.models.totalCount > 0) {
+  if (data.pareto.models && data.pareto.models.topCount > 0 && data.pareto.models.totalCount > 0) {
     lines.push(`- **Model concentration:** ${data.pareto.models.topCount} of ${data.pareto.models.totalCount} models account for ${pct(data.pareto.models.topShare)} of spend`);
   }
 
@@ -88,7 +91,8 @@ function formatMarkdownSummary(report) {
   if (data.models.length) {
     lines.push("", "## Top models", "", "| Model | Share | Cost |", "| --- | ---: | ---: |");
     for (const model of data.models) {
-      lines.push(`| ${model.name} | ${pct(model.share)} | ${money(model.cost)} |`);
+      const noPrice = model.unpriced > 0 && !(model.cost > 0);
+      lines.push(`| ${model.name} | ${noPrice ? "-" : pct(model.share)} | ${noPrice ? "No price" : money(model.cost)} |`);
     }
   }
 
