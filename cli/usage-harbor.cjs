@@ -57,7 +57,9 @@ function localDay(at) {
   const d = new Date(at);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
-try { main(process.argv.slice(2)); } catch (error) {
+if (require.main === module) try { main(process.argv.slice(2)); } catch (error) {
   console.error(error.message.replace(/[\r\n]+/g, " "));
   process.exitCode = error instanceof TypeError ? 2 : 1;
 }
+
+module.exports = { dataDirectory };

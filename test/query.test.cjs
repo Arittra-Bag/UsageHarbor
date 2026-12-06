@@ -262,3 +262,13 @@ test("CLI tells users to upgrade an old ledger without changing it", t => {
   assert.ok(!check.prepare("PRAGMA table_info(calls)").all().some(column => column.name === "granularity"));
   check.close();
 });
+
+test("CLI data directory is reusable without running a command", t => {
+  const { dir } = fixture(t);
+  const result = spawnSync(process.execPath, ["-e", `const cli = require(${JSON.stringify(cli)}); process.stdout.write(cli.dataDirectory());`], {
+    encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, USAGE_HARBOR_DATA: dir, NODE_NO_WARNINGS: "1" },
+  });
+  assert.equal(result.status, 0, result.stderr);
+  assert.equal(result.stdout, dir);
+  assert.equal(result.stderr, "");
+});
