@@ -1104,9 +1104,35 @@ async function showProject(name) {
       }
       return planCard(title, []);
     };
+    const rows = plan.branches ?? [];
+    const branches = planCard("Branch costs, last 30 days", []);
+    branches.className = "branch-cost-card";
+    const list = el("div");
+    const more = el("button", "show-all");
+    more.type = "button";
+    let open = false;
+    const renderBranches = () => {
+      let shown = rows;
+      if (!open && rows.length > 6) {
+        const other = rows.slice(6).reduce((sum, row) => ({ branch: "Other", grouped: true,
+          cost: row.cost == null ? sum.cost : (sum.cost ?? 0) + row.cost, unpriced: sum.unpriced + row.unpriced }),
+        { branch: "Other", grouped: true, cost: null, unpriced: 0 });
+        shown = [...rows.slice(0, 6), other];
+      }
+      list.replaceChildren(...(shown.length ? shown.map(branch => {
+        const cost = branch.cost == null ? "Price unavailable" : money(branch.cost);
+        const missing = branch.unpriced && branch.cost != null ? ` · ${plural(branch.unpriced, "call has", "calls have")} no price` : "";
+        return el("p", null, `${branch.grouped ? "Other branches (grouped)" : branch.branch || "No branch"}: ${cost}${missing}`);
+      }) : [el("p", "note", "Nothing to say yet. It needs more use in this project.")]));
+      more.setAttribute("aria-expanded", String(open));
+      more.textContent = open ? "Show fewer" : `Show all ${count(rows.length)} branches`;
+    };
+    more.addEventListener("click", () => { open = !open; renderBranches(); });
+    renderBranches();
+    branches.replaceChildren(branches.children[0], list, ...(rows.length > 6 ? [more] : []));
     get("sheet-body").replaceChildren(
       ...(pick ? [planCard("", pick.lines, pick.tone, el("span", pick.tone === "quiet" ? "chip off" : "chip", pick.title ?? "Suggested"))] : []),
-      ...PLAN_CARDS.map(renderCard));
+      branches, ...PLAN_CARDS.map(renderCard));
   } catch (error) {
     if (wait.isConnected) get("sheet-body").replaceChildren(el("p", "error", errorText(error)));
   }
