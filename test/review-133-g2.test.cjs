@@ -7,6 +7,7 @@ const fs = require('node:fs');
 const { join } = require('node:path');
 const { tmpdir } = require('node:os');
 const { DatabaseSync } = require('node:sqlite');
+const { openLedger } = require('../desktop/ledger.cjs');
 const { importCodex } = require('../desktop/importers/codex.cjs');
 const { importClaude } = require('../desktop/importers/claude.cjs');
 const { importCrush } = require('../desktop/importers/crush.cjs');
@@ -60,6 +61,60 @@ test('a forked rollout keeps the call ids 2.2 stored and names its own session',
   ]);
   const { rows } = await collect(importCodex, { home, copied: {} });
   assert.deepEqual(rows.map((row) => [row.extId, row.session, row.input]), [['codex:fixture-parent:120', 'fixture-child', 20]]);
+});
+
+test('upgrade replay of a forked rollout repairs projects without adding usage', async (t) => {
+  const home = tempDir(t);
+  write(join(home, '.codex', 'sessions', 'rollout-fork.jsonl'), [
+    meta('fixture-child', '/work/Shop'), meta('fixture-parent', '/work/Shop'), count(1, 100), turn(2, '/work/Shop'), count(3, 120), count(4, 150),
+  ]);
+  const { rows, state } = await collect(importCodex, { home, copied: {} });
+  assert.deepEqual(rows.map((row) => row.extId), ['codex:fixture-parent:120', 'codex:fixture-parent:150']);
+  // As 2.2 stored them: the fork's call under the parent session and a stale project, and a distinct parent call
+  // whose running total equals the fork's next one, so it holds the same fallback id.
+  const file = join(home, 'ledger.sqlite');
+  const old = openLedger(file);
+  old.commitImport({ rows: [
+    { ...rows[0], session: 'fixture-parent', project: 'fork-wt', knownCost: 0.2 },
+    { ...rows[1], session: 'fixture-parent', project: 'Parent', input: 50, knownCost: 0.5 },
+  ], states: { 'codex:/synthetic/old-fork.jsonl': { offset: 1, ctx: { cwd: '/work/Shop/.codex/worktrees/fork' } } } });
+  old.close();
+  // Opening without the repair flag runs the one upgrade migration, which leaves project repair pending.
+  const raw = new DatabaseSync(file);
+  raw.prepare("DELETE FROM saved WHERE name = 'worktree-project-v2'").run();
+  raw.close();
+  const read = () => {
+    const db = new DatabaseSync(file, { readOnly: true });
+    try {
+      return {
+        calls: db.prepare('SELECT ext_id, project, session, input, cost FROM calls ORDER BY ext_id').all().map((row) => ({ ...row })),
+        totals: { ...db.prepare('SELECT count(*) AS calls, sum(input) AS input, sum(cost) AS cost FROM calls').get() },
+        rollup: { ...db.prepare('SELECT sum(calls) AS calls, sum(input) AS input, sum(cost) AS cost FROM rollup').get() },
+      };
+    } finally { db.close(); }
+  };
+  const before = read();
+  const ledger = openLedger(file);
+  const flag = new DatabaseSync(file, { readOnly: true });
+  assert.equal(flag.prepare("SELECT value FROM saved WHERE name = 'worktree-project-v2'").get().value, 'pending');
+  flag.close();
+
+  assert.equal(ledger.commitImport({ rows, states: state }), 0);
+  const after = read();
+  assert.deepEqual(after.totals, before.totals);
+  assert.deepEqual(after.rollup, before.rollup);
+  assert.deepEqual(after.calls, [
+    // The fork's call takes the fork's project and keeps the session 2.2 stored, since repair replaces only the project.
+    { ext_id: 'codex:fixture-parent:120', project: 'Shop', session: 'fixture-parent', input: 20, cost: 0.2 },
+    // The known collision: a distinct parent call with the same id takes the fork's project during the repair.
+    { ext_id: 'codex:fixture-parent:150', project: 'Shop', session: 'fixture-parent', input: 50, cost: 0.5 },
+  ]);
+
+  // Once repair finishes, a later import fills gaps only and never moves a project.
+  ledger.finishProjectRepair();
+  assert.equal(ledger.commitImport({ rows: rows.map((row) => ({ ...row, project: 'Elsewhere' })) }), 0);
+  ledger.close();
+  assert.deepEqual(read(), after);
 });
 
 test('a read position saved before 2.3 keeps its session root when the next turn moves into a subfolder', async (t) => {
