@@ -51,9 +51,10 @@ async function calculateComparison(days, ledger, catalog, now, cacheComplete, ov
 
 const comparison = (days, ledger, catalog, now = Date.now()) => calculateComparison(days, ledger, catalog, now, () => true);
 const tokenCount = value => Number.isSafeInteger(value) && value >= 0;
-async function comparisonForUi(days, ledger, catalog, now = Date.now()) {
+async function comparisonForUi(days, ledger, catalog, now = Date.now(), pinned = []) {
   try {
     const overrides = ledger.prices();
+    catalog = { ...catalog, models: { ...Object.fromEntries(pinned.map(model => [model, { mode: "chat" }])), ...catalog.models } };
     const result = await calculateComparison(days, ledger, catalog, now, row => {
       if (!tokenCount(row.input) || !tokenCount(row.output)
           || ![row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || tokenCount(value))) return false;

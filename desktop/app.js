@@ -1926,6 +1926,31 @@ function renderSettings() {
   relayItem.append(logo("relay", "API"), relayBody);
   get("sources").replaceChildren(...items, relayItem);
   renderPrices(settings);
+  renderCompareModels(settings);
+}
+
+function renderCompareModels(settings) {
+  const pinned = settings.compareModels ?? [];
+  const picker = get("compare-model-picker");
+  const selected = picker.value;
+  const options = (settings.compareModelOptions ?? []).filter(model => !pinned.includes(model));
+  picker.replaceChildren(...options.map(model => {
+    const option = el("option", null, model);
+    option.value = model;
+    return option;
+  }));
+  if (options.includes(selected)) picker.value = selected;
+  get("compare-model-add").disabled = pinned.length >= 10 || !picker.value;
+  get("compare-model-default").disabled = pinned.length === 0;
+  get("compare-model-pins").replaceChildren(...pinned.map(model => {
+    const item = el("li");
+    const remove = el("button", "btn small", "Remove");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Remove ${model}`);
+    remove.addEventListener("click", () => void act(remove, () => harbor.setSetting("compareModels", pinned.filter(value => value !== model))));
+    item.append(el("span", null, model), remove);
+    return item;
+  }));
 }
 
 function renderPrices(settings) {
@@ -2397,6 +2422,9 @@ get("plans-form").addEventListener("submit", event => {
 });
 
 get("import-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.importNow(), "Logs updated just now."));
+get("compare-model-add").addEventListener("click", event => void act(event.currentTarget, () =>
+  harbor.setSetting("compareModels", [...(state.settings?.compareModels ?? []), get("compare-model-picker").value])));
+get("compare-model-default").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("compareModels", [])));
 get("auto-prices").addEventListener("change", event => void act(null, () => harbor.setSetting("autoPrices", event.target.checked),
   event.target.checked ? "Prices update once a day." : "Prices stay as they are until you update them."));
 get("update-prices").addEventListener("click", event => void act(event.currentTarget, () => harbor.updatePrices(), "Prices updated."));

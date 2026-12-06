@@ -51,3 +51,22 @@ test("comparison shows exclusions when no rows are eligible", async () => {
   await get("comparison-run").listeners.click[0]();
   assert.match(get("comparison-results").children[0].textContent, /0 eligible calls.*3 session snapshots excluded.*2 incomplete rows excluded/);
 });
+
+test("settings show pinned models and allow adding, removing and resetting", async () => {
+  const stub = setup(async () => ({}));
+  const sent = [];
+  stub.harbor.setSetting = async (name, value) => { sent.push([name, [...value]]); };
+  stub.window.app.state = { settings: { compareModels: ["one"], compareModelOptions: ["one", "two"] } };
+  stub.window.app.renderSettings();
+  assert.equal(stub.get("compare-model-pins").children[0].children[0].textContent, "one");
+  stub.get("compare-model-picker").value = "two";
+  stub.get("compare-model-add").listeners.click[0]({ currentTarget: stub.get("compare-model-add") });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent[0], ["compareModels", ["one", "two"]]);
+  stub.get("compare-model-pins").children[0].children[1].listeners.click[0]();
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent[1], ["compareModels", []]);
+  stub.get("compare-model-default").listeners.click[0]({ currentTarget: stub.get("compare-model-default") });
+  await new Promise(resolve => setImmediate(resolve));
+  assert.deepEqual(sent[2], ["compareModels", []]);
+});

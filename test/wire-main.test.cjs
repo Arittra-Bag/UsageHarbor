@@ -662,6 +662,15 @@ test("the main process wiring", async t => {
       assert.equal((await call("state", 30)).settings.trayTitleMode, "both");
       await assert.rejects(call("set-setting", "trayTitleMode", "invalid"), /menu bar mode/);
 
+      const options = (await call("state", 30)).settings.compareModelOptions;
+      assert.ok(options.length > 10);
+      await call("set-setting", "compareModels", options.slice(0, 10));
+      assert.deepEqual((await call("state", 30)).settings.compareModels, options.slice(0, 10));
+      await assert.rejects(call("set-setting", "compareModels", options.slice(0, 11)), /model/i);
+      await assert.rejects(call("set-setting", "compareModels", ["not-a-model"]), /model/i);
+      await call("set-setting", "compareModels", []);
+      assert.deepEqual((await call("state", 30)).settings.compareModels, []);
+
       const exported = await call("export-summary", "markdown", 30, false);
       assert.match(exported.text, /^# Usage Harbor Summary/);
     } finally {

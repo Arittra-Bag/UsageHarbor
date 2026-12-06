@@ -68,7 +68,7 @@ const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, trayTit
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
   codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {},
-  pricedBy: null, syncFolder: null, deviceId: null };
+  pricedBy: null, syncFolder: null, deviceId: null, compareModels: [] };
 const THEMES = ["system", "light", "dark"];
 const TRAY_MODES = ["cost", "limit", "both", "off"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
@@ -773,10 +773,27 @@ function accountsView() {
     seats: seats.filter(seat => seat.seat === homeSeats.get(dir)?.seat) }));
 }
 
+function compareModelOptions() {
+  const overrides = Object.fromEntries(ledger.prices().map(price => [price.model, price]));
+  const models = { ...Object.fromEntries(Object.keys(overrides).map(model => [model, { mode: "chat" }])), ...catalog.models };
+  return Object.entries(models).filter(([model, entry]) => {
+    if (entry.mode === "embedding") return false;
+    const price = overrides[model] ?? entry;
+    return Number.isFinite(price.input) && Number.isFinite(price.output)
+      && [price, ...(overrides[model] ? [] : entry.tiers ?? [])].some(rate => [rate.input, rate.output, rate.cached, rate.cacheRead, rate.cacheWrite, rate.cacheWrite1h].some(value => value > 0));
+  }).map(([model]) => model);
+}
+
+function validCompareModels(value, options = compareModelOptions()) {
+  return Array.isArray(value) && value.length <= 10 && new Set(value).size === value.length
+    && value.every(model => typeof model === "string" && options.includes(model));
+}
+
 function state(range) {
   const days = [1, 7, 30, 90].includes(range) ? range : 30;
   const now = new Date();
   const report = ledger.report({ now, days, timeZone });
+  const compareModelOptionsList = compareModelOptions();
   return {
     ...report,
     version,
@@ -808,7 +825,8 @@ function state(range) {
       trayTitleMode: settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off"), autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
       alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
-      theme: settings.theme, syncFolder: settings.syncFolder,
+      theme: settings.theme, syncFolder: settings.syncFolder, compareModelOptions: compareModelOptionsList,
+      compareModels: validCompareModels(settings.compareModels, compareModelOptionsList) ? settings.compareModels : [],
     },
     sync: syncStatus,
     issue: ledgerIssue || importError,
@@ -816,6 +834,11 @@ function state(range) {
 }
 
 function setSetting(name, value) {
+  if (name === "compareModels") {
+    if (!validCompareModels(value)) throw new Error("Choose up to 10 priced models.");
+    saveSettings({ compareModels: value });
+    return notify();
+  }
   if (name === "theme") {
     if (!THEMES.includes(value)) throw new Error("Unknown theme.");
     saveSettings({ theme: value });
@@ -1132,7 +1155,8 @@ async function initialize() {
     suggestionsKept = { key, value };
     return value;
   });
-  handler("model-comparison", days => require("./model-compare.cjs").comparisonForUi(days, ledger, catalog));
+  handler("model-comparison", days => require("./model-compare.cjs").comparisonForUi(days, ledger, catalog, Date.now(),
+    validCompareModels(settings.compareModels) ? settings.compareModels : []));
   // A role table row's source page. Only those fixed addresses open, whatever the window passes.
   handler("open-source", url => {
     if (!ROLE_PAGES.has(url)) throw new Error("Unknown page.");

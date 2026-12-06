@@ -18,3 +18,11 @@ test("comparison retains paid models when this usage is free and respects tiers 
   const result = await comparisonForUi(7, ledger, catalog, Date.parse("2026-01-08T00:00:00Z"));
   assert.deepEqual(result.models, [{ model: "cached", cost: 0 }, { model: "tiered", cost: 0 }, { model: "overriddenPaid", cost: 0 }]);
 });
+
+test("a pinned model with a user price can be compared even when absent from the catalog", async () => {
+  const catalog = { models: {} };
+  const ledger = { comparisonRows: async () => [{ input: 1000000, output: 0, cached: 0, cacheWrite: 0 }],
+    prices: () => [{ model: "custom-model", input: 3, output: 5 }] };
+  const result = await comparisonForUi(7, ledger, catalog, Date.parse("2026-01-08T00:00:00Z"), ["custom-model"]);
+  assert.deepEqual(result.models, [{ model: "custom-model", cost: 3 }]);
+});
