@@ -628,8 +628,13 @@ test("window use splits the binding window's calls and lists costly cache misses
   const use = windowUse.claude;
   assert.deepEqual([use.name, use.start, use.end, use.cost, use.calls], ["5 hour", "2026-11-30T10:00:00.000Z", "2026-11-30T15:00:00.000Z", 4, 3]);
   assert.deepEqual(use.bySession, [{ session: "s1", folder: "a", via: null, cost: 3, calls: 2, unpriced: 0 }, { session: "s2", folder: "b", via: null, cost: 1, calls: 1, unpriced: 0 }]);
-  assert.deepEqual(use.byProject, [{ name: "a", cost: 3 }, { name: "b", cost: 1 }]);
-  assert.deepEqual(use.byModel, [{ name: "haiku", cost: 2 }, { name: "opus", cost: 2 }]);
+  assert.deepEqual(use.byProject, [{ name: "a", cost: 3, unpriced: 0 }, { name: "b", cost: 1, unpriced: 0 }]);
+  assert.deepEqual(use.byModel, [{ name: "haiku", cost: 2, unpriced: 0 }, { name: "opus", cost: 2, unpriced: 0 }]);
+  ledger.setPricer(given => given.model === "unpriced-model" ? null : { cost: given.input / 1e6, saved: null });
+  ledger.insert([row({ extId: "u1", at: "2026-11-30T11:45:00.000Z", session: "s3", project: "c", model: "unpriced-model", input: 1000 })]);
+  const withUnpriced = ledger.report({ now, days: 1, timeZone: "UTC" }).windowUse.claude;
+  assert.deepEqual(withUnpriced.byModel.find(m => m.name === "unpriced-model"), { name: "unpriced-model", cost: 0, unpriced: 1 });
+  assert.deepEqual(withUnpriced.byProject.find(p => p.name === "c"), { name: "c", cost: 0, unpriced: 1 });
   // Codex and older rows carry no agent, which counts as the main agent.
   assert.deepEqual(use.byAgent, { main: 3, subagent: 1 });
   assert.deepEqual(use.cacheMisses, [

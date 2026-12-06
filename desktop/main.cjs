@@ -1112,9 +1112,10 @@ async function initialize() {
       else if (call.agent != null) mainCost += cost;
       if (!call.model) continue;
       const key = `${call.source ?? ""}\n${call.model}`;
-      const entry = byModel.get(key) ?? byModel.set(key, { model: call.model, source: call.source, calls: 0, cost: 0 }).get(key);
+      const entry = byModel.get(key) ?? byModel.set(key, { model: call.model, source: call.source, calls: 0, cost: 0, unpriced: 0 }).get(key);
       if (call.granularity !== "session") entry.calls++;
       entry.cost += cost;
+      if (call.cost == null && call.input != null) entry.unpriced++;
     }
     const models = [...byModel.values()]
       .sort((a, b) => b.cost - a.cost || b.calls - a.calls)

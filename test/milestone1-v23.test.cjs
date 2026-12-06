@@ -413,6 +413,32 @@ test("export.cjs generates Markdown and JSON summaries without leaking PII", () 
     assert.ok(out.includes("claude-sonnet-5-5"));
   }
   assert.equal(JSON.parse(json).totals.cost, 42.5);
+
+  const withUnpriced = {
+    range: 30,
+    totals: { cost: 30, calls: 12, unpriced: 2, input: 1000, cached: 0, output: 100 },
+    insights: {
+      pareto: {
+        models: { topCount: 3, totalCount: 3, topShare: 1, topNames: ["m1", "m2", "m3"], gini: 0.2 },
+      },
+    },
+    tools: [{ id: "claude-code", name: "Claude Code", cost: 30, calls: 12 }],
+    models: [
+      { name: "m1", cost: 15, unpriced: 0, share: 0.5, vital: true },
+      { name: "m2", cost: 10, unpriced: 0, share: 0.33, vital: true },
+      { name: "m3", cost: 5, unpriced: 0, share: 0.17, vital: true },
+      { name: "mystery-model", cost: 0, unpriced: 2, share: 0, vital: false },
+    ],
+  };
+  const unpricedMd = formatMarkdownSummary(withUnpriced);
+  const unpricedJson = JSON.parse(formatJsonSummary(withUnpriced));
+  assert.match(unpricedMd, /\(2 unpriced\)/);
+  assert.match(unpricedMd, /3 of 4 models account for 100% of spend/);
+  assert.match(unpricedMd, /\| mystery-model \| - \| No price \|/);
+  assert.doesNotMatch(unpricedMd, /mystery-model.*\$0\.00/);
+  assert.equal(unpricedJson.totals.unpriced, 2);
+  assert.equal(unpricedJson.pareto.models.totalCount, 4);
+  assert.equal(unpricedJson.models.find(m => m.name === "mystery-model").unpriced, 2);
 });
 
 // sync.cjs writes atomic snapshot and ignores symlinks / oversized peer files.

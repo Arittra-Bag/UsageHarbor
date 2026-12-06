@@ -318,14 +318,17 @@ test("renderWindowUse renders dynamic tool tabs and showProject populates observ
     projectPlan: async () => ({
       cards: [{ id: "headroom", title: "Plan headroom", lines: ["Codex has room."], tone: "ok" }],
       pick: { id: "pick", title: "Suggested", lines: ["Codex with gpt-6.2-sol."], tone: "ok" },
-      models: [{ model: "claude-opus-5-5", source: "claude-code", calls: 12, cost: 14.2, share: 1 }],
+      models: [
+        { model: "claude-opus-5-5", source: "claude-code", calls: 12, cost: 14.2, unpriced: 0, share: 1 },
+        { model: "mystery-model", source: "claude-code", calls: 2, cost: 0, unpriced: 2, share: 0 },
+      ],
       subagentSummary: { mainCost: 10, subagentCost: 4.2 },
     }),
   });
   const now = new Date();
   const win = cost => ({
     name: "5 hour", start: new Date(now - 3600000).toISOString(), end: now.toISOString(), estimated: true,
-    cost, calls: 3, bySession: [], byProject: [], byModel: [], byAgent: { main: cost, subagent: 0 }, cacheMisses: [],
+    cost, calls: 3, bySession: [], byProject: [], byModel: [{ name: "mystery-model", cost: 0, unpriced: 2 }], byAgent: { main: cost, subagent: 0 }, cacheMisses: [],
   });
   app.state = baseState({
     windowUse: {
@@ -339,11 +342,14 @@ test("renderWindowUse renders dynamic tool tabs and showProject populates observ
 
   const tabValues = get("window-switch").children.map(label => label.children[0].value);
   assert.deepEqual(tabValues, ["claude", "codex", "copilot", "gemini"]);
+  assert.equal(get("window-models").children[0].querySelector(".cost").textContent, "No price");
 
   await app.showProject("harbor");
   const textOf = node => (typeof node === "string" ? node : [node.textContent || "", ...(node.children ?? []).map(textOf)].join(" ")).trim();
   const sheetText = textOf(get("sheet-body"));
   assert.match(sheetText, /claude-opus-5-5: \$14\.20 \(100% across 12 calls\)/);
+  assert.match(sheetText, /mystery-model: No price \(2 calls\)/);
+  assert.doesNotMatch(sheetText, /mystery-model: \$0\.00/);
   assert.match(sheetText, /Main agent \$10\.00 · Subagents \$4\.20/);
 });
 

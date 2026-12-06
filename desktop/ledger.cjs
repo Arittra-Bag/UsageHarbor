@@ -679,15 +679,20 @@ function openLedger(filename) {
     const sessions = new Map();
     const projects = new Map();
     const models = new Map();
-    const add = (map, key, cost) => map.set(key, (map.get(key) ?? 0) + cost);
+    const add = (map, key, cost, unpriced) => {
+      const item = map.get(key) ?? { cost: 0, unpriced: 0 };
+      item.cost += cost;
+      item.unpriced += unpriced;
+      map.set(key, item);
+    };
     for (const row of db.prepare(`SELECT session, project, model, agent, via, coalesce(sum(cost), 0) AS cost, count(*) AS calls,
       count(input) - count(CASE WHEN input IS NOT NULL THEN cost END) AS unpriced ${from}
       GROUP BY session, project, model, agent, via`).all(...range)) {
       use.cost += row.cost;
       use.calls += row.calls;
       use.byAgent[row.agent === "subagent" ? "subagent" : "main"] += row.cost;
-      if (row.project !== null) add(projects, row.project, row.cost);
-      if (row.model !== null) add(models, row.model, row.cost);
+      if (row.project !== null) add(projects, row.project, row.cost, row.unpriced);
+      if (row.model !== null) add(models, row.model, row.cost, row.unpriced);
       if (row.session === null) continue;
       const session = sessions.get(row.session) ?? { session: row.session, folder: null, via: null, cost: 0, calls: 0, unpriced: 0 };
       session.via ??= row.via;
@@ -703,7 +708,8 @@ function openLedger(filename) {
       use.calls -= row.n;
       if (sessions.has(row.session)) sessions.get(row.session).calls -= row.n;
     }
-    const ranked = map => [...map].map(([name, cost]) => ({ name, cost })).sort((a, b) => b.cost - a.cost || a.name.localeCompare(b.name));
+    const ranked = map => [...map].map(([name, { cost, unpriced }]) => ({ name, cost, unpriced }))
+      .sort((a, b) => b.cost - a.cost || b.unpriced - a.unpriced || a.name.localeCompare(b.name));
     use.bySession = [...sessions.values()].sort((a, b) => b.cost - a.cost).slice(0, 8);
     use.byProject = ranked(projects);
     use.byModel = ranked(models);

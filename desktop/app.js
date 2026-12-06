@@ -1098,7 +1098,9 @@ async function showProject(name) {
     const renderCard = ([id, title]) => {
       if (cards.has(id)) return planCard(cards.get(id).title ?? title, cards.get(id).lines, cards.get(id).tone);
       if (id === "model-mix" && plan.models?.length) {
-        const lines = plan.models.map(m => `${m.model}: ${money(m.cost)} (${percent(m.share)} across ${plural(m.calls, "call", "calls")})`);
+        const lines = plan.models.map(m => noPrice(m)
+          ? `${m.model}: No price (${plural(m.calls, "call", "calls")})`
+          : `${m.model}: ${money(m.cost)} (${percent(m.share)} across ${plural(m.calls, "call", "calls")})`);
         lines.push("Savings comparisons appear once a tool runs two or more models with enough volume here.");
         return planCard(title, lines);
       }
