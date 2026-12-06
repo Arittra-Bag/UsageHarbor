@@ -588,19 +588,46 @@ test("the main process wiring", async t => {
     assert.deepEqual([value.resetCredits.count, Object.keys(value.resetCredits.credits[0])], [2, ["type", "expiresAt"]]);
     for (const bad of ["https://example.com/", "file:///etc/hosts", undefined, { url: "x" }]) await assert.rejects(call("open-source", bad), /Unknown page/);
     await call("open-source", "https://code.claude.com/docs/en/costs");
-    assert.deepEqual(opened.slice(3), ["https://code.claude.com/docs/en/costs"]);
+    await call("open-source", "https://github.com/Arittra-Bag/UsageHarbor#editor-add-ons");
+    assert.deepEqual(opened.slice(3), ["https://code.claude.com/docs/en/costs", "https://github.com/Arittra-Bag/UsageHarbor#editor-add-ons"]);
   });
 
   // The last tests quit the app above and start it again over other profiles, so the seeded settings stay as they were.
-  const relaunch = async (name, seeded) => {
+  const relaunch = async (name, seeded, appVersion = null) => {
     events.get("will-quit")();
     put(join(root, name, "settings.json"), seeded);
     process.env.USAGE_HARBOR_HOME = join(root, name);
     delete require.cache[main];
     handlers.clear();
-    require(main);
+    const pkg = require.cache[require.resolve("../package.json")];
+    const version = pkg.exports.version;
+    if (appVersion) pkg.exports.version = appVersion;
+    try { require(main); } finally { pkg.exports.version = version; }
     while (!handlers.has("harbor:sync-folder-now")) await new Promise(done => setTimeout(done, 10));
   };
+
+  await t.test("the notice starts at 2.3 and new installs are marked only from 2.3", { timeout: 10000 }, async () => {
+    const config = { onboarded: true, autoPrices: false, checkUpdates: false };
+    await relaunch("notice", config, "2.2.0");
+    assert.equal((await call("state", 7)).whatsNew, false);
+    await relaunch("notice", config, "2.3.0");
+    assert.equal((await call("state", 7)).whatsNew, true);
+    await assert.rejects(call("set-setting", "whatsNewSeen", "2.4.0"), /Unknown/);
+    await call("set-setting", "whatsNewSeen", "2.3.0");
+    const saved = JSON.parse(readFileSync(join(root, "notice", "settings.json"), "utf8"));
+    assert.equal(saved.whatsNewSeen, "2.3.0");
+    await relaunch("notice", saved, "2.3.1");
+    assert.equal((await call("state", 7)).whatsNew, false);
+    await relaunch("new-user", { ...config, onboarded: false }, "2.2.0");
+    await call("finish-onboarding");
+    const oldInstall = JSON.parse(readFileSync(join(root, "new-user", "settings.json"), "utf8"));
+    assert.notEqual(oldInstall.whatsNewSeen, "2.3.0");
+    await relaunch("new-user", oldInstall, "2.3.0");
+    assert.equal((await call("state", 7)).whatsNew, true);
+    await relaunch("new-install", { ...config, onboarded: false }, "2.3.0");
+    await call("finish-onboarding");
+    assert.equal((await call("state", 7)).whatsNew, false);
+  });
 
   await t.test("the survey prompt stays off until onboarding is done, even a week after the first run", { timeout: 10000 }, async () => {
     const survey = async onboarded => {

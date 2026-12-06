@@ -219,3 +219,89 @@ test("a copy that ends after the card moved on to a newer session does not mark 
   await click;
   assert.deepEqual([get("switch-copied").textContent, app.switchFlow], ["Copied the session file to /copied/session-b.jsonl.", "done"]);
 });
+
+
+test("release notice setup actions require usable controls and never select a private target", () => {
+  const available = js.match(/function newFeatureAvailable\(id\) \{[\s\S]*?\n\}/)[0];
+  const open = js.match(/function openNewFeature\(id\) \{[\s\S]*?\n\}/)[0];
+  const nodes = new Map();
+  const clicks = [], focus = [], pickers = [];
+  for (const id of ["provider-status", "digest-auto", "phone-interface", "account-list", "codex-check"]) {
+    nodes.set(id, { checked: false, disabled: false, click: () => clicks.push(id), scrollIntoView() {}, focus: () => focus.push(id), showPicker: () => pickers.push(id) });
+  }
+  const context = { state: { accounts: [], statusline: { folders: [] }, phoneInterfaces: [] },
+    document: { getElementById: id => nodes.get(id) }, location: {}, route() {} };
+  vm.runInNewContext(available + "\n" + open, context);
+  for (const id of ["account-list", "phone-interface"]) assert.equal(context.newFeatureAvailable(id), false);
+  context.openNewFeature("account-list");
+  context.openNewFeature("phone-interface");
+  assert.deepEqual(focus, []);
+  context.state.accounts = [{ kind: "codex", found: true, added: true }];
+  context.state.phoneInterfaces = [{ name: "fixture" }];
+  for (const id of ["account-list", "phone-interface"]) assert.equal(context.newFeatureAvailable(id), true);
+  context.openNewFeature("account-list");
+  context.openNewFeature("phone-interface");
+  context.openNewFeature("provider-status");
+  context.openNewFeature("digest-auto");
+  assert.deepEqual(focus, ["account-list", "phone-interface"]);
+  assert.deepEqual(pickers, ["phone-interface"]);
+  assert.deepEqual(clicks, ["provider-status", "digest-auto"]);
+  nodes.get("provider-status").checked = true;
+  assert.equal(context.newFeatureAvailable("provider-status"), false);
+  context.openNewFeature("provider-status");
+  assert.deepEqual(clicks, ["provider-status", "digest-auto"]);
+  nodes.delete("digest-auto");
+  assert.equal(context.newFeatureAvailable("digest-auto"), false);
+  assert.equal(context.location.hash, "#settings");
+});
+
+
+test("release notice gives add-on instructions and routes missing prerequisites without changing settings", () => {
+  for (const name of ["VS Code", "GNOME"]) {
+    assert.match(html, new RegExp(`${name} add-on <a href="https://github\\.com/Arittra-Bag/UsageHarbor#editor-add-ons" data-source aria-label="${name} setup guide">Setup guide</a>`));
+  }
+  const code = js.match(/function openNewPrerequisite\(\) \{[\s\S]*?\n\}/)[0];
+  const calls = [];
+  const nodes = { "add-folder": { click: () => calls.push("choose folder") },
+    "account-list": { scrollIntoView() {}, focus: () => calls.push("choose account") } };
+  const context = { state: { statusline: { folders: [] } }, document: { getElementById: id => nodes[id] }, location: {}, route() {} };
+  vm.runInNewContext(code, context);
+  context.openNewPrerequisite("account");
+  context.state.accounts = [{ kind: "codex", found: true, added: false }];
+  context.openNewPrerequisite("account");
+  assert.deepEqual(calls, ["choose folder", "choose account"]);
+  assert.equal(context.location.hash, "#settings");
+});
+
+
+test("add-on guide click opens the fixed documentation without changing settings", async () => {
+  const handlers = [];
+  const opened = [];
+  const { window, document, harbor } = page();
+  document.addEventListener = (type, handler) => { if (type === "click") handlers.push(handler); };
+  harbor.openSource = async url => { opened.push(url); };
+  vm.runInNewContext(APP, window);
+  const guide = "https://github.com/Arittra-Bag/UsageHarbor#editor-add-ons";
+  let prevented = false;
+  const link = { getAttribute: () => guide };
+  for (const handler of handlers) handler({ target: { closest: selector => selector === "a[data-source]" ? link : null }, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.deepEqual(opened, [guide]);
+});
+
+
+test("add-on guide includes source CLI installation and platform executable paths", () => {
+  const guide = readFileSync(join(__dirname, "..", "README.md"), "utf8");
+  for (const step of ["22.13", "23.4", "npm pack ./packaging/npm", "npm install --global", "npm prefix -g", "bin/usage-harbor", "usage-harbor.cmd"]) {
+    assert.ok(guide.includes(step), `Missing ${step}`);
+  }
+});
+
+
+test("release card and release documents omit the deferred spend warning", () => {
+  const release = readFileSync(join(__dirname, "..", "docs", "releases", "2.3.0.md"), "utf8");
+  const readme = readFileSync(join(__dirname, "..", "README.md"), "utf8");
+  for (const content of [html, js, release, readme]) {
+    assert.doesNotMatch(content, /session spend warning|spend.warning.list|new.spend|spend.guard/i);
+  }
+});

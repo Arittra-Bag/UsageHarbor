@@ -30,7 +30,7 @@ const sync = require("./sync.cjs");
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
 const port = Number(process.env.USAGE_HARBOR_PORT) || 8766;
 const scanHome = process.env.USAGE_HARBOR_SCAN_HOME || homedir();
-const version = require("../package.json").version;
+const { version, homepage } = require("../package.json");
 // Changed files are read every 20 seconds, and everything every 10 minutes catches what a watcher missed.
 const QUICK_EVERY = 20000;
 const FULL_EVERY = 600000;
@@ -67,7 +67,7 @@ const loginItemSupported = (process.platform === "darwin" || process.platform ==
 const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, trayTitleMode: null, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
-  codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {},
+  codexCheck: false, firstRunAt: 0, surveyDismissed: false, whatsNewSeen: null, limitsByFolder: false, servers: [], copiedSessions: {},
   pricedBy: null, syncFolder: null, deviceId: null };
 const THEMES = ["system", "light", "dark"];
 const TRAY_MODES = ["cost", "limit", "both", "off"];
@@ -802,6 +802,7 @@ function state(range) {
     statusline: statuslineView(),
     update: settings.latestRelease && isNewer(settings.latestRelease.version, version)
       ? { ...settings.latestRelease, restart: Boolean(settings.latestRelease.sums && canRestart()), progress: updating, error: updateError } : null,
+    whatsNew: !isNewer("2.3.0", version) && settings.onboarded && settings.whatsNewSeen !== "2.3.0",
     survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
@@ -816,6 +817,11 @@ function state(range) {
 }
 
 function setSetting(name, value) {
+  if (name === "whatsNewSeen") {
+    if (value !== "2.3.0") throw new Error("Unknown release.");
+    saveSettings({ whatsNewSeen: value });
+    return notify();
+  }
   if (name === "theme") {
     if (!THEMES.includes(value)) throw new Error("Unknown theme.");
     saveSettings({ theme: value });
@@ -937,7 +943,7 @@ async function initialize() {
   handler("import-now", () => importNow().then(() => undefined));
   handler("update-prices", () => refreshPrices(true));
   handler("finish-onboarding", () => {
-    saveSettings({ onboarded: true });
+    saveSettings({ onboarded: true, ...(!isNewer("2.3.0", version) ? { whatsNewSeen: "2.3.0" } : {}) });
     notify();
     applyLoginItem();
   });
@@ -1132,9 +1138,9 @@ async function initialize() {
     suggestionsKept = { key, value };
     return value;
   });
-  // A role table row's source page. Only those fixed addresses open, whatever the window passes.
+  // Only the fixed documentation addresses open, whatever the window passes.
   handler("open-source", url => {
-    if (!ROLE_PAGES.has(url)) throw new Error("Unknown page.");
+    if (!ROLE_PAGES.has(url) && url !== `${homepage}#editor-add-ons`) throw new Error("Unknown page.");
     return shell.openExternal(url);
   });
   // A fixed address that takes nothing from the window. Opening the form once retires the prompt for good.

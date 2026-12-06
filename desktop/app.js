@@ -268,7 +268,10 @@ function render() {
     text("install-command", words.command);
   }
   // One banner at a time: the survey prompt waits while a newer release is on offer.
-  get("survey").hidden = !state.survey || !!state.update;
+  get("whats-new").hidden = !state.whatsNew;
+  get("whats-new-warning").hidden = !document.getElementById("run-out-warning") || state.settings?.runOutWarning === "off";
+  get("whats-new-warning-off").disabled = !document.getElementById("run-out-warning");
+  get("survey").hidden = !state.survey || !!state.update || !!state.whatsNew;
   renderStatus();
   renderOverview();
   renderActivity();
@@ -276,6 +279,8 @@ function render() {
   void loadSuggestions();
   renderBudgets();
   renderSettings();
+  for (const button of document.querySelectorAll("[data-new-target]")) button.disabled = !newFeatureAvailable(button.dataset.newTarget);
+  get("new-account-help").hidden = newFeatureAvailable("account-list");
   if (activeKey) refocus(activeKey);
 }
 
@@ -2325,7 +2330,7 @@ document.addEventListener("click", event => {
   getSelection().removeAllRanges();
   button.focus();
 });
-// The window never navigates, so a doc link opens in the browser through main, which only opens the role table's pages.
+// The window never navigates, so allowed documentation links open in the browser through main.
 document.addEventListener("click", event => {
   const link = event.target.closest("a[data-source]");
   if (!link) return;
@@ -2377,6 +2382,38 @@ get("open-release-notes").addEventListener("click", event => void act(event.curr
 // Progress and any failure show in the banner itself, so the status line stays quiet.
 get("install-update").addEventListener("click", () => void harbor.installUpdate().catch(() => {}).finally(refresh));
 for (const id of ["survey-answer", "settings-survey"]) get(id).addEventListener("click", event => void act(event.currentTarget, () => harbor.openSurvey()));
+get("whats-new-dismiss").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("whatsNewSeen", "2.3.0")));
+get("whats-new-warning-off").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("runOutWarning", "off")));
+function newFeatureAvailable(id) {
+  const target = document.getElementById(id);
+  if (!target || target.disabled) return false;
+  if (id === "account-list") return !!document.getElementById("codex-check") && (state.accounts ?? []).some(a => a.kind === "codex" && a.found && a.added);
+  if (id === "phone-interface") return !state.phone && (state.phoneInterfaces ?? []).length > 0;
+  return !target.checked;
+}
+function openNewFeature(id) {
+  if (!newFeatureAvailable(id)) return;
+  const target = document.getElementById(id);
+  if (["provider-status", "digest-auto"].includes(id)) return target.click();
+  location.hash = "#settings";
+  route(false);
+  target.scrollIntoView({ block: "center" });
+  if (id === "account-list") target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  if (id === "phone-interface" && target.showPicker) target.showPicker();
+}
+for (const button of document.querySelectorAll("[data-new-target]")) button.addEventListener("click", () => openNewFeature(button.dataset.newTarget));
+function openNewPrerequisite() {
+  location.hash = "#settings";
+  route(false);
+  const target = (state.accounts ?? []).some(a => a.kind === "codex" && a.found) ? "account-list" : "add-folder";
+  const control = document.getElementById(target);
+  if (target === "add-folder") return control.click();
+  control.scrollIntoView({ block: "center" });
+  control.tabIndex = -1;
+  control.focus({ preventScroll: true });
+}
+get("new-account-prerequisite").addEventListener("click", openNewPrerequisite);
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {

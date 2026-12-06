@@ -87,6 +87,31 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 </p>
 <p align="center"><sub>Suggestions, running on made-up sample data. It follows your light or dark setting.</sub></p>
 
+## Editor add-ons
+
+The add-ons run the Usage Harbor CLI locally. Start the desktop app once so it creates its ledger. Use a source checkout containing `cli`, `packaging/npm` and the `extensions` directories. The CLI package and add-ons are not published yet.
+
+Install Node.js with npm. The CLI requires Node 22.13 or later in the 22.x series, or Node 23.4 or later. From the root of the source checkout, run:
+
+```sh
+npm pack ./packaging/npm
+```
+
+This prepares the local CLI package and prints the generated `.tgz` filename. Install that file with `npm install --global ./<filename>`, replacing `<filename>` with the printed name. This writes to your npm global prefix. Run `usage-harbor limits --json` to check it. If the command is not found, run `npm prefix -g` to find the prefix. The executable is `bin/usage-harbor` under that prefix on macOS and Linux, and `usage-harbor.cmd` under it on Windows. Use that absolute path in the add-on settings if discovery fails. The graphical session must also be able to find Node on its PATH.
+
+### VS Code
+
+1. Copy `extensions/vscode` from the source checkout into the VS Code extensions folder as `usage-harbor.usage-harbor-status-0.0.1`. The folder is `~/.vscode/extensions` on macOS and Linux, and `%USERPROFILE%\.vscode\extensions` on Windows.
+2. Restart VS Code. If the status bar says the CLI is unavailable, select it and set the absolute CLI path in Usage Harbor settings. On Windows, use the CLI's `.cmd` or `.exe` path.
+
+### GNOME
+
+The indicator supports GNOME Shell 45 through 49.
+
+1. Copy `extensions/gnome` from the source checkout to `~/.local/share/gnome-shell/extensions/usage-harbor@local`.
+2. Run `glib-compile-schemas ~/.local/share/gnome-shell/extensions/usage-harbor@local/schemas` and enable Usage Harbor in the GNOME Extensions app. Restart the shell session if it is not listed.
+3. If the CLI is not found, set its absolute path in the extension preferences.
+
 ## Install
 
 ### One line, no prompt
