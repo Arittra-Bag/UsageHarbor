@@ -12,7 +12,7 @@ const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
 const { createTray } = require("./tray.cjs");
 const statusline = require("./statusline.cjs");
-const { alertsToSend, alertBody, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
+const { alertsToSend, alertTitle, alertBody, limitName, isNewer, installerFor, sumsFor } = require("./alerts.cjs");
 const updater = require("./updater.cjs");
 const pricing = require("./pricing.cjs");
 const { runImport } = require("./importers/host.cjs");
@@ -633,16 +633,17 @@ function checkAlerts() {
   const limits = ledger.limits(now);
   const { send, alerted } = alertsToSend(limits, settings.alertThresholds, settings.alerted, LIMIT_LABELS);
   const runOut = alertsToSend(limits, [], settings.runOutAlerted, LIMIT_LABELS, true, settings.runOutWarning, (source, seat, window) => ledger.hasLimitReadings(source, seat, window, now));
-  const notices = [...send, ...runOut.send.filter(alert => !send.some(sent => sent.source === alert.source && sent.seat === alert.seat && sent.window === alert.window))];
+  const notices = [...send, ...runOut.send.filter(alert => !send.some(sent => sent.source === alert.source && sent.seat === alert.seat && sent.window === alert.window))
+    .map(alert => ({ ...alert, runOutOnly: true }))];
   const seats = notices.length ? ledger.seats() : [];
   for (const alert of notices) {
-    const { label, seat, window: limit } = alert;
+    const { seat } = alert;
     // Another folder's seat is named, so two seats of one tool can be told apart.
     // An added Codex folder's seat has no organization label, so it goes by the folder's name.
     const found = seats.find(one => one.seat === seat);
     const name = found?.label ?? found?.account;
     const account = name && name !== "default" ? ` (${name})` : "";
-    tell(`${label}${account} ${limitName(limit.name)} limit at ${Math.round(limit.usedPercent)}%`, alertBody(alert, when));
+    tell(alertTitle(alert, account), alertBody(alert, when));
   }
   const runOutAlerted = runOut.alerted;
   if (JSON.stringify(alerted) !== JSON.stringify(settings.alerted) || JSON.stringify(runOutAlerted) !== JSON.stringify(settings.runOutAlerted)) {

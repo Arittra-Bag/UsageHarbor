@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { alertsToSend, alertBody, limitName, isNewer, installerFor } = require("../desktop/alerts.cjs");
+const { alertsToSend, alertTitle, alertBody, limitName, isNewer, installerFor } = require("../desktop/alerts.cjs");
 
 const LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
 const weekly = (usedPercent, resetsAt = "2026-12-04T15:00:20.000Z") =>
@@ -139,4 +139,11 @@ test("run-out warning choices use a fraction of each window", () => {
   assert.equal(count(limits(300, 75), "off"), 0);
   assert.equal(count(limits(300, 29), "unknown"), 0);
   assert.equal(count(limits(300, 30), "unknown"), 1);
+});
+
+test("run-out alerts get their own title while threshold alerts keep percentage titles", () => {
+  const window = { name: "5 hour", usedPercent: 26, resetsAt: "2026-12-04T15:00:00.000Z", runOutAt: "2026-12-04T14:00:00.000Z" };
+  assert.equal(alertTitle({ label: "Codex", window, runOutOnly: true }, ""), "Codex 5 hour limit may run out before it resets");
+  assert.equal(alertTitle({ label: "Codex", window, runOutOnly: true }, " (Work)"), "Codex (Work) 5 hour limit may run out before it resets");
+  assert.equal(alertTitle({ label: "Codex", window }, " (Work)"), "Codex (Work) 5 hour limit at 26%");
 });

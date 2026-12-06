@@ -41,6 +41,12 @@ function recordWindow({ source, label, seat, window, usedSince, defaultSeat }, {
   if (level > before) send.push({ source, label, seat, window, level, usedSince });
 }
 
+function alertTitle({ label, window, runOutOnly }, account = "") {
+  return runOutOnly
+    ? `${label}${account} ${limitName(window.name)} limit may run out before it resets`
+    : `${label}${account} ${limitName(window.name)} limit at ${Math.round(window.usedPercent)}%`;
+}
+
 function alertBody({ window, usedSince }, when) {
   return !usedSince && window.runOutAt
     ? `At this pace it runs out ${when.format(new Date(window.runOutAt))}, before it resets ${when.format(new Date(window.resetsAt))}.`
@@ -79,4 +85,4 @@ function releaseUrl(asset) {
 // Copilot's monthly window keeps the name its stored readings have, and shows under the name GitHub gives the allowance now.
 const limitName = name => name === "premium requests" ? "AI credits" : name;
 
-module.exports = { alertsToSend, alertBody, limitName, isNewer, installerFor, sumsFor };
+module.exports = { alertsToSend, alertTitle, alertBody, limitName, isNewer, installerFor, sumsFor };
