@@ -28,7 +28,7 @@ function validateRow(row) {
 }
 function* selected(db, { since, until, tool } = {}) {
   const from = since ? new Date(Date.parse(since) - 86400000).toISOString() : null;
-  const to = until ? new Date(Date.parse(until) + 2 * 86400000).toISOString() : null;
+  const to = until && until < "9999-12-30" ? new Date(Date.parse(until) + 2 * 86400000).toISOString() : null;
   const rows = db.prepare("SELECT at, source, model, project, session, input, cached, cache_write, cache_write_1h, output, reasoning, cost FROM calls WHERE (input IS NOT NULL OR output IS NOT NULL OR cost IS NOT NULL OR cached > 0 OR cache_write > 0 OR cache_write_1h > 0 OR reasoning > 0) AND (? IS NULL OR source = ?) AND (? IS NULL OR at >= ?) AND (? IS NULL OR at < ?)")
     .iterate(tool ?? null, tool ?? null, from, from, to, to);
   for (const row of rows) {

@@ -4,6 +4,7 @@ const { homedir } = require("node:os");
 const { join } = require("node:path");
 const query = require("../desktop/query.cjs");
 const { SOURCES } = require("../desktop/sources.cjs");
+const { money } = require("../desktop/export.cjs");
 
 function parseOptions(args) {
   const options = {}, seen = new Set();
@@ -43,7 +44,10 @@ function main(args) {
       const columns = new Set();
       for (const row of rows) for (const key of Object.keys(row)) columns.add(key);
       const keys = [...columns];
-      const cells = [keys, ...rows.map(row => keys.map(key => String(row[key] ?? "")))];
+      const cells = [keys, ...rows.map(row => keys.map(key => {
+        const value = key === "cost" && row[key] != null ? money(row[key]) : String(row[key] ?? "");
+        return value.replace(/[\x00-\x1f\x7f-\x9f\u2028\u2029]/g, char => `\\u${char.charCodeAt(0).toString(16).padStart(4, "0")}`);
+      }))];
       const widths = keys.map((_, i) => cells.reduce((width, row) => Math.max(width, row[i].length), 0));
       console.log(cells.map(row => row.map((cell, i) => cell.padEnd(widths[i])).join("  ").trimEnd()).join("\n"));
     }

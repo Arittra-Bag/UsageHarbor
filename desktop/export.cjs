@@ -108,4 +108,4 @@ function formatMarkdownSummary(report) {
   return lines.join("\n");
 }
 
-module.exports = { buildSummary, formatMarkdownSummary, formatJsonSummary };
+module.exports = { buildSummary, formatMarkdownSummary, formatJsonSummary, money };

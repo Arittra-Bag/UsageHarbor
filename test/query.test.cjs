@@ -183,3 +183,48 @@ test("data directory override takes precedence over the application home", t => 
   assert.equal(spawnSync(process.execPath, args, { env }).status, 0);
   assert.equal(spawnSync(process.execPath, args, { env: { ...env, USAGE_HARBOR_DATA: join(dir, "missing") } }).status, 1);
 });
+
+
+test("maximum until includes rows through the last local day", t => {
+  const { dir } = fixture(t);
+  const db = track(t, new DatabaseSync(join(dir, "usage.sqlite")));
+  db.prepare("INSERT INTO calls (source, at, endpoint, status, session, model, input, cost) VALUES ('codex', ?, 'codex', 200, ?, ?, 1, 0.123456)")
+    .run("9999-12-31T23:59:59.999Z", "last-session", "last-model");
+  close(t, db);
+  for (const command of ["daily", "monthly", "session"]) {
+    const result = run(dir, [command, "--until", "9999-12-31", "--json"]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.equal(JSON.parse(result.stdout).length, 2);
+  }
+});
+
+test("tables format costs and escape control characters from logs", t => {
+  const { dir } = fixture(t);
+  const db = track(t, new DatabaseSync(join(dir, "usage.sqlite")));
+  db.prepare("INSERT INTO calls (source, at, endpoint, status, session, project, model, input, cost) VALUES ('codex', '2026-12-01T00:15:00.000Z', 'codex', 200, ?, ?, ?, 1, 0.123456)")
+    .run("bad\x1b[31m\tname", "/synthetic/bad\r\nproject", "bad\x01\x7f\x9fmodel");
+  close(t, db);
+  for (const command of ["daily", "monthly", "session"]) {
+    const result = run(dir, [command]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.doesNotMatch(result.stdout, /[\x00-\x09\x0b-\x1f\x7f-\x9f]/);
+    assert.equal(result.stdout.trimEnd().split("\n").length, command === "monthly" ? 2 : 3);
+  }
+  assert.match(run(dir, ["daily"]).stdout, /bad\\u0001\\u007f\\u009fmodel/);
+  assert.match(run(dir, ["session"]).stdout, /bad\\u001b\[31m\\u0009name/);
+  assert.match(run(dir, ["session"]).stdout, /bad\\u000d\\u000aproject/);
+});
+
+
+test("table costs use the existing currency format", t => {
+  const { dir } = fixture(t);
+  const db = track(t, new DatabaseSync(join(dir, "usage.sqlite")));
+  db.prepare("UPDATE calls SET cost = 0.123456").run();
+  close(t, db);
+  for (const command of ["daily", "monthly", "session"]) {
+    const result = run(dir, [command]);
+    assert.equal(result.status, 0, result.stderr);
+    assert.match(result.stdout, /\$0\.12/);
+    assert.doesNotMatch(result.stdout, /0\.123456/);
+  }
+});
