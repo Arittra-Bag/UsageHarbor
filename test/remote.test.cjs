@@ -428,3 +428,28 @@ test('the app runs the system\'s own ssh at a fixed path, never one found throug
   assert.ok(path.isAbsolute(remote.systemSsh()));
   assert.match(remote.systemSsh(), process.platform === 'win32' ? /OpenSSH[\\/]ssh\.exe$/ : /\/ssh$/);
 });
+
+test('sync skips files with auth in the name while copying normal session files', { skip: !posix }, async (t) => {
+  assert.equal(remote.allowed('.codex/sessions/auth.jsonl'), null);
+  assert.equal(remote.allowed('.claude/projects/x/auth-cache.jsonl'), null);
+  assert.ok(remote.remoteCommand().includes('! -iname \\*auth\\*'));
+  const normalCodex = '.codex/sessions/2026/12/06/rollout-2026-12-06.jsonl';
+  const normalClaude = '.claude/projects/x/550e8400-e29b-41d4-a716-446655440000.jsonl';
+  assert.equal(remote.allowed(normalCodex), normalCodex);
+  assert.equal(remote.allowed(normalClaude), normalClaude);
+
+  const base = tmp(t);
+  const tar = path.join(base, 'sync.tar');
+  const mirror = path.join(base, 'mirror');
+  const data = Buffer.concat([
+    entry('.codex/sessions/auth.jsonl', '{"secret":1}\n'),
+    entry('.claude/projects/x/auth-cache.jsonl', '{"secret":2}\n'),
+    entry(normalCodex, '{"type":"session_meta"}\n'),
+    entry(normalClaude, '{"type":"assistant"}\n'),
+    END,
+  ]);
+  fs.writeFileSync(tar, data);
+  const res = await remote.sync({ host: 'box', dir: mirror, ssh: standIn(base, `cat '${tar}'`) });
+  assert.equal(res.files, 2);
+  assert.deepEqual(tree(mirror), [normalClaude, normalCodex].sort());
+});

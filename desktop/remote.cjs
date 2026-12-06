@@ -38,7 +38,7 @@ const SUFFIXES = [...new Set(ALLOW.flatMap((entry) => entry.suffixes))];
 
 // Never copied, wherever they sit: login files by name, and any name that looks like a key or a token.
 const DENY_NAMES = ['.credentials.json', 'auth.json', 'oauth_creds.json', 'google_accounts.json', 'secrets.json', 'session.json', '.claude.json'];
-const DENY_PARTS = ['oauth', 'token', 'secret', 'credential', 'keychain', '.env', '.pem', '.key', 'id_rsa', 'id_ed25519'];
+const DENY_PARTS = ['auth', 'oauth', 'token', 'secret', 'credential', 'keychain', '.env', '.pem', '.key', 'id_rsa', 'id_ed25519'];
 function denied(name) {
   const lower = String(name).toLowerCase();
   // A Mac's tar adds a "._name" file for a file's extended attributes, which is not a log.
