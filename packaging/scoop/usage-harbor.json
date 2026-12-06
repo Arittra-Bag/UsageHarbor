@@ -1,0 +1,34 @@
+{
+  "version": "0.0.0",
+  "description": "Local usage reports and limits",
+  "homepage": "https://github.com/Arittra-Bag/UsageHarbor",
+  "license": "MIT",
+  "architecture": {
+    "64bit": {
+      "url": "https://github.com/Arittra-Bag/UsageHarbor/releases/download/v0.0.0/UsageHarbor-0.0.0-Windows-x64.exe#/setup.exe",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+    },
+    "arm64": {
+      "url": "https://github.com/Arittra-Bag/UsageHarbor/releases/download/v0.0.0/UsageHarbor-0.0.0-Windows-arm64.exe#/setup.exe",
+      "hash": "0000000000000000000000000000000000000000000000000000000000000000"
+    }
+  },
+  "installer": {
+    "script": [
+      "Expand-7zipArchive \"$dir\\setup.exe\" \"$dir\\outer\"",
+      "$payload = @(Get-ChildItem -LiteralPath \"$dir\\outer\" -Filter \"app-*.7z\" -File -Recurse)",
+      "if ($payload.Count -ne 1) { throw \"Expected one embedded app archive\" }",
+      "Expand-7zipArchive $payload[0].FullName \"$dir\"",
+      "if (!(Test-Path -LiteralPath \"$dir\\Usage Harbor.exe\")) { throw \"Usage Harbor executable is missing\" }"
+    ]
+  },
+  "uninstaller": {
+    "script": "Remove-Item -LiteralPath \"$dir\\setup.exe\" -Force"
+  },
+  "shortcuts": [
+    [
+      "Usage Harbor.exe",
+      "Usage Harbor"
+    ]
+  ]
+}

@@ -160,7 +160,8 @@ function refocus(key, fallback) {
 // no browser download and no system prompt. Finder will not replace an app that is still running, so the Mac download
 // note says to quit from the menu bar first. The install script is the other way to update. On Linux it runs sudo
 // apt-get, which can ask for a password, so only macOS and Windows say "No prompt".
-function updateWords({ version: next, restart, error }, platform) {
+function updateWords({ version: next, restart, error, scoop, scoopCommand }, platform) {
+  if (scoop) return { text: `Usage Harbor ${next} is out.`, note: `Update with ${scoopCommand}`, command: scoopCommand };
   const mac = /Mac/.test(platform);
   const windows = /Win/.test(platform);
   let about = "";
@@ -258,7 +259,7 @@ function render() {
     text("update-text", words.text);
     // With this system's installer known, the button downloads it and the notes sit beside it. Without, it opens the notes.
     text("open-release", state.update.download ? `Download ${next}` : "See what is new");
-    get("open-release").hidden = restart;
+    get("open-release").hidden = restart || state.update.scoop;
     get("open-release-notes").hidden = !state.update.download;
     const install = get("install-update");
     install.hidden = !restart;
