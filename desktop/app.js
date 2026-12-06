@@ -1963,6 +1963,8 @@ function renderGeneral(settings) {
   get("tray-title").checked = !!settings.trayTitle;
   const trayMode = settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off");
   for (const radio of document.querySelectorAll("[name=tray-title-mode]")) radio.checked = radio.value === trayMode;
+  get("digest-auto").checked = settings.digestAuto === true;
+  text("digest-folder-path", settings.digestError || (settings.digestAuto ? tilde(settings.digestFolder) : "Off by default."));
   const syncDir = settings.syncFolder;
   text("sync-folder-path", syncDir ? tilde(syncDir) : "Not configured.");
   get("sync-now").hidden = get("sync-clear").hidden = !syncDir;
@@ -2580,6 +2582,12 @@ async function openExportSheet() {
   }
 }
 get("export-summary-btn").addEventListener("click", () => void openExportSheet());
+get("settings-export-weekly").addEventListener("click", event => void act(event.currentTarget, async () => {
+  const file = await harbor.exportWeeklyDigest();
+  if (file) say(`Saved weekly digest to ${tilde(file)}.`);
+}));
+get("digest-auto").addEventListener("change", event => void act(null, () => harbor.setDigestAuto(event.target.checked)));
+get("digest-default").addEventListener("click", event => void act(event.currentTarget, () => harbor.setDigestAuto(false)));
 get("settings-export-summary").addEventListener("click", () => void openExportSheet());
 get("export-copy-md").addEventListener("click", event => {
   const button = event.currentTarget;

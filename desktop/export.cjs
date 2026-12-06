@@ -106,4 +106,59 @@ function formatMarkdownSummary(report) {
   return lines.join("\n");
 }
 
-module.exports = { buildSummary, formatMarkdownSummary, formatJsonSummary };
+function lastWeek(now) {
+  const end = new Date(now);
+  end.setDate(end.getDate() - (end.getDay() || 7));
+  const start = new Date(end);
+  start.setDate(start.getDate() - 6);
+  return { start, end };
+}
+
+function weeklyDigestFilename(now = new Date(), html = false) {
+  const { end } = lastWeek(now);
+  const date = new Date(Date.UTC(end.getFullYear(), end.getMonth(), end.getDate()));
+  date.setUTCDate(date.getUTCDate() + 4 - (date.getUTCDay() || 7));
+  const year = date.getUTCFullYear();
+  const week = Math.ceil(((date - new Date(Date.UTC(year, 0, 1))) / 86400000 + 1) / 7);
+  return `usage-harbor-weekly-digest-${year}-W${String(week).padStart(2, "0")}.${html ? "html" : "md"}`;
+}
+
+// shortcut: raw output omits the subtotal caveat, use the finalizer for every file export.
+function weeklyDigest(db, { now = new Date(), html = false } = {}) {
+  const query = require("./query.cjs");
+  const day = date => `${date.getFullYear()}-${String(date.getMonth() + 1).padStart(2, "0")}-${String(date.getDate()).padStart(2, "0")}`;
+  const { start, end } = lastWeek(now);
+  const since = day(start), until = day(end);
+  const rows = query.daily(db, { since, until });
+  const total = { input: 0, cached: 0, output: 0, cost: 0, unpriced: 0 };
+  for (const row of rows) {
+    for (const field of ["input", "cached", "output", "unpriced"]) {
+      const value = total[field] + row[field];
+      if (!Number.isSafeInteger(value)) throw new Error("Digest count exceeds the safe integer range.");
+      total[field] = value;
+    }
+    total.cost += row.cost ?? 0;
+    if (!Number.isFinite(total.cost)) throw new Error("Digest cost exceeds the finite range.");
+  }
+  const lines = [`Usage Harbor weekly digest (${since} to ${until})`, `Input tokens: ${total.input}`,
+    `Cached tokens: ${total.cached}`, `Output tokens: ${total.output}`,
+    `Priced cost at API rates (USD): ${money(total.cost)}`, `Unpriced calls: ${total.unpriced}`];
+  if (html) {
+    const items = lines.slice(1).map(line => `<li>${line}</li>`).join("");
+    return `<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>${lines[0]}</title></head><body><h1>${lines[0]}</h1><ul>${items}</ul></body></html>\n`;
+  }
+  const items = lines.slice(1).map(line => `- ${line}`).join("\n");
+  return `# ${lines[0]}\n\n${items}\n`;
+}
+
+function finalizeWeeklyDigest(text, { html = false } = {}) {
+  const note = "Token counts are known subtotals and may omit unreported counts.";
+  if (!html) return `${text}\n${note}\n`;
+  const closing = "</body></html>\n";
+  if (!text.startsWith('<!doctype html>\n<html lang="en"><head><meta charset="utf-8"><title>')
+      || !text.includes("</title></head><body><h1>") || !text.includes("</h1><ul>")
+      || !text.endsWith(`</ul>${closing}`)) throw new Error("Invalid digest HTML.");
+  return `${text.slice(0, -closing.length)}<p>${note}</p>${closing}`;
+}
+
+module.exports = { buildSummary, formatMarkdownSummary, formatJsonSummary, weeklyDigest, finalizeWeeklyDigest, weeklyDigestFilename };

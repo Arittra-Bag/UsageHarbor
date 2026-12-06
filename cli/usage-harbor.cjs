@@ -2,6 +2,8 @@
 "use strict";
 const { homedir } = require("node:os");
 const { join } = require("node:path");
+const { writeFileSync } = require("node:fs");
+const { weeklyDigest, finalizeWeeklyDigest, weeklyDigestFilename } = require("../desktop/export.cjs");
 const query = require("../desktop/query.cjs");
 const { SOURCES, LIMIT_SOURCES } = require("../desktop/sources.cjs");
 const { money } = require("../desktop/money.cjs");
@@ -33,6 +35,7 @@ function dataDirectory() {
 function main(args) {
   const commands = { daily: query.daily, monthly: query.monthly, session: query.sessions, limits: query.limits };
   const command = args.shift();
+  if (command === "digest") return digest(args);
   if (!Object.hasOwn(commands, command)) throw new TypeError("Unknown command.");
   const { options, seen } = parseOptions(args);
   const db = query.open(dataDirectory());
@@ -51,6 +54,17 @@ function main(args) {
       const widths = keys.map((_, i) => cells.reduce((width, row) => Math.max(width, row[i].length), 0));
       console.log(cells.map(row => row.map((cell, i) => cell.padEnd(widths[i])).join("  ").trimEnd()).join("\n"));
     }
+  } finally { db.close(); }
+}
+function digest(args) {
+  if (!args.includes("--week") || args.some(arg => !["--week", "--html"].includes(arg)) || new Set(args).size !== args.length) throw new TypeError("Invalid arguments.");
+  const db = query.open(dataDirectory());
+  try {
+    const html = args.includes("--html");
+    const now = new Date();
+    const file = weeklyDigestFilename(now, html);
+    writeFileSync(file, finalizeWeeklyDigest(weeklyDigest(db, { now, html }), { html }), { encoding: "utf8", flag: "wx" });
+    console.log(`Saved ${file}.`);
   } finally { db.close(); }
 }
 function localDay(at) {

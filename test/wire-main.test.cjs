@@ -255,6 +255,8 @@ test("the main process wiring", async t => {
   const paths = {};
   // The folder the Add folder dialog answers with.
   let picked = null;
+  let saveResult = { canceled: true };
+  let saveOptions;
   const webContents = { send() {}, setWindowOpenHandler() {}, on() {}, session: { setPermissionRequestHandler() {} } };
   const electron = {
     app: { setPath: (name, value) => { paths[name] = value; }, getPath: name => paths[name] ?? root, isPackaged: false,
@@ -269,7 +271,8 @@ test("the main process wiring", async t => {
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on() {} },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); },
-      showOpenDialog: async () => ({ canceled: false, filePaths: [picked] }) },
+      showOpenDialog: async () => ({ canceled: false, filePaths: [picked] }),
+      showSaveDialog: async (_window, options) => { saveOptions = options; return saveResult; } },
     shell: { openExternal: async url => { opened.push(url); } },
   };
   const reading = () => ({ origin: "codex-check", observedAt: new Date().toISOString(), planType: "pro", credits: null,
@@ -667,6 +670,26 @@ test("the main process wiring", async t => {
     const rows = db.prepare("SELECT is_default AS isDefault, value FROM seat_limits WHERE source = 'claude' AND seat = ?").all(hash("org-named"));
     db.close();
     assert.deepEqual(rows.map(row => [row.isDefault, JSON.parse(row.value).windows[0].usedPercent]), [[1, 41]]);
+  });
+
+  await t.test("weekly digest save handles cancellation, formats, overwrite confirmation and errors", async () => {
+    const file = join(root, "digest.html");
+    writeFileSync(file, "existing");
+    saveResult = { canceled: true, filePath: file };
+    assert.equal(await call("export-weekly-digest"), null);
+    assert.equal(readFileSync(file, "utf8"), "existing");
+    assert.deepEqual(saveOptions.properties, ["showOverwriteConfirmation"]);
+    assert.deepEqual(saveOptions.filters.map(filter => filter.extensions[0]), ["md", "html"]);
+
+    saveResult = { canceled: false, filePath: file };
+    assert.equal(await call("export-weekly-digest"), file);
+    assert.match(readFileSync(file, "utf8"), /^<!doctype html>/);
+    const markdown = join(root, "digest.md");
+    saveResult = { canceled: false, filePath: markdown };
+    assert.equal(await call("export-weekly-digest"), markdown);
+    assert.match(readFileSync(markdown, "utf8"), /^# Usage Harbor weekly digest/);
+    saveResult = { canceled: false, filePath: root };
+    await assert.rejects(call("export-weekly-digest"));
   });
 
   await t.test("v2.3 wiring: pricedBy reprice, check-updates-now, trayTitleMode and export-summary", { timeout: 10000 }, async () => {
