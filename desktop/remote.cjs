@@ -241,6 +241,7 @@ async function extract(stream, dir) {
 const SAY = {
   changedKey: 'The server\'s host key changed since this computer last connected. Usage Harbor will not connect until you find out why.',
   newKey: 'This computer does not trust the server\'s host key yet. Connect once in a terminal first, then sync again.',
+  newKeyTest: 'This computer does not trust the server\'s host key yet. Connect once in a terminal first, then press Test connection again.',
   login: 'The server refused the login. Usage Harbor needs key based SSH that never asks for a password. Choose the key file you use with ssh -i. If it works in your terminal but not here, your ssh agent is set only in your shell, so add IdentityAgent for this host to ~/.ssh/config.',
   timeout: 'The server did not answer in time.',
   noHost: 'No server with that name was found.',
@@ -251,10 +252,11 @@ const SAY = {
   port: 'A port needs a Host entry with Port in ~/.ssh/config. Add one and type its name.',
 };
 
-function explain(stderr, code) {
+// test is true for Test connection, so the words say what to press next there.
+function explain(stderr, code, test = false) {
   const said = String(stderr);
   if (/host identification has changed/i.test(said)) return SAY.changedKey;
-  if (/host key verification failed|no matching host key/i.test(said)) return SAY.newKey;
+  if (/host key verification failed|no matching host key/i.test(said)) return test ? SAY.newKeyTest : SAY.newKey;
   if (/permission denied|too many authentication failures/i.test(said)) return SAY.login;
   if (/timed out|timeout/i.test(said)) return SAY.timeout;
   if (/could not resolve hostname|name or service not known/i.test(said)) return SAY.noHost;
@@ -265,7 +267,7 @@ function explain(stderr, code) {
   const lines = said.trim().split(/\r?\n/).filter(Boolean);
   const last = lines.filter((line) => !/load key|identity file|private key|permissions 0?\d+ for|^@+$/i.test(line)).at(-1);
   if (!last && lines.length) return SAY.login;
-  return `The sync failed${last ? `: ${last.slice(0, 200)}` : ` (ssh ended with code ${code}).`}`;
+  return `The ${test ? 'test' : 'sync'} failed${last ? `: ${last.slice(0, 200)}` : ` (ssh ended with code ${code}).`}`;
 }
 
 // A path as one shell word, for a command the person copies into a terminal. On Windows the backslashes stay bare and
@@ -280,14 +282,14 @@ const word = (value, platform) => (platform === 'win32'
 function steps(message, { host, key, row = false, platform = process.platform }) {
   const keyArgs = key ? `-i ${word(key, platform)} ` : '';
   const again = { text: row ? 'Press Sync now.' : 'Press Test connection again.' };
-  const kind = Object.keys(SAY).find((name) => SAY[name] === message) ?? (/^The sync failed: .*\b(find|tar)\b/.test(message) ? 'tools' : null);
+  const kind = Object.keys(SAY).find((name) => SAY[name] === message) ?? (/^The (sync|test) failed: .*\b(find|tar)\b/.test(message) ? 'tools' : null);
   switch (kind) {
     case 'login': return [
       { text: 'In a terminal, run this. It must finish without asking for a password.', command: `ssh ${keyArgs}${host} true` },
       { text: platform === 'darwin' ? 'If it asks for a passphrase, add the key to your agent, which keeps it in your keychain.' : 'If it asks for a passphrase, add the key to your agent.',
         command: `ssh-add ${platform === 'darwin' ? '--apple-use-keychain ' : ''}${key ? word(key, platform) : ''}`.trimEnd() },
       { text: row ? 'Remove this server, then add it again with that key file.' : 'Choose that key file here and press Test connection again.' }];
-    case 'newKey': return [
+    case 'newKey': case 'newKeyTest': return [
       { text: 'Run this once in a terminal. Check the fingerprint it shows with the server\'s owner, then answer yes.', command: `ssh ${host}` }, again];
     case 'changedKey': return [
       { text: 'Do not connect yet. A changed host key can mean the server was rebuilt, or that someone is in the middle of the connection.' },
@@ -368,7 +370,7 @@ function probe({ host, key, ssh = systemSsh(), signal, limit = 30000 }) {
     child.on('close', (code) => {
       clearTimeout(timer);
       if (code === 0) resolve();
-      else reject(new Error(timedOut ? SAY.timeout : explain(stderr, code)));
+      else reject(new Error(timedOut ? SAY.timeout : explain(stderr, code, true)));
     });
   });
 }

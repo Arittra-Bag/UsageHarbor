@@ -453,7 +453,16 @@ test('the connection test logs in with the sync\'s options and the key, runs a h
   process.env.FAKE_SSH_FAIL = 'me@box: Permission denied (publickey).';
   await assert.rejects(remote.probe({ host: 'me@box', key, ssh }), /refused the login/);
   delete process.env.FAKE_SSH_FAIL;
-  await assert.rejects(remote.probe({ host: 'box', ssh: standIn(base, "echo \"tar: unrecognized option '--null'\" >&2\nexit 1") }), /The sync failed: tar: unrecognized option/);
+  const tools = await remote.probe({ host: 'box', ssh: standIn(base, "echo \"tar: unrecognized option '--null'\" >&2\nexit 1") }).catch((error) => error.message);
+  assert.match(tools, /^The test failed: tar: unrecognized option/);
+  assert.match(remote.steps(tools, { host: 'box' })[1].text, /GNU tar and findutils/);
+  // A host key not trusted yet, from Test connection, also says to test again, with the same steps a sync gets.
+  process.env.FAKE_SSH_FAIL = 'Host key verification failed.';
+  const newKey = await remote.probe({ host: 'box', ssh }).catch((error) => error.message);
+  delete process.env.FAKE_SSH_FAIL;
+  assert.match(newKey, /Connect once in a terminal first, then press Test connection again\.$/);
+  assert.deepEqual(remote.steps(newKey, { host: 'box' }).map((step) => step.command ?? step.text), ['ssh box', 'Press Test connection again.']);
+  assert.match(remote.explain('Host key verification failed.', 255), /then sync again\.$/);
   // From Test connection it says to test again, and its steps are the ones a sync gets.
   const noSsh = await remote.probe({ host: 'box', ssh: path.join(base, 'no-such-ssh') }).catch((error) => error.message);
   assert.match(noSsh, /^ssh was not found on this computer\. Install OpenSSH, then press Test connection again\.$/);
