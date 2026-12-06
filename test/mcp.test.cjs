@@ -153,13 +153,15 @@ test("shares the CLI data directory and provider map", t => {
   const ledger = openLedger(join(dir, "usage.sqlite"));
   ledger.setLimit("codex", { at: new Date().toISOString(), windows: [{ name: "5 hour", windowMinutes: 300, usedPercent: 40, resetsAt: new Date(Date.now() + 3600000).toISOString() }] });
   ledger.close();
-  const script = `const cli = require("./cli/usage-harbor.cjs"); cli.dataDirectory = () => process.env.TEST_DATA; delete require("./desktop/sources.cjs").LIMIT_SOURCES.codex; require("./cli/mcp.cjs").serve();`;
+  const script = `const cli = require("./cli/usage-harbor.cjs"); cli.dataDirectory = () => process.env.TEST_DATA;
+    const query = require("./desktop/query.cjs"), limits = query.limits, map = require("./desktop/sources.cjs").LIMIT_SOURCES;
+    query.limits = (...args) => { const rows = limits(...args); Object.defineProperty(map, "synthetic", { value: "synthetic-source" }); Object.setPrototypeOf(map, { inherited: "inherited-source" }); return [...rows, { provider: "synthetic" }, { provider: "inherited" }]; };
+    require("./cli/mcp.cjs").serve();`;
   const call = request(2, "tools/call", { name: "limits", arguments: {} });
   const result = spawnSync(process.execPath, ["-e", script], { cwd: join(__dirname, ".."), input: [initialize, initialized, call].map(JSON.stringify).join("\n") + "\n", encoding: "utf8", env: { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, TEST_DATA: dir, USAGE_HARBOR_DATA: join(dir, "missing"), NODE_NO_WARNINGS: "1" } });
   assert.equal(result.status, 0, result.stderr);
   const rows = JSON.parse(JSON.parse(result.stdout.trim().split("\n")[1]).result.content[0].text);
-  assert.ok(rows.length);
-  assert.equal(rows[0].provider, null);
+  assert.deepEqual(rows.map(row => row.provider), ["codex", "synthetic", null]);
 });
 
 test("reports stored costs after a saved price override and reprice", t => {
