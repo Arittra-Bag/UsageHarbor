@@ -16,6 +16,16 @@ test("no native disclosure remains", () => {
   assert.doesNotMatch(js, /el\("(details|summary)"/);
 });
 
+// The house wrapper draws the chevron clear of the border. A bare select gets the system's arrow on the edge.
+test("every dropdown sits in the select wrapper", () => {
+  const selects = [...html.matchAll(/<select\b[\s\S]*?<\/select>/g)];
+  assert.ok(selects.length >= 3);
+  for (const { 0: whole, index } of selects) {
+    assert.match(html.slice(0, index), /<span class="(?:[^"]*\s)?select(?:\s[^"]*)?">\s*$/, whole);
+    assert.match(html.slice(index + whole.length), /^\s*<\/span>/, whole);
+  }
+});
+
 test("every on and off setting is a switch", () => {
   const boxes = [...html.matchAll(/<input type="checkbox"[^>]*>/g)].map(m => m[0]);
   assert.ok(boxes.length >= 6);

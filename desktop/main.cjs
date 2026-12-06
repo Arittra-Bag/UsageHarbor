@@ -168,7 +168,7 @@ function readSettings() {
     if (!["auto", "15min", "hour"].includes(saved.codexCheckEvery)) saved.codexCheckEvery = "auto";
     // A server entry is used only when its host passes the check and its folder name is the one made from that host.
     const servers = (Array.isArray(saved.servers) ? saved.servers : []).filter(server => {
-      try { return server.id === remote.hostId(remote.checkHost(server.host)); } catch { return false; }
+      try { return server.id === remote.hostId(remote.checkHost(server.host)) && (server.key === undefined || typeof server.key === "string"); } catch { return false; }
     });
     const runOutWarning = RUN_OUT_WARNINGS.includes(saved.runOutWarning) ? saved.runOutWarning
       : saved.runOutWarning === undefined && saved.runOutAlert === false ? "off" : "auto";
@@ -475,7 +475,7 @@ function syncServer(id) {
   const started = Date.now();
   const dir = join(remoteDir(), id);
   // A mirror that is gone is filled again from the start.
-  const run = remote.sync({ host: server.host, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal }).then(result => {
+  const run = remote.sync({ host: server.host, key: server.key, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal }).then(result => {
     const found = remote.extraRoots(remoteDir(), [server]).length > 0;
     return { syncedAt: started, files: result.files, error: found ? null
       : "Nothing was found on the server. Usage Harbor looks for the logs of Claude Code, Codex, Gemini CLI and the other tools named in the README, in that login's home folder." };
@@ -1023,6 +1023,7 @@ function serversView(since, until) {
   return settings.servers.map(server => {
     const total = totals.find(row => row.account === remote.labelOf(server));
     return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null,
+      steps: server.error ? remote.steps(server.error, { host: server.host, key: server.key, row: true }) : null,
       files: server.files ?? 0, syncing: syncing.has(server.id), cost: total?.cost ?? 0, calls: total?.calls ?? 0 };
   });
 }
@@ -1437,16 +1438,35 @@ async function initialize() {
     readAccounts();
     notify();
   });
-  // The host is checked here, where the window's text arrives, and again where the ssh arguments are built.
-  handler("add-server", value => {
+  // Only the path comes back. The key file itself is never opened.
+  handler("choose-key-file", async () => {
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: "Choose the key file", defaultPath: app.getPath("home"), properties: ["openFile", "showHiddenFiles"],
+    });
+    return canceled || !filePaths?.[0] ? null : filePaths[0];
+  });
+  // The host and key are checked here, where the window's text arrives, and again where the ssh arguments are built.
+  // The server is saved only after a test login works. A failed test saves nothing and comes back with its steps.
+  handler("add-server", async (value, keyValue) => {
     const host = remote.checkHost(typeof value === "string" ? value.trim() : "");
-    if (settings.servers.some(server => server.host === host)) throw new Error("That server is already added.");
-    // A run from before a removal would save its sync time onto the new entry, and later syncs would skip what it deleted.
-    if (syncing.has(remote.hostId(host))) throw new Error("That server is still finishing its last sync. Try again in a minute.");
-    if (settings.servers.length >= 20) throw new Error("Remove a server before you add another.");
-    // The host is the name its calls are grouped under, as a folder's name is.
-    if (settings.extraFolders.some(folder => folder.label.toLowerCase() === host.toLowerCase())) throw new Error("A folder already has that name. Use another ssh alias.");
-    const server = { id: remote.hostId(host), host, syncedAt: null, lastAt: null, error: null, files: 0 };
+    const key = remote.checkKey(keyValue);
+    const free = () => {
+      if (settings.servers.some(server => server.host === host)) throw new Error("That server is already added.");
+      // A run from before a removal would save its sync time onto the new entry, and later syncs would skip what it deleted.
+      if (syncing.has(remote.hostId(host))) throw new Error("That server is still finishing its last sync. Try again in a minute.");
+      if (settings.servers.length >= 20) throw new Error("Remove a server before you add another.");
+      // The host is the name its calls are grouped under, as a folder's name is.
+      if (settings.extraFolders.some(folder => folder.label.toLowerCase() === host.toLowerCase())) throw new Error("A folder already has that name. Use another ssh alias.");
+    };
+    free();
+    try {
+      await remote.probe({ host, key, signal: quitting.signal });
+    } catch (error) {
+      return { error: error.message, steps: remote.steps(error.message, { host, key }) };
+    }
+    // Another test of the same host may have finished first.
+    free();
+    const server = { id: remote.hostId(host), host, ...(key ? { key } : {}), syncedAt: null, lastAt: null, error: null, files: 0 };
     saveSettings({ servers: [...settings.servers, server] });
     void syncServer(server.id);
     return { id: server.id, host };
