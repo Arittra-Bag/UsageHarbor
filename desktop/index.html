@@ -368,9 +368,20 @@
               <p class="note">Tools you run on a server over SSH. Usage Harbor runs your own ssh, copies only the tools' usage logs to this computer and reads them here. It needs key based SSH that already works in a terminal, and never asks for a password or copies a login file. The copied logs stay in Usage Harbor's folder until you remove the server.</p></div>
             <form id="server-form" class="row-form" autocomplete="off">
               <label class="field">SSH host<input id="server-host" required maxlength="253" placeholder="myserver or user@host" spellcheck="false" autocapitalize="off"></label>
-              <button type="submit" class="btn" id="server-add">Add a server</button>
+              <div class="field" role="group" aria-labelledby="server-key-title"><span id="server-key-title">Key file <span class="optional">Optional</span></span>
+                <span class="key-pick"><button type="button" class="btn" id="server-key" aria-describedby="server-key-name">Choose…</button>
+                  <span class="note" id="server-key-name">None chosen</span>
+                  <button type="button" class="btn small" id="server-key-clear" aria-label="Clear the key file" hidden>Clear</button></span></div>
+              <button type="submit" class="btn primary" id="server-add" disabled>Test connection</button>
             </form>
             <p class="toast error" id="server-error" role="alert"></p>
+            <ol class="steps" id="server-steps" hidden></ol>
+            <div><button type="button" class="btn small collapse-btn" id="server-setup-toggle" aria-expanded="false" aria-controls="server-setup">Show setup steps</button></div>
+            <ol class="steps" id="server-setup" hidden>
+              <li>In a terminal, run <code>ssh -i &lt;key file&gt; &lt;host&gt; true</code>, or <code>ssh &lt;host&gt; true</code> without a key file. It must finish without asking for a password.</li>
+              <li>If it asks for a passphrase, add the key to your agent with <code>ssh-add &lt;key file&gt;</code>. On a Mac, use <code>ssh-add --apple-use-keychain &lt;key file&gt;</code>.</li>
+              <li>Choose that key file here and press Test connection.</li>
+            </ol>
             <ul class="list" id="servers"></ul>
           </section>
 

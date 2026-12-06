@@ -95,12 +95,28 @@ function remoteCommand(minutes) {
   return `sh -c 'find ${ALLOW.map((entry) => entry.dir).join(' ')} -type f \\( ${names} \\) ${skip}${newer} -print0 2>/dev/null | tar -cf - --null -T -'`;
 }
 
-// BatchMode means ssh never asks for a password, a passphrase or a host key. "--" ends the options, so the host can
-// never be read as one. Forwardings from the person's ssh config are left out, as a sync needs none.
-function sshArgs(host, minutes) {
-  return ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
-    '-o', 'ClearAllForwardings=yes', '--', checkHost(host), remoteCommand(minutes)];
+// A key file the person chose: an absolute path to a plain file that exists. Only its path is checked, the key is never
+// read. Nothing in the message names the path, so it never reaches a log.
+function checkKey(value) {
+  if (value == null || value === '') return null;
+  const bad = () => { throw new Error('Choose the key file again. It must be a file that exists on this computer.'); };
+  if (typeof value !== 'string' || value.length > 4096 || value.startsWith('-') || value.includes('\0') || !path.isAbsolute(value)) bad();
+  try { if (!fs.statSync(value).isFile()) bad(); } catch { bad(); }
+  return value;
 }
+
+// BatchMode means ssh never asks for a password, a passphrase or a host key. "--" ends the options, so the host can
+// never be read as one. Forwardings from the person's ssh config are left out, as a sync needs none. A chosen key goes
+// in as its own argument, and IdentitiesOnly keeps ssh to that key.
+function sshArgs(host, minutes, key) {
+  const file = checkKey(key);
+  return ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
+    '-o', 'ClearAllForwardings=yes', ...(file ? ['-i', file, '-o', 'IdentitiesOnly=yes'] : []), '--', checkHost(host), remoteCommand(minutes)];
+}
+
+// The connection test: logs in and checks that tar and find take the options a sync uses. It prints nothing and
+// writes nothing. A BusyBox tar fails here, before the server is saved.
+const PROBE = "sh -c 'tar -cf - --null -T /dev/null >/dev/null && find . -maxdepth 0 -type f -print0 >/dev/null'";
 
 const BAD_ARCHIVE = 'The server sent something that is not a file archive. A message printed by its shell profile can cause this.';
 
@@ -218,20 +234,63 @@ async function extract(stream, dir) {
   return result;
 }
 
-// ssh's own words for why it could not connect, as a plain sentence for the server's row.
+// ssh's own words for why it could not connect, as a plain sentence for the server's row. Each sentence is fixed, so
+// steps() can tell which failure it was.
+const SAY = {
+  changedKey: 'The server\'s host key changed since this computer last connected. Usage Harbor will not connect until you find out why.',
+  newKey: 'This computer does not trust the server\'s host key yet. Connect once in a terminal first, then sync again.',
+  login: 'The server refused the login. Usage Harbor needs key based SSH that never asks for a password. Choose the key file you use with ssh -i. If it works in your terminal but not here, your ssh agent is set only in your shell, so add IdentityAgent for this host to ~/.ssh/config.',
+  timeout: 'The server did not answer in time.',
+  noHost: 'No server with that name was found.',
+  refused: 'The server refused the connection.',
+  noRoute: 'The server could not be reached from this network.',
+  noSsh: 'ssh was not found on this computer. Install OpenSSH, then sync again.',
+};
+
 function explain(stderr, code) {
   const said = String(stderr);
-  if (/host key verification failed|host identification has changed|no matching host key/i.test(said)) {
-    return 'This computer does not trust the server\'s host key yet. Connect once in a terminal first, then sync again.';
-  }
-  if (/permission denied|too many authentication failures/i.test(said)) {
-    return 'The server refused the login. Usage Harbor needs key based SSH that works in a terminal with only the name you typed, and never asks for a password. A key you pass with ssh -i needs a Host entry with IdentityFile in ~/.ssh/config. If it works in your terminal but not here, your ssh agent is set only in your shell, so add IdentityAgent for this host to ~/.ssh/config.';
-  }
-  if (/timed out|timeout/i.test(said)) return 'The server did not answer in time.';
-  if (/could not resolve hostname|name or service not known/i.test(said)) return 'No server with that name was found.';
-  if (/connection refused/i.test(said)) return 'The server refused the connection.';
+  if (/host identification has changed/i.test(said)) return SAY.changedKey;
+  if (/host key verification failed|no matching host key/i.test(said)) return SAY.newKey;
+  if (/permission denied|too many authentication failures/i.test(said)) return SAY.login;
+  if (/timed out|timeout/i.test(said)) return SAY.timeout;
+  if (/could not resolve hostname|name or service not known/i.test(said)) return SAY.noHost;
+  if (/connection refused/i.test(said)) return SAY.refused;
+  if (/no route to host|network is unreachable/i.test(said)) return SAY.noRoute;
   const last = said.trim().split(/\r?\n/).filter(Boolean).at(-1);
   return `The sync failed${last ? `: ${last.slice(0, 200)}` : ` (ssh ended with code ${code}).`}`;
+}
+
+// A path as one shell word, for a command the person copies into a terminal.
+// shortcut: POSIX quoting, which PowerShell reads the same unless the path holds a quote, fix when someone has one.
+const word = (value) => (/^[\w@%+=:,./~-]+$/.test(value) ? value : `'${value.replace(/'/g, "'\\''")}'`);
+
+// Numbered steps for a failure, built only from the host typed and the key chosen. Each is { text, command }.
+// A message this module did not write gets none. row is a saved server's row, which retries with Sync now.
+function steps(message, { host, key, row = false, platform = process.platform }) {
+  const keyArgs = key ? `-i ${word(key)} ` : '';
+  const again = { text: row ? 'Press Sync now.' : 'Press Test connection again.' };
+  const kind = Object.keys(SAY).find((name) => SAY[name] === message) ?? (/^The sync failed: .*\b(find|tar)\b/.test(message) ? 'tools' : null);
+  switch (kind) {
+    case 'login': return [
+      { text: 'In a terminal, run this. It must finish without asking for a password.', command: `ssh ${keyArgs}${host} true` },
+      { text: platform === 'darwin' ? 'If it asks for a passphrase, add the key to your agent, which keeps it in your keychain.' : 'If it asks for a passphrase, add the key to your agent.',
+        command: `ssh-add ${platform === 'darwin' ? '--apple-use-keychain ' : ''}${key ? word(key) : ''}`.trimEnd() },
+      { text: row ? 'Remove this server, then add it again with that key file.' : 'Choose that key file here and press Test connection again.' }];
+    case 'newKey': return [
+      { text: 'Run this once in a terminal. Check the fingerprint it shows with the server\'s owner, then answer yes.', command: `ssh ${host}` }, again];
+    case 'changedKey': return [
+      { text: 'Do not connect yet. A changed host key can mean the server was rebuilt, or that someone is in the middle of the connection.' },
+      { text: 'Ask the server\'s owner whether its key changed. Usage Harbor never changes your known hosts for you.' }];
+    case 'timeout': case 'noHost': case 'refused': case 'noRoute': return [
+      { text: 'Check the address, your network and your VPN.' },
+      { text: 'A server on another port needs a Host entry with Port in ~/.ssh/config. Type that entry\'s name here.' }, again];
+    case 'noSsh': return [
+      { text: platform === 'win32' ? 'Install the OpenSSH client. It is under Settings, System, Optional features.' : 'Install the OpenSSH client with your system\'s package manager.' }, again];
+    case 'tools': return [
+      { text: 'The server\'s find or tar lacks options a sync needs. A BusyBox system, such as Alpine, has this.' },
+      { text: 'Install GNU tar and findutils on the server.' }, again];
+    default: return null;
+  }
 }
 
 const SYNC_LIMIT = 15 * 60000;
@@ -245,11 +304,11 @@ const systemSsh = () => SSH.find((file) => fs.existsSync(file)) ?? SSH[0];
 
 // Copies what changed since the last good sync (a time in ms, or nothing for everything) into dir.
 // ssh is the program to run: tests pass a stand-in, the app always uses the system's ssh.
-function sync({ host, dir, since, ssh = systemSsh(), signal, now = Date.now(), limit = SYNC_LIMIT }) {
+function sync({ host, key, dir, since, ssh = systemSsh(), signal, now = Date.now(), limit = SYNC_LIMIT }) {
   // Two spare minutes cover a file written while the last sync was reading.
   const minutes = since ? Math.ceil((now - since) / 60000) + 2 : null;
   return new Promise((resolve, reject) => {
-    const child = spawn(ssh, sshArgs(host, minutes), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal });
+    const child = spawn(ssh, sshArgs(host, minutes, key), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal });
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, limit);
     // The limit counts only silence, so a long first sync that keeps sending can finish.
@@ -264,9 +323,9 @@ function sync({ host, dir, since, ssh = systemSsh(), signal, now = Date.now(), l
     const saved = extract(child.stdout, dir).catch((error) => { child.kill(); return error; });
     Promise.all([exit, saved]).then(([code, result]) => {
       clearTimeout(timer);
-      if (failed?.code === 'ENOENT') return reject(new Error('ssh was not found on this computer. Install OpenSSH, then sync again.'));
+      if (failed?.code === 'ENOENT') return reject(new Error(SAY.noSsh));
       if (failed) return reject(new Error(failed.name === 'AbortError' ? 'The sync was stopped.' : `ssh could not start: ${failed.message}`));
-      if (timedOut) return reject(new Error('The server did not answer in time.'));
+      if (timedOut) return reject(new Error(SAY.timeout));
       // 255 is ssh's own failure. tar ends with 1 when a log grew while it was read, which still leaves a good copy.
       if (code === 255) return reject(new Error(explain(stderr, code)));
       if (result instanceof Error) return reject(result);
@@ -274,6 +333,28 @@ function sync({ host, dir, since, ssh = systemSsh(), signal, now = Date.now(), l
       if (code !== 0 && (!result.ended || !result.files)) return reject(new Error(explain(stderr, code)));
       return resolve(result);
     }).catch(reject);
+  });
+}
+
+// Logs in with the same options as a sync and runs PROBE, so a server is saved only once a sync can work. Resolves
+// with nothing, or rejects with the sentence steps() reads.
+function probe({ host, key, ssh = systemSsh(), signal, limit = 30000 }) {
+  return new Promise((resolve, reject) => {
+    const child = spawn(ssh, [...sshArgs(host, null, key).slice(0, -1), PROBE], { stdio: ['ignore', 'ignore', 'pipe'], windowsHide: true, signal });
+    let timedOut = false;
+    const timer = setTimeout(() => { timedOut = true; child.kill(); }, limit);
+    let stderr = '';
+    child.stderr.on('data', (chunk) => { if (stderr.length < 8192) stderr += chunk; });
+    // A failed start also ends in close, and the first reject wins.
+    child.on('error', (error) => {
+      if (error.code === 'ENOENT') reject(new Error(SAY.noSsh));
+      else reject(new Error(error.name === 'AbortError' ? 'The test was stopped.' : `ssh could not start: ${error.message}`));
+    });
+    child.on('close', (code) => {
+      clearTimeout(timer);
+      if (code === 0) resolve();
+      else reject(new Error(timedOut ? SAY.timeout : explain(stderr, code)));
+    });
   });
 }
 
@@ -313,4 +394,4 @@ function removeMirror(remoteDir, id) {
   fs.rmSync(target, { recursive: true, force: true });
 }
 
-module.exports = { ALLOW, DENY_NAMES, DENY_PARTS, allowed, denied, checkHost, hostId, labelOf, remoteCommand, sshArgs, extract, explain, sync, extraRoots, removeMirror, localLimits, systemSsh };
+module.exports = { ALLOW, DENY_NAMES, DENY_PARTS, allowed, denied, checkHost, checkKey, hostId, labelOf, remoteCommand, sshArgs, PROBE, extract, explain, steps, sync, probe, extraRoots, removeMirror, localLimits, systemSsh };

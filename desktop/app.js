@@ -2066,6 +2066,15 @@ function folderParts(source, sources, settings) {
   return parts;
 }
 
+// Numbered steps for a failed connection, each command in a block with its own Copy button. id keeps the blocks apart.
+function stepItems(steps, id) {
+  return steps.map((step, index) => {
+    const item = el("li", null, step.text);
+    if (step.command) item.append(codeBlock(`${id}-${index + 1}`, step.command, `Copy the command in step ${index + 1}`));
+    return item;
+  });
+}
+
 // One row per server with its last sync in plain words. Redrawn only when a row's words change, so a refresh never
 // takes keyboard focus off its buttons.
 let serversKey = null;
@@ -2078,11 +2087,19 @@ function renderServers() {
   serversKey = key;
   get("servers").replaceChildren(...rows.map(server => {
     const item = el("li");
+    // Focus lands here once a test passes and the row appears.
+    item.tabIndex = -1;
+    item.dataset.key = "server:" + server.id;
     const body = el("div", "body");
     const title = el("p", null, server.host);
     title.append(el("span", server.chip === "Problem" ? "chip stop" : server.chip === "Synced" ? "chip" : "chip off", server.chip));
     body.append(title, el("p", null, server.line));
     if (server.error) body.append(el("p", "error", server.error));
+    if (server.steps) {
+      const list = el("ol", "steps");
+      list.append(...stepItems(server.steps, "server-step-" + server.id));
+      body.append(list);
+    }
     const actions = el("span", "actions");
     const sync = el("button", "btn small", "Sync now");
     sync.type = "button";
@@ -2494,22 +2511,68 @@ get("folder-form").addEventListener("submit", async event => {
     button.disabled = false;
   }
 });
-get("server-form").addEventListener("submit", async event => {
-  event.preventDefault();
-  const button = event.submitter;
-  const host = get("server-host").value.trim();
-  text("server-error", "");
-  button.disabled = true;
+// The key file chosen for the next test. Only its name shows, the path goes back to main with the test.
+let serverKey = null;
+function showServerKey(key) {
+  serverKey = key;
+  text("server-key-name", key ? key.split(/[\\/]/).pop() : "None chosen");
+  get("server-key-clear").hidden = !key;
+}
+function showServerSteps(steps) {
+  get("server-steps").replaceChildren(...stepItems(steps ?? [], "server-step"));
+  get("server-steps").hidden = !steps?.length;
+}
+get("server-host").addEventListener("input", event => { get("server-add").disabled = !event.target.value.trim(); });
+get("server-key").addEventListener("click", async () => {
   try {
-    await harbor.addServer(host);
-    get("server-form").reset();
-    say(`Added ${host}. The first sync is running.`);
+    const key = await harbor.chooseKeyFile();
+    if (key) showServerKey(key);
   } catch (error) {
     text("server-error", errorText(error));
-  } finally {
-    button.disabled = false;
   }
+});
+get("server-key-clear").addEventListener("click", () => {
+  showServerKey(null);
+  get("server-key").focus();
+});
+get("server-setup-toggle").addEventListener("click", event => {
+  const open = event.currentTarget.getAttribute("aria-expanded") !== "true";
+  event.currentTarget.setAttribute("aria-expanded", String(open));
+  event.currentTarget.textContent = open ? "Hide setup steps" : "Show setup steps";
+  get("server-setup").hidden = !open;
+});
+// The server is saved only when the test passes. A failed test saves nothing and shows the steps for its failure.
+get("server-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = get("server-add");
+  const host = get("server-host").value.trim();
+  text("server-error", "");
+  showServerSteps(null);
+  button.disabled = true;
+  button.textContent = "Testing…";
+  say(`Testing the connection to ${host}…`);
+  let added = null;
+  try {
+    const result = await harbor.addServer(host, serverKey);
+    if (result.error) {
+      text("server-error", result.error);
+      showServerSteps(result.steps);
+      say("");
+    } else {
+      added = result.id;
+      get("server-form").reset();
+      showServerKey(null);
+      say(`Added ${host}. The first sync is running.`);
+    }
+  } catch (error) {
+    text("server-error", errorText(error));
+    say("");
+  }
+  button.textContent = "Test connection";
+  button.disabled = !get("server-host").value.trim();
   await refresh();
+  if (added) document.querySelector(`[data-key="server:${CSS.escape(added)}"]`)?.focus();
+  else button.focus();
 });
 get("switch-open").addEventListener("click", () => {
   switchOpen = !switchOpen;

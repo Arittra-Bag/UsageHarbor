@@ -737,11 +737,15 @@ test("the server wiring", async t => {
   };
   const runs = [];
   const syncs = [];
+  const probes = [];
+  let probeFail = null;
   const pending = list => given => new Promise((resolve, reject) => { list.push({ given, resolve, reject }); });
   const stubs = [[require.resolve("electron"), electron],
     [require.resolve("../desktop/importers/host.cjs"), { runImport: pending(runs) }],
     [require.resolve("../desktop/codex-check.cjs"), { checkCodex: async () => ({ error: "codex-missing" }) }],
-    [require.resolve("../desktop/remote.cjs"), { ...realRemote, sync: pending(syncs) }]];
+    // The connection test passes unless the test sets probeFail, the sentence ssh's failure would give.
+    [require.resolve("../desktop/remote.cjs"), { ...realRemote, sync: pending(syncs),
+      probe: async given => { probes.push(given); if (probeFail) throw new Error(probeFail); } }]];
   const main = installStubs(t, stubs, { events, savedEnv, root });
   require(main);
   while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
@@ -777,6 +781,42 @@ test("the server wiring", async t => {
     await settle();
     assert.deepEqual([saved("bad").syncedAt, saved("bad").error], [null, "The server did not answer."]);
     assert.equal((await call("state", 30)).servers.find(server => server.host === "bad").error, "The server did not answer.");
+  });
+
+  const key = join(root, "keys", "id_test");
+  put(key, "not a real key");
+
+  await t.test("a failed connection test saves nothing, starts no sync and gives the steps for that failure", async () => {
+    probeFail = realRemote.explain("me@nokey: Permission denied (publickey).", 255);
+    const before = syncs.length;
+    const result = await call("add-server", "me@nokey", key);
+    assert.equal(result.error, probeFail);
+    assert.equal(result.steps[0].command, `ssh -i ${key} me@nokey true`);
+    assert.deepEqual([saved("me@nokey"), syncs.length], [undefined, before]);
+    // A bad key path is refused before any test runs.
+    const tested = probes.length;
+    for (const bad of ["relative/key", "-oProxyCommand=x", join(root, "keys")]) await assert.rejects(call("add-server", "other", bad), /Choose the key file again/);
+    assert.equal(probes.length, tested);
+    probeFail = null;
+  });
+
+  await t.test("a passing test saves the server with its key and starts its first sync, which uses the key", async () => {
+    const result = await call("add-server", "keyed", key);
+    assert.deepEqual([probes.at(-1).host, probes.at(-1).key], ["keyed", key]);
+    assert.deepEqual([result.host, saved("keyed").key], ["keyed", key]);
+    assert.deepEqual([syncs.at(-1).given.host, syncs.at(-1).given.key], ["keyed", key]);
+    // A Problem row shows the steps for its error, with the stored key, and retries with Sync now.
+    syncs.at(-1).reject(new Error(realRemote.explain("Permission denied (publickey).", 255)));
+    await settle();
+    const row = (await call("state", 30)).servers.find(server => server.host === "keyed");
+    assert.equal(row.steps[0].command, `ssh -i ${key} keyed true`);
+    assert.match(row.steps.at(-1).text, /Remove this server/);
+    // A server added without a key is saved as before, with no key field.
+    await call("add-server", "plain");
+    assert.equal("key" in saved("plain"), false);
+    assert.equal(syncs.at(-1).given.key, undefined);
+    syncs.at(-1).resolve({ files: 0 });
+    await settle();
   });
 
   await t.test("a server removed during its sync leaves no mirror, and cannot come back until that sync ends", async () => {
