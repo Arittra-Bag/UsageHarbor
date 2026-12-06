@@ -419,9 +419,8 @@ function syncServer(id) {
   const dir = join(remoteDir(), id);
   // A mirror that is gone is filled again from the start.
   const run = remote.sync({ host: server.host, key: server.key, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal }).then(result => {
-    const found = remote.extraRoots(remoteDir(), [server]).length > 0;
-    return { syncedAt: started, files: result.files, error: found ? null
-      : "Nothing was found on the server. Usage Harbor looks for the logs of Claude Code, Codex, Gemini CLI and the other tools named in the README, in that login's home folder." };
+    // A server with no tool logs yet is connected, not broken. Its row says so in a neutral chip.
+    return { syncedAt: started, files: result.files, error: null, empty: !remote.extraRoots(remoteDir(), [server]).length };
   }, error => ({ error: error.message })).then(change => {
     syncing.delete(id);
     // Removed while it ran: what the run wrote after the removal goes too.
@@ -756,7 +755,7 @@ function serversView(since, until) {
   const totals = settings.servers.length ? ledger.accountTotals(since, until) : [];
   return settings.servers.map(server => {
     const total = totals.find(row => row.account === remote.labelOf(server));
-    return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null,
+    return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null, empty: server.empty === true,
       steps: server.error ? remote.steps(server.error, { host: server.host, key: server.key, row: true }) : null,
       files: server.files ?? 0, syncing: syncing.has(server.id), cost: total?.cost ?? 0, calls: total?.calls ?? 0 };
   });

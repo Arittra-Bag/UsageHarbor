@@ -834,6 +834,10 @@ test("the server wiring", async t => {
     assert.equal(syncs.at(-1).given.key, undefined);
     syncs.at(-1).resolve({ files: 0 });
     await settle();
+    // It answered but holds no tool logs yet: connected, not a problem.
+    const plain = (await call("state", 30)).servers.find(server => server.host === "plain");
+    assert.deepEqual([plain.error, plain.empty, plain.steps], [null, true, null]);
+    assert.equal((await call("state", 30)).servers.find(server => server.host === "box").empty, false);
   });
 
   await t.test("a server removed during its sync leaves no mirror, and cannot come back until that sync ends", async () => {

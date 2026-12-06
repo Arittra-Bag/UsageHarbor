@@ -643,3 +643,12 @@ test("Sync now shows the Syncing chip at once, before main's change notice", () 
   sync.listeners.click[0]();
   assert.deepEqual([chip.textContent, chip.className, sync.disabled], ["Syncing", "chip off", true]);
 });
+
+test("a server that answers but has no logs yet reads Connected in a neutral chip, and a real error stays Problem", () => {
+  const empty = serverRow({ lastAt: new Date().toISOString(), empty: true }).row().children[0].children;
+  assert.deepEqual([empty[0].children[0].textContent, empty[0].children[0].className, empty[2].textContent],
+    ["Connected", "chip off", "No usage logs found on this server yet."]);
+  const broken = serverRow({ lastAt: new Date().toISOString(), empty: true, error: "The server did not answer in time." }).row().children[0].children;
+  assert.deepEqual([broken[0].children[0].textContent, broken[0].children[0].className, broken[2].textContent],
+    ["Problem", "chip stop", "The server did not answer in time."]);
+});

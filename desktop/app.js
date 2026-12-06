@@ -2080,7 +2080,7 @@ function stepItems(steps, id) {
 let serversKey = null;
 function renderServers() {
   const rows = (state.servers ?? []).map(server => ({ ...server,
-    chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.lastAt ? "Synced" : "Waiting" }));
+    chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.empty ? "Connected" : server.lastAt ? "Synced" : "Waiting" }));
   const key = JSON.stringify(rows);
   if (key === serversKey) return;
   serversKey = key;
@@ -2101,6 +2101,7 @@ function renderServers() {
     }
     body.append(title, line);
     if (server.error) body.append(el("p", "error", server.error));
+    else if (server.empty) body.append(el("p", null, "No usage logs found on this server yet."));
     if (server.steps) {
       const list = el("ol", "steps");
       list.append(...stepItems(server.steps, "server-step-" + server.id));
