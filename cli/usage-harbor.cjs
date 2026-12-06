@@ -4,7 +4,7 @@ const { homedir } = require("node:os");
 const { join } = require("node:path");
 const query = require("../desktop/query.cjs");
 const { SOURCES } = require("../desktop/sources.cjs");
-const { money } = require("../desktop/export.cjs");
+const { money } = require("../desktop/money.cjs");
 
 function parseOptions(args) {
   const options = {}, seen = new Set();

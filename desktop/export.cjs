@@ -1,8 +1,6 @@
 "use strict";
 
-const dollars = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD" });
-const precise = new Intl.NumberFormat("en-US", { style: "currency", currency: "USD", maximumFractionDigits: 4 });
-const money = value => (value > 0 && value < 0.01 ? precise : dollars).format(value || 0);
+const { money } = require("./money.cjs");
 const pct = share => `${Math.round((share || 0) * 100)}%`;
 
 function buildSummary(report = {}) {
@@ -108,4 +106,4 @@ function formatMarkdownSummary(report) {
   return lines.join("\n");
 }
 
-module.exports = { buildSummary, formatMarkdownSummary, formatJsonSummary, money };
+module.exports = { buildSummary, formatMarkdownSummary, formatJsonSummary };
