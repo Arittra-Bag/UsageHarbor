@@ -44,6 +44,7 @@ function perMillion(value) {
 
 function trimEntry(entry) {
   const result = { provider: entry.litellm_provider, mode: entry.mode };
+  if (Number.isSafeInteger(entry.minCacheTokens) && entry.minCacheTokens > 0) result.minCacheTokens = entry.minCacheTokens;
   const tiers = new Map();
   // DashScope lists its long prompt tiers as ranges in tiered_pricing instead of _above_ fields.
   const ranges = (Array.isArray(entry.tiered_pricing) ? entry.tiered_pricing : []).filter((t) => Number.isFinite(t?.range?.[0]));

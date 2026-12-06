@@ -1638,6 +1638,33 @@ function otherToolCard(item) {
   return card;
 }
 
+function logAdviceCard(finding) {
+  const card = el("section", "card");
+  const title = finding.kind === "tiny-output" ? "Higher-priced model calls with tiny output" : "Low measured cache reuse";
+  const thresholds = finding.thresholds ?? { output: 32, inputPrice: 5, minimums: [1024], reuse: 0.5 };
+  const detail = finding.kind === "tiny-output"
+    ? `Output was 1 to ${count(thresholds.output)} tokens and the model input price was at least ${money(thresholds.inputPrice)} per million tokens.`
+    : `Applicable cache minimums were ${thresholds.minimums.map(count).join(", ")} input tokens excluding cache writes, with measured cache read below ${percent(thresholds.reuse)}.`;
+  let cost = "Cost unavailable.";
+  if (finding.cost != null) {
+    const label = finding.unpriced ? "Known cost" : "Cost";
+    const missing = finding.unpriced ? " (some call costs unavailable)" : "";
+    cost = `${label}: ${money(finding.cost)}${missing}.`;
+  }
+  card.append(el("h2", null, title), el("p", null, `${plural(finding.count, "call", "calls")} from supported per-response sources in the last 14 days. ${detail}`),
+    el("p", "note", cost));
+  const links = el("div", "row");
+  for (const [index, session] of finding.sessions.entries()) {
+    const folder = session.folder ? " · " + session.folder : "";
+    const button = el("button", "btn small", `Session ${index + 1}${folder}`);
+    button.type = "button";
+    button.addEventListener("click", () => showSession(session));
+    links.append(button);
+  }
+  card.append(links);
+  return card;
+}
+
 function renderSuggestions() {
   const prices = state.prices ?? {};
   text("suggest-prices", `Prices per 1M tokens are API list prices for each exact version, from ${/litellm/i.test(prices.source ?? "") || !prices.source
@@ -1649,6 +1676,7 @@ function renderSuggestions() {
   const focusable = () => [...list.querySelectorAll("button, a, select")];
   const at = focusable().indexOf(document.activeElement);
   const items = suggested.tools.map(toolCard);
+  items.push(...(suggested.logAdvice ?? []).map(logAdviceCard));
   const others = suggested.otherTools ?? [];
   if (others.length) {
     const heading = el("h2", "other-tools-head", "Other active tools (last 14 days)");
@@ -1929,6 +1957,7 @@ function renderGeneral(settings) {
   login.disabled = settings.loginItemSupported === false;
   get("login-note").hidden = settings.loginItemSupported !== false;
   get("tray-title").checked = !!settings.trayTitle;
+  get("advice-level").value = settings.adviceLevel ?? "balanced";
   const trayMode = settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off");
   for (const radio of document.querySelectorAll("[name=tray-title-mode]")) radio.checked = radio.value === trayMode;
   const syncDir = settings.syncFolder;
@@ -2485,6 +2514,7 @@ get("plan-accounts-toggle").addEventListener("click", () => {
   planAccountsOpen = !current;
   renderPlanAccounts();
 });
+get("advice-level").addEventListener("change", event => void act(null, async () => { await harbor.setSetting("adviceLevel", event.target.value); suggestedAt = 0; }, "Advice level saved."));
 get("tray-title").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked),
   event.target.checked ? "Today's spend shows in the menu bar." : "Today's spend no longer shows in the menu bar."));
 for (const radio of document.querySelectorAll("[name=tray-title-mode]")) {
