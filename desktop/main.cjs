@@ -41,7 +41,7 @@ const UPDATES_EVERY = 3600000;
 const UPDATES_SOON = 600000;
 const CLAUDE_LIMITS_EVERY = 300000;
 const CODEX_CHECK_EVERY = 300000;
-const PLAN_DAYS = 30;
+const { PLAN_DAYS } = planner;
 const RELEASES = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
 // The fit survey is a GitHub issue form. The app only opens it in the browser and sends nothing itself.
 const SURVEY = "https://github.com/Arittra-Bag/UsageHarbor/issues/new?template=fit-survey.yml";

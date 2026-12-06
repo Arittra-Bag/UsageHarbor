@@ -14,6 +14,7 @@ const MINUTE = 60000;
 const QUARTER = 15 * MINUTE;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+const PLAN_DAYS = 30;
 // Limit source to the call source it meters, and display names, as in ledger.cjs and app.js.
 const LIMIT_SOURCES = { claude: "claude-code", codex: "codex", copilot: "copilot" };
 const TOOL_NAMES = {
@@ -236,7 +237,7 @@ function autoPick(opts) {
     }
     return [...spend].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   };
-  const model = topModel(7 * DAY, true) ?? topModel(30 * DAY, true) ?? topModel(30 * DAY, false);
+  const model = topModel(7 * DAY, true) ?? topModel(PLAN_DAYS * DAY, true) ?? topModel(PLAN_DAYS * DAY, false);
   const mix = project === null ? null : mixes({ ...opts, project }).find(found => found.tool === tool);
   return { id: "pick", title: "Suggested", lines: [
     `${TOOL_NAMES[tool]}${model ? ` with ${model}` : ""}${mix ? `, or ${mix.cheap} for subagents` : ""}.`, "Based on your last 14 days."], tone: "ok" };
@@ -298,7 +299,7 @@ const tokenCost = (price, call) => costOf(price, { ...call, input: call.input ??
 // Per tool where card 3 fires: the priciest model this project ran (top), its share of spend, and the same tokens
 // repriced on the cheapest model of that tool the user has real experience with (cheap).
 function mixes({ calls, project, prices = {}, now = Date.now() }) {
-  const low = new Date(now - 30 * DAY).toISOString();
+  const low = new Date(now - PLAN_DAYS * DAY).toISOString();
   const used = new Map();
   const mine = new Map();
   const rowsOf = (map, call) => {
@@ -344,7 +345,7 @@ function modelMix(opts) {
     if (mix.subagents >= 2) lines.push(`Subagents ran on ${mix.top} for ${usd(mix.subagents)}. You already use ${mix.cheap}.`);
   }
   lines.push("Same tokens, different price. A cheaper model may need more tokens. Logs cannot show whether the cheaper model would have done the work as well.",
-    `Based on ${plural(sum(found, mix => mix.calls), "call")} in ${plural(sum(found, mix => mix.sessions), "session")} over the last 30 days.`);
+    `Based on ${plural(sum(found, mix => mix.calls), "call")} in ${plural(sum(found, mix => mix.sessions), "session")} over the last ${PLAN_DAYS} days.`);
   return { id: "model-mix", title: "Model mix", lines, tone: "ok" };
 }
 
@@ -354,7 +355,7 @@ function modelMix(opts) {
 function handoffData({ calls, project, now = Date.now() }) {
   const sessions = new Map();
   const subagent = [];
-  for (const { row } of timed(calls, now - 30 * DAY, now, call => call.project === project && call.agent != null)) {
+  for (const { row } of timed(calls, now - PLAN_DAYS * DAY, now, call => call.project === project && call.agent != null)) {
     if (row.agent === "subagent") { if (row.cost != null) subagent.push(row.cost); } else if (row.session != null) {
       (sessions.get(row.session) ?? sessions.set(row.session, []).get(row.session)).push(row);
     }
@@ -400,7 +401,7 @@ function handoff(opts) {
     }
   }
   lines.push("A subagent's result flows back into the main context, and subagents read files again. Logs show token counts, not whether the work got done faster.",
-    `Based on ${plural(found.long, "session")} with 30 or more main calls in the last 30 days, ${found.turns} of them past 100k tokens.`);
+    `Based on ${plural(found.long, "session")} with 30 or more main calls in the last ${PLAN_DAYS} days, ${found.turns} of them past 100k tokens.`);
   return { id: "handoff", title: "Subagent handoff", lines, tone };
 }
 
@@ -461,8 +462,8 @@ function waste(rows, prices) {
 // over 30 days.
 function cacheWaste({ calls, project, prices = {}, now = Date.now() }) {
   if (project == null) return null;
-  const rows = timed(calls, now - 30 * DAY, now, call => call.project === project);
-  for (const [span, days] of [["this week", 7], ["in the last 30 days", 30]]) {
+  const rows = timed(calls, now - PLAN_DAYS * DAY, now, call => call.project === project);
+  for (const [span, days] of [["this week", 7], [`in the last ${PLAN_DAYS} days`, PLAN_DAYS]]) {
     const found = waste(rows.filter(({ t }) => t >= now - days * DAY), prices);
     if (found.breaks < 3 || found.extra < 1 || found.extra < found.spend * 0.05) continue;
     const lines = [`Coming back after breaks resent this project's context ${plural(found.breaks, "time")} ${span}. That cost about ${usd(found.extra)} more than a warm cache at API prices.`];
@@ -751,4 +752,4 @@ function suggestions(opts) {
   return { summary: headroom ? headroom.lines[0] : NEEDS, tools, ...(otherTools.length ? { otherTools } : {}), until };
 }
 
-module.exports = { costLink, planHeadroom, autoPick, runway, modelMix, handoff, cacheWaste, suggestions };
+module.exports = { PLAN_DAYS, costLink, planHeadroom, autoPick, runway, modelMix, handoff, cacheWaste, suggestions };
