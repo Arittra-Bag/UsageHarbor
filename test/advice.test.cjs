@@ -33,3 +33,14 @@ test("ignores session totals, missing sessions, and calls outside the range", ()
     call({ output: 1, at: new Date(now - 15 * 86400000).toISOString() }), call({ output: 1, at: "invalid" }),
     call({ output: 1, at: new Date(now + 1).toISOString() }), call()], prices, now), []);
 });
+
+test("uses the app pricer including overrides for the expensive model threshold", () => {
+  const { createPricer } = require("../desktop/pricing.cjs");
+  const catalog = { models: prices };
+  const pricer = createPricer({ catalog, overrides: [{ model: "light", input: 7, output: 4 }, { model: "heavy", input: 1, output: 20 }] });
+  const findings = logAdvice([call({ output: 1 }), call({ model: "light", output: 1 })], prices, now, "balanced", pricer);
+  assert.equal(findings[0].count, 1);
+  assert.equal(findings[0].sessions[0].id, "synthetic-session");
+  assert.equal(logAdvice([call({ output: 1 })], prices, now, "balanced", pricer).length, 0);
+});
+

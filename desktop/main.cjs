@@ -1131,7 +1131,7 @@ async function initialize() {
       seats: plannerSeats(ledger.limits(new Date(now))), mark: settings.alertThresholds[0] ?? DEFAULTS.alertThresholds[0],
       prices: catalog.models, now, timeZone, locale: app.getLocale() || undefined,
       resets: { codex: ledger.resetCredits("codex") }, checking: Boolean(settings.codexCheck) });
-    value.logAdvice = logAdvice(rows.calls, catalog.models, now);
+    value.logAdvice = logAdvice(rows.calls, catalog.models, now, undefined, pricing.createPricer({ catalog, overrides: ledger.prices() }));
     // The 14-day evidence window changes even when the ledger does not.
     for (const row of rows.calls) {
       const at = Date.parse(row.at);

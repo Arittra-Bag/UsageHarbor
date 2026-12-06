@@ -7,7 +7,7 @@ const RESPONSE_SOURCES = new Set(["claude-code", "openclaude", "qwen", "gemini",
   "deepseek-harness", "jcode"]);
 
 // These thresholds describe measured usage, not the difficulty or quality of the work.
-function logAdvice(calls, prices, now) {
+function logAdvice(calls, prices, now, level, pricer) {
   const groups = new Map();
   for (const row of calls) {
     const time = Date.parse(row.at);
@@ -15,7 +15,8 @@ function logAdvice(calls, prices, now) {
       || time < now - 14 * 86400000 || time > now) continue;
     const price = lookup(prices, row.model);
     const kinds = [];
-    if (price?.input >= 5 && row.output > 0 && row.output <= 32) kinds.push("tiny-output");
+    const inputPrice = pricer ? pricer({ model: row.model, input: 1, output: 0 })?.cost * 1e6 : price?.input;
+    if (inputPrice >= 5 && row.output > 0 && row.output <= 32) kinds.push("tiny-output");
     // A positive cached count proves the source reported cache reuse. Zero can also mean the field was absent.
     const reusableInput = row.input - (row.cacheWrite ?? 0);
     if (reusableInput >= 1024 && row.cached > 0 && row.cached < reusableInput / 2) kinds.push("low-cache");
