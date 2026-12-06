@@ -154,11 +154,14 @@ test("added models show as rows with a Remove button and a count", () => {
   assert.deepEqual(stub.get("compare-model-picker").children.flatMap(group => group.children).map(option => option.value), ["two", "three"]);
 });
 
-test("the picker groups its models by provider and keeps each model's place in its group", () => {
-  const { stub } = pins(["b1"], ["a1", "b1", "o1", "b2", "a2", "own"], { a1: "anthropic", b1: "bedrock", b2: "bedrock", a2: "anthropic", o1: "openai" });
+test("the picker groups its models under plain provider names and keeps each model's place in its group", () => {
+  const { stub } = pins(["b1"], ["o1", "b1", "v1", "c1", "a1", "b2", "n1", "own", "a2"], { a1: "anthropic", b1: "bedrock", b2: "bedrock_converse",
+    c1: "bedrock", a2: "anthropic", o1: "openai", v1: "vertex_ai-anthropic_models", n1: "new_cloud-ai" });
   const groups = stub.get("compare-model-picker").children;
+  // Own prices first, then A to Z by name. Bedrock's two lists share one group, and an unknown id is tidied.
   assert.deepEqual(groups.map(group => [group.label, group.children.map(option => option.value)]),
-    [["anthropic", ["a1", "a2"]], ["openai", ["o1"]], ["bedrock", ["b2"]], ["Your own prices", ["own"]]]);
+    [["Your own prices", ["own"]], ["Amazon Bedrock", ["c1", "b2"]], ["Anthropic", ["a1", "a2"]],
+      ["Google Vertex AI (Anthropic models)", ["v1"]], ["New Cloud Ai", ["n1"]], ["OpenAI", ["o1"]]]);
   assert.ok(groups.flatMap(group => group.children).every(option => option.textContent === option.value));
 });
 
@@ -213,4 +216,12 @@ test("comparison range choices follow the ledger and preserve the selected range
   stub.window.app.render();
   assert.deepEqual(stub.get("comparison-range").children.map(option => option.value), ["1", "7", "30", "90"]);
   assert.equal(stub.get("comparison-range").value, "7");
+});
+
+test("every provider in the price list has a plain name", () => {
+  const { models } = JSON.parse(readFileSync(join(__dirname, "../desktop/prices.json"), "utf8"));
+  const js = readFileSync(join(__dirname, "../desktop/app.js"), "utf8");
+  const names = vm.runInNewContext(js.match(/const PROVIDER_NAMES = \{[\s\S]*?\n\};/)[0] + "\nPROVIDER_NAMES");
+  const missing = [...new Set(Object.values(models).map(model => model.provider))].filter(id => !names[id]);
+  assert.deepEqual(missing, []);
 });
