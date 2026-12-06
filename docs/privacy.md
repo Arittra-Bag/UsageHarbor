@@ -131,7 +131,7 @@ Database records stay on this machine unless you export them or choose a local s
 
 ## Every network request
 
-Usage Harbor sends two requests on its own. The price list goes at most once a day. The release check goes when the app starts, every hour, when the computer wakes and when you open the window, at most once in 10 minutes. Both are on by default and both can be turned off.
+By default, Usage Harbor sends two requests. The price list goes at most once a day. The release check goes when the app starts, every hour, when the computer wakes and when you open the window, at most once in 10 minutes. Both are on by default and both can be turned off.
 
 | Request | Where it goes | What it sends | Setting |
 | --- | --- | --- | --- |
@@ -147,6 +147,7 @@ Optional features can reach the network after you set them up.
 | Relay | `api.openai.com` or `api.anthropic.com` | The calls your own tools send through it, with their own keys. It listens on 127.0.0.1 only and makes no request of its own. Nothing goes through it until you point a tool's base URL at it. | **Relay on** under Local relay in **Budgets** |
 | OpenAI report | `api.openai.com` | Your OpenAI Admin key, to read your organization's usage and cost for the last seven days. | **Match your OpenAI bill** in **Sources and settings**, or `OPENAI_ADMIN_KEY` |
 | Codex check | None from Usage Harbor. It starts your own `codex app-server` and talks to it over a local pipe. Codex may contact OpenAI with its own login to answer. | Nothing. Codex gets the app's environment without `OPENAI_ADMIN_KEY`. | **Codex check** in **Sources and settings**, off by default |
+| Provider status | `status.claude.com` and `www.githubstatus.com` | A plain request with the user agent `UsageHarbor` at most every 15 minutes per service. Nothing about your usage is sent. Only the relevant service component status is used. | **Check provider status** under General in **Sources and settings**, off by default |
 | Remote servers | None from Usage Harbor. It starts your own `ssh`, which connects to the server you added and to no other host, apart from a jump host your own ssh config names. | The fixed command described under [Remote servers over SSH](#remote-servers-over-ssh). Nothing about your usage on this computer. | **Add a server** under Remote servers in **Sources and settings**. **Remove** stops it. |
 
 The Codex check looks for `codex` on your `PATH` and in `/opt/homebrew/bin`, `/usr/local/bin` and `~/.local/bin`. It runs when you turn it on, when you click **Check now**, and while the window is open. Auto checks every 5 minutes at 90% used, every 15 minutes after recent use or the first alert level, and every 60 minutes otherwise. On battery, Auto checks no more often than every 15 minutes. You can instead choose every 15 minutes or every hour. Manual checks and re-enabling also wait at least 5 minutes after a check starts, or 15 minutes on battery. Added Codex folders have separate **Check limits** controls, off by default. Each enabled folder starts Codex with that folder as its home and runs on the same schedule. **Stop checks** revokes that folder's permission and stops a check in progress. If the selected directory is replaced, checks stop until you enable them again. The app does not read the login file, but enabling checks authorizes the account currently signed in to that folder. Codex may use its login and contact its service. The first successful check records a hashed account ID. If the login changes, stop checks and enable them again. Codex may use the new login before it returns the changed account ID. The app discards that result and stops further checks until they are re-enabled. A log without an account ID stays associated with its folder rather than a checked account and does not trigger account alerts.
@@ -162,6 +163,7 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 | Statusline bridge | **Show real Claude limits** in **Sources and settings**, also offered unticked on first launch | Edits Claude Code's `settings.json` as described above |
 | Codex check | **Codex check** in **Sources and settings** | Starts your own Codex for plan limits |
 | OpenAI report | **Match your OpenAI bill** in **Sources and settings** | Sends your Admin key to `api.openai.com` |
+| Provider status | **Check provider status** in **Sources and settings** | Checks the Claude Code and GitHub Copilot service components for incidents |
 | Session copy | **Copy the session file first** on the **Continue in another folder** card | Copies one session file |
 | Extra folders | **Add folder** in **Sources and settings** | Reads one more folder |
 | Remote servers | **Add a server** in **Sources and settings** | Runs your own `ssh` to that server and copies its usage logs to this computer |
