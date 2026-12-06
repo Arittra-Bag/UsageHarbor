@@ -2792,7 +2792,6 @@ get("unpriced-link").addEventListener("click", event => {
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true))
   .then(() => { if (get("survey").hidden) focusCurrentHeading(); }));
 get("run-out-warning").addEventListener("change", event => void act(null, () => harbor.setSetting("runOutWarning", event.target.value)));
-get("run-out-default").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("runOutWarning", "auto")));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {
     const value = Number(chip.dataset.threshold);
