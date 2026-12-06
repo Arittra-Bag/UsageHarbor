@@ -167,6 +167,9 @@ function peerAllowed(peer, address, netmask) {
 }
 // The app's own tool names. Limit rows carry the ledger's short key (claude), which is the source's read prefix.
 const toolName = id => (SOURCES.find(source => source.id === id) ?? SOURCES.find(source => source.prefix === id + ":"))?.name ?? id;
+// The app's words for where a limit reading came from, as in app.js ORIGINS. Unknown values stay as they are.
+const ORIGINS = { statusline: "Statusline", "claude-cache": "Cached by Claude Code", "claude-app": "Claude app", "codex-check": "Codex check", log: "Logs" };
+const originName = origin => Object.hasOwn(ORIGINS, origin) ? ORIGINS[origin] : origin;
 function monthlyData(db, options) {
   return { monthly: query.monthly(db, options).map(({ month, tool, cost, tokens, unpriced, partial, missingInput, missingOutput, cacheWrite, cacheWrite1h, reasoning }) => ({
     month, tool, cost, tokens, unpriced, partial,
@@ -180,7 +183,7 @@ function monthlyData(db, options) {
 function pageData(db, now = new Date()) {
   const day = `${now.getFullYear()}-${String(now.getMonth() + 1).padStart(2, "0")}-${String(now.getDate()).padStart(2, "0")}`;
   return {
-    limits: query.limits(db, { now }).map(({ provider, window, usedPercent, resetsAt, source, readAt, runOutAt, usedSince, kind, unlimited, used, entitlement, cost, calls }) => ({ provider: toolName(provider), window, usedPercent, resetsAt, source, readAt, runOutAt, usedSince, kind, unlimited, used, entitlement, cost, calls })),
+    limits: query.limits(db, { now }).map(({ provider, window, usedPercent, resetsAt, source, readAt, runOutAt, usedSince, kind, unlimited, used, entitlement, cost, calls }) => ({ provider: toolName(provider), window, usedPercent, resetsAt, source: originName(source), readAt, runOutAt, usedSince, kind, unlimited, used, entitlement, cost, calls })),
     today: monthlyData(db, { since: day, until: day }).monthly.map(row => ({ ...row, tool: toolName(row.tool) })),
     monthly: monthlyData(db, { since: `${day.slice(0, 7)}-01`, until: day }).monthly.map(row => ({ ...row, tool: toolName(row.tool) }))
   };

@@ -161,3 +161,13 @@ test("phone page shows the app's tool names and keeps unknown ids", () => {
     assert.deepEqual(result.limits.map(row => row.provider), ["Claude Code", "Codex", "Copilot CLI", "mystery"]);
   } finally { query.monthly = originalMonthly; query.limits = originalLimits; }
 });
+
+test("phone page names each limit source the way the app does and keeps unknown values", () => {
+  const originalMonthly = query.monthly, originalLimits = query.limits;
+  query.monthly = () => [];
+  query.limits = () => ["statusline", "claude-cache", "claude-app", "codex-check", "log", "mystery", "constructor", undefined].map(source => ({ provider: "sample", window: "day", source }));
+  try {
+    const result = phone.pageData({}, new Date(2026, 5, 15, 12));
+    assert.deepEqual(result.limits.map(row => row.source), ["Statusline", "Cached by Claude Code", "Claude app", "Codex check", "Logs", "mystery", "constructor", undefined]);
+  } finally { query.monthly = originalMonthly; query.limits = originalLimits; }
+});
