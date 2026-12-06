@@ -56,6 +56,10 @@ Everything stays on your computer. It stores token counts, never prompts or answ
 </p>
 <p align="center"><sub>The overview, running on made-up sample data. It follows your light or dark setting.</sub></p>
 
+## Command line
+
+With Node 22.13 or newer, run `node cli/usage-harbor.cjs daily` from the source checkout. The commands are `daily`, `monthly`, `session` and `limits`. Add `--json` for JSON, `--since YYYY-MM-DD` and `--until YYYY-MM-DD` for inclusive local dates, or `--tool <id>` to select a source. Token counts are known subtotals. Daily reports add `missingInput`, `missingCached` or `missingOutput` when records lack those counts. Monthly reports carry `missingInput` and `missingOutput` for the token total. Each marker counts affected records, and an absent marker means none are missing. Daily and monthly rows may also show positive known subtotals for `cacheWrite`, `cacheWrite1h` and `reasoning`. These components can be incomplete and are not extra tokens to add to input or output. An absent component does not establish zero, and partial one-hour and total cache-write subtotals can differ. Reports stop with an error if token sums exceed the safe integer range or cost totals are not finite. An unknown cost is null in JSON and blank in tables. The `unpriced` count and `partial` flag identify totals that omit unpriced calls. The app must have created its ledger first. Set `USAGE_HARBOR_DATA` to use another data folder.
+
 ## What you get
 
 | Feature | What it does |
@@ -358,7 +362,7 @@ Only if you want a hard daily cap for an app that uses an API key. Everything el
 
 ## Build and test
 
-Development requires Node 22.12 or newer. Users of packaged installers do not need a development runtime.
+Development requires Node 22.13 or newer. Users of packaged installers do not need a development runtime.
 
 <details>
 <summary><b>Commands and CI</b></summary>
@@ -384,6 +388,16 @@ The installer workflow runs on native runners for each platform and architecture
 4. Check the draft and publish it. The site links to `releases/latest/download`, so its download buttons serve the new version on their own.
 
 </details>
+
+## Local MCP server
+
+For a local MCP client, configure the stdio server with the absolute path to the CLI:
+
+```json
+{ "mcpServers": { "usage-harbor": { "command": "node", "args": ["/path/to/usage-harbor/cli/usage-harbor.cjs", "mcp"] } } }
+```
+
+The four read-only tools report limits, today's usage, a date range and model totals. They omit account labels and private identifiers. Usage reports name models in the bundled price catalog and combine other models into an anonymous bucket, with the number of affected rows.
 
 ## Contributing
 
