@@ -211,6 +211,8 @@ function tell(title, body) {
 }
 
 function notify() {
+  // Work that ends after will-quit closed the ledger must not arm timers that read it.
+  if (quitting.signal.aborted) return;
   if (ledger && settings && windowOpen()) scheduleCodexChecks();
   notice ??= setTimeout(() => {
     notice = null;
@@ -1778,6 +1780,8 @@ else {
   app.on("will-quit", () => {
     quitting.abort();
     clearTimeout(codexTimer);
+    clearTimeout(notice);
+    clearTimeout(summaryNotice);
     for (const watcher of watchers.values()) watcher.close();
     phoneView?.server.close();
     phoneView?.server.closeAllConnections();
