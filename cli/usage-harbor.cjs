@@ -3,7 +3,7 @@
 const { homedir } = require("node:os");
 const { join } = require("node:path");
 const query = require("../desktop/query.cjs");
-const { SOURCES } = require("../desktop/sources.cjs");
+const { SOURCES, LIMIT_SOURCES } = require("../desktop/sources.cjs");
 const { money } = require("../desktop/money.cjs");
 
 function parseOptions(args) {
@@ -38,7 +38,7 @@ function main(args) {
   const db = query.open(dataDirectory());
   try {
     let rows = commands[command](db, options);
-    if (command === "limits") rows = rows.filter(row => (!options.tool || ({ claude: "claude-code", codex: "codex", copilot: "copilot" })[row.provider] === options.tool) && (!options.since || localDay(row.readAt ?? row.end) >= options.since) && (!options.until || localDay(row.readAt ?? row.start) <= options.until));
+    if (command === "limits") rows = rows.filter(row => (!options.tool || LIMIT_SOURCES[row.provider] === options.tool) && (!options.since || localDay(row.readAt ?? row.end) >= options.since) && (!options.until || localDay(row.readAt ?? row.start) <= options.until));
     if (seen.has("--json")) console.log(JSON.stringify(rows));
     else if (rows.length) {
       const columns = new Set();

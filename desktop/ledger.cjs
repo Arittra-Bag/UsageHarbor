@@ -12,13 +12,11 @@ const FORECAST_DAYS = 56;
 const CALENDAR_DAYS = 182;
 const RHYTHM_DAYS = 90;
 const BLOCK = 5 * HOUR;
-const { SOURCES: LIST } = require("./sources.cjs");
+const { SOURCES: LIST, LIMIT_SOURCES } = require("./sources.cjs");
 const SOURCES = [...LIST.map(source => source.id), "relay"];
 const SUBSCRIPTION = { anthropic: "claude-code", openai: "codex" };
 // A row without its own client is named after the source's first tool.
 const SOURCE_NAMES = { ...Object.fromEntries(LIST.map(({ id, name }) => [id, name.split(",")[0]])), relay: "Relay" };
-// Limit sources and the calls source whose use counts against each.
-const LIMIT_SOURCES = { claude: "claude-code", codex: "codex", copilot: "copilot" };
 const LIMIT_ORIGINS = ["log", "statusline", "claude-cache", "claude-app", "codex-check"];
 const MINUTE = 60000;
 const HISTORY_EVERY = 10 * MINUTE;
