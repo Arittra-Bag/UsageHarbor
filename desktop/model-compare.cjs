@@ -31,7 +31,7 @@ const comparison = (days, ledger, catalog, now = Date.now()) => calculateCompari
 const tokenCount = value => Number.isSafeInteger(value) && value >= 0;
 async function comparisonForUi(days, ledger, catalog, now = Date.now()) {
   try {
-    return await calculateComparison(days, ledger, catalog, now, row => {
+    const result = await calculateComparison(days, ledger, catalog, now, row => {
       if (!tokenCount(row.input) || !tokenCount(row.output)
           || ![row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || tokenCount(value))) return false;
       if (row.input === 0) return [row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || value === 0);
@@ -39,6 +39,9 @@ async function comparisonForUi(days, ledger, catalog, now = Date.now()) {
       if (row.cacheWrite1h == null) return row.cacheWrite === 0;
       return row.cacheWrite1h <= row.cacheWrite;
     });
+    result.models = result.models.filter(({ model, cost }) => catalog.models[model].mode !== "embedding" && cost !== 0)
+      .sort((a, b) => (a.cost === null) - (b.cost === null) || (a.cost ?? 0) - (b.cost ?? 0));
+    return result;
   } catch (error) {
     if (error.code === "ERR_OUT_OF_RANGE") throw new Error("A ledger value is too large to compare safely.");
     throw error;
