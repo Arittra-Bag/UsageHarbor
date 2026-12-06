@@ -72,3 +72,21 @@ test("plan spend uses the report's provider to source mapping", () => {
   const labels = stub.get("limit-list").children[0].children.map(node => String(node.textContent));
   assert.ok(labels.some(label => /Plan spend: \$12.00\/month/.test(label)));
 });
+
+test("seatless plan spend follows the shared provider and limit source maps", t => {
+  const { SUBSCRIPTION_SOURCES } = require("../desktop/subscription-sources.cjs");
+  const original = { ...SUBSCRIPTION_SOURCES };
+  Object.assign(SUBSCRIPTION_SOURCES, { anthropic: "codex", openai: "claude-code" });
+  const dir = fs.mkdtempSync(join(tmpdir(), "harbor-plan-map-"));
+  const ledger = openLedger(join(dir, "ledger.sqlite"));
+  t.after(() => { ledger.close(); fs.rmSync(dir, { recursive: true, force: true }); Object.assign(SUBSCRIPTION_SOURCES, original); });
+  ledger.setPricer(createPricer());
+  const seat = ledger.upsertSeat({ seat: "fixture-seat", source: "codex", account: "work" });
+  const row = { source: "codex", at: "2026-11-30T12:00:00Z", model: "unknown-model", input: 1, output: 1, account: "work" };
+  ledger.insert([{ ...row, extId: "with-seat", seat: "fixture-seat", knownCost: 2 }, { ...row, extId: "without-seat", knownCost: 3 }]);
+  const accounts = ledger.report({ now: new Date("2026-11-30T13:00:00Z"), days: 1, timeZone: "UTC" }).planAccounts;
+  assert.equal(accounts.length, 1);
+  assert.equal(accounts[0].provider, "anthropic");
+  assert.equal(accounts[0].seat, seat);
+  assert.equal(accounts[0].value, 5);
+});
