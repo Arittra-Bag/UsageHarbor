@@ -25,6 +25,7 @@ const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
 const exporter = require("./export.cjs");
 const sync = require("./sync.cjs");
+const { saveWeeklyDigest } = require("./weekly-digest.cjs");
 
 // Tests point these at a temporary profile, a free port and a fixture home folder.
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
@@ -68,7 +69,7 @@ const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, trayTit
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
   codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {},
-  pricedBy: null, syncFolder: null, deviceId: null };
+  pricedBy: null, syncFolder: null, deviceId: null, digestAuto: false, digestFolder: null };
 const THEMES = ["system", "light", "dark"];
 const TRAY_MODES = ["cost", "limit", "both", "off"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
@@ -117,6 +118,7 @@ const homeSeats = new Map();
 // The last Suggestions answer and what it was worked out from.
 let suggestionsKept = null;
 let syncStatus = null;
+let digestError = null;
 const capped = new Set();
 // Server id to its running sync.
 const syncing = new Map();
@@ -809,6 +811,8 @@ function state(range) {
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
       alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
       theme: settings.theme, syncFolder: settings.syncFolder,
+      digestAuto: settings.digestAuto === true && typeof settings.digestFolder === "string" && !!settings.digestFolder,
+      digestFolder: typeof settings.digestFolder === "string" ? settings.digestFolder : null, digestError,
     },
     sync: syncStatus,
     issue: ledgerIssue || importError,
@@ -1162,6 +1166,23 @@ async function initialize() {
     } finally { db.close(); }
     return filePath;
   });
+  handler("set-digest-auto", async value => {
+    if (typeof value !== "boolean") throw new Error("Unknown digest setting.");
+    if (!value) {
+      saveSettings({ digestAuto: false, digestFolder: null });
+      digestError = null;
+      notify();
+      return false;
+    }
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: "Choose a folder for weekly digests", properties: ["openDirectory", "createDirectory"],
+    });
+    if (canceled || !filePaths?.[0]) return false;
+    saveSettings({ digestAuto: true, digestFolder: filePaths[0] });
+    digestError = null;
+    notify();
+    return true;
+  });
   handler("export-summary", async (format = "markdown", span = 30, save = true) => {
     const kind = format === "json" ? "json" : "markdown";
     const days = [1, 7, 30, 90].includes(span) ? span : 30;
@@ -1227,7 +1248,13 @@ async function initialize() {
   readClaudeLimits();
   refreshSummary();
   if (!settings.onboarded || !openedAtLogin()) showWindow();
-  void importNow();
+  void importNow().then(() => {
+    if (importError) return;
+    try { saveWeeklyDigest(directory, settings); } catch {
+      digestError = "Could not save the weekly digest. Check the folder and its permissions.";
+      notify();
+    }
+  });
   syncServers();
   setInterval(readClaudeLimits, CLAUDE_LIMITS_EVERY).unref();
   setInterval(() => { if (windowOpen()) void runCodexCheck(); }, CODEX_CHECK_EVERY).unref();

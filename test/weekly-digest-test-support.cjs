@@ -12,8 +12,8 @@ function runCli(dir, home, html = false) {
   });
 }
 
-async function settingsSaver(dir, home, setCleanup) {
-  writeFileSync(join(dir, "settings.json"), JSON.stringify({ onboarded: true, autoPrices: false, checkUpdates: false, pricedBy: require("../package.json").version }));
+async function settingsSaver(dir, home, setCleanup, options = {}) {
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ onboarded: true, autoPrices: false, checkUpdates: false, pricedBy: require("../package.json").version, ...options.settings }));
   const saved = { ...process.env }, handlers = new Map(), events = new Map(), paths = {};
   Object.assign(process.env, { HOME: home, USERPROFILE: home, USAGE_HARBOR_HOME: dir, USAGE_HARBOR_SCAN_HOME: home });
   let saveResult = { canceled: true }, created = false, resolveReady;
@@ -30,7 +30,7 @@ async function settingsSaver(dir, home, setCleanup) {
     Notification: class { static isSupported() { return false; } },
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on: noop },
     ipcMain: { handle: (name, fn) => { handlers.set(name, fn); checkReady(); } },
-    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); }, showSaveDialog: async () => saveResult },
+    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); }, showSaveDialog: async () => saveResult, showOpenDialog: async () => options.pick ?? { canceled: true } },
     shell: { openExternal: async () => undefined },
   };
   const stubs = [
@@ -57,10 +57,13 @@ async function settingsSaver(dir, home, setCleanup) {
   } finally { clearTimeout(timeout); }
   assert.ok(created && handlers.has("harbor:export-weekly-digest"));
   const page = pathToFileURL(join(__dirname, "../desktop/index.html")).href;
-  return result => {
+  const event = { sender: webContents, senderFrame: { url: page, parent: null } };
+  const call = result => {
     saveResult = result;
-    return handlers.get("harbor:export-weekly-digest")({ sender: webContents, senderFrame: { url: page, parent: null } });
+    return handlers.get("harbor:export-weekly-digest")(event);
   };
+  call.setting = value => handlers.get("harbor:set-digest-auto")(event, value);
+  return call;
 }
 
 module.exports = { runCli, settingsSaver };
