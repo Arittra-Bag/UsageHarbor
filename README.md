@@ -420,6 +420,16 @@ The installer workflow runs on native runners for each platform and architecture
 
 </details>
 
+## Local MCP server
+
+For a local MCP client, configure the stdio server with the absolute path to the CLI:
+
+```json
+{ "mcpServers": { "usage-harbor": { "command": "node", "args": ["/path/to/usage-harbor/cli/usage-harbor.cjs", "mcp"] } } }
+```
+
+The four read-only tools report limits, today's usage, a date range and model totals. They omit account labels and private identifiers. Usage reports name models in the bundled price catalog and combine other models into an anonymous bucket, with the number of affected rows.
+
 ## Contributing
 
 Bug reports and ideas are welcome in [GitHub Issues](https://github.com/Arittra-Bag/UsageHarbor/issues). If a tool you use is missing from the list above, an issue with where it keeps its logs is a good place to start. For code changes, run `npm test` and the desktop walk from **Build and test** before you open a pull request. See [CONTRIBUTING.md](CONTRIBUTING.md) for the details and [SECURITY.md](SECURITY.md) to report a security problem. [ACCESSIBILITY.md](ACCESSIBILITY.md) covers keyboard, screen reader and reduced motion support. By taking part, you agree to follow the [code of conduct](CODE_OF_CONDUCT.md).
