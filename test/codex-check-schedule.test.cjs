@@ -235,3 +235,66 @@ test("re-enabled folders use their remembered seat and no-run timers back off", 
   assert.equal(runs, 1);
   assert.ok(scheduled.ms >= minutes(5));
 });
+
+test("autoCheckInterval reports shortest active interval and renderAccounts updates the Auto label", () => {
+  const vm = require("node:vm");
+  const { readFileSync } = require("node:fs");
+  const { resolve, join } = require("node:path");
+  const { page, APP } = require("./page.cjs");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
+  const now = Date.parse("2026-12-01T12:00:00Z");
+  const folder = { id: "work", source: "codex", path: "/fixture/work", label: "work", codexCheck: true };
+  const context = { Date, resolve, codexTimer: null, codexRun: null, codexCheckStartedAt: null,
+    settings: { codexCheck: false, codexCheckEvery: "auto", alertThresholds: [80], extraFolders: [] },
+    ledger: {
+      limits: () => ({ codex: { seat: "def", windows: [{ usedPercent: 85 }], bySeat: [{ seat: "def", windows: [{ usedPercent: 85 }] }, { seat: "work", windows: [{ usedPercent: 95 }] }] } }),
+      codexUsedRecently: () => false,
+    },
+    homes: [], homeSeats: new Map([[resolve(folder.path), { seat: "work" }]]), extraCodexRuns: new Map(), extraCodexStartedAt: new Map(),
+    codexSeatStartedAt: new Map(), windowOpen: () => true, powerMonitor: { isOnBatteryPower: () => false },
+    codexCheckInterval, codexCheckDelay, codexLatestStart, setTimeout() {}, clearTimeout() {}, runCodexCheck() {}, runExtraCodexChecks() {} };
+  vm.runInNewContext(main.slice(main.indexOf("function defaultCodexSeat()"), main.indexOf("\n// A symlinked folder")), context);
+  assert.equal(context.autoCheckInterval(new Date(now)), null);
+  context.settings.codexCheck = true;
+  assert.equal(context.autoCheckInterval(new Date(now)), minutes(15));
+  context.settings.extraFolders = [folder];
+  assert.equal(context.autoCheckInterval(new Date(now)), minutes(5));
+
+  const stub = page();
+  vm.runInNewContext(APP, stub.window);
+  stub.window.app.state = { accounts: [], sources: [], settings: { codexCheckEvery: "auto" }, codexCheck: { enabled: true, autoIntervalMs: minutes(15) } };
+  stub.window.app.render();
+  assert.equal(stub.get("codex-check-auto").textContent, "Auto (now: every 15 minutes)");
+
+  stub.window.app.state = { accounts: [], sources: [], settings: { codexCheckEvery: "auto" }, codexCheck: { enabled: false, autoIntervalMs: null } };
+  stub.window.app.render();
+  assert.equal(stub.get("codex-check-auto").textContent, "Auto (5 to 60 minutes, faster near the limit)");
+});
+
+test("renderAccounts disables frequency controls while account checks are off", () => {
+  const vm = require("node:vm");
+  const { page, APP } = require("./page.cjs");
+  const stub = page();
+  vm.runInNewContext(APP, stub.window);
+
+  stub.window.app.state = { accounts: [], sources: [], settings: { codexCheckEvery: "auto" }, codexCheck: { enabled: false, autoIntervalMs: null } };
+  stub.window.app.render();
+  assert.equal(stub.get("codex-check-every").disabled, true);
+  assert.equal(stub.get("codex-check-default").disabled, true);
+  assert.equal(stub.get("codex-check-now").disabled, true);
+
+  stub.window.app.state = { accounts: [], sources: [], settings: { codexCheckEvery: "auto" }, codexCheck: { enabled: true, autoIntervalMs: minutes(15) } };
+  stub.window.app.render();
+  assert.equal(stub.get("codex-check-every").disabled, false);
+  assert.equal(stub.get("codex-check-default").disabled, false);
+  assert.equal(stub.get("codex-check-now").disabled, false);
+
+  stub.window.app.state = {
+    accounts: [{ id: "work", label: "Work", kind: "codex", found: true, codexCheck: true, seats: [] }],
+    sources: [], settings: { codexCheckEvery: "auto" }, codexCheck: { enabled: false, autoIntervalMs: minutes(5) },
+  };
+  stub.window.app.render();
+  assert.equal(stub.get("codex-check-every").disabled, false);
+  assert.equal(stub.get("codex-check-default").disabled, false);
+  assert.equal(stub.get("codex-check-now").disabled, true);
+});
