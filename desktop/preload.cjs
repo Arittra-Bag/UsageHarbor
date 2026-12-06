@@ -34,6 +34,8 @@ contextBridge.exposeInMainWorld("harbor", {
   openSource: url => ipcRenderer.invoke("harbor:open-source", url),
   checkUpdatesNow: () => ipcRenderer.invoke("harbor:check-updates-now"),
   sessionDetail: (sessionId, source) => ipcRenderer.invoke("harbor:session-detail", sessionId, source),
+  exportWeeklyDigest: () => ipcRenderer.invoke("harbor:export-weekly-digest"),
+  setDigestAuto: value => ipcRenderer.invoke("harbor:set-digest-auto", value),
   exportSummary: (format, range, save) => ipcRenderer.invoke("harbor:export-summary", format, range, save),
   setSyncFolder: value => ipcRenderer.invoke("harbor:set-sync-folder", value),
   syncFolderNow: () => ipcRenderer.invoke("harbor:sync-folder-now"),

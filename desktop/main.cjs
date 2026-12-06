@@ -25,6 +25,7 @@ const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
 const exporter = require("./export.cjs");
 const sync = require("./sync.cjs");
+const { saveWeeklyDigest } = require("./weekly-digest.cjs");
 
 // Tests point these at a temporary profile, a free port and a fixture home folder.
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
@@ -68,7 +69,7 @@ const DEFAULTS = { onboarded: false, openAtLogin: true, trayTitle: true, trayTit
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
   codexCheck: false, firstRunAt: 0, surveyDismissed: false, limitsByFolder: false, servers: [], copiedSessions: {},
-  pricedBy: null, syncFolder: null, deviceId: null };
+  pricedBy: null, syncFolder: null, deviceId: null, digestAuto: false, digestFolder: null };
 const THEMES = ["system", "light", "dark"];
 const TRAY_MODES = ["cost", "limit", "both", "off"];
 const background = () => nativeTheme.shouldUseDarkColors ? "#111714" : "#F5F3EE";
@@ -117,6 +118,8 @@ const homeSeats = new Map();
 // The last Suggestions answer and what it was worked out from.
 let suggestionsKept = null;
 let syncStatus = null;
+let digestError = null;
+let pendingDigest = null;
 const capped = new Set();
 // Server id to its running sync.
 const syncing = new Map();
@@ -375,6 +378,12 @@ function runImporter(only) {
     readAccounts();
     watchRoots(summary);
     if (settings.syncFolder) syncFolderNow();
+    if (pendingDigest && settings.digestAuto === true && settings.digestFolder === pendingDigest.folder
+        && !summary.sources.some(source => source.error)) {
+      try { saveWeeklyDigest(directory, settings, pendingDigest.now); pendingDigest = null; digestError = null; } catch {
+        digestError = "Could not save the weekly digest. Check the folder and its permissions.";
+      }
+    }
   }).catch(error => {
     importError = "Reading logs failed: " + error.message;
   }).finally(() => {
@@ -809,6 +818,8 @@ function state(range) {
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
       alertThresholds: settings.alertThresholds, extraFolders: settings.extraFolders, checkUpdates: settings.checkUpdates,
       theme: settings.theme, syncFolder: settings.syncFolder,
+      digestAuto: settings.digestAuto === true && typeof settings.digestFolder === "string" && !!settings.digestFolder,
+      digestFolder: typeof settings.digestFolder === "string" ? settings.digestFolder : null, digestError,
     },
     sync: syncStatus,
     issue: ledgerIssue || importError,
@@ -855,6 +866,9 @@ async function initialize() {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(directory, 0o700);
   settings = readSettings();
+  if (settings.digestAuto === true && typeof settings.digestFolder === "string" && settings.digestFolder) {
+    pendingDigest = { folder: settings.digestFolder, now: new Date() };
+  }
   // A quit during a sync of a removed server leaves its mirror behind, so mirrors no saved server owns are deleted.
   try {
     for (const name of readdirSync(remoteDir())) {
@@ -1148,6 +1162,39 @@ async function initialize() {
   handler("install-update", () => installUpdate());
   handler("check-updates-now", () => checkForUpdate(0, { force: true }));
   handler("session-detail", (sessionId, source) => ledger.sessionDetail(sessionId, source));
+  handler("export-weekly-digest", async () => {
+    const { canceled, filePath } = await dialog.showSaveDialog(window, {
+      defaultPath: join(app.getPath("downloads"), exporter.weeklyDigestFilename()),
+      filters: [{ name: "Markdown", extensions: ["md"] }, { name: "HTML", extensions: ["html"] }],
+      properties: ["showOverwriteConfirmation"],
+    });
+    if (canceled || !filePath) return null;
+    const db = require("./query.cjs").open(directory);
+    try {
+      const html = filePath.toLowerCase().endsWith(".html");
+      writeFileSync(filePath, exporter.finalizeWeeklyDigest(exporter.weeklyDigest(db, { html }), { html }), "utf8");
+    } finally { db.close(); }
+    return filePath;
+  });
+  handler("set-digest-auto", async value => {
+    if (typeof value !== "boolean") throw new Error("Unknown digest setting.");
+    if (!value) {
+      saveSettings({ digestAuto: false, digestFolder: null });
+      pendingDigest = null;
+      digestError = null;
+      notify();
+      return false;
+    }
+    const { canceled, filePaths } = await dialog.showOpenDialog(window, {
+      title: "Choose a folder for weekly digests", properties: ["openDirectory", "createDirectory"],
+    });
+    if (canceled || !filePaths?.[0]) return false;
+    saveSettings({ digestAuto: true, digestFolder: filePaths[0] });
+    if (pendingDigest && pendingDigest.folder !== filePaths[0]) pendingDigest = null;
+    digestError = null;
+    notify();
+    return true;
+  });
   handler("export-summary", async (format = "markdown", span = 30, save = true) => {
     const kind = format === "json" ? "json" : "markdown";
     const days = [1, 7, 30, 90].includes(span) ? span : 30;
