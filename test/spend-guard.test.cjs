@@ -670,3 +670,20 @@ test("updating after an outside edit still undoes only the hooks", t => {
   guard.uninstall(f);
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), { model: "sample", theme: "dark" });
 });
+
+test("a capture bound to an earlier opt-in cannot write into a later one", t => {
+  const f = fixture(t);
+  const configFile = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  guard.install(f);
+  const earlier = JSON.parse(fs.readFileSync(configFile)).generation;
+  guard.uninstall(f);
+  guard.install(f);
+  const current = JSON.parse(fs.readFileSync(configFile));
+  const samples = path.join(f.dataDir, "spend-warning", `samples-${current.folder}-${current.generation}`);
+  const reading = { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" };
+  assert.notEqual(earlier, current.generation);
+  guard.record(f.dataDir, reading, earlier);
+  assert.deepEqual(fs.readdirSync(samples), []);
+  guard.record(f.dataDir, reading, current.generation);
+  assert.equal(fs.readdirSync(samples).length, 1);
+});

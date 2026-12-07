@@ -231,13 +231,15 @@ function uninstall(options) {
   if (kept(config)) fs.rmSync(kept(config), { force: true });
   return status(options);
 }
-function record(dataDir, reading) {
+function record(dataDir, reading, generation) {
   const time = Date.parse(reading.at);
   if (!reading.folder || typeof reading.session !== "string" || !reading.session || reading.session.length > 512 || !Number.isFinite(reading.costUsd) || reading.costUsd < 0 || !Number.isFinite(time) || time < 0) return;
   const dir = path.join(dataDir, "spend-warning");
   const folder = folderKey(reading.folder);
   const config = read(path.join(dir, `${folder}.json`));
   if (!/^[a-f0-9]{32}$/.test(config?.generation ?? "") || typeof config.settingsFile !== "string") return;
+  // A capture started under one opt-in must not write into a later one.
+  if (generation !== undefined && generation !== config.generation) return;
   const settings = bridge.readSettings(config.settingsFile).settings;
   const marker = ` # ${MARKER} ${config.generation}`;
   const committed = [settings?.hooks?.PostToolUse, settings?.hooks?.PostToolUseFailure].some(entries => Array.isArray(entries) && entries.some(item => Array.isArray(item?.hooks) && item.hooks.some(h => h?.type === "command" && typeof h.command === "string" && h.command.endsWith(marker))));
@@ -270,7 +272,7 @@ if (require.main === module) {
         const config = readConfig(process.argv[3]);
         const reading = bridge.normalizePayload(payload, new Date().toISOString());
         if (config && reading?.folder && folderKey(reading.folder) === config.folder) {
-          record(path.dirname(config.dataDir), reading);
+          record(path.dirname(config.dataDir), reading, config.generation);
           const message = warning(config, payload);
           if (message) process.stdout.write(message);
         }
