@@ -32,8 +32,8 @@ function limitUse(row) {
   return row.used ?? "Unknown";
 }
 
-function limitDisplayRow(row) {
-  const account = row.account === "default" ? "Default" : row.account;
+function limitDisplayRow(row, serverLabel) {
+  const account = serverLabel ?? (row.account === "default" ? "Default" : row.account);
   return {
     Provider: row.provider,
     Account: row.unverified ? account + " (unverified)" : account,

@@ -1672,7 +1672,7 @@ async function initialize() {
     const db = require("./query.cjs").open(directory);
     try {
       const html = filePath.toLowerCase().endsWith(".html");
-      writeFileSync(filePath, exporter.finalizeWeeklyDigest(exporter.weeklyDigest(db, { html }), { html }), "utf8");
+      writeFileSync(filePath, exporter.finalizeWeeklyDigest(exporter.weeklyDigest(db, { html, accounts: require("./server-report.cjs").readReportAccounts(directory) }), { html }), "utf8");
     } finally { db.close(); }
     return filePath;
   });
