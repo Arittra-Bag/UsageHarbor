@@ -1,13 +1,14 @@
 # Third-party notices
 
-Usage Harbor is MIT licensed. Some importers port parts of the projects below, each also under the MIT License. Every ported file names its source in a header line. The copyright notice and permission notice of each project follow, as their license requires.
+Usage Harbor is MIT licensed. Usage Harbor uses code and data from the projects below, each also under the MIT License. Every ported file names its source in a header line. The copyright notice and permission notice of each project follow, as their license requires.
 
-| Project | Copyright | Ported into |
+| Project | Copyright | Used in |
 | --- | --- | --- |
 | [CodeBurn](https://github.com/getagentseal/codeburn) | Copyright (c) 2026 AgentSeal | Importers for Amp, Antigravity, Copilot Chat, DeepSeek Harness, Devin CLI, Droid, Forge, Kimi, Mistral Vibe, Mux and OpenClaw |
 | [tokscale](https://github.com/junhoyeo/tokscale) | Copyright (c) 2025 Junho Yeo | Importers for Augment, Devin CLI, fx, Jcode, MiMo Code, OpenClaw and Pi |
 | [T3 Code](https://github.com/pingdotgg/t3code) | Copyright (c) 2026 T3 Tools Inc. | Importers for Grok Build and Muse Code |
 | [ccusage](https://github.com/ryoppippi/ccusage) | Copyright (c) 2025 ryoppippi | Importer for Kimi |
+| [LiteLLM price list](https://github.com/BerriAI/litellm/blob/main/model_prices_and_context_window.json) | Copyright (c) 2023 Berri AI | Trimmed model prices bundled as `desktop/prices.json` |
 
 The file headers are the source of truth for which file ports what. Facts about file formats taken from other projects are not code and carry no notice.
 
