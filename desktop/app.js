@@ -297,6 +297,7 @@ function render() {
   renderActivity();
   renderSuggestions();
   void loadSuggestions();
+  renderCompareModels(state.settings ?? {});
   renderBudgets();
   renderSettings();
   for (const button of document.querySelectorAll("[data-new-target]")) button.disabled = !newFeatureAvailable(button.dataset.newTarget);
@@ -306,7 +307,7 @@ function render() {
 
 // Navigation
 
-const VIEWS = ["overview", "activity", "suggestions", "budgets", "settings"];
+const VIEWS = ["overview", "activity", "suggestions", "compare", "budgets", "settings"];
 function route(moveFocus) {
   const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
   for (const name of VIEWS) get("view-" + name).hidden = name !== view;
@@ -1880,7 +1881,6 @@ function logAdviceCard(finding) {
 }
 
 function renderSuggestions() {
-  renderCompareModels(state.settings ?? {});
   const prices = state.prices ?? {};
   text("suggest-prices", `Prices per 1M tokens are API list prices for each exact version, from ${/litellm/i.test(prices.source ?? "") || !prices.source
     ? "the open LiteLLM price list" : prices.source}${prices.updatedAt ? `, updated ${dateTime.format(new Date(prices.updatedAt))}` : ""}.`);

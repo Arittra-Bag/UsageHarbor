@@ -620,7 +620,7 @@ async function main() {
       const start = document.startViewTransition.bind(document);
       document.startViewTransition = update => (window.lastMorph = start(update));
     });
-    for (const view of ["overview", "activity", "suggestions", "budgets", "settings"]) {
+    for (const view of ["overview", "activity", "suggestions", "compare", "budgets", "settings"]) {
       await page.locator(`a[href="#${view}"]`).first().click();
       await page.locator(`#view-${view}`).waitFor();
       await page.evaluate(() => window.lastMorph?.finished.catch(() => {}));
