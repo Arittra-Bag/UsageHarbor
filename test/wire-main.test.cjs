@@ -921,16 +921,26 @@ test("the server wiring", async t => {
     assert.equal(result.error, probeFail);
     assert.equal(result.steps[0].command, `ssh -i ${keyWord} me@nokey true`);
     assert.deepEqual([saved("me@nokey"), syncs.length], [undefined, before]);
+
+    probeFail = realRemote.explain("", 1, true);
+    const bare = await call("add-server", "bare-box");
+    assert.match(bare.error, /code 1.*ssh printed nothing/);
+    assert.deepEqual(bare.steps.map(step => step.text), [
+      "By default, ssh logs in with this computer's user name. If the server uses a different name, type name@bare-box.",
+    ]);
+    assert.deepEqual([saved("bare-box"), syncs.length], [undefined, before]);
     // A bad key path is refused before any test runs.
     const tested = probes.length;
     for (const bad of ["relative/key", "-oProxyCommand=x", join(root, "keys")]) await assert.rejects(call("add-server", "other", bad), /Choose the key file again/);
     assert.equal(probes.length, tested);
     probeFail = null;
     // A host with a port is a failed test with its steps, not a handler error, and it reaches no ssh.
-    const port = await call("add-server", "127.0.0.1:1");
-    assert.match(port.error, /A port needs a Host entry/);
-    assert.equal(port.steps.length, 3);
-    assert.deepEqual([saved("127.0.0.1:1"), probes.length], [undefined, tested]);
+    for (const host of ["127.0.0.1:1", "deployer@127.0.0.1:1"]) {
+      const port = await call("add-server", host);
+      assert.match(port.error, /A port needs a Host entry/);
+      assert.equal(port.steps.length, 3);
+      assert.deepEqual([saved(host), probes.length], [undefined, tested]);
+    }
   });
 
   await t.test("a passing test saves the server with its key and starts its first sync, which uses the key", async () => {

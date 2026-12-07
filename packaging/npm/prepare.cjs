@@ -1,7 +1,7 @@
 "use strict";
 const { copyFileSync, mkdirSync, existsSync, readFileSync } = require("node:fs");
 const { join } = require("node:path");
-const files = ["LICENSE", "cli/usage-harbor.cjs", "desktop/query.cjs", "desktop/export.cjs", "desktop/ledger.cjs", "desktop/sources.cjs"];
+const files = ["LICENSE", "THIRD_PARTY_NOTICES.md", "cli/usage-harbor.cjs", "desktop/query.cjs", "desktop/export.cjs", "desktop/ledger.cjs", "desktop/sources.cjs"];
 const moneyPath = join(__dirname, "../../desktop/money.cjs");
 // shortcut: detects current import paths, require the file after integration.
 const needsMoney = [["cli/usage-harbor.cjs", "../desktop/money.cjs"], ["desktop/export.cjs", "./money.cjs"]]

@@ -26,6 +26,7 @@ const planner = require("./planner.cjs");
 const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
+const { withLoginNameHelp } = require("./connection-help.cjs");
 const { autoSyncMinutes, createServerSyncSchedule, serverSyncPace, validServerSyncPace } = require("./server-sync-schedule.cjs");
 const exporter = require("./export.cjs");
 const sync = require("./sync.cjs");
@@ -1512,7 +1513,7 @@ async function initialize() {
     try {
       await remote.probe({ host, key, signal: quitting.signal });
     } catch (error) {
-      return { error: error.message, steps: remote.steps(error.message, { host, key }) };
+      return { error: error.message, steps: withLoginNameHelp(remote.steps(error.message, { host, key }), host) };
     }
     // Another test of the same host may have finished first.
     free();

@@ -20,7 +20,8 @@
     "desktop/sources.cjs",
     "desktop/provider-usage.cjs",
     "desktop/prices.json",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
     "prepack": "node prepare.cjs"
