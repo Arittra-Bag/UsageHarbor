@@ -1415,6 +1415,19 @@ async function initialize() {
     notify();
     return result;
   });
+  handler("delete-spend-warning-readings", async id => {
+    const { dir } = bridgeHome(id);
+    const approvedFolder = spendWarning.folderKey(dir);
+    const { response } = await dialog.showMessageBox(window, {
+      type: "warning", buttons: ["Cancel", "Delete readings"], defaultId: 0, cancelId: 0,
+      message: "Delete session warning readings?",
+      detail: `This deletes saved readings and notice markers for ${dir}. An enabled warning can collect new readings.`,
+    });
+    if (response !== 1) return false;
+    spendWarning.deleteReadings({ claudeDir: bridgeHome(id).dir, dataDir: directory }, approvedFolder);
+    notify();
+    return true;
+  });
   handler("show-data-folder", () => shell.openPath(directory).then(() => undefined));
   // The person asked for this in the window: it changes Claude Code's own settings, with a backup and an undo.
   handler("set-statusline", (on, id) => {
