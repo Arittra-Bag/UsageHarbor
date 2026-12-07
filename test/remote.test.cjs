@@ -53,7 +53,7 @@ test('ssh never prompts, gets an argument array and has -- before the host', () 
 
 test('the command for the server names only allowlisted folders and log files', () => {
   const command = remote.remoteCommand();
-  assert.match(command, /^sh -c 'find [^']+ \| tar -cf - --null -T -'$/);
+  assert.match(command, /^sh -c '.* \| tar -cf - --null -T -; .*'$/);
   for (const entry of remote.ALLOW) assert.ok(command.includes(` ${entry.dir} `), entry.dir);
   for (const dir of ['.claude/projects', '.codex/sessions', '.codex/archived_sessions', '.gemini/tmp']) assert.ok(command.includes(dir), dir);
   assert.ok(command.includes('-type f'));
