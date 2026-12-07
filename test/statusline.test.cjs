@@ -279,3 +279,31 @@ test("each Claude folder keeps its own pending reading and prints only a line wr
   assert.equal(execFileSync("sh", [script], { input: five(50), encoding: "utf8" }), "Today $4.20 · Claude 5 hour 86%\n");
   assert.deepEqual(statusline.readLatest(f.dataDir).map(reading => reading.windows[0].usedPercent).sort(), [50, 87, 96]);
 });
+
+test("a refused settings write leaves no backup or install state of that attempt", t => {
+  const fs = require("node:fs");
+  for (const old of [null, "old backup"]) {
+    const f = folders(t);
+    const backup = f.settingsFile + ".usage-harbor-backup";
+    mkdirSync(f.claudeDir, { recursive: true });
+    writeFileSync(f.settingsFile, '{"env":{"KEY":"secret"}}');
+    if (old) writeFileSync(backup, old);
+    // A copy of the module whose renames edit the settings right after the backup is put in place.
+    const key = require.resolve("../desktop/statusline.cjs");
+    const cached = require.cache[key];
+    const rename = fs.renameSync;
+    let edited = false;
+    fs.renameSync = (from, to) => {
+      rename(from, to);
+      if (!edited && String(to).endsWith(".usage-harbor-backup")) { edited = true; writeFileSync(f.settingsFile, '{"env":{"KEY":"secret"},"model":"concurrent"}'); }
+    };
+    delete require.cache[key];
+    let fresh;
+    try { fresh = require(key); } finally { fs.renameSync = rename; require.cache[key] = cached; }
+    assert.throws(() => fresh.install({ ...f, platform: "darwin" }), /Settings changed/);
+    assert.equal(edited, true);
+    assert.equal(existsSync(backup) && readFileSync(backup, "utf8"), old ?? false);
+    assert.deepEqual(readdirSync(join(f.dataDir, "statusline")).filter(name => /^(state|previous)-/.test(name)), []);
+    assert.equal(readJson(f.settingsFile).model, "concurrent");
+  }
+});

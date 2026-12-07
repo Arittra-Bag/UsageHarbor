@@ -387,6 +387,8 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
   settings.statusLine = { ...kept, type: "command", command: ours };
   const data = settingsText(settings, text);
   const backup = p.settingsFile + ".usage-harbor-backup";
+  // What these files held before, so a refused settings write below leaves no backup or state of this attempt behind.
+  const before = [p.state, p.previous, backup].map(file => { try { return [file, readBackup(file)]; } catch { return [file, null]; } });
   // wrote lets undo put the original bytes back while the file is as this install left it. created: there was none.
   // The backup's real path, so undo never follows a folder symlink that points somewhere else by then.
   writeAtomic(p.state, JSON.stringify({ settingsFile: p.settingsFile, backupFile: realPath(backup), had, previous: had ? previous : null,
@@ -397,7 +399,15 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
   // A fresh backup on every fresh install, so undo never falls back to a statusline from an older install.
   if (text !== null) writeAtomic(backup, Buffer.from(text), 0o600);
   else mkdirSync(claudeDir, { recursive: true });
-  saveSettings(p.settingsFile, settings, text, data, identity);
+  try { saveSettings(p.settingsFile, settings, text, data, identity); }
+  catch (error) {
+    // The settings file was not replaced, so whatever it holds now, an editor's change included, stays as it is.
+    const failed = [];
+    for (const [file, was] of before) {
+      try { if (was === null) rmSync(file, { force: true }); else writeAtomic(file, was, 0o600); } catch (cause) { failed.push(cause.message); }
+    }
+    throw failed.length ? new Error(`${error.message} Cleanup failed: ${failed.join(", ")}`) : error;
+  }
   return status({ claudeDir, dataDir });
 }
 
