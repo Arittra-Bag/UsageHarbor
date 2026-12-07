@@ -61,7 +61,8 @@ test("combined CLI package includes its transitive runtime files", () => {
       "THIRD_PARTY_NOTICES.md": readFileSync(join(root, "THIRD_PARTY_NOTICES.md"), "utf8"),
       "cli/usage-harbor.cjs": 'if (process.argv[2] === "limits") require("../desktop/ledger.cjs"); else require("./mcp.cjs");',
       "cli/mcp.cjs": 'require("../desktop/prices.json");',
-      "desktop/ledger.cjs": 'require("./provider-usage.cjs");',
+      "desktop/ledger.cjs": 'require("./provider-usage.cjs"); require("./plan-window-details.cjs");',
+      "desktop/plan-window-details.cjs": "",
       "desktop/provider-usage.cjs": 'require("./sources.cjs");',
       "desktop/prices.json": '{"models":{}}',
       "desktop/query.cjs": "", "desktop/export.cjs": "", "desktop/sources.cjs": "",
@@ -71,10 +72,10 @@ test("combined CLI package includes its transitive runtime files", () => {
     const prepare = spawnSync(process.execPath, [join(dir, "packaging/npm/prepare.cjs")], { encoding: "utf8", env });
     assert.equal(prepare.status, 0, prepare.stderr);
     const files = JSON.parse(readFileSync(join(dir, "packaging/npm/package.json"))).files;
-    for (const file of ["cli/mcp.cjs", "desktop/provider-usage.cjs", "desktop/prices.json"]) assert.ok(files.includes(file), file);
+    for (const file of ["cli/mcp.cjs", "desktop/provider-usage.cjs", "desktop/plan-window-details.cjs", "desktop/prices.json"]) assert.ok(files.includes(file), file);
     assert.ok(files.includes("THIRD_PARTY_NOTICES.md"));
     assert.equal(readFileSync(join(dir, "packaging/npm/THIRD_PARTY_NOTICES.md"), "utf8"), source["THIRD_PARTY_NOTICES.md"]);
-    for (const file of ["cli/mcp.cjs", "desktop/provider-usage.cjs", "desktop/prices.json"]) {
+    for (const file of ["cli/mcp.cjs", "desktop/provider-usage.cjs", "desktop/plan-window-details.cjs", "desktop/prices.json"]) {
       rmSync(join(dir, file));
       const missing = spawnSync(process.execPath, [join(dir, "packaging/npm/prepare.cjs")], { encoding: "utf8", env });
       assert.notEqual(missing.status, 0, file);

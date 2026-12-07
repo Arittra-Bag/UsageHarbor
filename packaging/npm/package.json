@@ -19,6 +19,7 @@
     "desktop/export.cjs",
     "desktop/money.cjs",
     "desktop/ledger.cjs",
+    "desktop/plan-window-details.cjs",
     "desktop/sources.cjs",
     "desktop/provider-usage.cjs",
     "desktop/prices.json",
