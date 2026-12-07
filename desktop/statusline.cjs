@@ -2,7 +2,7 @@
 // Opt-in bridge into the Claude Code status line: a tiny shell script saves the JSON Claude Code passes on stdin
 // for the app and prints one short line. Install and uninstall edit the user's settings.json with great care.
 const { createHash, randomUUID } = require("node:crypto");
-const { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
+const { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, readSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
 const { join, resolve, dirname, basename } = require("node:path");
 
 const MARKER = "usage-harbor-statusline";
@@ -200,11 +200,16 @@ function writeAtomic(file, text, mode) {
   }
 }
 
-function readBackup(file) {
-  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0));
+// shortcut: files over 1 MiB are refused, raise the cap if larger settings need support.
+function readBackup(file, expected) {
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
-    if (!fstatSync(fd).isFile()) throw new Error("The backup is not a regular file.");
-    return readFileSync(fd);
+    const stat = fstatSync(fd);
+    if (!stat.isFile() || stat.size > 1048576 || (expected && (stat.dev !== expected.dev || stat.ino !== expected.ino))) throw new Error("The file is not a valid regular file.");
+    const buffer = Buffer.alloc(1048577);
+    const length = readSync(fd, buffer, 0, buffer.length, 0);
+    if (length > 1048576) throw new Error("The file is too large.");
+    return buffer.subarray(0, length);
   } finally { closeSync(fd); }
 }
 
@@ -266,7 +271,7 @@ function readSettings(settingsFile) {
   try {
     identity = settingsIdentity(settingsFile);
     if (!identity) return { settings: {}, text: null, identity: null };
-    text = readFileSync(identity.target, "utf8");
+    text = readBackup(identity.target, identity).toString("utf8");
     checkIdentity(settingsFile, identity);
   } catch (error) {
     return { error: `Could not read ${settingsFile}: ${error.message}` };
@@ -293,7 +298,7 @@ const digest = text => createHash("sha256").update(text).digest("hex");
 
 function checkSettings(file, text, identity) {
   checkIdentity(file, identity);
-  const current = identity ? readFileSync(identity.target, "utf8") : null;
+  const current = identity ? readBackup(identity.target, identity).toString("utf8") : null;
   if (current !== text) throw new Error("Settings changed while saving. Try again.");
   checkIdentity(file, identity);
 }
@@ -326,7 +331,7 @@ function command(dir, id, platform) {
 
 function readState(file) {
   try {
-    return JSON.parse(readFileSync(file, "utf8"));
+    return JSON.parse(readBackup(file).toString("utf8"));
   } catch {
     return null;
   }

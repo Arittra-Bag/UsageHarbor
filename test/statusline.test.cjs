@@ -307,3 +307,21 @@ test("a refused settings write leaves no backup or install state of that attempt
     assert.equal(readJson(f.settingsFile).model, "concurrent");
   }
 });
+
+test("a FIFO in place of the settings, state or backup never blocks a read", { skip: process.platform === "win32" && "mkfifo" }, t => {
+  const { spawnSync } = require("node:child_process");
+  for (const target of ["settings", "state", "backup"]) {
+    const f = folders(t);
+    mkdirSync(f.claudeDir, { recursive: true });
+    writeFileSync(f.settingsFile, '{"model":"sample"}');
+    statusline.install({ ...f, platform: "darwin" });
+    const dir = join(f.dataDir, "statusline");
+    const file = { settings: f.settingsFile, state: join(dir, readdirSync(dir).find(name => name.startsWith("state-"))), backup: f.settingsFile + ".usage-harbor-backup" }[target];
+    rmSync(file);
+    assert.equal(spawnSync("mkfifo", [file]).status, 0);
+    const code = "const b = require(process.argv[1]); const o = JSON.parse(process.argv[2]); try { b.status(o); b.uninstall(o); } catch {}";
+    const run = spawnSync(process.execPath, ["-e", code, join(__dirname, "..", "desktop", "statusline.cjs"), JSON.stringify({ claudeDir: f.claudeDir, dataDir: f.dataDir })], { timeout: 1500 });
+    assert.equal(run.error, undefined, target);
+    assert.equal(run.status, 0, target);
+  }
+});
