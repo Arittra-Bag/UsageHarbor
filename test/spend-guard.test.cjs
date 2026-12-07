@@ -587,3 +587,21 @@ test("Windows launchers stay isolated across folders, rollback and undo", t => {
   guard.uninstall(first);
   assert.deepEqual(JSON.parse(fs.readFileSync(firstFile)), other);
 });
+
+test("a hooks value that is not an array is not ours and never throws", t => {
+  const f = fixture(t);
+  const file = path.join(f.claudeDir, "settings.json");
+  const broken = { hooks: {} };
+  const original = JSON.stringify({ hooks: { PostToolUse: [broken], PostToolUseFailure: [broken] } });
+  fs.writeFileSync(file, original);
+  assert.equal(guard.status(f).installed, false);
+  assert.equal(guard.install(f).installed, true);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)).hooks.PostToolUse[0], broken);
+  assert.equal(guard.status(f).installed, true);
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
+  const config = JSON.parse(fs.readFileSync(path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json")));
+  assert.match(guard.warning(config, { session_id: "sample" }), /8\.00/);
+  guard.uninstallBridge(f);
+  assert.equal(guard.status(f).installed, false);
+  assert.equal(fs.readFileSync(file, "utf8"), original);
+});

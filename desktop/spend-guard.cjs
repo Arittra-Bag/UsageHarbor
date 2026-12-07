@@ -32,7 +32,8 @@ function readConfig(file) {
   finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 const marked = command => typeof command === "string" && new RegExp(` # ${MARKER}(?: [a-f0-9]{32})?$`).test(command);
-const ours = item => item?.hooks?.some(h => h?.type === "command" && marked(h.command));
+// A hooks value that is not an array is not ours, and must not throw while status, undo or a capture reads it.
+const ours = item => Array.isArray(item?.hooks) && item.hooks.some(h => h?.type === "command" && marked(h.command));
 const withoutOurs = entries => entries.flatMap(item => {
   if (!ours(item)) return [item];
   const kept = item.hooks.filter(h => !(h?.type === "command" && marked(h.command)));
@@ -228,7 +229,7 @@ function record(dataDir, reading) {
   if (!/^[a-f0-9]{32}$/.test(config?.generation ?? "") || typeof config.settingsFile !== "string") return;
   const settings = bridge.readSettings(config.settingsFile).settings;
   const marker = ` # ${MARKER} ${config.generation}`;
-  const committed = [settings?.hooks?.PostToolUse, settings?.hooks?.PostToolUseFailure].some(entries => Array.isArray(entries) && entries.some(item => item?.hooks?.some(h => h?.type === "command" && typeof h.command === "string" && h.command.endsWith(marker))));
+  const committed = [settings?.hooks?.PostToolUse, settings?.hooks?.PostToolUseFailure].some(entries => Array.isArray(entries) && entries.some(item => Array.isArray(item?.hooks) && item.hooks.some(h => h?.type === "command" && typeof h.command === "string" && h.command.endsWith(marker))));
   if (!committed) return;
   const samples = path.join(dir, `samples-${folder}-${config.generation}`);
   const prefix = `${hash(reading.session)}-`;
