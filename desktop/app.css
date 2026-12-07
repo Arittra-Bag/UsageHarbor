@@ -106,7 +106,7 @@ body.ambient-paused .ambient-flow::after { animation-play-state: paused; }
   h1 { font-size: 24px; }
 }
 @media (min-width: 610px) and (max-width: 760px) {
-  .links a { padding-inline: 8px; }
+  .links a { padding-inline: 6px; font-size: 12px; }
   .links svg { display: none; }
 }
 @media (max-width: 480px) {
