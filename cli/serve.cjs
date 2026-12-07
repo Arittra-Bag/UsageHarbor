@@ -51,8 +51,8 @@ async function serve(args, directory) {
       server.closeAllConnections();
     }
   }
-  process.on("SIGINT", interrupt);
-  process.on("SIGTERM", interrupt);
+  process.once("SIGINT", interrupt);
+  process.once("SIGTERM", interrupt);
   try {
     ledger.setPricer(createPricer({ overrides: ledger.prices() }));
     const listening = await phone.start({

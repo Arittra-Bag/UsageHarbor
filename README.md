@@ -75,7 +75,7 @@ cd UsageHarbor
 node cli/usage-harbor.cjs serve
 ```
 
-On your laptop, run `ssh -L 8765:127.0.0.1:8765 <host>`, replacing `<host>` with the SSH destination you normally use. Keep that session open, then open the full token link printed on the server. Use `--port` to change the port and follow the printed SSH command. The server reads its local logs right away and waits 10 minutes between passes. Use `--every 30s`, `--every 10m` or `--every 1h` to change the wait.
+On your laptop, run `ssh -L 8765:127.0.0.1:8765 <host>`, replacing `<host>` with the SSH destination you normally use. Keep that session open, then open the full token link printed on the server. Use `--port` to change the port and follow the printed SSH command. Use the same port on both ends of `ssh -L` and open the printed `127.0.0.1` link as is. The server reads its local logs right away and waits 10 minutes between passes. Use `--every 30s`, `--every 10m` or `--every 1h` to change the wait.
 
 The page shows limits found in the logs, today's totals and this month's totals. Usage Harbor keeps the ledger in a separate `Usage Harbor Server` folder next to the desktop data folder. Set `USAGE_HARBOR_DATA` to use a dedicated folder of your choice. Press Ctrl+C to close the listener and finish any import in progress.
 
