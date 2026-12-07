@@ -274,6 +274,8 @@ function checkIdentity(file, expected) {
   if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error("Settings changed while saving. Try again.");
 }
 
+const parseSettings = text => JSON.parse(text.replace(/^\uFEFF/, ""));
+
 // Strict read: a missing file is an empty object, anything that is not a JSON object is refused.
 function readSettings(settingsFile) {
   let text;
@@ -290,7 +292,7 @@ function readSettings(settingsFile) {
   }
   let settings;
   try {
-    settings = JSON.parse(text.replace(/^﻿/, ""));
+    settings = parseSettings(text);
   } catch (error) {
     return { error: `${settingsFile} is not valid JSON (${error.message}). Fix it first; nothing was changed.` };
   }
@@ -344,7 +346,7 @@ function readState(file) {
 }
 
 function readBackupState(file) {
-  try { return JSON.parse(readBackup(file).toString("utf8")); }
+  try { return parseSettings(readBackup(file).toString("utf8")); }
   catch (error) {
     if (error.code === "ENOENT" || error instanceof SyntaxError) return null;
     throw error;
@@ -401,8 +403,9 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
     if (data !== undefined) {
       if (!existsSync(p.state)) {
         const backup = readBackupState(p.settingsFile + ".usage-harbor-backup");
-        const previous = backup && Object.hasOwn(backup, "statusLine") && !isOurs(backup.statusLine) ? backup.statusLine : null;
-        writeAtomic(p.state, JSON.stringify({ settingsFile: p.settingsFile, had: previous !== null, previous }));
+        const had = backup !== null && Object.hasOwn(backup, "statusLine") && !isOurs(backup.statusLine);
+        const previous = had ? backup.statusLine : null;
+        writeAtomic(p.state, JSON.stringify({ settingsFile: p.settingsFile, had, previous }));
         if (typeof previous?.command === "string" && previous.command.trim()) writeAtomic(p.previous, previous.command);
         else rmSync(p.previous, { force: true });
       }
@@ -472,7 +475,7 @@ function previewUninstall(options, expected) {
   if (expected === null) return;
   if (Buffer.isBuffer(expected) && !isUtf8(expected)) throw new Error(UTF8_ERROR);
   const text = expected.toString();
-  const settings = JSON.parse(text.replace(/^﻿/, ""));
+  const settings = parseSettings(text);
   if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw new Error("Claude settings must contain a JSON object. Nothing was changed.");
   planUninstall(paths(options), settings, text);
 }

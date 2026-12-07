@@ -150,3 +150,37 @@ test("warning setup leaves a legacy bridge untouched when their combined edit ex
   assert.deepEqual(readdirSync(f.claudeDir), ["settings.json"]);
   assert.equal(existsSync(f.dataDir), false);
 });
+
+test("relocating an installed limits line preserves the prior settings with a BOM", t => {
+  const original = '\uFEFF{\r\n  "statusLine":{"type":"command","command":"echo original","custom":9007199254740993},\r\n  "theme":"dark"\r\n}\r\n';
+  const f = fixture(t, original);
+  assert.equal(limits.install(f.options).installed, true);
+  const moved = { ...f.options, dataDir: join(f.dataDir, "relocated") };
+  const refreshed = limits.install(moved);
+  assert.equal(refreshed.installed, true);
+  assert.equal(refreshed.previous?.command, "echo original");
+  assert.equal(limits.uninstall(moved).installed, false);
+  assert.deepEqual(readFileSync(f.file), Buffer.from(original));
+});
+
+test("limits-line undo uses the BOM backup when its saved state is missing", t => {
+  const original = '\uFEFF{"statusLine":{"command":"echo original","type":"command","padding":1.0},"theme":"dark"}';
+  const f = fixture(t, original);
+  assert.equal(limits.install(f.options).installed, true);
+  const dir = join(f.dataDir, "statusline");
+  const state = readdirSync(dir).find(name => name.startsWith("state-"));
+  assert.ok(state);
+  rmSync(join(dir, state));
+  assert.equal(limits.uninstall(f.options).installed, false);
+  assert.deepEqual(readFileSync(f.file), Buffer.from(original));
+});
+
+test("relocating an installed limits line preserves an explicitly null prior value", t => {
+  const original = '{"statusLine":null,"theme":"dark"}';
+  const f = fixture(t, original);
+  assert.equal(limits.install(f.options).installed, true);
+  const moved = { ...f.options, dataDir: join(f.dataDir, "relocated") };
+  assert.equal(limits.install(moved).installed, true);
+  assert.equal(limits.uninstall(moved).installed, false);
+  assert.deepEqual(readFileSync(f.file), Buffer.from(original));
+});
