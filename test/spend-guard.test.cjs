@@ -71,7 +71,12 @@ test("installed shell command sends only a matching warning and succeeds when ru
   assert.match(JSON.parse(run(command).stdout).hookSpecificOutput.additionalContext, /8\.00/);
   guard.install({ ...f, executable: path.join(f.root, "missing executable") });
   const missing = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PostToolUse[0].hooks[0].command;
-  assert.equal(run(missing).status, 0);
+  // A new reading leaves a notice pending, so the command really tries the missing app.
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 9, at: "2026-01-01T00:01:00.000Z" });
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "other", costUsd: 9, at: "2026-01-01T00:01:00.000Z" });
+  const quiet = run(missing);
+  assert.equal(quiet.status, 0);
+  assert.equal(quiet.stderr, "");
 });
 
 test("the post-tool notice is sent once per session and the app starts only while one is pending", posix, t => {
