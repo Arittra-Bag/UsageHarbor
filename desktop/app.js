@@ -297,6 +297,7 @@ function render() {
   renderActivity();
   renderSuggestions();
   void loadSuggestions();
+  renderCompareModels(state.settings ?? {});
   renderBudgets();
   renderSettings();
   for (const button of document.querySelectorAll("[data-new-target]")) button.disabled = !newFeatureAvailable(button.dataset.newTarget);
@@ -306,7 +307,7 @@ function render() {
 
 // Navigation
 
-const VIEWS = ["overview", "activity", "suggestions", "budgets", "settings"];
+const VIEWS = ["overview", "activity", "suggestions", "compare", "budgets", "settings"];
 function route(moveFocus) {
   const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
   for (const name of VIEWS) get("view-" + name).hidden = name !== view;
@@ -1588,14 +1589,19 @@ async function runComparison() {
       const previous = el("button", "btn small", "Previous");
       const next = el("button", "btn small", "Next");
       const pageLabel = el("span", "note");
+      const none = el("p", "note", "No model matches.");
       const showPage = () => {
         body.replaceChildren();
         const models = data.models.filter(item => item.model.toLowerCase().includes(search.value.toLowerCase()));
         for (const item of models.slice(page * 50, (page + 1) * 50)) {
           const row = el("tr");
-          row.append(el("td", null, item.model), el("td", "num", item.cost == null ? "No price" : money(item.cost)));
+          const name = el("td", null, item.model);
+          if (state?.settings?.compareModels?.includes(item.model)) name.append(" ", el("span", "chip off", "Added"));
+          row.append(name, el("td", "num", item.cost == null ? "No price" : money(item.cost)));
           body.append(row);
         }
+        none.hidden = models.length > 0;
+        table.hidden = !models.length;
         previous.disabled = page === 0;
         next.disabled = (page + 1) * 50 >= models.length;
         pageLabel.textContent = `Page ${page + 1} of ${Math.max(1, Math.ceil(models.length / 50))}`;
@@ -1609,7 +1615,7 @@ async function runComparison() {
       scroll.append(table);
       const pager = el("div", "actions");
       pager.append(previous, pageLabel, next);
-      results.replaceChildren(el("p", "note", coverage), search, scroll, pager);
+      results.replaceChildren(el("p", "note", coverage), search, scroll, none, pager);
     }
   } catch (error) {
     if (run === comparisonRun) {
@@ -1887,7 +1893,6 @@ function logAdviceCard(finding) {
 }
 
 function renderSuggestions() {
-  renderCompareModels(state.settings ?? {});
   const prices = state.prices ?? {};
   text("suggest-prices", `Prices per 1M tokens are API list prices for each exact version, from ${/litellm/i.test(prices.source ?? "") || !prices.source
     ? "the open LiteLLM price list" : prices.source}${prices.updatedAt ? `, updated ${dateTime.format(new Date(prices.updatedAt))}` : ""}.`);
