@@ -3,6 +3,7 @@ const { DatabaseSync } = require("node:sqlite");
 const { openSync, writeSync, closeSync } = require("node:fs");
 const { createHash } = require("node:crypto");
 const { providerUsage } = require("./provider-usage.cjs");
+const { windowRunOut, recordFirstCall } = require("./plan-window-details.cjs");
 
 const RANGES = Object.freeze([1, 7, 30, 90]);
 const HOUR = 3600000;
@@ -155,15 +156,6 @@ function limitWindows(source, value) {
     const counts = source === "copilot" ? { used: finite(window.used), entitlement: finite(window.entitlement), unlimited: window.unlimited === true } : {};
     return { name: text(window.name, 64) ?? windowName(windowMinutes), usedPercent: finite(window.usedPercent), windowMinutes, resetsAt, ...counts };
   });
-}
-
-// When usedPercent reaches 100 at the pace from start to the reading, if that is before the reset. A time already past
-// never came true, since the limit would read 100 by now, so it is not said.
-function runOut(window, start, measuredMs, nowMs) {
-  const elapsed = measuredMs - Date.parse(start);
-  if (!start || !window.resetsAt || !(window.usedPercent > 0) || !(elapsed > 0)) return null;
-  const at = Date.parse(start) + elapsed * 100 / window.usedPercent;
-  return at > nowMs && at < Date.parse(window.resetsAt) ? iso(at) : null;
 }
 
 const COLUMNS = `id INTEGER PRIMARY KEY, source TEXT NOT NULL, ext_id TEXT, at TEXT NOT NULL, provider TEXT, model TEXT,
@@ -642,14 +634,14 @@ function openLedger(filename, { database = null } = {}) {
   }
 
   // A live limit in the shape of section 2: expired or stale windows dropped, the fullest live one binding.
-  function liveLimit(source, nowMs, value) {
+  function liveLimit(source, nowMs, value, includeElapsed) {
     if (value.revokedCheck && value.origin === "codex-check") return null;
     const atMs = Date.parse(toIso(value.at));
     const measured = Number.isFinite(atMs) ? atMs : nowMs;
     const windows = limitWindows(source, value).filter(window => !(window.resetsAt && Date.parse(window.resetsAt) <= nowMs)
       && !(window.windowMinutes !== null && nowMs - measured > window.windowMinutes * MINUTE)).map(window => {
       const start = window.resetsAt && window.windowMinutes !== null ? iso(Date.parse(window.resetsAt) - window.windowMinutes * MINUTE) : null;
-      return { ...window, start, runOutAt: runOut(window, start, measured, nowMs) };
+      return { ...window, start, ...windowRunOut(window, start, measured, nowMs, includeElapsed) };
     });
     if (!windows.length) return null;
     // Either window can stop the tool first, so the fullest one binds.
@@ -686,12 +678,12 @@ function openLedger(filename, { database = null } = {}) {
   }
 
   // One source's limit in its 1.x shape for the default account, plus bySeat with one live reading per account.
-  function sourceLimit(source, nowMs) {
+  function sourceLimit(source, nowMs, includeElapsed) {
     const stored = storedLimits(source);
     let live = stored.map(row => {
       const values = source === "codex" && !row.value.revokedCheck
         ? [row.value, ...(row.value.extraChecks ?? []).map(check => check.reading), ...(row.value.defaultCheck ? [row.value.defaultCheck] : [])] : [row.value];
-      const limit = values.map(value => liveLimit(source, nowMs, value)).filter(Boolean)
+      const limit = values.map(value => liveLimit(source, nowMs, value, includeElapsed)).filter(Boolean)
         .reduce((best, item) => !best || item.at > best.at ? item : best, null);
       return { ...row, limit };
     }).filter(row => row.limit)
@@ -719,7 +711,8 @@ function openLedger(filename, { database = null } = {}) {
       ?? (bySeat.length ? { kind: "none", at: null, plan: null, name: null, usedPercent: null, windows: [] } : null);
     return limit && { ...limit, bySeat };
   }
-  const allLimits = nowMs => Object.fromEntries(Object.keys(LIMIT_SOURCES).map(source => [source, sourceLimit(source, nowMs)]));
+  const allLimits = (nowMs, windowDetails) => Object.fromEntries(Object.keys(LIMIT_SOURCES)
+    .map(source => [source, sourceLimit(source, nowMs, windowDetails && source === "claude")]));
 
   // The highest reading per window per local day over the last 14 local days, oldest first. The window draws daily
   // maxima, and raw readings every 10 minutes would make each state refresh hundreds of KB.
@@ -740,7 +733,7 @@ function openLedger(filename, { database = null } = {}) {
 
   // What the calls inside a limit's binding window cost, from its start (at most 7 days back, or 31 for Copilot's monthly
   // window) to now. One grouped scan feeds every split, so a heavy week stays one pass over its rows.
-  function windowUse(source, limit, nowMs, allAccounts = false) {
+  function windowUse(source, limit, nowMs, allAccounts, windowDetails) {
     if (!limit?.start) return null;
     const range = [source, iso(Math.max(Date.parse(limit.start), nowMs - (source === "copilot" ? 31 : 7) * DAY)), iso(nowMs)];
     const from = `FROM calls WHERE source = ? ${allAccounts ? "" : "AND account IS NULL"} AND at >= ? AND at <= ? AND ${HAS_USAGE}`;
@@ -755,7 +748,8 @@ function openLedger(filename, { database = null } = {}) {
       item.unpriced += unpriced;
       map.set(key, item);
     };
-    for (const row of db.prepare(`SELECT session, project, model, agent, via, coalesce(sum(cost), 0) AS cost, count(*) AS calls,
+    for (const row of db.prepare(`SELECT session, project, model, agent, via, ${windowDetails ? "min(at) AS firstAt," : ""}
+      coalesce(sum(cost), 0) AS cost, count(*) AS calls,
       count(input) - count(CASE WHEN input IS NOT NULL THEN cost END) AS unpriced ${from}
       GROUP BY session, project, model, agent, via`).all(...range)) {
       use.cost += row.cost;
@@ -766,6 +760,7 @@ function openLedger(filename, { database = null } = {}) {
       if (row.session === null) continue;
       const session = sessions.get(row.session) ?? { session: row.session, folder: null, via: null, cost: 0, calls: 0, unpriced: 0 };
       session.via ??= row.via;
+      if (windowDetails) recordFirstCall(session, row.firstAt);
       if (row.project !== null && (session.folder === null || row.project > session.folder)) session.folder = row.project;
       session.cost += row.cost;
       session.calls += row.calls;
@@ -791,7 +786,7 @@ function openLedger(filename, { database = null } = {}) {
     return use;
   }
 
-  function report({ now = new Date(), days = 7, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone } = {}) {
+  function report({ now = new Date(), days = 7, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone, windowDetails = false } = {}) {
     if (!RANGES.includes(days)) throw new Error("Unknown range.");
     const nowMs = now.getTime();
     const offset = zoneOffset(timeZone);
@@ -971,7 +966,7 @@ function openLedger(filename, { database = null } = {}) {
 
     const modelList = pareto([...models.values()].sort((a, b) => b.cost - a.cost));
     const projectList = [...projects.values()].sort((a, b) => b.cost - a.cost);
-    const limits = allLimits(nowMs);
+    const limits = allLimits(nowMs, windowDetails);
     // Every app that used the relay gets a row, so it can be given its first limit.
     const budgetRows = db.prepare(`SELECT client FROM caps UNION SELECT DISTINCT client FROM calls WHERE source = 'relay' AND client IS NOT NULL
       ORDER BY client`).all().map(({ client }) => {
@@ -979,18 +974,19 @@ function openLedger(filename, { database = null } = {}) {
       return { client, cap: value.cap, spent: value.spent, unpriced: value.unpriced, stopped: value.cap !== null && value.spent >= value.cap };
     });
 
+    const useInWindow = (source, limit, allAccounts) => windowUse(source, limit, nowMs, allAccounts, windowDetails);
     const activeWindow = {
-      claude: windowUse("claude-code", limits.claude?.start ? limits.claude : claudeEstimate(nowMs), nowMs),
-      codex: windowUse("codex", limits.codex, nowMs),
+      claude: useInWindow("claude-code", limits.claude?.start ? limits.claude : claudeEstimate(nowMs)),
+      codex: useInWindow("codex", limits.codex),
     };
     if (limits.copilot?.start) {
-      activeWindow.copilot = windowUse("copilot", limits.copilot, nowMs, true);
+      activeWindow.copilot = useInWindow("copilot", limits.copilot, true);
     }
     const fiveHour = { name: "5 hour", start: iso(nowMs - 5 * HOUR), resetsAt: iso(nowMs), kind: "estimate" };
     for (const { source: src } of db.prepare(`SELECT DISTINCT source FROM calls WHERE at >= ? AND at <= ?
       AND source NOT IN ('claude-code', 'codex') AND ${HAS_USAGE}`).all(fiveHour.start, fiveHour.resetsAt)) {
       if (src in activeWindow) continue;
-      const use = windowUse(src, fiveHour, nowMs, true);
+      const use = useInWindow(src, fiveHour, true);
       if (use && (use.calls > 0 || use.cost > 0)) activeWindow[src] = use;
     }
 
