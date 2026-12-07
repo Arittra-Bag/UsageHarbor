@@ -627,6 +627,18 @@ async function main() {
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${view} overflows at 420 px`);
       if (shots) await page.screenshot({ path: path.join(shots, `narrow-${view}.png`), fullPage: true });
     }
+    // The settings view is still open at 420 px. Long SSH output and server names must wrap inside their own rows.
+    const [diagnosticFits, hintFits] = await page.evaluate(() => {
+      const error = document.getElementById("server-error");
+      error.textContent = "The test failed: " + "W".repeat(200);
+      showServerSteps([{ text: "If the server uses a different name, type name@" + "W".repeat(63) + ".example.test." }]);
+      const fits = [error, document.querySelector("#server-steps li")].map(node => node.scrollWidth <= node.clientWidth);
+      error.textContent = "";
+      showServerSteps(null);
+      return fits;
+    });
+    assert.ok(diagnosticFits, "The SSH diagnostic overflows at 420 px.");
+    assert.ok(hintFits, "The SSH user-name hint overflows at 420 px.");
     // The collapsed switch card, closed and opened, fits at 420 px too.
     await page.locator('a[href="#overview"]').first().click();
     await collapse();

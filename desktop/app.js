@@ -593,11 +593,12 @@ const homeTitle = (home, info) => {
   return home.isDefault && seat ? seat : [homeName(home), seat].filter(Boolean).join(" · ");
 };
 // A tool with no account folders, as Copilot CLI, has one reading for this computer, so it is never another account.
-function seatName(kind, seat) {
+function seatName(kind, seat, showDefaultCodexFolder = false) {
   const home = seatHome(kind, seat);
   if (home) {
     const info = home.seats.find(s => s.seat === seat);
-    return homeTitle(home, info) + (info?.folderOnly ? " · folder log, account unknown" : "");
+    const name = showDefaultCodexFolder && kind === "codex" && home.isDefault && !info?.orgName ? homeName(home) : homeTitle(home, info);
+    return name + (info?.folderOnly ? " · folder log, account unknown" : "");
   }
   return (state.accounts ?? []).some(a => a.kind === kind) ? "Another account" : "This computer";
 }
@@ -605,9 +606,8 @@ function seatName(kind, seat) {
 const behind = (reading, w) => reading.usedSince ? { ...w, asOf: reading.observedAt ?? reading.at } : w;
 
 // prefix keeps another view's copy of a bar apart for view transitions. notes holds a note per window name.
-function seatRow(kind, reading, toolName, prefix = "", notes = null) {
+function seatRow(kind, reading, toolName, prefix = "", notes = null, name = seatName(kind, reading.seat)) {
   const row = el("div", "seat");
-  const name = seatName(kind, reading.seat);
   const tag = el("span", "tag");
   tag.append(name, sourceChip(reading));
   const grid = el("div", "windows");
@@ -648,10 +648,13 @@ function renderLimits() {
     const tightest = limitPace.tightest(readingList);
     let summary = "Tightest known: no limit reading.";
     if (tightest) {
-      const snapshot = tightest.reading.usedSince ? " at last reading" : "";
+      const { reading, window } = tightest;
+      const snapshot = reading.usedSince || window.projectedRunOutPassed ? " at last reading" : "";
+      const name = windowName(window).replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase());
       let forecast = "Run-out time unavailable.";
-      if (!tightest.reading.usedSince && tightest.window.runOutAt) forecast = `Runs out ${when(tightest.window.runOutAt)}.`;
-      summary = `Tightest known: ${seatName(key, tightest.reading.seat)}, ${windowName(tightest.window).toLowerCase()}, ${Math.round(tightest.window.usedPercent)}% of limit used${snapshot}. ${forecast}`;
+      if (window.projectedRunOutPassed) forecast = "Likely at the limit.";
+      else if (!reading.usedSince && window.runOutAt) forecast = `Runs out ${when(window.runOutAt)}.`;
+      summary = `Tightest known: ${seatName(key, reading.seat, true)}, ${name}, ${Math.round(window.usedPercent)}% of limit used${snapshot}. ${forecast}`;
     }
     item.append(el("p", "note", summary));
     const missingReading = readHomes.some(home => home.seats.length
@@ -712,7 +715,7 @@ function renderLimits() {
     const sentence = text => text[0].toUpperCase() + text.slice(1);
     let stale = state.staleLimits?.[key] ?? [];
     if (perSeat) item.append(...seats.map(reading => {
-      const row = seatRow(key, reading, toolName);
+      const row = seatRow(key, reading, toolName, "", null, seatName(key, reading.seat, true));
       row.append(...stale.filter(old => sameSeat(old.seat, reading.seat)).map(old => el("p", "note", sentence(staleNote(old)))));
       return row;
     }));
@@ -984,7 +987,8 @@ function renderWindowUse() {
     }));
     if (!rows.length) get(id).append(el("li", "note", "Nothing yet."));
   };
-  ranked(use.bySession ?? [], "window-sessions", r => r.folder ?? "No folder", r => plural(r.calls ?? 0, "call", "calls"),
+  ranked(use.bySession ?? [], "window-sessions", r => r.folder ?? "No folder",
+    r => [plural(r.calls ?? 0, "call", "calls"), r.firstCallAt && started.format(new Date(r.firstCallAt))].filter(Boolean).join(" · "),
     undefined, r => r.via && viaChip(r.via));
   ranked(use.byProject ?? [], "window-projects", r => r.name ?? "No folder", () => null);
   ranked(use.byModel ?? [], "window-models", r => r.name ?? "Unknown model", () => null, r => makerLogo(r.name));
@@ -1091,7 +1095,7 @@ function renderChart() {
   }
   const peak = buckets.reduce((a, b) => b.total > a.total ? b : a);
   get("chart").setAttribute("aria-label", `${hourly ? "Cost by hour today" : `Daily cost for the last ${range} days`}, stacked by tool. `
-    + `Highest ${money(peak.total)} at ${hourly ? bucketLabel(peak) : peak.label}.${showAverage ? ` 7 day average ${money(average)}.` : ""} Use the arrow keys to read each ${hourly ? "hour" : "day"}.`);
+    + `Highest ${money(peak.total)} at ${bucketLabel(peak)}.${showAverage ? ` 7 day average ${money(average)}.` : ""} Use the arrow keys to read each ${hourly ? "hour" : "day"}.`);
 }
 
 function rankItem(name, sub, cost, meterParts, mark) {

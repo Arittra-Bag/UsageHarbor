@@ -7,6 +7,7 @@
   <title>Usage Harbor</title>
   <script src="limit-pace.js" defer></script>
   <link rel="stylesheet" href="app.css">
+  <link rel="stylesheet" href="connection-help.css">
   <script src="phone-qr.js" defer></script>
   <script src="app.js" defer></script>
 </head>
@@ -231,7 +232,10 @@
         <section id="view-activity" class="view" aria-labelledby="activity-title" hidden>
           <header class="head">
             <div><p class="kicker" id="activity-kicker"></p><h1 id="activity-title">Activity</h1></div>
-            <div class="chips" role="group" aria-label="Tool" id="tool-chips"></div>
+            <div>
+              <p class="note" id="session-tool-filter">Tool filter for sessions</p>
+              <div class="chips" role="group" aria-labelledby="session-tool-filter" id="tool-chips"></div>
+            </div>
           </header>
 
           <section class="card" aria-labelledby="calendar-title">

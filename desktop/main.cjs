@@ -27,6 +27,7 @@ const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const { sessionsWithContext } = require("./context-fill.cjs");
 const remote = require("./remote.cjs");
+const { withLoginNameHelp } = require("./connection-help.cjs");
 const exporter = require("./export.cjs");
 const sync = require("./sync.cjs");
 const { saveWeeklyDigest } = require("./weekly-digest.cjs");
@@ -1134,7 +1135,7 @@ function recentProviderStatus(readings, rows) {
 function state(range) {
   const days = RANGES.includes(range) ? range : 30;
   const now = new Date();
-  const report = ledger.report({ now, days, timeZone, contextFill: sessionsWithContext });
+  const report = ledger.report({ now, days, timeZone, windowDetails: true, contextFill: sessionsWithContext });
   const compareModelOptionsList = compareModelOptions();
   return {
     ...report,
@@ -1511,7 +1512,7 @@ async function initialize() {
     try {
       await remote.probe({ host, key, signal: quitting.signal });
     } catch (error) {
-      return { error: error.message, steps: remote.steps(error.message, { host, key }) };
+      return { error: error.message, steps: withLoginNameHelp(remote.steps(error.message, { host, key }), host) };
     }
     // Another test of the same host may have finished first.
     free();
