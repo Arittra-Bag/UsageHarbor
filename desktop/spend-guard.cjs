@@ -50,9 +50,14 @@ function status(options) {
   const result = bridge.readSettings(p.settings);
   if (result.error) return { installed: false, amount: null, error: result.error };
   const hooks = result.settings.hooks;
-  const installed = [hooks?.PreToolUse, hooks?.PostToolUse, hooks?.PostToolUseFailure].some(entries => Array.isArray(entries) && entries.some(ours));
+  const hooked = [hooks?.PreToolUse, hooks?.PostToolUse, hooks?.PostToolUseFailure].some(entries => Array.isArray(entries) && entries.some(ours));
+  const config = read(p.config);
+  // The hook runs the app from the paths saved at install. Once they stop resolving, it fails quietly, so it is not on.
+  const moved = hooked && [config?.executable, config?.script].some(file => typeof file === "string" && !fs.existsSync(file));
+  const installed = hooked && !moved;
   const cleanupPending = !installed && [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.launcher, p.backup].some(file => fs.existsSync(file));
-  return { installed, cleanupPending, amount: read(p.config)?.amount ?? null, error: null };
+  return { installed, cleanupPending, amount: config?.amount ?? null,
+    error: moved ? "Usage Harbor moved or was updated since this warning was turned on, so its hook cannot run. Turn it on again to repair it." : null };
 }
 function snapshotFiles(files) {
   return files.map(file => {
@@ -153,7 +158,7 @@ function install(options) {
     fs.mkdirSync(path.join(p.dir, `samples-${p.id}-${state.generation}`), { recursive: true, mode: 0o700 });
     const data = bridge.settingsText(settings, text);
     if (!resuming) state.wrote = hash(data);
-    atomic(p.config, JSON.stringify({ ...state, amount, folder: p.id, dataDir: p.dir, settingsFile: p.settings }), 0o600);
+    atomic(p.config, JSON.stringify({ ...state, amount, executable, script, folder: p.id, dataDir: p.dir, settingsFile: p.settings }), 0o600);
     if (text === null) fs.mkdirSync(options.claudeDir, { recursive: true });
     bridge.saveSettings(p.settings, settings, text, data, identity);
   } catch (error) {

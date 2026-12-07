@@ -605,3 +605,22 @@ test("a hooks value that is not an array is not ours and never throws", t => {
   assert.equal(guard.status(f).installed, false);
   assert.equal(fs.readFileSync(file, "utf8"), original);
 });
+
+test("a warning whose app paths stopped resolving is reported off and turning it on repairs it", t => {
+  const f = fixture(t);
+  const make = name => { const file = path.join(f.root, name); fs.writeFileSync(file, ""); return file; };
+  const first = { ...f, executable: make("first app"), script: make("first script") };
+  const hook = () => JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PostToolUse[0].hooks[0].command;
+  assert.equal(guard.install(first).installed, true);
+  assert.equal(guard.status(first).installed, true);
+  fs.rmSync(first.executable);
+  const stale = guard.status(first);
+  assert.deepEqual([stale.installed, stale.cleanupPending, stale.amount], [false, true, 5]);
+  assert.match(stale.error, /Turn it on again/);
+  const second = { ...first, executable: make("second app") };
+  assert.equal(guard.install(second).installed, true);
+  assert.equal(guard.status(second).error, null);
+  assert.ok(hook().includes("second app"));
+  fs.rmSync(second.executable);
+  assert.equal(guard.uninstall(second).cleanupPending, false);
+});
