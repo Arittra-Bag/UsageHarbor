@@ -147,14 +147,27 @@ function validateHooks(settings) {
   return hooks;
 }
 
+// Resuming from a config that lost its generation, digest or created flag would write a new backup over the
+// original one and forget whether this install made the settings file. Such a config is refused instead.
+function validateInstalledConfig(config) {
+  if (!valid(config?.amount) || typeof config.created !== "boolean" || !/^[a-f0-9]{64}$/.test(config.wrote ?? "") || !/^[a-f0-9]{32}$/.test(config.generation ?? "")) {
+    throw new Error("Warning config is invalid or missing. Nothing was changed.");
+  }
+}
+
 function install(options) {
   const { amount, executable, script, platform = process.platform } = options;
   if (!valid(amount)) throw new Error("Enter an amount greater than zero and no more than $1,000,000.");
+  const p = paths(options);
+  // Checked before the bridge is refreshed, so a refused update leaves every file as it was.
+  const before = bridge.readSettings(p.settings);
+  if (before.error) throw new Error(before.error);
+  const beforeHooks = validateHooks(before.settings);
+  if ([beforeHooks.PostToolUse, beforeHooks.PostToolUseFailure].some(entries => entries?.some(ours))) validateInstalledConfig(readWarningFile(p.config, 16384));
   if (bridge.status(options).installed) {
     const refreshed = bridge.install(options);
     if (refreshed.error) throw new Error(refreshed.error);
   }
-  const p = paths(options);
   const { settings, text, identity, error } = bridge.readSettings(p.settings);
   if (error) throw new Error(error);
   const files = [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.launcher, p.backup];
@@ -164,6 +177,7 @@ function install(options) {
   const failures = hooks.PostToolUseFailure ?? [];
   const existing = current.some(ours) || failures.some(ours);
   const previous = existing ? readWarningFile(p.config, 16384) : null;
+  if (existing) validateInstalledConfig(previous);
   const resuming = existing && previous && /^[a-f0-9]{32}$/.test(previous.generation ?? "");
   const state = resuming ? previous : { created: text === null, generation: randomUUID().replaceAll("-", ""), backup: p.backup };
   try {

@@ -811,3 +811,89 @@ test("an unreadable warning config shows as an error and does not block status o
   assert.equal(guard.status(f).installed, false);
   assert.equal(fs.existsSync(config), false);
 });
+
+for (const kind of ["missing", "invalid", "generation", "wrote", "created"]) {
+  test(`install preserves settings and bridge files when the warning config has ${kind} metadata`, t => {
+    const f = fixture(t);
+    const bridge = require("../desktop/statusline.cjs");
+    bridge.install(f);
+    guard.install(f);
+    const settingsFile = path.join(f.claudeDir, "settings.json");
+    const settings = JSON.parse(fs.readFileSync(settingsFile));
+    // A bridge from another data folder, which updating the warning would otherwise rewrite first.
+    settings.statusLine.command = settings.statusLine.command.replace(f.dataDir, path.join(f.root, "old-data"));
+    fs.writeFileSync(settingsFile, JSON.stringify(settings));
+    const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+    if (kind === "missing") fs.rmSync(config);
+    else if (kind === "invalid") fs.writeFileSync(config, "{}");
+    else {
+      const state = JSON.parse(fs.readFileSync(config));
+      delete state[kind];
+      fs.writeFileSync(config, JSON.stringify(state));
+    }
+    const dirs = [f.claudeDir, path.join(f.dataDir, "statusline"), path.join(f.dataDir, "spend-warning")];
+    const snapshot = () => dirs.flatMap(dir => fs.readdirSync(dir).sort().filter(name => fs.lstatSync(path.join(dir, name)).isFile()).map(name => [path.join(dir, name), fs.readFileSync(path.join(dir, name), "utf8")]));
+    const before = snapshot();
+    assert.throws(() => guard.install(f), /config/i);
+    assert.deepEqual(snapshot(), before);
+  });
+}
+
+test("an unavailable warning config still allows removing only our hooks", t => {
+  for (const contents of ["{broken", "{}", '{"amount":5}', null]) {
+    const f = fixture(t);
+    const settings = path.join(f.claudeDir, "settings.json");
+    const other = { hooks: [{ type: "command", command: "printf other" }] };
+    fs.writeFileSync(settings, JSON.stringify({ theme: "light", hooks: { PostToolUse: [other] } }));
+    guard.install(f);
+    const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+    if (contents === null) fs.rmSync(config);
+    else fs.writeFileSync(config, contents);
+    assert.equal(guard.uninstall(f).installed, false);
+    assert.deepEqual(JSON.parse(fs.readFileSync(settings)), { theme: "light", hooks: { PostToolUse: [other] } });
+    // Nothing of ours is left to retry.
+    assert.equal(guard.status(f).cleanupPending, false);
+    assert.equal(fs.existsSync(settings + ".usage-harbor-spend-warning-backup"), false);
+  }
+});
+
+test("the bridge can be turned off when the warning config is malformed", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  bridge.install(f);
+  guard.install(f);
+  fs.writeFileSync(path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json"), "{broken");
+  assert.equal(guard.uninstallBridge(f).installed, false);
+  assert.equal(guard.status(f).installed, false);
+  // The bridge made the settings file, and nothing else changed it, so undoing both removes it.
+  assert.equal(fs.existsSync(path.join(f.claudeDir, "settings.json")), false);
+});
+
+test("undo with a malformed config keeps a settings symlink and rejects a concurrent edit", t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  const settings = path.join(f.claudeDir, "settings.json");
+  const target = path.join(f.root, "linked-settings");
+  fs.writeFileSync(target, '{"theme":"before"}');
+  fs.symlinkSync(target, settings);
+  guard.install(f);
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  fs.writeFileSync(config, "{broken");
+  const save = bridge.saveSettings;
+  bridge.saveSettings = (...args) => {
+    const updated = JSON.parse(fs.readFileSync(target));
+    updated.theme = "concurrent";
+    fs.writeFileSync(target, JSON.stringify(updated));
+    return save(...args);
+  };
+  try { assert.throws(() => guard.uninstall(f), /Settings changed/); }
+  finally { bridge.saveSettings = save; }
+  assert.equal(fs.lstatSync(settings).isSymbolicLink(), true);
+  assert.equal(JSON.parse(fs.readFileSync(target)).theme, "concurrent");
+  assert.equal(guard.status(f).installed, true);
+  assert.equal(fs.readFileSync(config, "utf8"), "{broken");
+  guard.uninstall(f);
+  assert.equal(fs.lstatSync(settings).isSymbolicLink(), true);
+  assert.equal(JSON.parse(fs.readFileSync(target)).theme, "concurrent");
+  assert.equal(guard.status(f).installed, false);
+});
