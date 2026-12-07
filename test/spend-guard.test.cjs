@@ -101,6 +101,20 @@ test("the post-tool notice is sent once per session and the app starts only whil
   guard.record(f.dataDir, { folder: f.claudeDir, session: "one", costUsd: 11, at: "2026-01-01T00:02:00.000Z" });
   assert.match(JSON.parse(run("one").stdout).systemMessage, /11\.00/);
 });
+test("settings and warning file problems say what to do", posix, t => {
+  const f = fixture(t);
+  const settings = path.join(f.claudeDir, "settings.json");
+  fs.writeFileSync(settings, JSON.stringify({ pad: "x".repeat(1048576) }));
+  assert.match(guard.status(f).error, /larger than 1 MiB.+Make it smaller/);
+  fs.rmSync(settings);
+  fs.symlinkSync(path.join(f.root, "gone.json"), settings);
+  assert.match(guard.status(f).error, /link to a file that no longer exists/);
+  fs.rmSync(settings);
+  guard.install(f);
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  fs.writeFileSync(config, "x".repeat(20000));
+  assert.match(guard.status(f).error, /damaged. Turn the warning off/);
+});
 test("an older reading cannot replace a newer reading", t => {
   const f = fixture(t);
   guard.install(f);

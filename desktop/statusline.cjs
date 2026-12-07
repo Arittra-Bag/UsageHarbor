@@ -205,10 +205,13 @@ function readBackup(file, expected) {
   const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
   try {
     const stat = fstatSync(fd);
-    if (!stat.isFile() || stat.size > 1048576 || (expected && (stat.dev !== expected.dev || stat.ino !== expected.ino))) throw new Error("The file is not a valid regular file.");
+    const large = "It is larger than 1 MiB, the most Usage Harbor reads. Make it smaller, then try again.";
+    if (!stat.isFile()) throw new Error("It is not a regular file. Replace it with a normal file, then try again.");
+    if (stat.size > 1048576) throw new Error(large);
+    if (expected && (stat.dev !== expected.dev || stat.ino !== expected.ino)) throw new Error("It changed while Usage Harbor read it. Try again.");
     const buffer = Buffer.alloc(1048577);
     const length = readSync(fd, buffer, 0, buffer.length, 0);
-    if (length > 1048576) throw new Error("The file is too large.");
+    if (length > 1048576) throw new Error(large);
     return buffer.subarray(0, length);
   } finally { closeSync(fd); }
 }
@@ -254,7 +257,11 @@ function settingsIdentity(file) {
     if (error.code === "ENOENT") { return null; }
     throw error;
   }
-  const target = realpathSync(file);
+  let target;
+  try { target = realpathSync(file); } catch (error) {
+    if (error.code === "ENOENT") throw new Error("It is a link to a file that no longer exists. Fix or remove the link, then try again.");
+    throw error;
+  }
   const object = statSync(target);
   return { target, entryDev: entry.dev, entryIno: entry.ino, dev: object.dev, ino: object.ino };
 }

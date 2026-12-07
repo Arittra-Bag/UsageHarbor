@@ -15,14 +15,15 @@ function readWarningFile(file, limit = 1024) {
   let entry;
   try { entry = fs.lstatSync(file); }
   catch (error) { if (error.code === "ENOENT") return null; throw error; }
-  if (!entry.isFile()) throw new Error("Invalid warning file.");
+  const damaged = "A Usage Harbor warning file is damaged. Turn the warning off to clean it up, then turn it on again.";
+  if (!entry.isFile()) throw new Error(damaged);
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
   try {
     const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.dev !== entry.dev || stat.ino !== entry.ino || stat.size > limit) throw new Error("Invalid warning file.");
+    if (!stat.isFile() || stat.dev !== entry.dev || stat.ino !== entry.ino || stat.size > limit) throw new Error(damaged);
     const buffer = Buffer.alloc(limit + 1);
     const length = fs.readSync(fd, buffer, 0, buffer.length, 0);
-    if (length > limit) throw new Error("Invalid warning file.");
+    if (length > limit) throw new Error(damaged);
     return JSON.parse(buffer.toString("utf8", 0, length));
   } finally { fs.closeSync(fd); }
 }
