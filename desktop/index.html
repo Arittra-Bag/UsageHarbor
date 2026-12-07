@@ -10,6 +10,7 @@
   <link rel="stylesheet" href="app.css">
   <link rel="stylesheet" href="connection-help.css">
   <script src="phone-qr.js" defer></script>
+  <script src="compare-focus.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -398,6 +399,7 @@
           <section class="card" aria-labelledby="servers-title">
             <div><h2 id="servers-title">Remote servers <span class="optional">Optional</span></h2>
               <p class="note">Tools you run on a server over SSH. Usage Harbor runs your own ssh, copies only the tools' usage logs to this computer and reads them here. It needs key based SSH that already works in a terminal, and never asks for a password or copies a login file. The copied logs stay in Usage Harbor's folder until you remove the server.</p></div>
+            <div class="line"><label for="server-sync-every">Sync servers</label><span class="select"><select id="server-sync-every"><option value="auto" id="server-sync-auto">Auto (5 or 30 minutes)</option><option value="5min">Every 5 minutes</option><option value="30min">Every 30 minutes</option><option value="hour">Every hour</option><option value="manual">Only when I click Sync now</option></select></span></div>
             <form id="server-form" class="row-form" autocomplete="off">
               <label class="field">SSH host<input id="server-host" required maxlength="253" placeholder="myserver or user@host" spellcheck="false" autocapitalize="off"></label>
               <div class="field" role="group" aria-labelledby="server-key-title"><span id="server-key-title">Key file <span class="optional">Optional</span></span>
@@ -591,6 +593,7 @@
       <h2 id="found-title" class="small">Found on this computer</h2>
       <ul class="list" id="found"></ul>
     </section>
+    <p class="note">Tools running on a server? Add it in Settings, Remote servers.</p>
     <div class="checks">
       <label><span>Open Usage Harbor when I log in<span class="note block" id="ob-login-note" hidden>Not available on this system.</span></span><input type="checkbox" role="switch" id="ob-login"></label>
       <label>Show today's spend in the menu bar<input type="checkbox" role="switch" id="ob-tray"></label>

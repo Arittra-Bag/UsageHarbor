@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const Module = require("node:module");
 const net = require("node:net");
 const { createHash } = require("node:crypto");
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { pathToFileURL } = require("node:url");
@@ -380,21 +380,25 @@ test("the main process wiring", async t => {
     // The seeded reading went once, and the saved setting keeps that from running at the next launch.
     assert.equal(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).limitsByFolder, true);
     const resetsAt = Math.floor((now + 2 * HOUR) / 1000);
-    const send = (folder, used) => {
-      put(join(profile, "statusline", "latest.json"), { session_id: SESSION, transcript_path: join(home, folder, "projects", "-work-app", `${SESSION}.jsonl`),
+    const writtenAt = Date.now();
+    const saveReading = (name, folder, used, millisecondsAgo) => {
+      const file = join(profile, "statusline", name);
+      put(file, { session_id: SESSION, transcript_path: join(home, folder, "projects", "-work-app", `${SESSION}.jsonl`),
         rate_limits: { five_hour: { used_percentage: used, resets_at: resetsAt } } });
-      readStatusline();
+      // Keep the file times distinct and newer than the desktop samples above.
+      const mtime = new Date(writtenAt - millisecondsAgo);
+      utimesSync(file, mtime, mtime);
     };
-    send(".claude-work", 41);
-    send(".claude-unknown", 42);
+    saveReading("latest.json", ".claude-work", 41, 800);
+    readStatusline();
+    saveReading("latest.json", ".claude-unknown", 42, 600);
+    readStatusline();
     const { claude } = (await call("state", 30)).limits;
     assert.deepEqual(claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
       [[hash("org-home"), "claude-cache", 86], [hash("org-work"), "statusline", 41]].sort());
     // From 2.1 each folder's command saves under its own id, so two sessions that report between two reads both land.
-    for (const [id, folder, used] of [["aaaaaaaaaaaa", ".claude-work", 43], ["bbbbbbbbbbbb", ".claude", 87]]) {
-      put(join(profile, "statusline", `latest-${id}.json`), { session_id: SESSION, transcript_path: join(home, folder, "projects", "-work-app", `${SESSION}.jsonl`),
-        rate_limits: { five_hour: { used_percentage: used, resets_at: resetsAt } } });
-    }
+    saveReading("latest-aaaaaaaaaaaa.json", ".claude-work", 43, 400);
+    saveReading("latest-bbbbbbbbbbbb.json", ".claude", 87, 200);
     readStatusline();
     assert.deepEqual((await call("state", 30)).limits.claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
       [[hash("org-home"), "statusline", 87], [hash("org-work"), "statusline", 43]].sort());
@@ -800,7 +804,7 @@ test("the server wiring", async t => {
   const profile = join(root, "profile");
   put(join(home, ".codex", "config.toml"), "");
   put(join(home, ".codex-work", "config.toml"), "");
-  put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false });
+  put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false, serverSyncEvery: "bad" });
   const realRemote = require("../desktop/remote.cjs");
   // A quit during the sync of a removed server left this mirror with no saved server.
   const orphan = join(profile, "remote", realRemote.hostId("gone"));
@@ -855,6 +859,17 @@ test("the server wiring", async t => {
 
   await t.test("a mirror no saved server owns is deleted at launch", () => assert.equal(existsSync(orphan), false));
 
+  await t.test("an unknown saved server pace loads as Auto and the Sync servers setting persists valid choices", async () => {
+    assert.equal((await call("state", 30)).settings.serverSyncEvery, "auto");
+    await assert.rejects(call("set-setting", "serverSyncEvery", "bad"), /Unknown server sync interval/);
+    for (const choice of ["5min", "30min", "hour", "manual", "auto"]) {
+      await call("set-setting", "serverSyncEvery", choice);
+      assert.equal((await call("state", 30)).settings.serverSyncEvery, choice);
+      assert.equal(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).serverSyncEvery, choice);
+    }
+    assert.equal(syncs.length, 0);
+  });
+
   await t.test("a sync that ends during a full read gets a full read after it, over the new mirror", async () => {
     assert.equal(runs.length, 1);
     await call("add-server", "box");
@@ -871,6 +886,7 @@ test("the server wiring", async t => {
     await settle();
     assert.equal(runs.length, 2);
     assert.ok(saved("box").syncedAt);
+    assert.equal((await call("state", 30)).servers.find(server => server.host === "box").autoSyncMinutes, 5);
   });
 
   await t.test("a failed sync keeps no sync time and says why", async () => {
@@ -879,6 +895,25 @@ test("the server wiring", async t => {
     await settle();
     assert.deepEqual([saved("bad").syncedAt, saved("bad").error], [null, "The server did not answer."]);
     assert.equal((await call("state", 30)).servers.find(server => server.host === "bad").error, "The server did not answer.");
+  });
+
+  await t.test("a partial copy explains the skipped files and retries from the previous sync", async () => {
+    const id = realRemote.hostId("box");
+    const previous = saved("box").syncedAt;
+    const first = call("sync-server", id);
+    await settle();
+    syncs.at(-1).resolve({ files: 0, oversized: 1, torn: 1 });
+    await first;
+    const row = (await call("state", 30)).servers.find(server => server.host === "box");
+    assert.equal(row.error, null);
+    assert.match(row.note, /200 MB.*next sync will retry/);
+    assert.equal(saved("box").syncedAt, previous);
+    const next = call("sync-server", id);
+    await settle();
+    assert.equal(syncs.at(-1).given.since, previous);
+    syncs.at(-1).resolve({ files: 0, oversized: 0, torn: 0 });
+    await next;
+    assert.equal((await call("state", 30)).servers.find(server => server.host === "box").note, null);
   });
 
   const key = join(root, "keys", "id_test");
@@ -950,7 +985,7 @@ test("the server wiring", async t => {
     await settle();
     // It answered but holds no tool logs yet: connected, not a problem.
     const plain = (await call("state", 30)).servers.find(server => server.host === "plain");
-    assert.deepEqual([plain.error, plain.empty, plain.steps], [null, true, null]);
+    assert.deepEqual([plain.error, plain.empty, plain.steps, plain.autoSyncMinutes], [null, true, null, 30]);
     assert.equal((await call("state", 30)).servers.find(server => server.host === "box").empty, false);
   });
 

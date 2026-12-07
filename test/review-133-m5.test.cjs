@@ -31,3 +31,13 @@ test("an observed tool with unpriced calls never reads as a free or complete tot
   // A model whose price is known to be zero shows $0.00, not No price.
   assert.equal(cell(byTool.opencode), "$0.00");
 });
+
+test("Model mix gives missing share and cache a plain placeholder", () => {
+  const stub = page();
+  vm.runInNewContext(APP + "\n;globalThis.app.card = otherToolCard;", stub.window);
+  const model = { model: "fixture-unpriced", calls: 1, cost: null, cacheRate: null };
+  const card = stub.window.app.card({ source: "antigravity", calls: 1, models: [model] });
+  const cells = card.children[2].children[0].children[1].children[0].children;
+  assert.equal(cells[2].textContent, "None");
+  assert.equal(cells[3].textContent, "None");
+});

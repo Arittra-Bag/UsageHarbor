@@ -1601,6 +1601,7 @@ async function runComparison() {
       results.replaceChildren(el("p", "note", coverage));
     } else {
       const table = el("table", "roles");
+      const scroll = el("div", "scroll");
       const head = el("tr");
       for (const name of ["Model", "Estimated price"]) {
         const th = el("th", name === "Model" ? null : "num", name);
@@ -1626,11 +1627,12 @@ async function runComparison() {
           const row = el("tr");
           const name = el("td", null, item.model);
           if (state?.settings?.compareModels?.includes(item.model)) name.append(" ", el("span", "chip off", "Added"));
-          row.append(name, el("td", "num", item.cost == null ? "No price" : money(item.cost)));
+          const cost = item.cost == null ? el("td", "num muted", "No price") : el("td", "num", money(item.cost));
+          row.append(name, cost);
           body.append(row);
         }
         none.hidden = models.length > 0;
-        table.hidden = !models.length;
+        scroll.hidden = !models.length;
         previous.disabled = page === 0;
         next.disabled = (page + 1) * 50 >= models.length;
         pageLabel.textContent = `Page ${page + 1} of ${Math.max(1, Math.ceil(models.length / 50))}`;
@@ -1640,7 +1642,6 @@ async function runComparison() {
       next.addEventListener("click", () => { page++; showPage(); });
       showPage();
       table.append(thead, body);
-      const scroll = el("div", "scroll");
       scroll.append(table);
       const pager = el("div", "actions");
       pager.append(previous, pageLabel, next);
@@ -1663,7 +1664,7 @@ get("comparison-run").addEventListener("click", runComparison);
 // Sends one add or remove for main to apply to its saved list, then redraws a comparison already on screen so no row is stale.
 async function setCompareModels(button, edit, done, focus) {
   await act(button, () => harbor.setSetting("compareModels", edit), done);
-  focus();
+  focus?.();
   if (get("comparison-results").children.length) await runComparison();
 }
 
@@ -1878,8 +1879,8 @@ function otherToolCard(item) {
     tr.append(
       mod,
       el("td", "num", count(m.calls)),
-      el("td", "num muted", m.cost > 0 ? percent(m.share) : "—"),
-      el("td", "num muted", m.cacheRate != null ? percent(m.cacheRate) : "—"),
+      el("td", "num muted", m.cost > 0 ? percent(m.share) : "None"),
+      el("td", "num muted", m.cacheRate != null ? percent(m.cacheRate) : "None"),
       el("td", "num strong", costText(m)),
     );
     tbody.append(tr);
@@ -2214,10 +2215,11 @@ function renderCompareModels(settings) {
     remove.type = "button";
     remove.setAttribute("aria-label", `Remove ${model}`);
     remove.dataset.key = "compare:" + model;
-    // Focus goes to the next Remove button, else the one before, else the picker.
-    const after = pinned[i + 1] ?? pinned[i - 1];
-    remove.addEventListener("click", () => void setCompareModels(remove, { remove: model }, `Removed ${model} from the comparison.`,
-      () => refocus(after && "compare:" + after, "compare-model-picker")));
+    remove.addEventListener("click", () => {
+      // Transfer focus before disabling Remove so a later state push can restore the surviving control.
+      focusAfterCompareRemove(remove, pinned[i + 1], pinned[i - 1]);
+      void setCompareModels(remove, { remove: model }, `Removed ${model} from the comparison.`);
+    });
     item.append(el("span", null, model), remove);
     return item;
   }));
@@ -2471,8 +2473,14 @@ function stepItems(steps, id) {
 // takes keyboard focus off its buttons. The time since the last sync counts up in place on the 30 s tick.
 let serversKey = null;
 function renderServers() {
+  const pace = state.settings?.serverSyncEvery ?? "auto";
   const rows = (state.servers ?? []).map(server => ({ ...server,
+    auto: pace === "auto" && server.autoSyncMinutes,
     chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.empty ? "Connected" : server.lastAt ? "Synced" : "Waiting" }));
+  const minutes = new Set(rows.map(server => server.autoSyncMinutes));
+  const auto = minutes.size === 1 && minutes.values().next().value;
+  get("server-sync-auto").textContent = auto ? `Auto (now: every ${auto} minutes)` : "Auto (5 or 30 minutes)";
+  get("server-sync-every").value = pace;
   const key = JSON.stringify(rows);
   if (key === serversKey) return;
   serversKey = key;
@@ -2492,8 +2500,10 @@ function renderServers() {
       line.append("Last sync ", time, ` · ${plural(server.files, "file", "files")} copied · ${plural(server.calls, "call", "calls")} in this range`);
     }
     body.append(title, line);
+    if (server.auto) body.append(el("p", "note", `Auto (now: every ${server.auto} minutes)`));
     if (server.error) body.append(el("p", "error", server.error));
-    else if (server.empty) body.append(el("p", null, "No usage logs found on this server yet."));
+    else if (server.empty && !server.note) body.append(el("p", null, "No usage logs found on this server yet."));
+    if (server.note) body.append(el("p", null, server.note));
     if (server.steps) {
       const list = el("ol", "steps");
       list.append(...stepItems(server.steps, "server-step-" + server.id));
@@ -3103,6 +3113,7 @@ get("switch-copy").addEventListener("click", async event => {
 });
 get("codex-check").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheck", event.target.checked),
   event.target.checked ? "The Codex check is on." : "The Codex check is off."));
+get("server-sync-every").addEventListener("change", event => void act(null, () => harbor.setSetting("serverSyncEvery", event.target.value)));
 get("codex-check-every").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheckEvery", event.target.value)));
 get("codex-check-now").addEventListener("click", event => void act(event.currentTarget, async () => {
   const check = await harbor.checkCodexNow();
