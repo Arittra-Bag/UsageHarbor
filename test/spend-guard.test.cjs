@@ -504,8 +504,15 @@ test("an async hook with an unfinished input exits successfully on its own", asy
   guard.install(f);
   const { spawn } = require("node:child_process");
   const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  // stdin stays open, so only the hook's own deadline can end it. The test has its own, longer one that kills the child.
   const child = spawn(process.execPath, [f.script, config], { env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
-  const result = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", code => resolve(code)); });
+  t.after(() => child.kill("SIGKILL"));
+  let expired = false;
+  const timer = setTimeout(() => { expired = true; child.kill("SIGKILL"); }, 20000);
+  let result;
+  try { result = await new Promise((resolve, reject) => { child.once("error", reject); child.once("exit", code => resolve(code)); }); }
+  finally { clearTimeout(timer); }
+  assert.equal(expired, false, "the hook did not stop on its own deadline");
   assert.equal(result, 0);
 });
 
