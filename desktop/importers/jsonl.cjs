@@ -194,7 +194,9 @@ function normalizedParts(cwd) {
 function isSubpath(rootParts, childParts) {
   if (!rootParts.length || childParts.length < rootParts.length) return false;
   for (let i = 0; i < rootParts.length; i++) {
-    if (rootParts[i] !== childParts[i]) return false;
+    // A Windows drive letter can be written in either case (C: and c:), the rest is compared as written.
+    const drive = i === 0 && /^[a-z]:$/i.test(rootParts[0]) && rootParts[0].toLowerCase() === childParts[0].toLowerCase();
+    if (rootParts[i] !== childParts[i] && !drive) return false;
   }
   return true;
 }
@@ -207,6 +209,8 @@ function project(cwd) {
   for (let i = 0; i < parts.length; i++) {
     const seg = lower[i];
     const after = parts.slice(i + 1);
+    // A generic folder under home, like ~/repos/wt/service or ~/projects/worktrees/Shop, holds ordinary repositories.
+    const shelf = isHomeDir(parts, i - 1) && GENERIC_ROOT_DIRS.has(lower[i - 1]);
     if (seg === 'worktrees' && after.length >= 1) {
       const prev = i > 0 ? lower[i - 1] : null;
       // Central Codex worktrees under home: ~/.codex/worktrees/<hash-or-slug>/<repo>[/...] -> <repo>
@@ -223,11 +227,11 @@ function project(cwd) {
         if (after[0]) return after[0];
       }
       // In-repo <repo>/worktrees/<branch> vs home ~/worktrees/<repo>/<branch>
-      if (i > 0 && !isHomeDir(parts, i) && parts[i - 1]) return parts[i - 1];
+      if (i > 0 && !shelf && !isHomeDir(parts, i) && parts[i - 1]) return parts[i - 1];
       if (i > 0 && isHomeDir(parts, i) && after[0]) return after[0];
     }
     if ((seg === '.worktrees' || seg === 'wt' || seg === '.wt') && after.length >= 1) {
-      if (i > 0 && !isHomeDir(parts, i) && parts[i - 1]) return parts[i - 1];
+      if (i > 0 && !shelf && !isHomeDir(parts, i) && parts[i - 1]) return parts[i - 1];
       if (i > 0 && isHomeDir(parts, i) && after[0]) return after[0];
     }
     if ((seg === '.claude-worktrees' || seg === 'claude-worktrees') && after[0]) {

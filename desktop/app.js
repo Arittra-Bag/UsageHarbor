@@ -160,15 +160,18 @@ function refocus(key, fallback) {
 // no browser download and no system prompt. Finder will not replace an app that is still running, so the Mac download
 // note says to quit from the menu bar first. The install script is the other way to update. On Linux it runs sudo
 // apt-get, which can ask for a password, so only macOS and Windows say "No prompt".
-function updateWords({ version: next, restart, error }, platform) {
+function updateWords({ version: next, download, restart, error, scoop, scoopCommand }, platform) {
+  if (scoop) return { text: `Usage Harbor ${next} is out.`, note: `Update with ${scoopCommand}`, command: scoopCommand };
   const mac = /Mac/.test(platform);
   const windows = /Win/.test(platform);
   let about = "";
   if (error) about = ` The update did not finish: ${error.replace(/\.?$/, ".")} Nothing changed. Try again, or use the line below.`;
   else if (restart) about = " Update and restart downloads it from GitHub, checks it against the release's checksums and opens the new version. Your history and settings stay.";
+  else if (!download) about = " This release has no installer for this computer yet.";
   else if (mac) about = " With the download, quit Usage Harbor from the menu bar before you replace it in Applications. macOS then asks you to allow it once more in Privacy & Security, as it did the first time.";
   let note = "Run this in Terminal to install or update. sudo may ask for your password.";
   if (restart) note = `Or run this in ${windows ? "PowerShell" : "Terminal"} to install or update.`;
+  else if (!download) note = windows ? "No prompt: run this in PowerShell to install or update." : mac ? "No prompt: run this in Terminal to install or update." : note;
   else if (windows) note = "No prompt: run this in PowerShell to install or update.";
   else if (mac) note = "Or skip the download, and the prompt: run this in Terminal to install or update.";
   const command = windows ? "irm https://usage-harbor.vercel.app/install.ps1 | iex" : "curl -fsSL https://usage-harbor.vercel.app/install.sh | sh";
@@ -177,6 +180,13 @@ function updateWords({ version: next, restart, error }, platform) {
 
 // Motion. Only a scope change the person makes morphs. Background redraws, a hidden window and reduced motion land at once.
 const reducedMotion = matchMedia("(prefers-reduced-motion: reduce)");
+function syncAmbient(focused = typeof document.hasFocus === "function" ? document.hasFocus() : true) {
+  document.body.classList.toggle("ambient-paused", Boolean(document.hidden) || !focused);
+}
+window.addEventListener("blur", () => syncAmbient(false));
+window.addEventListener("focus", () => syncAmbient(true));
+document.addEventListener("visibilitychange", () => syncAmbient());
+syncAmbient();
 let morphing = false;
 function morph(update) {
   if (!document.startViewTransition || document.hidden || reducedMotion.matches) return update();
@@ -243,6 +253,16 @@ async function refresh(moved = false) {
 }
 
 function render() {
+  if (state.comparisonRanges) {
+    const picker = get("comparison-range");
+    const selected = Number(picker.value) || 30;
+    picker.replaceChildren(...state.comparisonRanges.map(days => {
+      const option = el("option", null, days === 1 ? "24 hours" : `${days} days`);
+      option.value = String(days);
+      return option;
+    }));
+    picker.value = String(state.comparisonRanges.includes(selected) ? selected : 30);
+  }
   const activeKey = document.activeElement?.dataset?.key;
   const firstRun = !!state.firstRun;
   get("shell").hidden = firstRun;
@@ -258,7 +278,7 @@ function render() {
     text("update-text", words.text);
     // With this system's installer known, the button downloads it and the notes sit beside it. Without, it opens the notes.
     text("open-release", state.update.download ? `Download ${next}` : "See what is new");
-    get("open-release").hidden = restart;
+    get("open-release").hidden = restart || state.update.scoop;
     get("open-release-notes").hidden = !state.update.download;
     const install = get("install-update");
     install.hidden = !restart;
@@ -268,7 +288,10 @@ function render() {
     text("install-command", words.command);
   }
   // One banner at a time: the survey prompt waits while a newer release is on offer.
-  get("survey").hidden = !state.survey || !!state.update;
+  get("whats-new").hidden = !state.whatsNew;
+  get("whats-new-warning").hidden = !document.getElementById("run-out-warning") || state.settings?.runOutWarning === "off";
+  get("whats-new-warning-off").disabled = !document.getElementById("run-out-warning");
+  get("survey").hidden = !state.survey || !!state.update || !!state.whatsNew;
   renderStatus();
   renderOverview();
   renderActivity();
@@ -276,6 +299,8 @@ function render() {
   void loadSuggestions();
   renderBudgets();
   renderSettings();
+  for (const button of document.querySelectorAll("[data-new-target]")) button.disabled = !newFeatureAvailable(button.dataset.newTarget);
+  get("new-account-help").hidden = newFeatureAvailable("account-list");
   if (activeKey) refocus(activeKey);
 }
 
@@ -313,6 +338,7 @@ function renderStatus() {
 // Overview
 
 function renderOverview() {
+  renderProviderStatus();
   const { totals = {}, insights = {} } = state;
   text("today", weekdayDate.format(new Date()));
   for (const radio of document.querySelectorAll("[name=range]")) radio.checked = Number(radio.value) === range;
@@ -408,7 +434,15 @@ function planRatio(ratio) {
   return ratio > 0 ? ratio.toLocaleString("en-US", { maximumSignificantDigits: 2 }) : "0";
 }
 
-const LIMIT_TOOLS = [["claude", "claude-code", "Claude Code"], ["codex", "codex", "Codex"], ["copilot", "copilot", "Copilot CLI"]];
+const limitTools = () => Object.entries(state.limitSources ?? {}).map(([key, source]) => [key, source, TOOL_NAMES[source] ?? source]);
+
+function renderProviderStatus() {
+  const tools = typeof limitTools === "function" ? limitTools() : LIMIT_TOOLS;
+  const incidents = tools.filter(([key]) => state.providerStatus?.[key] === true).map(([, , name]) => name);
+  const banner = get("provider-status-banner");
+  banner.hidden = incidents.length === 0;
+  banner.textContent = incidents.length ? `Service incident: ${incidents.join(", ")}` : "";
+}
 
 function fillMeter(track, value, label, tone) {
   const clamped = Math.max(0, Math.min(100, Math.round(value)));
@@ -460,9 +494,17 @@ function limitWindow(w, toolName, id, note) {
   if (!w.unlimited && used != null) roll(figure, name, used, shown);
   row.append(label, figure);
   const track = fillMeter(el("div", w.asOf ? "track behind" : "track"), w.unlimited ? 0 : used ?? 0, amount, tone);
+  const pace = w.unlimited ? null : limitPace.even(w);
+  if (pace != null) {
+    const mark = el("span", "pace-mark");
+    mark.style.left = `${pace}%`;
+    mark.setAttribute("aria-hidden", "true");
+    track.append(mark);
+  }
   track.style.viewTransitionName = name;
   track.setAttribute("aria-label", `${toolName} ${windowName(w).toLowerCase()}`);
   const parts = [];
+  if (pace != null) parts.push(`Even pace: ${Math.round(pace)}%.`);
   if (w.used != null && w.entitlement) parts.push(`${count(w.used)} of ${count(w.entitlement)} used.`);
   if (w.resetsAt) parts.push(`Resets ${when(w.resetsAt)}.`);
   if (note) parts.push(note);
@@ -552,7 +594,10 @@ const homeTitle = (home, info) => {
 // A tool with no account folders, as Copilot CLI, has one reading for this computer, so it is never another account.
 function seatName(kind, seat) {
   const home = seatHome(kind, seat);
-  if (home) return homeTitle(home, home.seats.find(s => s.seat === seat));
+  if (home) {
+    const info = home.seats.find(s => s.seat === seat);
+    return homeTitle(home, info) + (info?.folderOnly ? " · folder log, account unknown" : "");
+  }
   return (state.accounts ?? []).some(a => a.kind === kind) ? "Another account" : "This computer";
 }
 
@@ -568,28 +613,81 @@ function seatRow(kind, reading, toolName, prefix = "", notes = null) {
   grid.append(...reading.windows.filter(w => w.usedPercent != null || w.unlimited)
     .map(w => limitWindow(behind(reading, w), `${toolName} ${name}`, `${prefix}${kind}-${reading.seat ?? "default"}`, notes?.[w.name])));
   row.append(tag, grid);
-  if (reading.usedSince) row.append(el("p", "note", "Snapshot reading — more was used since, so current usage is higher."));
+  if (reading.usedSince) row.append(el("p", "note", "Snapshot reading. More was used since, so current usage is higher."));
   return row;
 }
 
 function renderLimits() {
   const limits = state.limits ?? {};
-  const present = LIMIT_TOOLS.filter(([key]) => limits[key]);
+  const present = limitTools().filter(([key]) => limits[key] || state.staleLimits?.[key]?.length);
   get("limits").hidden = !present.length;
   get("limit-list").replaceChildren(...present.map(([key, sourceId, toolName]) => {
-    const limit = limits[key];
+    const limit = limits[key] ?? { kind: "none", windows: [] };
     const seats = limit.bySeat ?? [];
-    // One row per seat once a tool has more than one, or when only another folder's seat has a reading.
-    const perSeat = seats.length > 1 || (seats.length > 0 && limit.kind !== "actual");
+    // Show account rows when a reading belongs to another folder or multiple folders exist.
+    const homes = (state.accounts ?? []).filter(account => account.kind === key);
+    const readHomes = homes.filter(account => account.isDefault || account.added !== false);
+    const perSeat = seats.length > 1 || (seats.length > 0 && (limit.kind !== "actual" || homes.length > 1));
     const item = el("div", "limit");
     const head = el("div", "limit-head");
     const tag = el("span", "tag");
     const actual = limit.kind !== "estimate";
-    const statusLabel = !actual ? "Estimated" : limit.usedSince ? "Snapshot" : "Live";
+    let statusLabel = "Live";
+    if (limit.kind === "none" && !seats.length) statusLabel = "Stale";
+    else if (!actual) statusLabel = "Estimated";
+    else if (limit.usedSince) statusLabel = "Snapshot";
     tag.append(swatch(sourceId), logo(sourceId, toolName), toolName, el("span", actual ? "chip" : "chip off", statusLabel));
     if (limit.kind === "actual" && !perSeat) tag.append(sourceChip(limit));
+    if (state.providerStatus?.[key] === true) tag.append(el("span", "chip stop", "Service incident"));
     head.append(tag, el("span", "note", planLabel(key, limit)));
     item.append(head);
+
+    const readingList = seats.length ? seats : [];
+    if (!seats.length && limit.kind === "actual") readingList.push(limit);
+    const tightest = limitPace.tightest(readingList);
+    let summary = "Tightest known: no limit reading.";
+    if (tightest) {
+      const snapshot = tightest.reading.usedSince ? " at last reading" : "";
+      let forecast = "Run-out time unavailable.";
+      if (!tightest.reading.usedSince && tightest.window.runOutAt) forecast = `Runs out ${when(tightest.window.runOutAt)}.`;
+      summary = `Tightest known: ${seatName(key, tightest.reading.seat)}, ${windowName(tightest.window).toLowerCase()}, ${Math.round(tightest.window.usedPercent)}% of limit used${snapshot}. ${forecast}`;
+    }
+    item.append(el("p", "note", summary));
+    const missingReading = readHomes.some(home => home.seats.length
+      ? home.seats.some(seat => !readingList.some(reading => reading.seat === seat.seat
+        || (!reading.seat && home.isDefault && home.seats.length === 1)))
+      : !readingList.some(reading => seatHome(key, reading.seat) === home));
+    if (missingReading) item.append(el("p", "note", "Some accounts have no current limit reading."));
+    const usage = state.providerUsage?.[sourceId];
+    const shownRange = state.range ?? range;
+    const period = shownRange === 1 ? "today" : `last ${shownRange} days`;
+    const tokens = usage?.tokens == null ? "unavailable" : count(usage.tokens);
+    const cost = usage?.cost == null ? (usage?.unpriced && usage.tokens != null ? "No price" : "unavailable") : money(usage.cost);
+    const missingPrices = usage?.tokens != null && usage.unpriced ? ` · ${plural(usage.unpriced, "call has", "calls have")} no price` : "";
+    const provider = Object.entries(state.planSources ?? {}).find(([, source]) => source === sourceId)?.[0];
+    const planAccounts = (state.planAccounts ?? []).filter(account => account.provider === provider);
+    const defaultPrice = provider ? state.plans?.[provider]?.monthly ?? null : null;
+    const hasCustom = planAccounts.some(account => account.monthly != null);
+    const isDefaultRow = account => !account.seat && (!account.key || account.key === `${provider}:default`);
+    const hasUnattributed = planAccounts.some(account => !account.seat && !isDefaultRow(account));
+    const knownSeats = new Set([...readHomes.flatMap(home => home.seats.map(seat => seat.seat)), ...readingList.map(reading => reading.seat)].filter(Boolean));
+    let monthly = null;
+    if (provider && (defaultPrice != null || hasCustom) && !hasUnattributed) {
+      if (!hasCustom) monthly = defaultPrice;
+      else if (planAccounts.length === 1 && isDefaultRow(planAccounts[0])) monthly = planAccounts[0].monthly ?? defaultPrice;
+      else {
+        const seatRows = new Map();
+        for (const account of planAccounts) if (account.seat && !seatRows.has(account.seat)) seatRows.set(account.seat, account);
+        const mapped = knownSeats.size > 0
+          && [...knownSeats].every(seat => seatRows.has(seat))
+          && planAccounts.every(account => account.seat && knownSeats.has(account.seat));
+        if (mapped) monthly = limitPace.monthly(defaultPrice, [...seatRows.values()]);
+      }
+    }
+    const planSpend = monthly != null ? money(monthly) + "/month"
+      : defaultPrice == null && !hasCustom ? "not set" : "account prices incomplete";
+    item.append(el("p", "note", `Logged tokens (${period}): ${tokens} · Cost (${period}): ${cost}${missingPrices} · Plan spend: ${planSpend}.`));
+    item.append(el("p", "note", "Some sources record unreported cache counts as zero, so cost is an estimate."));
 
     // With a row per seat the default account's reading is one of them, so only an estimate shows on its own.
     if (!perSeat || limit.kind === "estimate") {
@@ -598,7 +696,7 @@ function renderLimits() {
       if (windows.length) grid.append(...windows.map(w => limitWindow(behind(limit, w), toolName, key)));
       else if (limit.start && limit.end) grid.append(estimateWindow(limit));
       item.append(grid);
-      if (actual && limit.usedSince) item.append(el("p", "note", "Snapshot reading — more was used since, so current usage is higher."));
+      if (actual && limit.usedSince) item.append(el("p", "note", "Snapshot reading. More was used since, so current usage is higher."));
     }
     if (!actual) {
       const why = el("p", "note", `${toolName} does not write its limits to its logs, so this is estimated from your activity. `);
@@ -607,7 +705,18 @@ function renderLimits() {
       why.append(link, key === "claude" ? " in Sources and settings." : "");
       item.append(why);
     }
-    if (perSeat) item.append(...seats.map(reading => seatRow(key, reading, toolName)));
+    // An old reading sits in its own seat's row. A seatless one is the default folder's, as in missingReading.
+    const sameSeat = (a, b) => a === b || (!a || !b) && Boolean(seatHome(key, a ?? b)?.isDefault);
+    const staleNote = reading => `${reading.windows.map(name => windowName({ name }).replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase())).join(" and ")} ${reading.windows.length > 1 ? "limits have" : "limit has"} reset since the last reading ${age(reading.observedAt)}.`;
+    const sentence = text => text[0].toUpperCase() + text.slice(1);
+    let stale = state.staleLimits?.[key] ?? [];
+    if (perSeat) item.append(...seats.map(reading => {
+      const row = seatRow(key, reading, toolName);
+      row.append(...stale.filter(old => sameSeat(old.seat, reading.seat)).map(old => el("p", "note", sentence(staleNote(old)))));
+      return row;
+    }));
+    if (perSeat) stale = stale.filter(old => !seats.some(reading => sameSeat(old.seat, reading.seat)));
+    for (const reading of stale) item.append(el("p", "note", `${seatName(key, reading.seat)}: ${staleNote(reading)}`));
 
     const peaks = dailyPeaks((state.limitHistory?.[key] ?? []).filter(p => p.name === limit.name && p.usedPercent != null));
     if (limit.kind !== "none" && peaks.filter(v => v != null).length > 1) {
@@ -665,7 +774,7 @@ function switchOffers() {
     const rank = home => home.used === null ? 1 : home.used < first ? 0 : 2;
     const targets = homes.filter(home => home.id !== from?.id).sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
     offers.push({ kind, toolName, reading, used, from, homes, targets, urgent: used !== null && used >= first, full: targets.every(home => rank(home) === 2), first,
-      limited: LIMIT_TOOLS.some(([key]) => key === kind) });
+      limited: Object.hasOwn(state.limitSources ?? {}, kind) });
   }
   return offers.sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
 }
@@ -722,7 +831,7 @@ function renderSwitch() {
   text("switch-to-name", many ? "To" : "Folder");
   const seat = seatName(kind, reading.seat);
   const carry = offer.full ? `All other ${toolName} folders are at or above ${offer.first}% too.`
-    : "Continue in another account folder — Usage Harbor only copies on your click.";
+    : "Continue in another account folder. Usage Harbor only copies on your click.";
   const folder = home => home.isDefault ? "the default folder" : home.label;
   text("switch-title", urgent ? `Switch to ${folder(to)}` : "Continue in another folder");
   text("switch-copy", to ? `Copy to ${folder(to)}` : "Copy session");
@@ -1086,7 +1195,9 @@ async function showProject(name) {
     const renderCard = ([id, title]) => {
       if (cards.has(id)) return planCard(cards.get(id).title ?? title, cards.get(id).lines, cards.get(id).tone);
       if (id === "model-mix" && plan.models?.length) {
-        const lines = plan.models.map(m => `${m.model}: ${money(m.cost)} (${percent(m.share)} across ${plural(m.calls, "call", "calls")})`);
+        const lines = plan.models.map(m => noPrice(m)
+          ? `${m.model}: No price (${plural(m.calls, "call", "calls")})`
+          : `${m.model}: ${money(m.cost)} (${percent(m.share)} across ${plural(m.calls, "call", "calls")})`);
         lines.push("Savings comparisons appear once a tool runs two or more models with enough volume here.");
         return planCard(title, lines);
       }
@@ -1099,9 +1210,35 @@ async function showProject(name) {
       }
       return planCard(title, []);
     };
+    const rows = plan.branches ?? [];
+    const branches = planCard("Branch costs, last 30 days", []);
+    branches.className = "branch-cost-card";
+    const list = el("div");
+    const more = el("button", "show-all");
+    more.type = "button";
+    let open = false;
+    const renderBranches = () => {
+      let shown = rows;
+      if (!open && rows.length > 6) {
+        const other = rows.slice(6).reduce((sum, row) => ({ branch: "Other", grouped: true,
+          cost: row.cost == null ? sum.cost : (sum.cost ?? 0) + row.cost, unpriced: sum.unpriced + row.unpriced }),
+        { branch: "Other", grouped: true, cost: null, unpriced: 0 });
+        shown = [...rows.slice(0, 6), other];
+      }
+      list.replaceChildren(...(shown.length ? shown.map(branch => {
+        const cost = branch.cost == null ? "Price unavailable" : money(branch.cost);
+        const missing = branch.unpriced && branch.cost != null ? ` · ${plural(branch.unpriced, "call has", "calls have")} no price` : "";
+        return el("p", null, `${branch.grouped ? "Other branches (grouped)" : branch.branch || "No branch"}: ${cost}${missing}`);
+      }) : [el("p", "note", "Nothing to say yet. It needs more use in this project.")]));
+      more.setAttribute("aria-expanded", String(open));
+      more.textContent = open ? "Show fewer" : `Show all ${count(rows.length)} branches`;
+    };
+    more.addEventListener("click", () => { open = !open; renderBranches(); });
+    renderBranches();
+    branches.replaceChildren(branches.children[0], list, ...(rows.length > 6 ? [more] : []));
     get("sheet-body").replaceChildren(
       ...(pick ? [planCard("", pick.lines, pick.tone, el("span", pick.tone === "quiet" ? "chip off" : "chip", pick.title ?? "Suggested"))] : []),
-      ...PLAN_CARDS.map(renderCard));
+      branches, ...PLAN_CARDS.map(renderCard));
   } catch (error) {
     if (wait.isConnected) get("sheet-body").replaceChildren(el("p", "error", errorText(error)));
   }
@@ -1355,7 +1492,7 @@ function showSession(s) {
           el("td", "muted", clock.format(new Date(c.at))),
           el("td", null, c.model ?? "Unknown"),
           el("td", "num", compact((c.input ?? 0) + (c.output ?? 0))),
-          el("td", "num strong", money(c.cost)),
+          el("td", "num strong", c.cost == null ? "No price" : money(c.cost)),
         );
         tbody.append(tr);
       }
@@ -1412,6 +1549,87 @@ async function loadSuggestions() {
     suggesting = false;
   }
   if (state) renderSuggestions();
+}
+
+// Each run takes a number, so an older run that ends late neither draws over a newer table nor turns the button on.
+let comparisonRun = 0;
+// A table already on screen stays, dimmed and busy, until the new one swaps in, so the card keeps its height.
+let comparisonTable = false;
+async function runComparison() {
+  const run = ++comparisonRun;
+  const button = get("comparison-run");
+  const results = get("comparison-results");
+  button.disabled = true;
+  if (comparisonTable) results.setAttribute("aria-busy", "true");
+  else results.replaceChildren(el("p", "note", "Calculating price comparison…"));
+  try {
+    const data = await harbor.modelComparison(Number(get("comparison-range").value));
+    if (run !== comparisonRun) return;
+    const coverage = `${count(data.calls)} eligible calls · ${count(data.snapshots)} session snapshots excluded · ${count(data.incomplete)} incomplete rows excluded`;
+    comparisonTable = data.calls > 0;
+    if (!data.calls) {
+      results.replaceChildren(el("p", "note", coverage));
+    } else {
+      const table = el("table", "roles");
+      const head = el("tr");
+      for (const name of ["Model", "Estimated price"]) {
+        const th = el("th", name === "Model" ? null : "num", name);
+        th.scope = "col";
+        head.append(th);
+      }
+      const thead = el("thead");
+      thead.append(head);
+      const body = el("tbody");
+      let page = 0;
+      const search = el("input");
+      search.type = "search";
+      search.placeholder = "Search models";
+      search.setAttribute("aria-label", "Search comparison models");
+      const previous = el("button", "btn small", "Previous");
+      const next = el("button", "btn small", "Next");
+      const pageLabel = el("span", "note");
+      const showPage = () => {
+        body.replaceChildren();
+        const models = data.models.filter(item => item.model.toLowerCase().includes(search.value.toLowerCase()));
+        for (const item of models.slice(page * 50, (page + 1) * 50)) {
+          const row = el("tr");
+          row.append(el("td", null, item.model), el("td", "num", item.cost == null ? "No price" : money(item.cost)));
+          body.append(row);
+        }
+        previous.disabled = page === 0;
+        next.disabled = (page + 1) * 50 >= models.length;
+        pageLabel.textContent = `Page ${page + 1} of ${Math.max(1, Math.ceil(models.length / 50))}`;
+      };
+      search.addEventListener("input", () => { page = 0; showPage(); });
+      previous.addEventListener("click", () => { page--; showPage(); });
+      next.addEventListener("click", () => { page++; showPage(); });
+      showPage();
+      table.append(thead, body);
+      const scroll = el("div", "scroll");
+      scroll.append(table);
+      const pager = el("div", "actions");
+      pager.append(previous, pageLabel, next);
+      results.replaceChildren(el("p", "note", coverage), search, scroll, pager);
+    }
+  } catch (error) {
+    if (run === comparisonRun) {
+      comparisonTable = false;
+      results.replaceChildren(el("p", "note", errorText(error)));
+    }
+  } finally {
+    if (run === comparisonRun) {
+      button.disabled = false;
+      results.removeAttribute("aria-busy");
+    }
+  }
+}
+get("comparison-run").addEventListener("click", runComparison);
+
+// Sends one add or remove for main to apply to its saved list, then redraws a comparison already on screen so no row is stale.
+async function setCompareModels(button, edit, done, focus) {
+  await act(button, () => harbor.setSetting("compareModels", edit), done);
+  focus();
+  if (get("comparison-results").children.length) await runComparison();
 }
 
 // Where each copied line goes, in each tool's own terms. {dir} is the folder of the seat the card plans for.
@@ -1479,6 +1697,7 @@ const plannedSeat = new Map();
 function seatPicker(tool, plan) {
   const select = el("select");
   select.id = `sg-${tool.source}-seat`;
+  select.dataset.key = select.id;
   select.append(...tool.plans.map((item, i) => {
     const option = el("option", null, seatName(tool.source, item.seat));
     option.value = String(i);
@@ -1595,7 +1814,9 @@ function otherToolCard(item) {
   const head = el("div", "card-head center");
   const title = el("h2", "tool-name");
   title.append(logo(item.source, displayName), displayName, el("span", "chip off", "Observed · no limit feed"));
-  head.append(title, el("span", "note", `${money(item.cost)} · 14 days`));
+  // A total with unpriced calls reads No price, or names the calls it leaves out, never a bare $0.00.
+  const some = item.cost > 0 && item.unpriced > 0 ? `${plural(item.unpriced, "call has", "calls have")} no price · ` : "";
+  head.append(title, el("span", "note", `${costText(item)} · ${some}14 days`));
 
   const summary = el("p", "note", [
     plural(item.calls, "call", "calls"),
@@ -1624,7 +1845,7 @@ function otherToolCard(item) {
       el("td", "num", count(m.calls)),
       el("td", "num muted", m.cost > 0 ? percent(m.share) : "—"),
       el("td", "num muted", m.cacheRate != null ? percent(m.cacheRate) : "—"),
-      el("td", "num strong", m.cost > 0 ? money(m.cost) : "No price"),
+      el("td", "num strong", costText(m)),
     );
     tbody.append(tr);
   }
@@ -1638,17 +1859,48 @@ function otherToolCard(item) {
   return card;
 }
 
+function logAdviceCard(finding) {
+  const card = el("section", "card");
+  const title = finding.kind === "tiny-output" ? "Higher-priced model calls with tiny output" : "Low measured cache reuse";
+  const thresholds = finding.thresholds ?? { output: 32, inputPrice: 5, minimums: [1024], reuse: 0.5 };
+  const detail = finding.kind === "tiny-output"
+    ? `Output was 1 to ${count(thresholds.output)} tokens and the model input price was at least ${money(thresholds.inputPrice)} per million tokens.`
+    : `Applicable cache minimums were ${thresholds.minimums.map(count).join(", ")} input tokens excluding cache writes, with measured cache read below ${percent(thresholds.reuse)}.`;
+  let cost = "Cost unavailable.";
+  if (finding.cost != null) {
+    const label = finding.unpriced ? "Known cost" : "Cost";
+    const missing = finding.unpriced ? " (some call costs unavailable)" : "";
+    cost = `${label}: ${money(finding.cost)}${missing}.`;
+  }
+  card.append(el("h2", null, title), el("p", null, `${plural(finding.count, "call", "calls")} from supported per-response sources in the last 14 days. ${detail}`),
+    el("p", "note", cost));
+  const links = el("div", "row");
+  for (const [index, session] of finding.sessions.entries()) {
+    const folder = session.folder ? " · " + session.folder : "";
+    const button = el("button", "btn small", `Session ${index + 1}${folder}`);
+    button.type = "button";
+    button.addEventListener("click", () => showSession(session));
+    links.append(button);
+  }
+  card.append(links);
+  return card;
+}
+
 function renderSuggestions() {
+  renderCompareModels(state.settings ?? {});
   const prices = state.prices ?? {};
   text("suggest-prices", `Prices per 1M tokens are API list prices for each exact version, from ${/litellm/i.test(prices.source ?? "") || !prices.source
     ? "the open LiteLLM price list" : prices.source}${prices.updatedAt ? `, updated ${dateTime.format(new Date(prices.updatedAt))}` : ""}.`);
   if (!suggested) return;
   text("suggest-summary", suggested.summary);
   const list = get("suggest-tools");
-  // A redraw replaces every button and link, so keyboard focus moves to the same place in the new ones.
+  // A redraw replaces every button and link, so keyboard focus moves back to the same control or position.
+  const active = document.activeElement;
+  const activeId = active?.id && list.contains(active) ? active.id : null;
   const focusable = () => [...list.querySelectorAll("button, a, select")];
-  const at = focusable().indexOf(document.activeElement);
+  const at = focusable().indexOf(active);
   const items = suggested.tools.map(toolCard);
+  items.push(...(suggested.logAdvice ?? []).map(logAdviceCard));
   const others = suggested.otherTools ?? [];
   if (others.length) {
     const heading = el("h2", "other-tools-head", "Other active tools (last 14 days)");
@@ -1656,7 +1908,8 @@ function renderSuggestions() {
   }
   list.replaceChildren(...(items.length ? items
     : [el("p", "empty", "Use any supported AI tool on this computer and suggestions appear here.")]));
-  if (at >= 0) focusable()[at]?.focus({ preventScroll: true });
+  const restored = activeId ? list.querySelector(`#${CSS.escape(activeId)}`) : null;
+  (restored || (at >= 0 ? focusable()[at] : null))?.focus({ preventScroll: true });
 }
 
 // Budgets
@@ -1719,9 +1972,11 @@ function renderPlanAccounts() {
   const accounts = state.planAccounts ?? [];
   const box = get("plan-accounts");
   const toggle = get("plan-accounts-toggle");
-  const hasMultiple = accounts.length >= 2;
-  toggle.hidden = !hasMultiple;
-  const open = hasMultiple && (planAccountsOpen ?? accounts.some(a => a.monthly != null));
+  const saved = accounts.some(a => a.monthly != null);
+  // A saved price stays editable after the other accounts age out of the 30 days, as Overview still uses it.
+  const editable = accounts.length >= 2 || saved;
+  toggle.hidden = !editable;
+  const open = editable && (planAccountsOpen ?? saved);
   toggle.setAttribute("aria-expanded", String(open));
   toggle.textContent = open ? "Hide per-account pricing" : `Per-account pricing (${accounts.length})`;
   box.hidden = !open;
@@ -1757,7 +2012,9 @@ function renderPlanAccounts() {
         event.preventDefault();
         const val = input.value === "" ? null : Number(input.value);
         void act(save, async () => { await harbor.setPlan(acc.key, val); document.activeElement?.blur(); },
-          val == null ? `Cleared custom plan price for ${title}.` : `Saved ${money(val)}/mo for ${title}.`);
+          val == null ? `Cleared custom plan price for ${title}.` : `Saved ${money(val)}/mo for ${title}.`)
+          // Clearing the only saved price hides the editor and its toggle, so focus goes to the provider's price.
+          .then(() => refocus(null, toggle.hidden ? `plan-${acc.provider === "anthropic" ? "anthropic" : "openai"}` : "plan-accounts-toggle"));
       });
       row.append(meta, form);
       return row;
@@ -1831,6 +2088,7 @@ function renderSettings() {
   renderAccounts();
   renderFolderTools();
   renderServers();
+  get("provider-status").checked = !!settings.providerStatus;
   const checkUpdates = get("check-updates");
   checkUpdates.checked = settings.checkUpdates !== false;
   checkUpdates.setAttribute("aria-checked", String(checkUpdates.checked));
@@ -1876,6 +2134,59 @@ function renderSettings() {
   relayItem.append(logo("relay", "API"), relayBody);
   get("sources").replaceChildren(...items, relayItem);
   renderPrices(settings);
+}
+
+// Plain names for the provider ids in the price list. Bedrock's two price lists share a name, and so do Vertex AI's two
+// Gemini lists, so each pair shows as one group. An id not named here is tidied: words split and capitalised.
+const PROVIDER_NAMES = {
+  anthropic: "Anthropic", openai: "OpenAI", gemini: "Google Gemini", xai: "xAI", deepseek: "DeepSeek", moonshot: "Moonshot AI",
+  dashscope: "Alibaba Cloud (DashScope)", mistral: "Mistral", codestral: "Mistral Codestral", zai: "Z.ai", bigmodel: "Zhipu BigModel",
+  vertex_ai: "Google Vertex AI (Gemini models)", "vertex_ai-language-models": "Google Vertex AI (Gemini models)",
+  "vertex_ai-anthropic_models": "Google Vertex AI (Anthropic models)", "vertex_ai-openai_models": "Google Vertex AI (OpenAI models)",
+  "vertex_ai-deepseek_models": "Google Vertex AI (DeepSeek models)", "vertex_ai-moonshot_models": "Google Vertex AI (Moonshot models)",
+  "vertex_ai-qwen_models": "Google Vertex AI (Qwen models)", "vertex_ai-mistral_models": "Google Vertex AI (Mistral models)",
+  "vertex_ai-zai_models": "Google Vertex AI (Z.ai models)", bedrock: "Amazon Bedrock", bedrock_converse: "Amazon Bedrock",
+  groq: "Groq", fireworks_ai: "Fireworks AI", together_ai: "Together AI", openrouter: "OpenRouter",
+};
+const providerName = id => PROVIDER_NAMES[id] ?? id.split(/[_-]+/).filter(Boolean).map(word => word[0].toUpperCase() + word.slice(1)).join(" ");
+const OWN_PRICES = "Your own prices";
+
+function renderCompareModels(settings) {
+  const pinned = settings.compareModels ?? [];
+  const picker = get("compare-model-picker");
+  const selected = picker.value;
+  const options = (settings.compareModelOptions ?? []).filter(model => !pinned.includes(model));
+  // Grouped by provider name, A to Z after the person's own prices. A model priced only by the person has no provider.
+  const groups = new Map();
+  for (const model of options) {
+    const id = settings.compareModelProviders?.[model];
+    const provider = id ? providerName(id) : OWN_PRICES;
+    if (!groups.has(provider)) {
+      const group = el("optgroup");
+      group.label = provider;
+      groups.set(provider, group);
+    }
+    const option = el("option", null, model);
+    option.value = model;
+    groups.get(provider).append(option);
+  }
+  picker.replaceChildren(...[...groups.values()].sort((a, b) => (b.label === OWN_PRICES) - (a.label === OWN_PRICES) || a.label.localeCompare(b.label, "en")));
+  if (options.includes(selected)) picker.value = selected;
+  get("compare-model-add").disabled = pinned.length >= 10 || !picker.value;
+  text("compare-model-count", `${pinned.length} of 10 added.`);
+  get("compare-model-pins").replaceChildren(...pinned.map((model, i) => {
+    const item = el("li");
+    const remove = el("button", "btn small", "Remove");
+    remove.type = "button";
+    remove.setAttribute("aria-label", `Remove ${model}`);
+    remove.dataset.key = "compare:" + model;
+    // Focus goes to the next Remove button, else the one before, else the picker.
+    const after = pinned[i + 1] ?? pinned[i - 1];
+    remove.addEventListener("click", () => void setCompareModels(remove, { remove: model }, `Removed ${model} from the comparison.`,
+      () => refocus(after && "compare:" + after, "compare-model-picker")));
+    item.append(el("span", null, model), remove);
+    return item;
+  }));
 }
 
 function renderPrices(settings) {
@@ -1930,8 +2241,40 @@ function renderGeneral(settings) {
   login.disabled = settings.loginItemSupported === false;
   get("login-note").hidden = settings.loginItemSupported !== false;
   get("tray-title").checked = !!settings.trayTitle;
+  get("advice-level").value = settings.adviceLevel ?? "balanced";
   const trayMode = settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off");
   for (const radio of document.querySelectorAll("[name=tray-title-mode]")) radio.checked = radio.value === trayMode;
+  get("digest-auto").checked = settings.digestAuto === true;
+  text("digest-folder-path", settings.digestError || (settings.digestAuto ? tilde(settings.digestFolder) : "Off by default."));
+  function renderPhone() {
+    get("phone-view").checked = !!state.phone;
+    const phoneInterface = get("phone-interface"), selectedPhone = phoneInterface.value;
+    const placeholder = el("option", null, (state.phoneInterfaces ?? []).length ? "Select a network" : "No private network address available");
+    placeholder.value = "";
+    phoneInterface.replaceChildren(placeholder);
+    for (const item of state.phoneInterfaces ?? []) {
+      const option = el("option", null, `${item.name} (${item.address})`);
+      option.value = JSON.stringify([item.name, item.address, item.netmask]);
+      phoneInterface.append(option);
+    }
+    // Main sends the network it serves on, so the picker shows it after a reopen and keeps it after Off.
+    phoneInterface.value = state.phone ? state.phone.address ?? "" : selectedPhone;
+    phoneInterface.disabled = !!state.phone;
+    phoneReady();
+    const qr = get("phone-qr");
+    qr.toggleAttribute("hidden", !state.phone);
+    qr.replaceChildren();
+    if (state.phone) {
+      qr.setAttribute("viewBox", "0 0 49 49");
+      const bg = document.createElementNS("http://www.w3.org/2000/svg", "rect");
+      bg.setAttribute("width", 49); bg.setAttribute("height", 49); bg.setAttribute("fill", "white"); qr.append(bg);
+      const matrix = phoneQr(state.phone.url);
+      const path = document.createElementNS("http://www.w3.org/2000/svg", "path");
+      path.setAttribute("d", matrix.flatMap((row, y) => row.flatMap((on, x) => on ? [`M${x + 4} ${y + 4}h1v1h-1z`] : [])).join(""));
+      path.setAttribute("fill", "black"); qr.append(path);
+    }
+  }
+  renderPhone();
   const syncDir = settings.syncFolder;
   text("sync-folder-path", syncDir ? tilde(syncDir) : "Not configured.");
   get("sync-now").hidden = get("sync-clear").hidden = !syncDir;
@@ -1946,7 +2289,62 @@ function renderGeneral(settings) {
 
 const CODEX_ERRORS = { "codex-missing": `Codex was not found on this ${/Mac/.test(navigator.platform) ? "Mac" : "computer"}.`,
   "codex-too-old": "Your Codex is too old to report its limits. Update Codex and check again.",
-  timeout: "Codex did not answer in time.", "codex-error": "Codex could not report its limits." };
+  timeout: "Codex did not answer in time.", "codex-error": "Codex could not report its limits.",
+  "codex-no-account": "Codex did not identify this account, so its limits were not saved.",
+  "codex-home-changed": "This folder changed or is unavailable. Turn checks off and enable them again after checking the folder.",
+  "codex-account-changed": "This folder now reports a different account. Turn checks off and enable them again to check it." };
+
+function accountDescription(home, sourceId, seat) {
+  if (seat?.folderOnly) return "Account unknown. This reading is scoped to the folder.";
+  if (seat) return [seat.email, seat.orgName, tierName(seat), capital(seat.role)].filter(Boolean).join(" · ");
+  if (home.kind === "codex") return "The account shows after a Codex check.";
+  if (home.kind === "claude") return "No account found in this folder.";
+  return `Usage Harbor reads no account file for ${TOOL_NAMES[sourceId] ?? home.kind}, so no account shows here.`;
+}
+
+function accountRow(home) {
+  const item = el("li");
+  const body = el("div", "body");
+  const sourceId = SESSION_SOURCES[home.kind];
+  const title = el("p", null, `${TOOL_NAMES[sourceId] ?? home.kind} · ${homeName(home)}`);
+  title.append(el("span", home.added ? "chip" : "chip off", home.added ? "Read" : "Not added"));
+  const seat = home.seats[0];
+  body.append(title, el("p", null, accountDescription(home, sourceId, seat)));
+  const where = el("p");
+  where.append(el("code", null, tilde(home.dir)));
+  body.append(where);
+  item.append(swatch(sourceId), body);
+  if (home.kind === "codex" && !home.isDefault && home.added) {
+    const button = el("button", "btn small", home.codexCheck ? "Stop checks" : "Check limits");
+    button.type = "button";
+    button.setAttribute("aria-label", `${home.codexCheck ? "Stop" : "Enable"} limit checks for the ${home.label} Codex folder`);
+    button.dataset.key = "codex-check:" + home.id;
+    body.append(el("p", "note", home.codexCheck ? "Limit checks are on for this folder. If the login changes, stop checks and enable them again. Codex may use a changed login before the app detects it." : "Enabling checks authorizes the account currently signed in to this folder. Codex may use its login and contact its service. If the login changes, stop checks and enable them again. Codex may use a changed login before the app detects it."));
+    if (home.codexCheck && home.codexCheckStatus?.error) body.append(el("p", "error", CODEX_ERRORS[home.codexCheckStatus.error] ?? CODEX_ERRORS["codex-error"]));
+    button.addEventListener("click", () => void act(button, () => harbor.setCodexFolderCheck(!home.codexCheck, home.id),
+      home.codexCheck ? `Stopped limit checks for ${home.label}.` : `Enabled limit checks for ${home.label}.`).then(() => refocus(button.dataset.key)));
+    item.append(button);
+  }
+  if (!home.added) {
+    const add = el("button", "btn small", "Add");
+    add.type = "button";
+    add.setAttribute("aria-label", `Add the ${home.label} ${TOOL_NAMES[sourceId]} folder`);
+    add.dataset.key = "home:" + home.id;
+    add.addEventListener("click", () => void act(add, () => harbor.addHome(home.kind, home.id),
+      `Added the ${home.label} folder. Its calls are grouped under that name.`).then(() => refocus(add.dataset.key, "add-folder")));
+    item.append(add);
+  }
+  return item;
+}
+
+// The account check line. The 30 second tick redraws it too, so "answered … ago" keeps counting.
+function renderCodexCheckState() {
+  const check = state.codexCheck ?? {};
+  let checkState = "Off. Codex limits come from its logs.";
+  if (check.enabled && check.error) checkState = CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"];
+  else if (check.enabled) checkState = check.lastAt ? `Codex answered ${ago(check.lastAt)}.` : "Checking soon.";
+  text("codex-check-state", checkState);
+}
 
 // Every Claude Code, Codex and Gemini CLI folder found, with the account it is signed in to. The email shows here and nowhere else.
 // Redrawn only when the accounts change, so a refresh never takes keyboard focus off Add.
@@ -1958,38 +2356,17 @@ function renderAccounts() {
     || (state.sources ?? []).some(s => s.id === "codex" && s.found);
   get("codex-check-rows").hidden = !hasCodex && !check.enabled;
   get("codex-check").checked = !!check.enabled;
+  get("codex-check-every").value = state.settings?.codexCheckEvery ?? "auto";
+  const autoMinutes = Number.isFinite(check.autoIntervalMs) && check.autoIntervalMs > 0 ? Math.round(check.autoIntervalMs / 60000) : null;
+  text("codex-check-auto", autoMinutes ? `Auto (now: every ${autoMinutes} minutes)` : "Auto (5 to 60 minutes, faster near the limit)");
+  const checksOn = Boolean(check.enabled) || accounts.some(a => a.kind === "codex" && a.codexCheck);
+  get("codex-check-every").disabled = !checksOn;
   get("codex-check-now").disabled = !check.enabled;
-  text("codex-check-state", !check.enabled ? "Off. Codex limits come from its logs."
-    : check.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"]
-    : check.lastAt ? `Codex answered ${ago(check.lastAt)}.` : "Checking soon.");
+  renderCodexCheckState();
   const key = JSON.stringify(accounts);
   if (key === accountsKey) return;
   accountsKey = key;
-  get("account-list").replaceChildren(...accounts.map(home => {
-    const item = el("li");
-    const body = el("div", "body");
-    const sourceId = SESSION_SOURCES[home.kind];
-    const title = el("p", null, `${TOOL_NAMES[sourceId] ?? home.kind} · ${homeName(home)}`);
-    title.append(el("span", home.added ? "chip" : "chip off", home.added ? "Read" : "Not added"));
-    const seat = home.seats[0];
-    body.append(title, el("p", null, seat ? [seat.email, seat.orgName, tierName(seat), capital(seat.role)].filter(Boolean).join(" · ")
-      : home.kind === "codex" ? "The account shows after a Codex check."
-      : home.kind === "claude" ? "No account found in this folder." : `Usage Harbor reads no account file for ${TOOL_NAMES[sourceId] ?? home.kind}, so no account shows here.`));
-    const where = el("p");
-    where.append(el("code", null, tilde(home.dir)));
-    body.append(where);
-    item.append(swatch(sourceId), body);
-    if (!home.added) {
-      const add = el("button", "btn small", "Add");
-      add.type = "button";
-      add.setAttribute("aria-label", `Add the ${home.label} ${TOOL_NAMES[sourceId]} folder`);
-      add.dataset.key = "home:" + home.id;
-      add.addEventListener("click", () => void act(add, () => harbor.addHome(home.kind, home.id),
-        `Added the ${home.label} folder. Its calls are grouped under that name.`).then(() => refocus(add.dataset.key, "add-folder")));
-      item.append(add);
-    }
-    return item;
-  }));
+  get("account-list").replaceChildren(...accounts.map(accountRow));
   if (!accounts.length) get("account-list").append(el("li", "note", "No Claude Code, Codex or Gemini CLI folder was found on this computer."));
 }
 
@@ -2047,31 +2424,60 @@ function folderParts(source, sources, settings) {
   return parts;
 }
 
+// Numbered steps for a failed connection, each command in a block with its own Copy button. id keeps the blocks apart.
+function stepItems(steps, id) {
+  return steps.map((step, index) => {
+    const item = el("li", null, step.text);
+    if (step.command) item.append(codeBlock(`${id}-${index + 1}`, step.command, `Copy the command in step ${index + 1}`));
+    return item;
+  });
+}
+
 // One row per server with its last sync in plain words. Redrawn only when a row's words change, so a refresh never
-// takes keyboard focus off its buttons.
+// takes keyboard focus off its buttons. The time since the last sync counts up in place on the 30 s tick.
 let serversKey = null;
 function renderServers() {
   const rows = (state.servers ?? []).map(server => ({ ...server,
-    chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.lastAt ? "Synced" : "Waiting",
-    line: server.lastAt ? `Last sync ${ago(server.lastAt)} · ${plural(server.files, "file", "files")} copied · ${plural(server.calls, "call", "calls")} in this range` : "Not synced yet" }));
+    chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.empty ? "Connected" : server.lastAt ? "Synced" : "Waiting" }));
   const key = JSON.stringify(rows);
   if (key === serversKey) return;
   serversKey = key;
   get("servers").replaceChildren(...rows.map(server => {
     const item = el("li");
+    // Focus lands here once a test passes and the row appears.
+    item.tabIndex = -1;
+    item.dataset.key = "server:" + server.id;
     const body = el("div", "body");
     const title = el("p", null, server.host);
-    title.append(el("span", server.chip === "Problem" ? "chip stop" : server.chip === "Synced" ? "chip" : "chip off", server.chip));
-    body.append(title, el("p", null, server.line));
+    const chip = el("span", server.chip === "Problem" ? "chip stop" : server.chip === "Synced" ? "chip" : "chip off", server.chip);
+    title.append(chip);
+    const line = el("p", null, server.lastAt ? null : "Not synced yet");
+    if (server.lastAt) {
+      const time = el("span", "ago", ago(server.lastAt));
+      time.dataset.at = server.lastAt;
+      line.append("Last sync ", time, ` · ${plural(server.files, "file", "files")} copied · ${plural(server.calls, "call", "calls")} in this range`);
+    }
+    body.append(title, line);
     if (server.error) body.append(el("p", "error", server.error));
+    else if (server.empty) body.append(el("p", null, "No usage logs found on this server yet."));
+    if (server.steps) {
+      const list = el("ol", "steps");
+      list.append(...stepItems(server.steps, "server-step-" + server.id));
+      body.append(list);
+    }
     const actions = el("span", "actions");
     const sync = el("button", "btn small", "Sync now");
     sync.type = "button";
     sync.disabled = server.syncing;
     sync.setAttribute("aria-label", `Sync ${server.host} now`);
     sync.dataset.key = "server-sync:" + server.id;
-    sync.addEventListener("click", () => void act(sync, () => harbor.syncServer(server.id), `The sync with ${server.host} ended. Its row shows the result.`)
-      .then(() => refocus(sync.dataset.key, "server-host")));
+    sync.addEventListener("click", () => {
+      // The chip turns at once. Main's change notice comes up to a second later.
+      chip.className = "chip off";
+      chip.textContent = "Syncing";
+      void act(sync, () => harbor.syncServer(server.id), `The sync with ${server.host} ended. Its row shows the result.`)
+        .then(() => refocus(sync.dataset.key, "server-host"));
+    });
     const remove = el("button", "btn small", "Remove");
     remove.type = "button";
     remove.setAttribute("aria-label", `Remove the server ${server.host}`);
@@ -2177,12 +2583,13 @@ function renderSpendWarning() {
 const thresholdsOf = () => state.settings?.alertThresholds ?? [80, 95];
 function renderThresholds() {
   const on = thresholdsOf();
+  get("run-out-warning").value = ["off", "auto", "early"].includes(state.settings?.runOutWarning) ? state.settings.runOutWarning : "auto";
   for (const chip of document.querySelectorAll("[data-threshold]")) chip.setAttribute("aria-pressed", String(on.includes(Number(chip.dataset.threshold))));
   const line = state.statusline ?? {};
   // An estimate has no percent, so it cannot cross a mark. A cached or statusline reading can.
   const claude = line.available && !line.installed && state.limits?.claude?.kind === "estimate"
     ? " Claude Code alerts need a real reading. Show real Claude limits, above, gives one." : "";
-  text("thresholds-note", (on.length ? `Alerts at ${on.map(n => n + "%").join(", ")} of any plan limit.` : "No alerts. Pick a mark to get one.") + claude);
+  text("thresholds-note", (on.length ? `Alerts at ${on.map(n => n + "%").join(", ")} of any plan limit.` : "No threshold alerts. Pick a mark to get one.") + claude);
 }
 
 function renderOverrides(force) {
@@ -2333,7 +2740,13 @@ get("app-chips").addEventListener("click", event => {
   if (chip) { app = chip.dataset.app; shown = 50; morph(renderSessions); }
 });
 get("session-search").addEventListener("input", () => { shown = 50; renderSessions(); });
-get("more-sessions").addEventListener("click", () => { shown += 50; renderSessions(); });
+get("more-sessions").addEventListener("click", () => {
+  const before = shown;
+  shown += 50;
+  renderSessions();
+  const row = get("sessions").children[before];
+  (row?.querySelector?.("button") ?? row?.children?.[0]?.children?.[0])?.focus();
+});
 
 // The button says Copied in place, then turns back, as copy buttons do elsewhere. The status line tells a screen reader.
 // The selection stays in place, so the shortcut copies it.
@@ -2364,7 +2777,7 @@ document.addEventListener("click", event => {
   getSelection().removeAllRanges();
   button.focus();
 });
-// The window never navigates, so a doc link opens in the browser through main, which only opens the role table's pages.
+// The window never navigates, so allowed documentation links open in the browser through main.
 document.addEventListener("click", event => {
   const link = event.target.closest("a[data-source]");
   if (!link) return;
@@ -2372,6 +2785,16 @@ document.addEventListener("click", event => {
   harbor.openSource(link.getAttribute("href")).catch(error => say(errorText(error), true));
 });
 for (const radio of document.querySelectorAll("[name=shell]")) radio.addEventListener("change", () => { shell = radio.value; renderBudgets(); renderSwitch(); });
+// The switch waits for a network, so main is never asked to share on none. It stays live while on, so it can be turned off.
+function phoneReady() {
+  const waiting = !state?.phone && !get("phone-interface").value;
+  get("phone-view").disabled = waiting;
+  text("phone-link", state?.phone?.url ?? (waiting ? "Choose a network first." : "Phone view is off."));
+}
+get("phone-interface").addEventListener("change", phoneReady);
+get("phone-view").addEventListener("change", event => {
+  void act(null, () => harbor.setPhoneView(event.target.checked, get("phone-interface").value));
+});
 get("relay-on").addEventListener("change", event => void act(null, () => harbor.setSetting("relayPaused", !event.target.checked),
   event.target.checked ? "The relay is on." : "The relay is paused."));
 get("plans-form").addEventListener("submit", event => {
@@ -2385,6 +2808,11 @@ get("plans-form").addEventListener("submit", event => {
 });
 
 get("import-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.importNow(), "Logs updated just now."));
+get("compare-model-add").addEventListener("click", event => {
+  const model = get("compare-model-picker").value;
+  void setCompareModels(event.currentTarget, { add: model }, `Added ${model} to the comparison.`,
+    () => get("compare-model-picker").focus());
+});
 get("auto-prices").addEventListener("change", event => void act(null, () => harbor.setSetting("autoPrices", event.target.checked),
   event.target.checked ? "Prices update once a day." : "Prices stay as they are until you update them."));
 get("update-prices").addEventListener("click", event => void act(event.currentTarget, () => harbor.updatePrices(), "Prices updated."));
@@ -2406,6 +2834,8 @@ get("bill-form").addEventListener("submit", event => {
 });
 get("open-at-login").addEventListener("change", event => void act(null, () => harbor.setSetting("openAtLogin", event.target.checked),
   event.target.checked ? "Usage Harbor opens when you log in." : "Usage Harbor no longer opens when you log in."));
+get("provider-status").addEventListener("change", event => void act(null, () => harbor.setSetting("providerStatus", event.target.checked),
+  event.target.checked ? "Provider status checks are on." : "Provider status checks are off."));
 get("check-updates").addEventListener("change", event => {
   event.target.setAttribute?.("aria-checked", String(event.target.checked));
   void act(null, () => harbor.setSetting("checkUpdates", event.target.checked),
@@ -2416,13 +2846,70 @@ get("open-release-notes").addEventListener("click", event => void act(event.curr
 // Progress and any failure show in the banner itself, so the status line stays quiet.
 get("install-update").addEventListener("click", () => void harbor.installUpdate().catch(() => {}).finally(refresh));
 for (const id of ["survey-answer", "settings-survey"]) get(id).addEventListener("click", event => void act(event.currentTarget, () => harbor.openSurvey()));
-get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true)));
+function focusCurrentHeading() {
+  const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
+  const heading = get("view-" + view)?.querySelector("h1");
+  if (!heading) return;
+  heading.tabIndex = -1;
+  heading.focus({ preventScroll: true });
+}
+get("whats-new-dismiss").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("whatsNewSeen", "2.3.0"))
+  .then(() => { if (get("whats-new").hidden) focusCurrentHeading(); }));
+get("whats-new-warning-off").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("runOutWarning", "off"))
+  .then(() => {
+    if (!get("whats-new-warning").hidden) return;
+    if (!get("whats-new").hidden) get("whats-new-dismiss").focus({ preventScroll: true });
+    else focusCurrentHeading();
+  }));
+function newFeatureAvailable(id) {
+  const target = document.getElementById(id);
+  if (!target || target.disabled) return false;
+  if (id === "account-list") return !!document.getElementById("codex-check") && (state.accounts ?? []).some(a => a.kind === "codex" && a.found && a.added);
+  if (id === "phone-interface") return !state.phone && (state.phoneInterfaces ?? []).length > 0;
+  return !target.checked;
+}
+function showSettings() {
+  if (location.hash !== "#settings") history.pushState(null, "", "#settings");
+  route(false);
+}
+function openNewFeature(id) {
+  if (!newFeatureAvailable(id)) return;
+  const target = document.getElementById(id);
+  if (["provider-status", "digest-auto"].includes(id)) return target.click();
+  showSettings();
+  target.scrollIntoView({ block: "center" });
+  if (id === "account-list") target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+  if (id === "phone-interface" && target.showPicker) target.showPicker();
+}
+for (const button of document.querySelectorAll("[data-new-target]")) button.addEventListener("click", () => openNewFeature(button.dataset.newTarget));
+function openNewPrerequisite() {
+  showSettings();
+  const target = (state.accounts ?? []).some(a => a.kind === "codex" && a.found) ? "account-list" : "add-folder";
+  const control = document.getElementById(target);
+  if (target === "add-folder") return control.click();
+  control.scrollIntoView({ block: "center" });
+  control.tabIndex = -1;
+  control.focus({ preventScroll: true });
+}
+get("new-account-prerequisite").addEventListener("click", openNewPrerequisite);
+get("unpriced-link").addEventListener("click", event => {
+  event.preventDefault();
+  showSettings();
+  const target = get("prices-card");
+  target.scrollIntoView({ block: "center" });
+  target.tabIndex = -1;
+  target.focus({ preventScroll: true });
+});
+get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true))
+  .then(() => { if (get("survey").hidden) focusCurrentHeading(); }));
+get("run-out-warning").addEventListener("change", event => void act(null, () => harbor.setSetting("runOutWarning", event.target.value)));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {
     const value = Number(chip.dataset.threshold);
     const current = thresholdsOf();
     const next = current.includes(value) ? current.filter(n => n !== value) : [...current, value].sort((a, b) => a - b);
-    void act(chip, () => harbor.setThresholds(next), next.length ? `Alerts at ${next.map(n => n + "%").join(", ")}.` : "Alerts are off.");
+    void act(chip, () => harbor.setThresholds(next), next.length ? `Alerts at ${next.map(n => n + "%").join(", ")}.` : "Threshold alerts are off.");
   });
 }
 get("window-switch").addEventListener("change", event => {
@@ -2451,22 +2938,77 @@ get("folder-form").addEventListener("submit", async event => {
     button.disabled = false;
   }
 });
-get("server-form").addEventListener("submit", async event => {
-  event.preventDefault();
-  const button = event.submitter;
-  const host = get("server-host").value.trim();
-  text("server-error", "");
-  button.disabled = true;
+// The key file chosen for the next test. Only its name shows, the path goes back to main with the test.
+let serverKey = null;
+function showServerKey(key) {
+  serverKey = key;
+  text("server-key-name", key ? key.split(/[\\/]/).pop() : "None chosen");
+  get("server-key-clear").hidden = !key;
+}
+function showServerSteps(steps) {
+  get("server-steps").replaceChildren(...stepItems(steps ?? [], "server-step"));
+  get("server-steps").hidden = !steps?.length;
+}
+// True while a test runs, so typing cannot turn Test connection back on and start a second test.
+let serverTesting = false;
+get("server-host").addEventListener("input", event => { get("server-add").disabled = serverTesting || !event.target.value.trim(); });
+get("server-key").addEventListener("click", async () => {
   try {
-    await harbor.addServer(host);
-    get("server-form").reset();
-    say(`Added ${host}. The first sync is running.`);
+    const key = await harbor.chooseKeyFile();
+    if (key) showServerKey(key);
   } catch (error) {
     text("server-error", errorText(error));
-  } finally {
-    button.disabled = false;
   }
+});
+get("server-key-clear").addEventListener("click", () => {
+  showServerKey(null);
+  get("server-key").focus();
+});
+get("server-setup-toggle").addEventListener("click", event => {
+  const open = event.currentTarget.getAttribute("aria-expanded") !== "true";
+  event.currentTarget.setAttribute("aria-expanded", String(open));
+  event.currentTarget.textContent = open ? "Hide setup steps" : "Show setup steps";
+  get("server-setup").hidden = !open;
+});
+// The server is saved only when the test passes. A failed test saves nothing and shows the steps for its failure.
+get("server-form").addEventListener("submit", async event => {
+  event.preventDefault();
+  const button = get("server-add");
+  const host = get("server-host").value.trim();
+  // The last result stays, marked busy, until this one replaces it, so the card does not shrink and grow back.
+  for (const id of ["server-error", "server-steps"]) get(id).setAttribute("aria-busy", "true");
+  button.disabled = true;
+  serverTesting = true;
+  button.textContent = "Testing…";
+  say(`Testing the connection to ${host}…`);
+  let added = null;
+  try {
+    const result = await harbor.addServer(host, serverKey);
+    text("server-error", result.error ?? "");
+    showServerSteps(result.steps);
+    if (result.error) {
+      say("");
+    } else {
+      added = result.id;
+      // A host typed while the test ran is the next one to add, so it stays.
+      if (get("server-host").value.trim() === host) {
+        get("server-form").reset();
+        showServerKey(null);
+      }
+      say(`Added ${host}. The first sync is running.`);
+    }
+  } catch (error) {
+    text("server-error", errorText(error));
+    showServerSteps(null);
+    say("");
+  }
+  for (const id of ["server-error", "server-steps"]) get(id).removeAttribute("aria-busy");
+  serverTesting = false;
+  button.textContent = "Test connection";
+  button.disabled = !get("server-host").value.trim();
   await refresh();
+  if (added) document.querySelector(`[data-key="server:${CSS.escape(added)}"]`)?.focus();
+  else button.focus();
 });
 get("switch-open").addEventListener("click", () => {
   switchOpen = !switchOpen;
@@ -2514,9 +3056,11 @@ get("switch-copy").addEventListener("click", async event => {
 });
 get("codex-check").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheck", event.target.checked),
   event.target.checked ? "The Codex check is on." : "The Codex check is off."));
+get("codex-check-every").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheckEvery", event.target.value)));
 get("codex-check-now").addEventListener("click", event => void act(event.currentTarget, async () => {
   const check = await harbor.checkCodexNow();
-  say(check?.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"] : "Codex limits updated.", !!check?.error);
+  say(check?.throttledUntil ? `Please wait until ${new Date(check.throttledUntil).toLocaleTimeString()} to check again.`
+    : check?.error ? CODEX_ERRORS[check.error] ?? CODEX_ERRORS["codex-error"] : "Codex limits updated.", !!check?.error);
 }));
 get("plan-accounts-toggle").addEventListener("click", () => {
   const accounts = state.planAccounts ?? [];
@@ -2524,6 +3068,7 @@ get("plan-accounts-toggle").addEventListener("click", () => {
   planAccountsOpen = !current;
   renderPlanAccounts();
 });
+get("advice-level").addEventListener("change", event => void act(null, async () => { await harbor.setSetting("adviceLevel", event.target.value); suggestedAt = 0; }, "Advice level saved."));
 get("tray-title").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked),
   event.target.checked ? "Today's spend shows in the menu bar." : "Today's spend no longer shows in the menu bar."));
 for (const radio of document.querySelectorAll("[name=tray-title-mode]")) {
@@ -2555,6 +3100,11 @@ async function openExportSheet() {
   }
 }
 get("export-summary-btn").addEventListener("click", () => void openExportSheet());
+get("settings-export-weekly").addEventListener("click", event => void act(event.currentTarget, async () => {
+  const file = await harbor.exportWeeklyDigest();
+  if (file) say(`Saved weekly digest to ${tilde(file)}.`);
+}));
+get("digest-auto").addEventListener("change", event => void act(null, () => harbor.setDigestAuto(event.target.checked)));
 get("settings-export-summary").addEventListener("click", () => void openExportSheet());
 get("export-copy-md").addEventListener("click", event => {
   const button = event.currentTarget;
@@ -2578,8 +3128,17 @@ get("sync-choose").addEventListener("click", event => void act(event.currentTarg
 }));
 get("sync-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.syncFolderNow(), "Synced device snapshots."));
 get("sync-clear").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSyncFolder(null), "Stopped local folder sync."));
-for (const radio of document.querySelectorAll("[name=theme]")) radio.addEventListener("change", () => void act(null, () => harbor.setSetting("theme", radio.value),
-  radio.value === "system" ? "Appearance follows the system." : `Appearance is ${radio.value}.`));
+// A theme switch repaints in one frame: colour fades are off from the click until the new scheme has painted.
+const themeSwitch = () => {
+  document.documentElement.classList.add("theme-switch");
+  requestAnimationFrame(() => requestAnimationFrame(() => document.documentElement.classList.remove("theme-switch")));
+};
+matchMedia("(prefers-color-scheme: dark)").addEventListener("change", themeSwitch);
+for (const radio of document.querySelectorAll("[name=theme]")) radio.addEventListener("change", () => {
+  document.documentElement.classList.add("theme-switch");
+  void act(null, () => harbor.setSetting("theme", radio.value),
+    radio.value === "system" ? "Appearance follows the system." : `Appearance is ${radio.value}.`).then(themeSwitch);
+});
 // A closed save dialog writes nothing, so it clears the line instead of naming a file.
 get("export-csv").addEventListener("click", event => void act(event.currentTarget, async () => {
   const file = await harbor.exportCsv();
@@ -2598,6 +3157,11 @@ get("finish").addEventListener("click", event => {
 });
 
 harbor.onChange(refresh);
-setInterval(() => { if (state && !state.firstRun) renderStatus(); }, 30000);
+setInterval(() => {
+  if (!state || state.firstRun) return;
+  renderStatus();
+  renderCodexCheckState();
+  for (const time of get("servers").querySelectorAll(".ago")) time.textContent = ago(time.dataset.at);
+}, 30000);
 route(false);
 void refresh();

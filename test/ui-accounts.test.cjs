@@ -5,6 +5,7 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const vm = require("node:vm");
 const { page, APP } = require("./page.cjs");
+const { LIMIT_SOURCES } = require("../desktop/sources.cjs");
 // app.js run against the stand-in page, so a test drives the code the window runs.
 const load = () => { const stub = page(); vm.runInNewContext(APP, stub.window, { filename: "app.js" }); return { ...stub, app: stub.window.app }; };
 
@@ -28,9 +29,9 @@ test("the switch card only shows a command and copies a session on a click", () 
 
 // switchOffers read out of app.js with what it needs, so the test runs the code the window runs.
 const pick = pattern => js.match(pattern)[0];
-const offerCode = [/const LIMIT_TOOLS = .*;/, /const SWITCH_TOOLS = .*;/, /const thresholdsOf = .*;/, /const seatHome = .*;/,
+const offerCode = [/const SWITCH_TOOLS = .*;/, /const thresholdsOf = .*;/, /const seatHome = .*;/,
   /const seatUse = .*;/, /function homeUse\(kind, home\) \{[\s\S]*?\n\}/, /function switchOffers\(\) \{[\s\S]*?\n\}/].map(pick).join("\n") + "\nswitchOffers();";
-const offersFor = (state, switchFrom = null) => vm.runInNewContext(offerCode, { state, switchFrom });
+const offersFor = (state, switchFrom = null) => vm.runInNewContext(offerCode, { state: { limitSources: LIMIT_SOURCES, ...state }, switchFrom });
 const folder = (kind, label, seat) => ({ id: `${kind}-${label}`, kind, label, isDefault: label === "default", found: true, seats: seat ? [{ seat }] : [] });
 const reading = (seat, usedPercent) => ({ seat, windows: [{ name: "5 hour", usedPercent }] });
 const brief = offers => offers.map(({ kind, used, from, targets, urgent }) => [kind, used, from?.label, targets.map(home => home.label), urgent]);
@@ -218,4 +219,437 @@ test("a copy that ends after the card moved on to a newer session does not mark 
   finish();
   await click;
   assert.deepEqual([get("switch-copied").textContent, app.switchFlow], ["Copied the session file to /copied/session-b.jsonl.", "done"]);
+});
+
+
+test("release notice setup actions require usable controls and never select a private target", () => {
+  const available = js.match(/function newFeatureAvailable\(id\) \{[\s\S]*?\n\}/)[0];
+  const nav = js.match(/function showSettings\(\) \{[\s\S]*?\n\}/)[0];
+  const open = js.match(/function openNewFeature\(id\) \{[\s\S]*?\n\}/)[0];
+  const nodes = new Map();
+  const clicks = [], focus = [], pickers = [];
+  for (const id of ["provider-status", "digest-auto", "phone-interface", "account-list", "codex-check"]) {
+    nodes.set(id, { checked: false, disabled: false, click: () => clicks.push(id), scrollIntoView() {}, focus: () => focus.push(id), showPicker: () => pickers.push(id) });
+  }
+  const location = {};
+  const history = { pushState(_state, _title, url) { location.hash = url; } };
+  const context = { state: { accounts: [], statusline: { folders: [] }, phoneInterfaces: [] },
+    document: { getElementById: id => nodes.get(id) }, location, history, route() {} };
+  vm.runInNewContext(available + "\n" + nav + "\n" + open, context);
+  for (const id of ["account-list", "phone-interface"]) assert.equal(context.newFeatureAvailable(id), false);
+  context.openNewFeature("account-list");
+  context.openNewFeature("phone-interface");
+  assert.deepEqual(focus, []);
+  context.state.accounts = [{ kind: "codex", found: true, added: true }];
+  context.state.phoneInterfaces = [{ name: "fixture" }];
+  for (const id of ["account-list", "phone-interface"]) assert.equal(context.newFeatureAvailable(id), true);
+  context.openNewFeature("account-list");
+  context.openNewFeature("phone-interface");
+  context.openNewFeature("provider-status");
+  context.openNewFeature("digest-auto");
+  assert.deepEqual(focus, ["account-list", "phone-interface"]);
+  assert.deepEqual(pickers, ["phone-interface"]);
+  assert.deepEqual(clicks, ["provider-status", "digest-auto"]);
+  nodes.get("provider-status").checked = true;
+  assert.equal(context.newFeatureAvailable("provider-status"), false);
+  context.openNewFeature("provider-status");
+  assert.deepEqual(clicks, ["provider-status", "digest-auto"]);
+  nodes.delete("digest-auto");
+  assert.equal(context.newFeatureAvailable("digest-auto"), false);
+  assert.equal(context.location.hash, "#settings");
+});
+
+test("release notice gives add-on instructions and routes missing prerequisites without changing settings", () => {
+  const css = readFileSync(join(__dirname, "..", "desktop", "app.css"), "utf8").replace(/\r\n/g, "\n");
+  assert.match(html, /<section id="whats-new" class="card whats-new"[^>]*>[\s\S]*?<button type="button" class="btn small" id="whats-new-dismiss">Got it<\/button>/);
+  assert.match(html, /Editor add-ons[\s\S]*?<a class="btn small" href="https:\/\/github\.com\/Arittra-Bag\/UsageHarbor#editor-add-ons" data-source aria-label="Setup guide for the VS Code and GNOME add-ons">Setup guide<\/a>/);
+  assert.ok(html.includes("Everything below is optional. Only the run-out warning starts on."));
+  assert.equal(html.includes("off until you turn it on"), false);
+  for (const selector of [".whats-new-head", ".whats-new .list > li", ".whats-new .actions .btn", ".whats-new a.btn"]) {
+    assert.ok(css.includes(selector), `Missing ${selector}`);
+  }
+  const linkRule = css.match(/\.whats-new a\.btn\s*\{[^}]*\}/);
+  assert.ok(linkRule, "Missing .whats-new a.btn rule");
+  assert.match(linkRule[0], /display:\s*inline-flex/);
+  assert.match(linkRule[0], /align-items:\s*center/);
+  const nav = js.match(/function showSettings\(\) \{[\s\S]*?\n\}/)[0];
+  const code = js.match(/function openNewPrerequisite\(\) \{[\s\S]*?\n\}/)[0];
+  const calls = [];
+  const nodes = { "add-folder": { click: () => calls.push("choose folder") },
+    "account-list": { scrollIntoView() {}, focus: () => calls.push("choose account") } };
+  const location = {};
+  const history = { pushState(_state, _title, url) { location.hash = url; } };
+  const context = { state: { statusline: { folders: [] } }, document: { getElementById: id => nodes[id] }, location, history, route() {} };
+  vm.runInNewContext(nav + "\n" + code, context);
+  context.openNewPrerequisite("account");
+  context.state.accounts = [{ kind: "codex", found: true, added: false }];
+  context.openNewPrerequisite("account");
+  assert.deepEqual(calls, ["choose folder", "choose account"]);
+  assert.equal(context.location.hash, "#settings");
+});
+
+test("release notice jumps from overview to centered settings control without hashchange resetting focus and Back returns", () => {
+  const { window, get } = page();
+  const buttons = [
+    { dataset: { newTarget: "account-list" }, disabled: false, listeners: {}, addEventListener(t, fn) { (this.listeners[t] ??= []).push(fn); } },
+    { dataset: { newTarget: "phone-interface" }, disabled: false, listeners: {}, addEventListener(t, fn) { (this.listeners[t] ??= []).push(fn); } },
+  ];
+  const winHandlers = new Map();
+  const scrolled = [];
+  const focused = [];
+  const stack = ["#overview"];
+  const overviewH1 = { tabIndex: 0, focus: () => focused.push("overview-h1") };
+  const settingsH1 = { tabIndex: 0, focus: () => focused.push("settings-h1") };
+  get("view-overview").querySelector = selector => selector === "h1" ? overviewH1 : null;
+  get("view-settings").querySelector = selector => selector === "h1" ? settingsH1 : null;
+  get("account-list").disabled = false;
+  get("account-list").scrollIntoView = opts => scrolled.push(["account-list", opts]);
+  get("account-list").focus = opts => focused.push(["account-list", opts]);
+  get("phone-interface").disabled = false;
+  get("phone-interface").scrollIntoView = opts => scrolled.push(["phone-interface", opts]);
+  get("phone-interface").focus = opts => focused.push(["phone-interface", opts]);
+  window.scrollTo = (x, y) => scrolled.push(["window", x, y]);
+  window.addEventListener = (type, fn) => { (winHandlers.get(type) ?? winHandlers.set(type, []).get(type)).push(fn); };
+  window.document.querySelectorAll = selector => selector === "[data-new-target]" ? buttons : [];
+  window.history.pushState = (_s, _t, url) => { window.location.hash = url; stack.push(url); };
+
+  vm.runInNewContext(APP, window);
+  window.app.state = {
+    whatsNew: true,
+    accounts: [{ id: "cdx", label: "default", kind: "codex", found: true, added: true, isDefault: true, dir: "/tmp/a", seats: [] }],
+    phoneInterfaces: [{ name: "fixture" }],
+    statusline: { folders: [] },
+    sources: [],
+    settings: {},
+  };
+  window.app.render();
+
+  assert.equal(get("view-overview").hidden, false);
+  assert.equal(get("view-settings").hidden, true);
+  buttons[0].listeners.click[0]();
+  assert.equal(window.location.hash, "#settings");
+  assert.equal(get("view-settings").hidden, false);
+  assert.equal(get("view-overview").hidden, true);
+  assert.deepEqual(scrolled, [["account-list", { block: "center" }]]);
+  assert.deepEqual(focused, [["account-list", { preventScroll: true }]]);
+  assert.equal(get("account-list").tabIndex, -1);
+
+  stack.pop();
+  window.location.hash = stack[stack.length - 1];
+  for (const fn of winHandlers.get("hashchange") ?? []) fn();
+  assert.equal(get("view-overview").hidden, false);
+  assert.equal(get("view-settings").hidden, true);
+
+  scrolled.length = 0;
+  focused.length = 0;
+  window.app.state = {
+    whatsNew: true,
+    accounts: [{ id: "cdx-2", label: "other", kind: "codex", found: true, added: false, isDefault: false, dir: "/tmp/b", seats: [] }],
+    phoneInterfaces: [],
+    statusline: { folders: [] },
+    sources: [],
+    settings: {},
+  };
+  window.app.render();
+  get("new-account-prerequisite").listeners.click[0]();
+  assert.equal(window.location.hash, "#settings");
+  assert.deepEqual(scrolled, [["account-list", { block: "center" }]]);
+  assert.deepEqual(focused, [["account-list", { preventScroll: true }]]);
+});
+
+test("banner buttons move focus cleanly instead of dropping it to document.body when hiding themselves", async () => {
+  const { window, get, document, harbor } = page();
+  const focusCalls = [];
+  const heading = { tabIndex: 0, focus: opts => focusCalls.push(["heading", opts]) };
+  get("view-overview").querySelector = selector => selector === "h1" ? heading : null;
+  get("whats-new-dismiss").focus = opts => focusCalls.push(["whats-new-dismiss", opts]);
+  const settings = { sources: {}, runOutWarning: "auto" };
+  let whatsNew = true;
+  let survey = false;
+  const makeState = () => ({ whatsNew, survey, settings: { ...settings }, accounts: [], sources: [], statusline: { folders: [] } });
+  harbor.setSetting = async (name, value) => {
+    settings[name] = value;
+    if (name === "whatsNewSeen") { whatsNew = false; survey = true; }
+    if (name === "surveyDismissed") survey = false;
+  };
+  harbor.state = async () => makeState();
+
+  vm.runInNewContext(APP, window);
+  window.app.state = makeState();
+  window.app.render();
+
+  const wait = () => new Promise(resolve => setImmediate(resolve));
+
+  document.activeElement = get("whats-new-warning-off");
+  get("whats-new-warning-off").listeners.click[0]({ currentTarget: get("whats-new-warning-off") });
+  await wait();
+  assert.equal(get("whats-new-warning").hidden, true);
+  assert.deepEqual(focusCalls, [["whats-new-dismiss", { preventScroll: true }]]);
+
+  focusCalls.length = 0;
+  document.activeElement = get("whats-new-dismiss");
+  get("whats-new-dismiss").listeners.click[0]({ currentTarget: get("whats-new-dismiss") });
+  await wait();
+  assert.equal(get("whats-new").hidden, true);
+  assert.equal(heading.tabIndex, -1);
+  assert.deepEqual(focusCalls, [["heading", { preventScroll: true }]]);
+
+  focusCalls.length = 0;
+  document.activeElement = get("survey-later");
+  get("survey-later").listeners.click[0]({ currentTarget: get("survey-later") });
+  await wait();
+  assert.equal(get("survey").hidden, true);
+  assert.deepEqual(focusCalls, [["heading", { preventScroll: true }]]);
+});
+
+
+test("add-on guide click opens the fixed documentation without changing settings", async () => {
+  const handlers = [];
+  const opened = [];
+  const { window, document, harbor } = page();
+  document.addEventListener = (type, handler) => { if (type === "click") handlers.push(handler); };
+  harbor.openSource = async url => { opened.push(url); };
+  vm.runInNewContext(APP, window);
+  const guide = "https://github.com/Arittra-Bag/UsageHarbor#editor-add-ons";
+  let prevented = false;
+  const link = { getAttribute: () => guide };
+  for (const handler of handlers) handler({ target: { closest: selector => selector === "a[data-source]" ? link : null }, preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.deepEqual(opened, [guide]);
+});
+
+
+test("add-on guide includes source CLI installation and platform executable paths", () => {
+  const guide = readFileSync(join(__dirname, "..", "README.md"), "utf8");
+  for (const step of ["22.13", "23.4", "npm pack ./packaging/npm", "npm install --global", "npm prefix -g", "bin/usage-harbor", "usage-harbor.cmd"]) {
+    assert.ok(guide.includes(step), `Missing ${step}`);
+  }
+});
+
+
+test("the 2.3.0 release notes and README stay free of the spend warning, which ships in the app from 2.4.0", () => {
+  const release = readFileSync(join(__dirname, "..", "docs", "releases", "2.3.0.md"), "utf8");
+  const readme = readFileSync(join(__dirname, "..", "README.md"), "utf8");
+  for (const content of [release, readme]) {
+    assert.doesNotMatch(content, /session spend warning|spend.warning.list|new.spend|spend.guard/i);
+  }
+});
+
+test("more-sessions, Suggestions Plan for select, and Overview Add a price link preserve focus", async () => {
+  assert.match(html, /<section class="card" id="prices-card" aria-labelledby="prices-title">/);
+  const { window, get, document, harbor } = page();
+  const scrolled = [];
+  const focused = [];
+  const priceTarget = get("prices-card");
+  priceTarget.scrollIntoView = opts => scrolled.push(opts);
+  priceTarget.focus = opts => focused.push(["prices-card", opts]);
+  const overviewH1 = { tabIndex: 0, focus() {} };
+  const settingsH1 = { tabIndex: 0, focus: opts => focused.push(["settings-h1", opts]) };
+  get("view-overview").querySelector = selector => selector === "h1" ? overviewH1 : null;
+  get("view-settings").querySelector = selector => selector === "h1" ? settingsH1 : null;
+  const hashListeners = [];
+  window.addEventListener = (type, fn) => { if (type === "hashchange") hashListeners.push(fn); };
+
+  const adviceItem = line => ({ head: line, text: "why", line });
+  const suggestions = {
+    summary: "Claude has room.",
+    tools: [
+      {
+        source: "codex",
+        tool: "codex",
+        name: "Codex",
+        seat: "cx-1",
+        answer: "Use gpt-6.2-sol",
+        main: adviceItem("codex-main"),
+        subagents: adviceItem("codex-sub"),
+        prompt: "prompt-cx",
+        roles: [],
+        notes: [],
+        resets: ["5 hour"],
+        plans: [{ seat: "cx-1", answer: "Use gpt-6.2-sol", main: adviceItem("codex-main"), subagents: adviceItem("codex-sub"), prompt: "prompt-cx", roles: [], room: [] }],
+      },
+      {
+        source: "claude",
+        tool: "claude-code",
+        name: "Claude Code",
+        seat: "cl-1",
+        answer: "Use opus",
+        main: adviceItem("claude-main"),
+        subagents: adviceItem("claude-sub"),
+        prompt: "prompt-cl",
+        roles: [],
+        notes: [],
+        resets: ["5 hour"],
+        plans: [
+          { seat: "cl-1", answer: "Use opus", main: adviceItem("claude-main"), subagents: adviceItem("claude-sub"), prompt: "prompt-cl", roles: [], room: [] },
+          { seat: "cl-2", answer: "Use sonnet", main: adviceItem("claude-main-2"), subagents: adviceItem("claude-sub-2"), prompt: "prompt-cl-2", roles: [], room: [] },
+        ],
+      },
+    ],
+  };
+  harbor.suggestions = async () => suggestions;
+
+  const sessions = Array.from({ length: 105 }, (_, i) => ({
+    id: `s2-${i}`, source: "claude-code", folder: `/work/q-${i}`,
+    startedAt: "2026-12-01T10:00:00.000Z", input: 100, cached: 0, output: 10, cost: 0.1,
+  }));
+  vm.runInNewContext(APP + "\n;globalThis.app.loadSuggestions = loadSuggestions;", window);
+  window.app.state = {
+    sessions,
+    accounts: [
+      { id: "cl-1", kind: "claude", label: "default", isDefault: true, found: true, seats: [{ seat: "cl-1" }, { seat: "cl-2" }] },
+    ],
+    sources: [],
+    settings: {},
+    limits: {},
+  };
+  const focusedKeys = [];
+  const origCreate = document.createElement;
+  document.createElement = tag => {
+    const node = origCreate(tag);
+    if (String(tag).toLowerCase() === "button") {
+      node.focus = () => focusedKeys.push(node.dataset?.key);
+    }
+    return node;
+  };
+  window.app.render();
+
+  // 1. Show 5 more focuses the 51st session row's button (index 50).
+  assert.equal(get("sessions").children.length, 50);
+  get("more-sessions").listeners.click[0]();
+  assert.deepEqual(focusedKeys, ["claude-code:s2-50"]);
+  document.createElement = origCreate;
+
+  // 2. Suggestions "Plan for" select keeps focus when switching plan even if earlier controls change.
+  get("view-suggestions").hidden = false;
+  await window.app.loadSuggestions();
+  const clSelectBefore = get("suggest-tools").querySelector("#sg-claude-seat");
+  assert.ok(clSelectBefore);
+  document.activeElement = clSelectBefore;
+  // Drop Codex's main copy line or add roles copy buttons to shift focusable indices before Claude's select.
+  suggestions.tools[0].roles = [{ work: "Review", name: "gpt-6.2-sol", line: "r1", own: true, note: "n" }];
+  suggestions.tools[0].plans[0].roles = suggestions.tools[0].roles;
+  let selectRefocused = false;
+  document.createElement = tag => {
+    const node = origCreate(tag);
+    if (String(tag).toLowerCase() === "select") {
+      node.focus = opts => { selectRefocused = node.id === "sg-claude-seat" && Boolean(opts?.preventScroll); };
+    }
+    return node;
+  };
+  clSelectBefore.value = "1";
+  clSelectBefore.listeners.change[0]();
+  assert.equal(selectRefocused, true);
+  document.createElement = origCreate;
+
+  // 3. Overview "Add a price" navigates via pushState without hashchange and focuses prices-card.
+  window.location.hash = "#overview";
+  let prevented = false;
+  get("unpriced-link").listeners.click[0]({ preventDefault: () => { prevented = true; } });
+  assert.equal(prevented, true);
+  assert.equal(hashListeners.length, 1);
+  assert.equal(window.location.hash, "#settings");
+  assert.equal(priceTarget.tabIndex, -1);
+  assert.deepEqual(scrolled, [{ block: "center" }]);
+  assert.deepEqual(focused, [["prices-card", { preventScroll: true }]]);
+});
+
+test("typing a host while a connection test runs starts no second test, and a pass keeps the new host", async () => {
+  const { get, harbor } = load();
+  const tests = [];
+  harbor.addServer = host => new Promise(done => tests.push({ host, done }));
+  let resets = 0;
+  get("server-form").reset = () => { resets++; };
+  const host = get("server-host");
+  const button = get("server-add");
+  const type = value => { host.value = value; host.listeners.input[0]({ target: host }); };
+  const submit = () => get("server-form").listeners.submit[0]({ preventDefault() {} });
+  const settle = () => new Promise(done => setTimeout(done));
+
+  type("one");
+  void submit();
+  assert.equal(button.disabled, true);
+  type("two");
+  assert.equal(button.disabled, true, "Test connection stays off while the test runs");
+  tests[0].done({ id: "one", host: "one" });
+  await settle();
+  assert.deepEqual([tests.length, host.value, resets, button.disabled], [1, "two", 0, false]);
+
+  // A pass for the host still in the box clears the form as before.
+  void submit();
+  tests[1].done({ id: "two", host: "two" });
+  await settle();
+  assert.equal(resets, 1);
+});
+
+// A server row with its last sync, drawn by the window's own code, and the 30 s tick it registers.
+function serverRow(server) {
+  const stub = page();
+  const ticks = [];
+  stub.window.setInterval = fn => ticks.push(fn);
+  vm.runInNewContext(APP, stub.window);
+  stub.window.app.state = { settings: {}, servers: [{ id: "box-1", host: "box", lastAt: null, files: 0, calls: 0, syncing: false, error: null, ...server }] };
+  stub.window.app.renderSettings();
+  return { ...stub, ticks, row: () => stub.get("servers").children[0] };
+}
+
+test("a server row's last sync counts up on the 30 s tick, in place, so focus stays on its buttons", () => {
+  const start = Date.now();
+  const { window, ticks, row } = serverRow({ lastAt: new Date(start - 5000).toISOString(), files: 2, calls: 3 });
+  const before = row();
+  const time = before.children[0].children[1].children[1];
+  assert.equal(time.textContent, "5 seconds ago");
+  assert.equal(before.children[0].children[1].children.at(-1), " · 2 files copied · 3 calls in this range");
+  vm.runInContext(`Date.now = () => ${start + 125000}`, window);
+  for (const tick of ticks) tick();
+  assert.equal(time.textContent, "2 minutes ago");
+  assert.equal(row(), before, "the row is not redrawn");
+});
+
+test("a retried connection test keeps the last error and steps on screen until its own result replaces them", async () => {
+  const { get, harbor } = load();
+  const tests = [];
+  harbor.addServer = host => new Promise(done => tests.push({ host, done }));
+  get("server-form").reset = () => {};
+  const host = get("server-host");
+  host.value = "box";
+  const submit = () => get("server-form").listeners.submit[0]({ preventDefault() {} });
+  const settle = () => new Promise(done => setTimeout(done));
+  const refused = { error: "The server refused the connection.", steps: [{ text: "Check the address." }, { text: "Press Test connection again." }] };
+
+  void submit();
+  tests[0].done(refused);
+  await settle();
+  const steps = get("server-steps").children;
+  assert.deepEqual([get("server-error").textContent, steps.length], [refused.error, 2]);
+  // While the retry runs, nothing shrinks.
+  void submit();
+  assert.deepEqual([get("server-error").textContent, get("server-steps").children, get("server-steps").hidden], [refused.error, steps, false]);
+  tests[1].done({ error: "No server with that name was found.", steps: [{ text: "Check the address." }] });
+  await settle();
+  assert.deepEqual([get("server-error").textContent, get("server-steps").children.length], ["No server with that name was found.", 1]);
+  // A pass clears them.
+  void submit();
+  tests[2].done({ id: "box", host: "box" });
+  await settle();
+  assert.deepEqual([get("server-error").textContent, get("server-steps").children.length, get("server-steps").hidden], ["", 0, true]);
+});
+
+test("Sync now shows the Syncing chip at once, before main's change notice", () => {
+  const { row } = serverRow({ lastAt: new Date().toISOString(), error: "The server did not answer in time." });
+  const [title] = row().children[0].children;
+  const chip = title.children[0];
+  assert.deepEqual([chip.textContent, chip.className], ["Problem", "chip stop"]);
+  const sync = row().children[1].children[0];
+  sync.listeners.click[0]();
+  assert.deepEqual([chip.textContent, chip.className, sync.disabled], ["Syncing", "chip off", true]);
+});
+
+test("a server that answers but has no logs yet reads Connected in a neutral chip, and a real error stays Problem", () => {
+  const empty = serverRow({ lastAt: new Date().toISOString(), empty: true }).row().children[0].children;
+  assert.deepEqual([empty[0].children[0].textContent, empty[0].children[0].className, empty[2].textContent],
+    ["Connected", "chip off", "No usage logs found on this server yet."]);
+  const broken = serverRow({ lastAt: new Date().toISOString(), empty: true, error: "The server did not answer in time." }).row().children[0].children;
+  assert.deepEqual([broken[0].children[0].textContent, broken[0].children[0].className, broken[2].textContent],
+    ["Problem", "chip stop", "The server did not answer in time."]);
 });

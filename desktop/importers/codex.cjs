@@ -65,6 +65,8 @@ function totalsOf(usage) {
 
 function onLine(line, ctx, emit, limits) {
   const payload = line.payload || {};
+  // A read position saved before 2.3 has no rootCwd. Its calls so far all landed on the project of its saved cwd.
+  if (ctx.meta && ctx.rootCwd === undefined) ctx.rootCwd = text(ctx.cwd);
   if (line.type === 'session_meta') {
     // A forked or spawned thread replays its parent's session_meta after its own. Only the first describes this file.
     if (!ctx.meta) {
@@ -82,6 +84,9 @@ function onLine(line, ctx, emit, limits) {
       ctx.rootCwd ??= text(payload.cwd);
       ctx.provider = payload.model_provider ?? ctx.provider;
     }
+    // Call ids without a response id keep the last session_meta's id, as 2.2 built them, so reading a forked rollout
+    // again matches the calls it already stored. The rows still name the file's own session.
+    ctx.idSession = payload.id ?? payload.session_id ?? ctx.idSession;
     return;
   }
   if (line.type === 'turn_context') {
@@ -96,7 +101,7 @@ function onLine(line, ctx, emit, limits) {
     // Once a file has records, they are the usage. A file that started with token_count lines switches here.
     ctx.mode = 'record';
     if (!payload.usage) return;
-    const extId = payload.response_id || `codex:${ctx.session}:${payload.thread_token_usage?.total_tokens}`;
+    const extId = payload.response_id || `codex:${ctx.idSession ?? ctx.session}:${payload.thread_token_usage?.total_tokens}`;
     emit(toRow(ctx, at, extId, payload.usage));
     return;
   }
@@ -116,7 +121,7 @@ function onLine(line, ctx, emit, limits) {
   ctx.mode = 'count';
   const delta = {};
   for (const field of FIELDS) delta[field] = Math.max(0, totals[field] - (previous?.[field] ?? 0));
-  emit(toRow(ctx, at, `codex:${ctx.session}:${totals.total_tokens}`, delta));
+  emit(toRow(ctx, at, `codex:${ctx.idSession ?? ctx.session}:${totals.total_tokens}`, delta));
 }
 
 const homeDirs = (root) => [path.join(root, 'sessions'), path.join(root, 'archived_sessions')];

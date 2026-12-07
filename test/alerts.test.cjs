@@ -1,7 +1,7 @@
 "use strict";
 const test = require("node:test");
 const assert = require("node:assert/strict");
-const { alertsToSend, limitName, isNewer, installerFor } = require("../desktop/alerts.cjs");
+const { alertsToSend, alertTitle, alertTimeFormatter, alertBody, limitName, isNewer, installerFor } = require("../desktop/alerts.cjs");
 
 const LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
 const weekly = (usedPercent, resetsAt = "2026-12-04T15:00:20.000Z") =>
@@ -65,4 +65,98 @@ test("installerFor picks this system's installer from a release and only from th
 test("Copilot's monthly window shows under GitHub's name for the allowance, and other windows keep theirs", () => {
   // https://docs.github.com/en/copilot/get-started/plans calls it a monthly allowance of AI credits.
   assert.deepEqual(["premium requests", "weekly", "5 hour"].map(limitName), ["AI credits", "weekly", "5 hour"]);
+});
+
+test("run-out alerts are independent, once per window and respect the setting", () => {
+  const limits = (runOutAt, reset = "2026-12-04T15:00:00.000Z") =>
+    ({ codex: { windows: [{ name: "weekly", usedPercent: 40, windowMinutes: 300, resetsAt: reset, runOutAt }] } });
+  const before = limits("2026-12-04T14:00:00.000Z");
+  assert.equal(alertsToSend(before, [80], {}, LABELS).send.length, 0);
+  let result = alertsToSend(before, [], {}, LABELS, true);
+  assert.equal(result.send.length, 1);
+  assert.equal(alertsToSend(before, [], result.alerted, LABELS, true).send.length, 0);
+  assert.equal(alertsToSend(limits("2026-12-04T16:00:00.000Z"), [], {}, LABELS, true).send.length, 0);
+  result = alertsToSend(limits("2026-12-11T14:00:00.000Z", "2026-12-11T15:00:00.000Z"), [], result.alerted, LABELS, true);
+  assert.equal(result.send.length, 1);
+  assert.equal(alertsToSend(before, [], {}, LABELS, true, false).send.length, 0);
+});
+
+
+test("disabled run-out alerts track reset drift without marking unsent alerts", () => {
+  const limits = reset => ({ codex: { windows: [{ name: "weekly", usedPercent: 40, windowMinutes: 300,
+    resetsAt: `2026-12-04T${reset}:00.000Z`, runOutAt: "2026-12-04T14:00:00.000Z" }] } });
+  let sent = alertsToSend(limits("15:00"), [], {}, LABELS, true);
+  let unsent = { alerted: {} };
+  for (const reset of ["15:40", "16:20"]) {
+    sent = alertsToSend(limits(reset), [], sent.alerted, LABELS, true, false);
+    unsent = alertsToSend(limits(reset), [], unsent.alerted, LABELS, true, false);
+    assert.equal(sent.send.length, 0);
+    assert.equal(unsent.send.length, 0);
+  }
+  assert.equal(alertsToSend(limits("16:20"), [], sent.alerted, LABELS, true).send.length, 0);
+  assert.equal(alertsToSend(limits("16:20"), [], unsent.alerted, LABELS, true).send.length, 1);
+});
+
+
+test("run-out alerts track each seat separately", () => {
+  const window = { name: "weekly", usedPercent: 40, windowMinutes: 300, resetsAt: "2026-12-04T15:00:00.000Z", runOutAt: "2026-12-04T14:00:00.000Z" };
+  const limits = { codex: { seat: "first", bySeat: [{ seat: "first", windows: [window] }, { seat: "second", windows: [window] }] } };
+  const first = alertsToSend(limits, [], {}, LABELS, true);
+  assert.deepEqual(first.send.map(item => item.seat), ["first", "second"]);
+  assert.equal(alertsToSend(limits, [], first.alerted, LABELS, true).send.length, 0);
+});
+
+
+test("stale forecasts stay unsent per seat until a fresh reading arrives", () => {
+  const window = { name: "weekly", usedPercent: 85, windowMinutes: 300, resetsAt: "2026-12-04T15:00:00.000Z", runOutAt: "2026-12-04T14:00:00.000Z" };
+  const limits = stale => ({ codex: { seat: "first", usedSince: true, bySeat: [
+    { seat: "first", usedSince: stale, windows: [window] }, { seat: "second", usedSince: false, windows: [window] }] } });
+  const stale = alertsToSend(limits(true), [], {}, LABELS, true);
+  assert.deepEqual(stale.send.map(alert => alert.seat), ["second"]);
+  const fresh = alertsToSend(limits(false), [], stale.alerted, LABELS, true);
+  assert.deepEqual(fresh.send.map(alert => alert.seat), ["first"]);
+  assert.equal(alertsToSend(limits(false), [], fresh.alerted, LABELS, true).send.length, 0);
+  const fallback = { codex: { usedSince: true, windows: [window] } };
+  assert.equal(alertsToSend(fallback, [], {}, LABELS, true).send.length, 0);
+  const threshold = alertsToSend(limits(true), [80], {}, LABELS).send;
+  const formatter = new Intl.DateTimeFormat("en-US", { timeZone: "UTC", hour: "2-digit", minute: "2-digit" });
+  assert.equal(alertBody(threshold[0], formatter), "It resets 03:00 PM.");
+  assert.match(alertBody(threshold[1], formatter), /At this pace it runs out/);
+});
+
+
+test("run-out warning choices use a fraction of each window", () => {
+  const limits = (minutes, lead) => ({ codex: { windows: [{ name: "limit", usedPercent: 40, windowMinutes: minutes,
+    resetsAt: "2026-12-04T15:00:00.000Z", runOutAt: new Date(Date.parse("2026-12-04T15:00:00.000Z") - lead * 60000).toISOString() }] } });
+  const count = (window, choice) => alertsToSend(window, [], {}, LABELS, true, choice).send.length;
+  assert.equal(count(limits(300, 29), "auto"), 0);
+  assert.equal(count(limits(300, 30), "auto"), 1);
+  assert.equal(count(limits(300, 14), "early"), 0);
+  assert.equal(count(limits(300, 15), "early"), 1);
+  assert.equal(count(limits(300, 20), "auto"), 0);
+  assert.equal(count(limits(300, 20), "early"), 1);
+  assert.equal(count(limits(10080, 1008), "auto"), 1);
+  assert.equal(count(limits(300, 75), "off"), 0);
+  assert.equal(count(limits(300, 29), "unknown"), 0);
+  assert.equal(count(limits(300, 30), "unknown"), 1);
+});
+
+test("run-out alerts get their own title while threshold alerts keep percentage titles", () => {
+  const window = { name: "5 hour", usedPercent: 26, resetsAt: "2026-12-04T15:00:00.000Z", runOutAt: "2026-12-04T14:00:00.000Z" };
+  assert.equal(alertTitle({ label: "Codex", window, runOutOnly: true }, ""), "Codex 5 hour limit may run out before it resets");
+  assert.equal(alertTitle({ label: "Codex", window, runOutOnly: true }, " (Work)"), "Codex (Work) 5 hour limit may run out before it resets");
+  assert.equal(alertTitle({ label: "Codex", window }, " (Work)"), "Codex (Work) 5 hour limit at 26%");
+});
+
+test("alertTimeFormatter includes month and day when reset is 6 or more days away", () => {
+  const base = Date.parse("2026-12-06T12:00:00.000Z");
+  const when = alertTimeFormatter(() => base, "en-US", "UTC");
+  const near = when.format(new Date("2026-12-08T15:30:00.000Z"));
+  const far = when.format(new Date("2027-01-01T05:30:00.000Z"));
+  assert.match(near, /Tuesday/);
+  assert.doesNotMatch(near, /Dec/);
+  assert.match(far, /Jan 1/);
+  assert.doesNotMatch(far, /Friday/);
+  const body = alertBody({ window: { resetsAt: "2027-01-01T05:30:00.000Z", runOutAt: null }, usedSince: false }, when);
+  assert.match(body, /Jan 1/);
 });

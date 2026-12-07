@@ -231,3 +231,23 @@ test('ids Anthropic has retired keep its last list price, and the price list win
   const price = createPricer({ catalog: { models: {} }, overrides: [{ model: 'other', input: 1, output: 1 }] });
   assert.equal(price({ model: 'claude-opus-4-20250514', input: 1e6, output: 0 }).cost, 15);
 });
+
+test('catalog trimming retains only valid cache minimums', () => {
+  const entry = { litellm_provider: 'openai', mode: 'chat', input_cost_per_token: 0.000001 };
+  const models = trimCatalog({ good: { ...entry, minCacheTokens: 2048 }, bad: { ...entry, minCacheTokens: -1 }, fractional: { ...entry, minCacheTokens: 1.5 } });
+  assert.equal(models.good.minCacheTokens, 2048);
+  assert.equal(models.bad.minCacheTokens, undefined);
+  assert.equal(models.fractional.minCacheTokens, undefined);
+});
+
+test('refreshed cache minimum reaches advice', async () => {
+  const { logAdvice } = require('../desktop/advice.cjs');
+  const entries = {};
+  for (let i = 0; i < 25; i++) entries[`fixture-${i}`] = { litellm_provider: 'openai', mode: 'chat', input_cost_per_token: M,
+    output_cost_per_token: M, minCacheTokens: 2048 };
+  const catalog = await refreshCatalog(fakeFetch(JSON.stringify(entries)));
+  const now = Date.parse('2026-01-01T00:00:00Z');
+  const row = { source: 'claude-code', session: 'fixture', model: 'fixture-0', input: 1500, cached: 100, output: 100, at: new Date(now).toISOString() };
+  assert.deepEqual(logAdvice([row], catalog.models, now), []);
+  assert.equal(logAdvice([{ ...row, input: 2048 }], catalog.models, now)[0].thresholds.minimums[0], 2048);
+});

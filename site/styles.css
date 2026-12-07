@@ -44,87 +44,156 @@
 @media (prefers-color-scheme: dark) {
   :root:not([data-theme="light"]) {
     color-scheme: dark;
-    --paper: #0F1512;
-    --surface: #17211C;
-    --well: #131B17;
-    --ink: #F1F5F0;
-    --text-2: #D4DDD7;
-    --muted: #B4C2BA;
-    --line: #2B3B32;
-    --line-strong: #4F6658;
+    --paper: #070B09;
+    --surface: #1E2823;
+    --well: #161D19;
+    --ink: #FAFFFC;
+    --text-2: #EAF2ED;
+    --muted: #CAD5CF;
+    --line: #45554C;
+    --line-strong: #5F7769;
     --harbor: #86C79F;
     --harbor-hover: #9AD3B0;
     --on-harbor: #0B1710;
     --pale: #1E3127;
-    --clay: #E7926A;
+    --clay: #FBA47B;
     --clay-pale: #3B231A;
     --mark-ink: #A3E5BC;
     --mark-mid: #58B98B;
     --mark-end: #F47A42;
-    --tab-track: #0B110E;
-    --tab-track-border: #3A4E42;
+    --tab-track: #161D19;
+    --tab-track-border: #566E61;
     --tab-active-bg: #263D30;
     --tab-active-border: #76B38F;
     --tab-active-ink: #F5FAF6;
-    --tab-idle-ink: #C9D6CE;
-    --tab-idle-hover: #1B2921;
+    --tab-idle-ink: #D7E0DA;
+    --tab-idle-hover: #1E2823;
     --btn-sec-bg: #203028;
     --btn-sec-border: #617F6D;
     --btn-sec-ink: #F2F7F4;
     --btn-sec-hover: #2A3F34;
     --shadow: rgba(0, 0, 0, 0.34);
     --shadow-lg: rgba(0, 0, 0, 0.52);
-    --code-bg: #0A0F0C;
-    --code-surface: #1D2D24;
-    --code-line: #314439;
-    --code-ink: #EDF2EE;
-    --code-muted: #B2C2B8;
+    --hl: rgba(255, 255, 255, 0.05);
+    --code-bg: #1E2823;
+    --code-surface: #161D19;
+    --code-line: #45554C;
+    --code-ink: #FAFFFC;
+    --code-muted: #CED9D3;
     --code-accent: #8ED0A8;
   }
 }
 
 :root[data-theme="dark"] {
   color-scheme: dark;
-  --paper: #0F1512;
-  --surface: #17211C;
-  --well: #131B17;
-  --ink: #F1F5F0;
-  --text-2: #D4DDD7;
-  --muted: #B4C2BA;
-  --line: #2B3B32;
-  --line-strong: #4F6658;
+  --paper: #070B09;
+  --surface: #1E2823;
+  --well: #161D19;
+  --ink: #FAFFFC;
+  --text-2: #EAF2ED;
+  --muted: #CAD5CF;
+  --line: #45554C;
+  --line-strong: #5F7769;
   --harbor: #86C79F;
   --harbor-hover: #9AD3B0;
   --on-harbor: #0B1710;
   --pale: #1E3127;
-  --clay: #E7926A;
+  --clay: #FBA47B;
   --clay-pale: #3B231A;
   --mark-ink: #A3E5BC;
   --mark-mid: #58B98B;
   --mark-end: #F47A42;
-  --tab-track: #0B110E;
-  --tab-track-border: #3A4E42;
+  --tab-track: #161D19;
+  --tab-track-border: #566E61;
   --tab-active-bg: #263D30;
   --tab-active-border: #76B38F;
   --tab-active-ink: #F5FAF6;
-  --tab-idle-ink: #C9D6CE;
-  --tab-idle-hover: #1B2921;
+  --tab-idle-ink: #D7E0DA;
+  --tab-idle-hover: #1E2823;
   --btn-sec-bg: #203028;
   --btn-sec-border: #617F6D;
   --btn-sec-ink: #F2F7F4;
   --btn-sec-hover: #2A3F34;
   --shadow: rgba(0, 0, 0, 0.34);
   --shadow-lg: rgba(0, 0, 0, 0.52);
-  --code-bg: #0A0F0C;
-  --code-surface: #1D2D24;
-  --code-line: #314439;
-  --code-ink: #EDF2EE;
-  --code-muted: #B2C2B8;
+  --hl: rgba(255, 255, 255, 0.05);
+  --code-bg: #1E2823;
+  --code-surface: #161D19;
+  --code-line: #45554C;
+  --code-ink: #FAFFFC;
+  --code-muted: #CED9D3;
   --code-accent: #8ED0A8;
 }
 
+/* Dark elevation: lifted surfaces, tonal bands and a faint top highlight (black shadows vanish on near-black). Light is untouched. */
+@media (prefers-color-scheme: dark) {
+  :root:not([data-theme="light"]) .ambient-flow,
+  :root:not([data-theme="light"]) .wave-flow {
+    opacity: 0.4;
+  }
+  :root:not([data-theme="light"]) .band-surface {
+    background: var(--well);
+  }
+  :root:not([data-theme="light"]) .pillar,
+  :root:not([data-theme="light"]) .record {
+    background: var(--surface);
+  }
+  :root:not([data-theme="light"]) .record-kept .record-head {
+    background: var(--paper);
+  }
+  :root:not([data-theme="light"]) .hop-relay {
+    border-color: color-mix(in srgb, var(--harbor) 35%, var(--line));
+  }
+  :root:not([data-theme="light"]) .hop,
+  :root:not([data-theme="light"]) .platform,
+  :root:not([data-theme="light"]) .callout,
+  :root:not([data-theme="light"]) .pillar,
+  :root:not([data-theme="light"]) .record {
+    box-shadow: inset 0 1px 0 var(--hl), 0 1px 2px var(--shadow);
+  }
+  :root:not([data-theme="light"]) .cmd,
+  :root:not([data-theme="light"]) .terminal {
+    box-shadow: inset 0 1px 0 var(--hl), 0 6px 18px var(--shadow);
+  }
+  :root:not([data-theme="light"]) .window {
+    box-shadow: inset 0 1px 0 var(--hl), 0 18px 42px var(--shadow-lg), 0 2px 6px var(--shadow);
+  }
+}
+:root[data-theme="dark"] .ambient-flow,
+:root[data-theme="dark"] .wave-flow {
+  opacity: 0.4;
+}
+:root[data-theme="dark"] .band-surface {
+  background: var(--well);
+}
+:root[data-theme="dark"] .pillar,
+:root[data-theme="dark"] .record {
+  background: var(--surface);
+}
+:root[data-theme="dark"] .record-kept .record-head {
+  background: var(--paper);
+}
+:root[data-theme="dark"] .hop-relay {
+  border-color: color-mix(in srgb, var(--harbor) 35%, var(--line));
+}
+:root[data-theme="dark"] .hop,
+:root[data-theme="dark"] .platform,
+:root[data-theme="dark"] .callout,
+:root[data-theme="dark"] .pillar,
+:root[data-theme="dark"] .record {
+  box-shadow: inset 0 1px 0 var(--hl), 0 1px 2px var(--shadow);
+}
+:root[data-theme="dark"] .cmd,
+:root[data-theme="dark"] .terminal {
+  box-shadow: inset 0 1px 0 var(--hl), 0 6px 18px var(--shadow);
+}
+:root[data-theme="dark"] .window {
+  box-shadow: inset 0 1px 0 var(--hl), 0 18px 42px var(--shadow-lg), 0 2px 6px var(--shadow);
+}
+
 *, *::before, *::after { box-sizing: border-box; }
-html { scroll-behavior: smooth; }
+/* Section links land below the sticky header, which wraps to two rows on narrow screens. */
+html { scroll-behavior: smooth; scroll-padding-top: 64px; }
 body {
   margin: 0;
   background: var(--paper);
@@ -138,6 +207,8 @@ a:focus-visible, button:focus-visible {
   outline: 2px solid var(--harbor);
   outline-offset: 2px;
 }
+/* On the dark command surfaces the ring takes the code accent and stays inside, so it never sits on the light page. */
+.cmd button:focus-visible, .terminal button:focus-visible { outline-color: var(--code-accent); outline-offset: -4px; }
 code, pre, .mono { font-family: var(--mono); }
 code { font-size: 0.88em; color: var(--ink); }
 h1, h2, h3, p, figure, dl, dd, ul, ol { margin: 0; }
@@ -940,6 +1011,7 @@ img { display: block; max-width: 100%; height: auto; }
 }
 
 @media (max-width: 960px) {
+  html { scroll-padding-top: 112px; }
   .hero-grid { grid-template-columns: 1fr; padding-block: 36px 44px; }
 }
 

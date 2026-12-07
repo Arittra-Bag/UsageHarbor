@@ -227,7 +227,7 @@ test("the main process wiring", async t => {
   put(join(bin, codexName), "");
   const releases = "https://github.com/Arittra-Bag/UsageHarbor/releases/";
   const latestRelease = { version: "99.0.0", url: releases + "tag/v99.0.0", download: releases + "download/v99.0.0/UsageHarbor-99.0.0-macOS-arm64.dmg" };
-  put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false, latestRelease,
+  put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false, latestRelease, adviceLevel: "unknown",
     extraFolders: [{ id: "f1", source: "claude-code", path: join(root, "elsewhere"), label: "side" },
       { id: "f2", source: "gemini", path: join(home, ".gemini-work"), label: "gwork" }] });
   mkdirSync(join(root, "elsewhere"));
@@ -236,6 +236,7 @@ test("the main process wiring", async t => {
   // A 2.0.1 ledger filed every statusline reading under the default seat, whichever folder's session sent it.
   const seeded = openLedger(join(profile, "usage.sqlite"));
   seeded.setLimit("claude", { at: iso(now - 10000), seat: "org-home", windows: [{ name: "5 hour", usedPercent: 62, resetsAt: iso(now + HOUR), windowMinutes: 300 }] });
+  seeded.setLimit("claude", { at: iso(now - 120000), seat: "org-work", isDefault: false, windows: [{ name: "5 hour", usedPercent: 94, resetsAt: iso(now + 2 * HOUR), windowMinutes: 300 }] });
   const bill = { checkedAt: iso(now), end: iso(now), project: null, costs: [{ micros: 1500000 }], usage: { requests: 3, input: 10, output: 5 } };
   seeded.saveReport(bill);
   seeded.close();
@@ -249,12 +250,15 @@ test("the main process wiring", async t => {
   const handlers = new Map();
   const events = new Map();
   const notices = [];
+  const noticeBodies = [];
   const checks = [];
   const options = [];
   const opened = [];
   const paths = {};
   // The folder the Add folder dialog answers with.
   let picked = null;
+  let saveResult = { canceled: true };
+  let saveOptions;
   const webContents = { send() {}, setWindowOpenHandler() {}, on() {}, session: { setPermissionRequestHandler() {} } };
   const electron = {
     app: { setPath: (name, value) => { paths[name] = value; }, getPath: name => paths[name] ?? root, isPackaged: false,
@@ -265,11 +269,12 @@ test("the main process wiring", async t => {
       isDestroyed() { return false; } isMinimized() { return false; } once() {} on() {} loadFile() {} show() {} focus() {} setBackgroundColor() {}
     },
     Menu: { setApplicationMenu() {}, buildFromTemplate: items => items },
-    Notification: class { static isSupported() { return true; } constructor(given) { this.given = given; } on() {} show() { notices.push(this.given.title); } },
+    Notification: class { static isSupported() { return true; } constructor(given) { this.given = given; } on() {} show() { notices.push(this.given.title); noticeBodies.push(this.given.body); } },
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on() {} },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
     dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); },
-      showOpenDialog: async () => ({ canceled: false, filePaths: [picked] }) },
+      showOpenDialog: async () => ({ canceled: false, filePaths: [picked] }),
+      showSaveDialog: async (_window, options) => { saveOptions = options; return saveResult; } },
     shell: { openExternal: async url => { opened.push(url); } },
   };
   const reading = () => ({ origin: "codex-check", observedAt: new Date().toISOString(), planType: "pro", credits: null,
@@ -332,6 +337,19 @@ test("the main process wiring", async t => {
     // Only the usage key and the approved account fields are kept. Raw ids are stored as hashes.
     for (const secret of ["sk-never-kept", "org-home", "org-work", "acct-org-home"]) assert.ok(!stored().includes(secret), secret);
     assert.ok(!JSON.stringify(state).includes("org-home"));
+  });
+
+  await t.test("simultaneous forecast and threshold alerts share one notification per seat", async () => {
+    assert.equal(notices.length, 2);
+    assert.ok(noticeBodies.every(body => body.includes("At this pace it runs out") && body.includes("before it resets")));
+    const saved = JSON.parse(readFileSync(join(profile, "settings.json"), "utf8"));
+    assert.equal(Object.values(saved.alerted).filter(Boolean).length, 2);
+    assert.equal(Object.values(saved.runOutAlerted).filter(Boolean).length, 2);
+    assert.equal(state.settings.runOutWarning, "auto");
+    await call("set-setting", "runOutWarning", "off");
+    assert.equal((await call("state", 30)).settings.runOutWarning, "off");
+    await assert.rejects(call("set-setting", "runOutWarning", "no"), /Unknown run-out warning/);
+    await call("set-setting", "runOutWarning", "auto");
   });
 
   await t.test("desktop app samples go to the seat with their org and keep its reset times, and an unknown org's never land", async () => {
@@ -457,23 +475,36 @@ test("the main process wiring", async t => {
     assert.deepEqual(opened, [latestRelease.download, latestRelease.url]);
   });
 
+  await t.test("Codex check frequency accepts and saves only named choices", async () => {
+    assert.equal((await call("state", 30)).settings.codexCheckEvery, "auto");
+    for (const choice of ["15min", "hour", "auto"]) {
+      await call("set-setting", "codexCheckEvery", choice);
+      assert.equal((await call("state", 30)).settings.codexCheckEvery, choice);
+      assert.equal(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).codexCheckEvery, choice);
+    }
+    await assert.rejects(call("set-setting", "codexCheckEvery", "5min"), /Unknown Codex check interval/);
+  });
+
   await t.test("the Codex check is off until the setting turns it on", async () => {
-    assert.deepEqual(state.codexCheck, { enabled: false, lastAt: null, error: null });
+    assert.deepEqual(state.codexCheck, { enabled: false, lastAt: null, error: null, autoIntervalMs: null });
     await assert.rejects(call("check-codex-now"), /Turn on the Codex check/);
     await assert.rejects(call("set-setting", "codexCheck", "yes"), /Unknown setting/);
     assert.equal(checks.length, 0);
     await call("set-setting", "codexCheck", true);
     assert.equal(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).codexCheck, true);
     const result = await call("check-codex-now");
-    assert.deepEqual([result.enabled, result.error, Date.parse(result.lastAt) > 0], [true, null, true]);
-    // Turning the setting on checks at once and the request checks again. The binary comes from PATH.
-    assert.deepEqual(checks.map(given => given.codexPath), [join(bin, codexName), join(bin, codexName)]);
+    assert.equal(result.enabled, true);
+    assert.ok(Date.parse(result.throttledUntil) > Date.now());
+    await new Promise(done => setImmediate(done));
+    // The immediate repeat is throttled; the first binary comes from PATH.
+    assert.deepEqual(checks.map(given => given.codexPath), [join(bin, codexName)]);
     state = await call("state", 30);
     assert.deepEqual([state.limits.codex.origin, state.limits.codex.plan, state.limits.codex.usedPercent, state.limits.codex.seat],
       ["codex-check", "pro", 30, hash("acct-codex-raw")]);
     const [seat] = account(state, "codex", "default").seats;
     assert.deepEqual([seat.seat, seat.orgName, seat.seatTier, seat.email], [hash("acct-codex-raw"), "Acme", "pro", "codex@example.com"]);
     assert.equal(state.codexCheck.enabled, true);
+    assert.ok(Number.isFinite(state.codexCheck.autoIntervalMs) && state.codexCheck.autoIntervalMs > 0);
     assert.ok(!stored().includes("acct-codex-raw"));
     // The email and workspace are kept in the seats table only, never inside a limit reading.
     const db = new DatabaseSync(join(profile, "usage.sqlite"), { readOnly: true });
@@ -482,7 +513,7 @@ test("the main process wiring", async t => {
     assert.ok(readings.includes("codex-check") && !readings.includes("example.com") && !readings.includes("Acme"));
     await call("set-setting", "codexCheck", false);
     await assert.rejects(call("check-codex-now"), /Turn on the Codex check/);
-    assert.equal(checks.length, 2);
+    assert.equal(checks.length, 1);
   });
 
   await t.test("switchCommand resumes the newest session of the folder being left, by home ids only", async () => {
@@ -570,6 +601,21 @@ test("the main process wiring", async t => {
     assert.deepEqual([saved().surveyDismissed, (await call("state", 7)).survey], [true, false]);
   });
 
+  await t.test("advice setting saves named choices and refreshes suggestions", async () => {
+    assert.equal((await call("state")).settings.adviceLevel, "balanced");
+    await assert.rejects(call("set-setting", "adviceLevel", "invalid"), /advice level/);
+    const before = await call("suggestions");
+    await call("set-setting", "adviceLevel", "off");
+    assert.equal(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).adviceLevel, "off");
+    const after = await call("suggestions");
+    assert.notEqual(after, before);
+    assert.deepEqual(after.logAdvice, []);
+    for (const level of ["fewer", "more", "balanced"]) {
+      await call("set-setting", "adviceLevel", level);
+      assert.equal((await call("state")).settings.adviceLevel, level);
+    }
+  });
+
   await t.test("suggestions show the Codex check's banked resets, and only role table pages open", async () => {
     const { tools } = await call("suggestions");
     const codex = tools.find(tool => tool.tool === "codex");
@@ -588,19 +634,46 @@ test("the main process wiring", async t => {
     assert.deepEqual([value.resetCredits.count, Object.keys(value.resetCredits.credits[0])], [2, ["type", "expiresAt"]]);
     for (const bad of ["https://example.com/", "file:///etc/hosts", undefined, { url: "x" }]) await assert.rejects(call("open-source", bad), /Unknown page/);
     await call("open-source", "https://code.claude.com/docs/en/costs");
-    assert.deepEqual(opened.slice(3), ["https://code.claude.com/docs/en/costs"]);
+    await call("open-source", "https://github.com/Arittra-Bag/UsageHarbor#editor-add-ons");
+    assert.deepEqual(opened.slice(3), ["https://code.claude.com/docs/en/costs", "https://github.com/Arittra-Bag/UsageHarbor#editor-add-ons"]);
   });
 
   // The last tests quit the app above and start it again over other profiles, so the seeded settings stay as they were.
-  const relaunch = async (name, seeded) => {
+  const relaunch = async (name, seeded, appVersion = null) => {
     events.get("will-quit")();
     put(join(root, name, "settings.json"), seeded);
     process.env.USAGE_HARBOR_HOME = join(root, name);
     delete require.cache[main];
     handlers.clear();
-    require(main);
+    const pkg = require.cache[require.resolve("../package.json")];
+    const version = pkg.exports.version;
+    if (appVersion) pkg.exports.version = appVersion;
+    try { require(main); } finally { pkg.exports.version = version; }
     while (!handlers.has("harbor:sync-folder-now")) await new Promise(done => setTimeout(done, 10));
   };
+
+  await t.test("the notice starts at 2.3 and new installs are marked only from 2.3", { timeout: 10000 }, async () => {
+    const config = { onboarded: true, autoPrices: false, checkUpdates: false };
+    await relaunch("notice", config, "2.2.0");
+    assert.equal((await call("state", 7)).whatsNew, false);
+    await relaunch("notice", config, "2.3.0");
+    assert.equal((await call("state", 7)).whatsNew, true);
+    await assert.rejects(call("set-setting", "whatsNewSeen", "2.4.0"), /Unknown/);
+    await call("set-setting", "whatsNewSeen", "2.3.0");
+    const saved = JSON.parse(readFileSync(join(root, "notice", "settings.json"), "utf8"));
+    assert.equal(saved.whatsNewSeen, "2.3.0");
+    await relaunch("notice", saved, "2.3.1");
+    assert.equal((await call("state", 7)).whatsNew, false);
+    await relaunch("new-user", { ...config, onboarded: false }, "2.2.0");
+    await call("finish-onboarding");
+    const oldInstall = JSON.parse(readFileSync(join(root, "new-user", "settings.json"), "utf8"));
+    assert.notEqual(oldInstall.whatsNewSeen, "2.3.0");
+    await relaunch("new-user", oldInstall, "2.3.0");
+    assert.equal((await call("state", 7)).whatsNew, true);
+    await relaunch("new-install", { ...config, onboarded: false }, "2.3.0");
+    await call("finish-onboarding");
+    assert.equal((await call("state", 7)).whatsNew, false);
+  });
 
   await t.test("the survey prompt stays off until onboarding is done, even a week after the first run", { timeout: 10000 }, async () => {
     const survey = async onboarded => {
@@ -642,6 +715,26 @@ test("the main process wiring", async t => {
     assert.deepEqual(rows.map(row => [row.isDefault, JSON.parse(row.value).windows[0].usedPercent]), [[1, 41]]);
   });
 
+  await t.test("weekly digest save handles cancellation, formats, overwrite confirmation and errors", async () => {
+    const file = join(root, "digest.html");
+    writeFileSync(file, "existing");
+    saveResult = { canceled: true, filePath: file };
+    assert.equal(await call("export-weekly-digest"), null);
+    assert.equal(readFileSync(file, "utf8"), "existing");
+    assert.deepEqual(saveOptions.properties, ["showOverwriteConfirmation"]);
+    assert.deepEqual(saveOptions.filters.map(filter => filter.extensions[0]), ["md", "html"]);
+
+    saveResult = { canceled: false, filePath: file };
+    assert.equal(await call("export-weekly-digest"), file);
+    assert.match(readFileSync(file, "utf8"), /^<!doctype html>/);
+    const markdown = join(root, "digest.md");
+    saveResult = { canceled: false, filePath: markdown };
+    assert.equal(await call("export-weekly-digest"), markdown);
+    assert.match(readFileSync(markdown, "utf8"), /^# Usage Harbor weekly digest/);
+    saveResult = { canceled: false, filePath: root };
+    await assert.rejects(call("export-weekly-digest"));
+  });
+
   await t.test("v2.3 wiring: pricedBy reprice, check-updates-now, trayTitleMode and export-summary", { timeout: 10000 }, async () => {
     const realFetch = globalThis.fetch;
     globalThis.fetch = async () => ({
@@ -662,11 +755,41 @@ test("the main process wiring", async t => {
       assert.equal((await call("state", 30)).settings.trayTitleMode, "both");
       await assert.rejects(call("set-setting", "trayTitleMode", "invalid"), /menu bar mode/);
 
+      const { compareModelOptions: options, compareModelProviders: providers } = (await call("state", 30)).settings;
+      assert.ok(options.length > 10);
+      assert.ok(options.some(model => typeof providers[model] === "string"), "the picker gets each listed model's provider");
+      await call("set-setting", "compareModels", options.slice(0, 10));
+      assert.deepEqual((await call("state", 30)).settings.compareModels, options.slice(0, 10));
+      await assert.rejects(call("set-setting", "compareModels", options.slice(0, 11)), /model/i);
+      await assert.rejects(call("set-setting", "compareModels", ["not-a-model"]), /model/i);
+      await call("set-setting", "compareModels", []);
+      assert.deepEqual((await call("state", 30)).settings.compareModels, []);
+
       const exported = await call("export-summary", "markdown", 30, false);
       assert.match(exported.text, /^# Usage Harbor Summary/);
     } finally {
       globalThis.fetch = realFetch;
     }
+  });
+
+  await t.test("model comparison IPC excludes calls with missing cache counts", async () => {
+    const before = await call("model-comparison", 7);
+    const db = new DatabaseSync(join(root, "v23", "usage.sqlite"));
+    try {
+      const insert = db.prepare(`INSERT INTO calls (source, ext_id, at, model, endpoint, status, input, output, cached, cache_write, cache_write_1h)
+        VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`);
+      const at = new Date(Date.now() - 60000).toISOString();
+      insert.run("claude-code", "compare-complete", at, "fixture", "claude-code", 200, 100, 10, 0, 0, 0);
+      insert.run("claude-code", "compare-incomplete", at, "fixture", "claude-code", 200, 100, 10, null, 0, 0);
+    } finally {
+      db.close();
+    }
+    const after = await call("model-comparison", 7);
+    assert.equal(after.calls, before.calls + 1);
+    assert.equal(after.incomplete, before.incomplete + 1);
+    await assert.rejects(call("model-comparison", "7"), /Invalid comparison range/);
+    const bad = { sender: {}, senderFrame: { url: page, parent: null } };
+    await assert.rejects(handlers.get("harbor:model-comparison")(bad, 7), /Invalid desktop caller/);
   });
 });
 
@@ -705,16 +828,22 @@ test("the server wiring", async t => {
     Notification: class { static isSupported() { return true; } show() {} },
     nativeTheme: { shouldUseDarkColors: false, themeSource: "system", on() {} },
     ipcMain: { handle: (name, fn) => handlers.set(name, fn) },
-    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); }, showOpenDialog: async () => ({ canceled: true, filePaths: [] }) },
+    dialog: { showErrorBox: (...args) => { throw new Error(args.join(" ")); }, showOpenDialog: async () => dialogAnswer },
     shell: { openExternal: async () => {} },
   };
+  // What the key file dialog answers with.
+  let dialogAnswer = { canceled: true, filePaths: [] };
   const runs = [];
   const syncs = [];
+  const probes = [];
+  let probeFail = null;
   const pending = list => given => new Promise((resolve, reject) => { list.push({ given, resolve, reject }); });
   const stubs = [[require.resolve("electron"), electron],
     [require.resolve("../desktop/importers/host.cjs"), { runImport: pending(runs) }],
     [require.resolve("../desktop/codex-check.cjs"), { checkCodex: async () => ({ error: "codex-missing" }) }],
-    [require.resolve("../desktop/remote.cjs"), { ...realRemote, sync: pending(syncs) }]];
+    // The connection test passes unless the test sets probeFail, the sentence ssh's failure would give.
+    [require.resolve("../desktop/remote.cjs"), { ...realRemote, sync: pending(syncs),
+      probe: async given => { probes.push(given); if (probeFail) throw new Error(probeFail); } }]];
   const main = installStubs(t, stubs, { events, savedEnv, root });
   require(main);
   while (!handlers.has("harbor:open-release")) await new Promise(done => setTimeout(done, 10));
@@ -750,6 +879,69 @@ test("the server wiring", async t => {
     await settle();
     assert.deepEqual([saved("bad").syncedAt, saved("bad").error], [null, "The server did not answer."]);
     assert.equal((await call("state", 30)).servers.find(server => server.host === "bad").error, "The server did not answer.");
+  });
+
+  const key = join(root, "keys", "id_test");
+  put(key, "not a real key");
+  // The key as one shell word, by the quoting rule in remote.cjs, so a temp path with a space still matches.
+  const keyWord = process.platform === "win32" ? (/^[\w@%+=:,.\\/~-]+$/.test(key) ? key : `"${key}"`)
+    : (/^[\w@%+=:,./~-]+$/.test(key) ? key : `'${key.replace(/'/g, "'\\''")}'`);
+
+  await t.test("only the key file the dialog chose goes to a test, never another path the window sends", async () => {
+    const other = join(root, "keys", "id_other");
+    put(other, "not a real key");
+    const tested = probes.length;
+    // No key chosen yet, then one chosen: any other existing file is refused before stat or ssh sees it.
+    await assert.rejects(call("add-server", "me@nokey", key), /Choose the key file again/);
+    dialogAnswer = { canceled: false, filePaths: [key] };
+    assert.equal(await call("choose-key-file"), key);
+    // A closed dialog keeps the key chosen before.
+    dialogAnswer = { canceled: true, filePaths: [] };
+    assert.equal(await call("choose-key-file"), null);
+    for (const bad of [other, "\\\\host\\share\\k", "//host/share/k"]) await assert.rejects(call("add-server", "other", bad), /Choose the key file again/);
+    assert.equal(probes.length, tested);
+  });
+
+  await t.test("a failed connection test saves nothing, starts no sync and gives the steps for that failure", async () => {
+    probeFail = realRemote.explain("me@nokey: Permission denied (publickey).", 255);
+    const before = syncs.length;
+    const result = await call("add-server", "me@nokey", key);
+    assert.equal(result.error, probeFail);
+    assert.equal(result.steps[0].command, `ssh -i ${keyWord} me@nokey true`);
+    assert.deepEqual([saved("me@nokey"), syncs.length], [undefined, before]);
+    // A bad key path is refused before any test runs.
+    const tested = probes.length;
+    for (const bad of ["relative/key", "-oProxyCommand=x", join(root, "keys")]) await assert.rejects(call("add-server", "other", bad), /Choose the key file again/);
+    assert.equal(probes.length, tested);
+    probeFail = null;
+    // A host with a port is a failed test with its steps, not a handler error, and it reaches no ssh.
+    const port = await call("add-server", "127.0.0.1:1");
+    assert.match(port.error, /A port needs a Host entry/);
+    assert.equal(port.steps.length, 3);
+    assert.deepEqual([saved("127.0.0.1:1"), probes.length], [undefined, tested]);
+  });
+
+  await t.test("a passing test saves the server with its key and starts its first sync, which uses the key", async () => {
+    const result = await call("add-server", "keyed", key);
+    assert.deepEqual([probes.at(-1).host, probes.at(-1).key], ["keyed", key]);
+    assert.deepEqual([result.host, saved("keyed").key], ["keyed", key]);
+    assert.deepEqual([syncs.at(-1).given.host, syncs.at(-1).given.key], ["keyed", key]);
+    // A Problem row shows the steps for its error, with the stored key, and retries with Sync now.
+    syncs.at(-1).reject(new Error(realRemote.explain("Permission denied (publickey).", 255)));
+    await settle();
+    const row = (await call("state", 30)).servers.find(server => server.host === "keyed");
+    assert.equal(row.steps[0].command, `ssh -i ${keyWord} keyed true`);
+    assert.match(row.steps.at(-1).text, /Remove this server/);
+    // A server added without a key is saved as before, with no key field.
+    await call("add-server", "plain");
+    assert.equal("key" in saved("plain"), false);
+    assert.equal(syncs.at(-1).given.key, undefined);
+    syncs.at(-1).resolve({ files: 0 });
+    await settle();
+    // It answered but holds no tool logs yet: connected, not a problem.
+    const plain = (await call("state", 30)).servers.find(server => server.host === "plain");
+    assert.deepEqual([plain.error, plain.empty, plain.steps], [null, true, null]);
+    assert.equal((await call("state", 30)).servers.find(server => server.host === "box").empty, false);
   });
 
   await t.test("a server removed during its sync leaves no mirror, and cannot come back until that sync ends", async () => {

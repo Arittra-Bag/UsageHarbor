@@ -111,8 +111,9 @@ async function importClaude({ home, env, state, commit, onProgress, only, extra 
         ctx.org = seatHash(line.attachment.organizationUuid);
         return;
       }
+      // The root comes from the top of the file on every run, so a resumed read names the same project as a full one.
       if (!fileRoots.has(file)) {
-        const initial = state?.[`claude:${file}`]?.offset > 0 ? readFirstCwd(file) : null;
+        const initial = readFirstCwd(file);
         if (initial) fileRoots.set(file, initial);
         else if (typeof line.cwd === 'string' && line.cwd) fileRoots.set(file, line.cwd);
       }

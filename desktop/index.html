@@ -5,7 +5,9 @@
   <meta name="viewport" content="width=device-width, initial-scale=1">
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Usage Harbor</title>
+  <script src="limit-pace.js" defer></script>
   <link rel="stylesheet" href="app.css">
+  <script src="phone-qr.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -35,6 +37,27 @@
           <p class="note install"><span id="install-note"></span><code id="install-command"></code><button type="button" class="btn small" data-copy="install-command" aria-label="Copy the install command">Copy</button></p></div>
         <div id="survey" class="banner" hidden><p><b>Would you miss Usage Harbor?</b> A few quick questions on GitHub help decide what comes next.</p><span class="actions"><button type="button" class="btn small" id="survey-later">Not now</button><button type="button" class="btn small primary" id="survey-answer">Answer on GitHub</button></span></div>
 
+        <section id="whats-new" class="card whats-new" aria-labelledby="whats-new-title" hidden>
+          <header class="whats-new-head">
+            <div><p class="kicker">Usage Harbor 2.3</p><h2 id="whats-new-title">What's new</h2><p class="note">Everything below is optional. Only the run-out warning starts on.</p></div>
+            <button type="button" class="btn small" id="whats-new-dismiss">Got it</button>
+          </header>
+          <ul class="list">
+            <li id="whats-new-warning"><div class="body"><p>Run-out warning <span class="chip">On</span></p><p>Warns once when you are on pace to use up a limit before it resets.</p></div>
+              <span class="actions"><button type="button" class="btn small" id="whats-new-warning-off">Turn off</button></span></li>
+            <li><div class="body"><p>Codex account checks</p><p>Reads an account's Codex limits on a schedule, more often as it nears the limit.</p><p id="new-account-help" hidden> Add a Codex folder first. <button type="button" class="btn small" id="new-account-prerequisite">Find or add folder</button></p></div>
+              <span class="actions"><button type="button" class="btn small" data-new-target="account-list">Set up</button></span></li>
+            <li><div class="body"><p>Provider status</p><p>Shows a banner when a provider you used this week reports an outage. Asks its public status page.</p></div>
+              <span class="actions"><button type="button" class="btn small" data-new-target="provider-status">Turn on</button></span></li>
+            <li><div class="body"><p>Phone view</p><p>A page with your limits and today's cost for a phone on the same network.</p></div>
+              <span class="actions"><button type="button" class="btn small" data-new-target="phone-interface">Set up</button></span></li>
+            <li><div class="body"><p>Weekly digest</p><p>Saves last week's summary to a folder you pick, every Monday.</p></div>
+              <span class="actions"><button type="button" class="btn small" data-new-target="digest-auto">Choose folder</button></span></li>
+            <li><div class="body"><p>Editor add-ons</p><p>Your limits in the VS Code status bar or the GNOME top bar.</p></div>
+              <span class="actions"><a class="btn small" href="https://github.com/Arittra-Bag/UsageHarbor#editor-add-ons" data-source aria-label="Setup guide for the VS Code and GNOME add-ons">Setup guide</a></span></li>
+          </ul>
+        </section>
+
         <!-- Overview -->
         <section id="view-overview" class="view" aria-labelledby="overview-title">
           <header class="head">
@@ -49,6 +72,7 @@
               <button type="button" class="btn btn-icon" id="export-summary-btn" aria-label="Share or export summary" title="Share or export summary"><svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v12M7 8l5-5 5 5"/><path d="M5 14v5a2 2 0 0 0 2 2h10a2 2 0 0 0 2-2v-5"/></svg></button>
             </div>
           </header>
+          <div id="provider-status-banner" class="banner" role="status" hidden></div>
           <div id="no-sources" class="banner" hidden>
             <p><b>No AI tool logs found on this computer yet.</b> Usage Harbor looks for Claude Code, Codex, OpenCode, Gemini CLI, Copilot CLI, Cline, Roo Code, Kilo Code and Qwen Code. Use one of them and its numbers appear here.</p>
             <p><a href="#settings">See where it looks</a></p>
@@ -252,6 +276,21 @@
             <h2 id="suggest-summary-title">For your next long task</h2>
             <p id="suggest-summary">Working out suggestions.</p>
           </section>
+          <section class="card" aria-labelledby="comparison-title">
+            <h2 id="comparison-title">Model price comparison</h2>
+            <p class="note">Estimated API prices for the same past token counts. Some sources may record unreported cache counts as zero, so these prices are estimates. This does not compare model quality.</p>
+            <div class="row-form">
+              <label class="field">Past range<span class="select"><select id="comparison-range"></select></span></label>
+              <button id="comparison-run" type="button" class="btn">Compare prices</button>
+            </div>
+            <div class="row-form">
+              <label class="field">Add a model<span class="select"><select id="compare-model-picker"></select></span></label>
+              <button id="compare-model-add" type="button" class="btn small">Add</button>
+            </div>
+            <p class="note"><span id="compare-model-count"></span> Auto compares models from your usage, and added models join them.</p>
+            <ul class="folders" id="compare-model-pins" aria-label="Added comparison models"></ul>
+            <div id="comparison-results" aria-live="polite"></div>
+          </section>
           <div class="suggest-list" id="suggest-tools"></div>
           <p class="note">Model advice comes from each vendor's docs, and each row says when its page was checked. Hours, costs and shares come from your last 14 days at API prices. Each provider counts its limits in its own way, so treat them as a rough guide.</p>
           <p class="note"><span id="suggest-prices"></span> <button class="btn small" id="suggest-update-prices" type="button">Update prices</button></p>
@@ -265,7 +304,7 @@
             <div class="card-head top">
               <div class="prose">
                 <h2 id="plans-title">What your plans cost</h2>
-                <p class="note">Monthly subscription prices used only to calculate Plan value on Overview — not spending caps. Leave blank if you pay per token.</p>
+                <p class="note">Monthly subscription prices used only to calculate Plan value on Overview, not spending caps. Leave blank if you pay per token.</p>
               </div>
               <button type="button" class="btn small collapse-btn" id="plan-accounts-toggle" aria-expanded="false" aria-controls="plan-accounts" hidden>Per-account pricing</button>
             </div>
@@ -347,9 +386,20 @@
               <p class="note">Tools you run on a server over SSH. Usage Harbor runs your own ssh, copies only the tools' usage logs to this computer and reads them here. It needs key based SSH that already works in a terminal, and never asks for a password or copies a login file. The copied logs stay in Usage Harbor's folder until you remove the server.</p></div>
             <form id="server-form" class="row-form" autocomplete="off">
               <label class="field">SSH host<input id="server-host" required maxlength="253" placeholder="myserver or user@host" spellcheck="false" autocapitalize="off"></label>
-              <button type="submit" class="btn" id="server-add">Add a server</button>
+              <div class="field" role="group" aria-labelledby="server-key-title"><span id="server-key-title">Key file <span class="optional">Optional</span></span>
+                <span class="key-pick"><button type="button" class="btn" id="server-key" aria-describedby="server-key-name">Choose…</button>
+                  <span class="note" id="server-key-name">None chosen</span>
+                  <button type="button" class="btn small" id="server-key-clear" aria-label="Clear the key file" hidden>Clear</button></span></div>
+              <button type="submit" class="btn primary" id="server-add" disabled>Test connection</button>
             </form>
             <p class="toast error" id="server-error" role="alert"></p>
+            <ol class="steps" id="server-steps" hidden></ol>
+            <div><button type="button" class="btn small collapse-btn" id="server-setup-toggle" aria-expanded="false" aria-controls="server-setup">Show setup steps</button></div>
+            <ol class="steps" id="server-setup" hidden>
+              <li>In a terminal, run <code>ssh -i &lt;key file&gt; &lt;host&gt; true</code>, or <code>ssh &lt;host&gt; true</code> without a key file. It must finish without asking for a password.</li>
+              <li>If it asks for a passphrase, add the key to your agent with <code>ssh-add &lt;key file&gt;</code>. On a Mac, use <code>ssh-add --apple-use-keychain &lt;key file&gt;</code>.</li>
+              <li>Choose that key file here and press Test connection.</li>
+            </ol>
             <ul class="list" id="servers"></ul>
           </section>
 
@@ -357,7 +407,8 @@
             <div><h2 id="accounts-title">Accounts</h2><p class="note">Each Claude Code and Codex folder on this computer and the account it is signed in to. The email shows only here.</p></div>
             <ul class="list" id="account-list"></ul>
             <div class="rows" id="codex-check-rows">
-              <label class="line"><span>Codex check<span class="note block">Opt-in. Runs your own Codex about every 15 minutes while this window is open and asks it for your plan limits.</span></span><input type="checkbox" role="switch" id="codex-check"></label>
+              <label class="line"><span>Codex check<span class="note block">Opt-in. Runs your own Codex while this window is open and asks it for your plan limits.</span></span><input type="checkbox" role="switch" id="codex-check"></label>
+              <div class="line"><label for="codex-check-every">Check frequency</label><span class="select"><select id="codex-check-every"><option value="auto" id="codex-check-auto">Auto (5 to 60 minutes, faster near the limit)</option><option value="15min">Every 15 minutes</option><option value="hour">Every hour</option></select></span></div>
               <div class="line"><span class="note" id="codex-check-state" role="status"></span><button type="button" class="btn" id="codex-check-now">Check now</button></div>
             </div>
           </section>
@@ -388,9 +439,21 @@
               <button type="button" data-threshold="95">95%</button>
             </div>
             <p class="note" id="thresholds-note"></p>
+            <label class="field">Run-out warning<span class="select"><select id="run-out-warning">
+              <option value="off">Off</option><option value="auto" selected>Auto (now: 10% of the window)</option><option value="early">Early (5% of the window)</option>
+            </select></span></label>
           </section>
 
-          <section class="card" aria-labelledby="prices-title">
+          <section class="card" aria-labelledby="advice-title">
+            <h2 id="advice-title">Suggestions from usage</h2>
+            <div class="rows">
+              <div class="line"><label for="advice-level">Advice level</label><span class="select">
+                <select id="advice-level"><option value="off">Off</option><option value="fewer">Fewer</option><option value="balanced">Balanced (default)</option><option value="more">More</option></select>
+              </span></div>
+            </div>
+          </section>
+
+          <section class="card" id="prices-card" aria-labelledby="prices-title">
             <div class="card-head top">
               <div><h2 id="prices-title">Prices</h2><p class="note" id="prices-meta"></p></div>
               <div class="actions">
@@ -433,6 +496,13 @@
             </div>
           </section>
 
+          <section class="card" aria-labelledby="phone-title">
+            <h2 id="phone-title">Phone view</h2>
+            <label class="field">Local network address<span class="select"><select id="phone-interface"><option value="">Select a network</option></select></span></label>
+            <label class="line"><span>Phone view on this network<span class="note block">Choose a trusted network. Private addresses can include VPNs and routed networks. Anyone with the link on that subnet can see individual limit readings and today's and this month's usage totals. The connection is unencrypted.</span></span><input type="checkbox" role="switch" id="phone-view" aria-describedby="phone-link" disabled></label>
+            <p class="note" id="phone-link"></p><svg id="phone-qr" role="img" aria-label="Phone pairing QR code" width="245" height="245" hidden></svg>
+          </section>
+
           <section class="card" aria-labelledby="general-title">
             <h2 id="general-title">General</h2>
             <div class="rows">
@@ -449,9 +519,11 @@
                 <label><input type="radio" name="tray-title-mode" value="both">Both</label>
                 <label><input type="radio" name="tray-title-mode" value="off">Off</label>
               </div></div>
+              <label class="line"><span>Check provider status<span class="note block">Checks Claude and GitHub for service incidents at most every 15 minutes. Nothing about your usage is sent.</span></span><input type="checkbox" role="switch" id="provider-status"></label>
               <div class="line"><label for="check-updates"><span>Check for updates<span class="note block">Looks for a newer release when the app starts, every hour and when the computer wakes. Nothing about your usage is sent.</span></span></label>
                 <span class="actions"><button type="button" class="btn small" id="check-updates-now">Check now</button><input type="checkbox" role="switch" aria-checked="true" id="check-updates"></span></div>
-              <div class="line"><span>Your data</span><span class="actions"><button type="button" class="btn" id="settings-export-summary">Export summary</button><button type="button" class="btn" id="export-csv">Export CSV</button><button type="button" class="btn" id="show-folder">Show folder</button></span></div>
+              <div class="line"><span>Your data</span><span class="actions"><button type="button" class="btn" id="settings-export-summary">Export summary</button><button type="button" class="btn" id="settings-export-weekly">Save weekly digest</button><button type="button" class="btn" id="export-csv">Export CSV</button><button type="button" class="btn" id="show-folder">Show folder</button></span></div>
+              <div class="line"><label for="digest-auto"><span>Save a digest every Monday<span class="note block">Saves the last completed week on the first app start after Monday.</span><span class="note block" id="digest-folder-path">Off by default.</span></span></label><input type="checkbox" role="switch" id="digest-auto"></div>
               <div class="line"><span>Would you miss Usage Harbor?<span class="note block">A few quick questions on GitHub help decide what comes next.</span></span><button type="button" class="btn" id="settings-survey">Answer on GitHub</button></div>
               <p class="line note" id="trademarks">Tool names and logos belong to their owners and only name each tool. Usage Harbor is not affiliated with or endorsed by any of them.</p>
               <p class="line note" id="version"></p>

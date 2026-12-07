@@ -8,14 +8,14 @@
 const { lookup, costOf } = require("./pricing.cjs");
 const { ROLES, WORK, NOTES, role, sessionLine, startLine, agentLine, defaultsLine, spawnText, pinsLine } = require("./roles.cjs");
 const { limitName } = require("./alerts.cjs");
-const { SOURCES } = require("./sources.cjs");
+const { SOURCES, LIMIT_SOURCES } = require("./sources.cjs");
 
 const MINUTE = 60000;
 const QUARTER = 15 * MINUTE;
 const HOUR = 60 * MINUTE;
 const DAY = 24 * HOUR;
+const PLAN_DAYS = 30;
 // Limit source to the call source it meters, and display names, as in ledger.cjs and app.js.
-const LIMIT_SOURCES = { claude: "claude-code", codex: "codex", copilot: "copilot" };
 const TOOL_NAMES = {
   ...Object.fromEntries(SOURCES.map(s => [s.id, s.name])),
   "claude-code": "Claude Code", codex: "Codex", opencode: "OpenCode", gemini: "Gemini CLI", copilot: "Copilot CLI",
@@ -236,7 +236,7 @@ function autoPick(opts) {
     }
     return [...spend].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
   };
-  const model = topModel(7 * DAY, true) ?? topModel(30 * DAY, true) ?? topModel(30 * DAY, false);
+  const model = topModel(7 * DAY, true) ?? topModel(PLAN_DAYS * DAY, true) ?? topModel(PLAN_DAYS * DAY, false);
   const mix = project === null ? null : mixes({ ...opts, project }).find(found => found.tool === tool);
   return { id: "pick", title: "Suggested", lines: [
     `${TOOL_NAMES[tool]}${model ? ` with ${model}` : ""}${mix ? `, or ${mix.cheap} for subagents` : ""}.`, "Based on your last 14 days."], tone: "ok" };
@@ -298,7 +298,7 @@ const tokenCost = (price, call) => costOf(price, { ...call, input: call.input ??
 // Per tool where card 3 fires: the priciest model this project ran (top), its share of spend, and the same tokens
 // repriced on the cheapest model of that tool the user has real experience with (cheap).
 function mixes({ calls, project, prices = {}, now = Date.now() }) {
-  const low = new Date(now - 30 * DAY).toISOString();
+  const low = new Date(now - PLAN_DAYS * DAY).toISOString();
   const used = new Map();
   const mine = new Map();
   const rowsOf = (map, call) => {
@@ -344,7 +344,7 @@ function modelMix(opts) {
     if (mix.subagents >= 2) lines.push(`Subagents ran on ${mix.top} for ${usd(mix.subagents)}. You already use ${mix.cheap}.`);
   }
   lines.push("Same tokens, different price. A cheaper model may need more tokens. Logs cannot show whether the cheaper model would have done the work as well.",
-    `Based on ${plural(sum(found, mix => mix.calls), "call")} in ${plural(sum(found, mix => mix.sessions), "session")} over the last 30 days.`);
+    `Based on ${plural(sum(found, mix => mix.calls), "call")} in ${plural(sum(found, mix => mix.sessions), "session")} over the last ${PLAN_DAYS} days.`);
   return { id: "model-mix", title: "Model mix", lines, tone: "ok" };
 }
 
@@ -354,7 +354,7 @@ function modelMix(opts) {
 function handoffData({ calls, project, now = Date.now() }) {
   const sessions = new Map();
   const subagent = [];
-  for (const { row } of timed(calls, now - 30 * DAY, now, call => call.project === project && call.agent != null)) {
+  for (const { row } of timed(calls, now - PLAN_DAYS * DAY, now, call => call.project === project && call.agent != null)) {
     if (row.agent === "subagent") { if (row.cost != null) subagent.push(row.cost); } else if (row.session != null) {
       (sessions.get(row.session) ?? sessions.set(row.session, []).get(row.session)).push(row);
     }
@@ -400,7 +400,7 @@ function handoff(opts) {
     }
   }
   lines.push("A subagent's result flows back into the main context, and subagents read files again. Logs show token counts, not whether the work got done faster.",
-    `Based on ${plural(found.long, "session")} with 30 or more main calls in the last 30 days, ${found.turns} of them past 100k tokens.`);
+    `Based on ${plural(found.long, "session")} with 30 or more main calls in the last ${PLAN_DAYS} days, ${found.turns} of them past 100k tokens.`);
   return { id: "handoff", title: "Subagent handoff", lines, tone };
 }
 
@@ -425,8 +425,12 @@ function waste(rows, prices) {
     const gap = t - session.last;
     session.last = t;
     if (gap > 5 * MINUTE && gap <= HOUR) session.mid = true;
-    // lookup tries several spellings of a name, so each model is resolved once.
-    if (!entries.has(row.model)) entries.set(row.model, lookup(prices, row.model));
+    // lookup tries several spellings of a name, so each model is resolved once. These sums price no output, so a
+    // price without an output rate still counts.
+    if (!entries.has(row.model)) {
+      const entry = lookup(prices, row.model);
+      entries.set(row.model, entry && { ...entry, output: 0 });
+    }
     const price = entries.get(row.model);
     // Anthropic keeps a cache 5 minutes, or an hour once the session writes with the 1 hour option. Models with no
     // price here are left out, since their misses cannot be priced.
@@ -461,8 +465,8 @@ function waste(rows, prices) {
 // over 30 days.
 function cacheWaste({ calls, project, prices = {}, now = Date.now() }) {
   if (project == null) return null;
-  const rows = timed(calls, now - 30 * DAY, now, call => call.project === project);
-  for (const [span, days] of [["this week", 7], ["in the last 30 days", 30]]) {
+  const rows = timed(calls, now - PLAN_DAYS * DAY, now, call => call.project === project);
+  for (const [span, days] of [["this week", 7], [`in the last ${PLAN_DAYS} days`, PLAN_DAYS]]) {
     const found = waste(rows.filter(({ t }) => t >= now - days * DAY), prices);
     if (found.breaks < 3 || found.extra < 1 || found.extra < found.spend * 0.05) continue;
     const lines = [`Coming back after breaks resent this project's context ${plural(found.breaks, "time")} ${span}. That cost about ${usd(found.extra)} more than a warm cache at API prices.`];
@@ -544,7 +548,11 @@ function promptText(plan, rows, { hold, last, yes, now, zone }) {
 // readings and the calls of the folder added for it, when one is.
 function seatRows({ calls, readings }, source, tool, seat) {
   return {
-    calls: calls.filter(call => call.source === tool && (seat.isDefault ? call.account == null : seat.account != null && call.account === seat.account)),
+    calls: calls.filter(call => {
+      if (call.source !== tool) return false;
+      if (seat.verified) return call.seat === seat.seat || (seat.isDefault && call.seat == null && call.account == null);
+      return seat.isDefault ? call.account == null : seat.account != null && call.account === seat.account;
+    }),
     readings: readings.filter(reading => reading.source === source && (seat.isDefault ? Boolean(reading.mine ?? !reading.seat) : reading.seat === seat.seat)),
   };
 }
@@ -563,6 +571,7 @@ function otherToolsSummary(calls, prices, now) {
       name: TOOL_NAMES[row.source] ?? row.source,
       cost: 0,
       calls: 0,
+      unpriced: 0,
       input: 0,
       cached: 0,
       sessions: new Set(),
@@ -570,7 +579,10 @@ function otherToolsSummary(calls, prices, now) {
       rows: [],
     }).get(row.source);
     const cost = row.cost ?? 0;
+    // Counted like the ledger does, so a missing price never reads as a free call.
+    const unpriced = row.cost == null && row.input != null ? 1 : 0;
     entry.cost += cost;
+    entry.unpriced += unpriced;
     if (row.granularity !== "session") entry.calls++;
     entry.input += row.input ?? 0;
     entry.cached += row.cached ?? 0;
@@ -578,10 +590,11 @@ function otherToolsSummary(calls, prices, now) {
     entry.rows.push(row);
     const modelName = row.model || "Unknown";
     const mod = entry.models.get(modelName) ?? entry.models.set(modelName, {
-      model: modelName, calls: 0, cost: 0, input: 0, cached: 0, rows: [],
+      model: modelName, calls: 0, cost: 0, unpriced: 0, input: 0, cached: 0, rows: [],
     }).get(modelName);
     if (row.granularity !== "session") mod.calls++;
     mod.cost += cost;
+    mod.unpriced += unpriced;
     mod.input += row.input ?? 0;
     mod.cached += row.cached ?? 0;
     mod.rows.push(row);
@@ -609,12 +622,14 @@ function otherToolsSummary(calls, prices, now) {
       name: entry.name,
       cost: entry.cost,
       calls: entry.calls,
+      unpriced: entry.unpriced,
       sessions: entry.sessions.size,
       cacheRate: entry.input > 0 ? entry.cached / entry.input : null,
       models: models.slice(0, 6).map(m => ({
         model: m.model,
         calls: m.calls,
         cost: m.cost,
+        unpriced: m.unpriced,
         share: entry.cost > 0 ? m.cost / entry.cost : 0,
         cacheRate: m.input > 0 ? m.cached / m.input : null,
         price: priceText(lookup(prices, m.model)),
@@ -747,4 +762,4 @@ function suggestions(opts) {
   return { summary: headroom ? headroom.lines[0] : NEEDS, tools, ...(otherTools.length ? { otherTools } : {}), until };
 }
 
-module.exports = { costLink, planHeadroom, autoPick, runway, modelMix, handoff, cacheWaste, suggestions };
+module.exports = { PLAN_DAYS, costLink, planHeadroom, autoPick, runway, modelMix, handoff, cacheWaste, suggestions };
