@@ -64,7 +64,7 @@ test("existing mirrors recover their quota without becoming local accounts or ch
   const code = main.slice(main.indexOf("function runImporter(only)"), main.indexOf("\n// A full read asked for"));
   const context = { ledger, remote, remoteDir: () => mirror, scanHome: home, process: { platform: process.platform, env: {} },
     settings: { sources: {}, servers, extraFolders: [] }, homeSeats: new Map(), homes: [], notify() {}, checkAlerts() {},
-    storedSources: {}, fullRunning: false, importRun: null, importProgress: null, lastUpdate: null,
+    ledgerSnapshots: { invalidateSources() {} }, fullRunning: false, importRun: null, importProgress: null, lastUpdate: null,
     runImport, files,
   };
   await vm.runInNewContext(`${code}\nrunImporter(files)`, context);
