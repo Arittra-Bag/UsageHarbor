@@ -59,10 +59,14 @@ function readConfig(argument) {
 const marked = command => typeof command === "string" && new RegExp(` # ${MARKER}(?: [a-f0-9]{32})?$`).test(command);
 // A hooks value that is not an array is not ours, and must not throw while status, undo or a capture reads it.
 const ours = item => Array.isArray(item?.hooks) && item.hooks.some(h => h?.type === "command" && marked(h.command));
+const hasWarningHooks = settings => [settings.hooks?.PreToolUse, settings.hooks?.PostToolUse, settings.hooks?.PostToolUseFailure]
+  .some(entries => Array.isArray(entries) && entries.some(ours));
 const withoutOurs = entries => entries.flatMap(item => {
   if (!ours(item)) return [item];
   const kept = item.hooks.filter(h => !(h?.type === "command" && marked(h.command)));
-  return kept.length ? [{ ...item, hooks: kept }] : [];
+  if (!kept.length) return [];
+  item.hooks = kept;
+  return [item];
 });
 // Folders that link to one settings file share one config, so the backup the first of them made is named there.
 // It is only ever deleted, and only under its own file name. Undo restores from this folder's own backup path.
@@ -77,8 +81,7 @@ function status(options) {
   const p = paths(options);
   const result = bridge.readSettings(p.settings);
   if (result.error) return { installed: false, amount: null, error: result.error };
-  const hooks = result.settings.hooks;
-  const hooked = [hooks?.PreToolUse, hooks?.PostToolUse, hooks?.PostToolUseFailure].some(entries => Array.isArray(entries) && entries.some(ours));
+  const hooked = hasWarningHooks(result.settings);
   let config = null;
   let unreadable = null;
   try { config = readWarningFile(p.config, 16384); } catch { unreadable = REPAIR; }
@@ -105,23 +108,23 @@ function snapshotFiles(files) {
   });
 }
 
-function writeLaunchers(p, executable, script, platform, samples) {
+function planLaunchers(p, executable, script, platform, samples) {
+  const files = [];
   const escapedQuote = String.raw`'\''`;
   const quote = value => `'${value.replaceAll("'", escapedQuote)}'`;
   const ps = value => `'${value.replaceAll("'", "''")}'`;
   // The app starts only while a session has a notice pending, so most tool calls cost one shell test. The test runs in
   // sh, as a shell like zsh fails on a glob that matches nothing.
   let command = `sh -c 'for f in "$1"/*.pending; do [ ! -e "$f" ] || ELECTRON_RUN_AS_NODE=1 "$2" "$3" "$4" 2>/dev/null; break; done' sh ${quote(samples)} ${quote(executable)} ${quote(script)} ${quote(p.config)} || true`;
-  fs.mkdirSync(p.dir, { recursive: true });
   if (platform === "win32") {
     const launcher = p.launcher.replaceAll("\\", "/");
     if (/["`$]/.test(launcher)) throw new Error("The data folder path cannot be quoted for the hook.");
-    atomic(launcher, `$env:ELECTRON_RUN_AS_NODE = '1'\ntry { & ${ps(executable)} ${ps(script)} ${ps(p.config)} } catch {}\nexit 0\n`);
+    files.push([launcher, `$env:ELECTRON_RUN_AS_NODE = '1'\ntry { & ${ps(executable)} ${ps(script)} ${ps(p.config)} } catch {}\nexit 0\n`]);
     command = `powershell -NoProfile -ExecutionPolicy Bypass -File "${launcher}"; exit 0`;
   }
-  atomic(`${p.capture}.sh`, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 ${quote(executable)} ${quote(script)} --record ${quote(p.config)} 2>/dev/null\nexit 0\n`, 0o700);
-  atomic(`${p.capture}.ps1`, `$env:ELECTRON_RUN_AS_NODE = '1'\ntry { & ${ps(executable)} ${ps(script)} --record ${ps(p.config)} } catch {}\nexit 0\n`, 0o600);
-  return command;
+  files.push([`${p.capture}.sh`, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 ${quote(executable)} ${quote(script)} --record ${quote(p.config)} 2>/dev/null\nexit 0\n`, 0o700]);
+  files.push([`${p.capture}.ps1`, `$env:ELECTRON_RUN_AS_NODE = '1'\ntry { & ${ps(executable)} ${ps(script)} --record ${ps(p.config)} } catch {}\nexit 0\n`, 0o600]);
+  return { command, files };
 }
 
 function addHooks(settings, hooks, state, command) {
@@ -174,39 +177,43 @@ function validateInstalledConfig(config) {
   }
 }
 
+function prepareInstall(p, { settings, text }, options) {
+  const { executable, script, platform = process.platform } = options;
+  const hooks = validateHooks(settings);
+  const resuming = [hooks.PostToolUse, hooks.PostToolUseFailure].some(entries => entries?.some(ours));
+  const state = resuming ? readWarningFile(p.config, 16384)
+    : { created: text === null, generation: randomUUID().replaceAll("-", ""), backup: p.backup };
+  if (resuming) validateInstalledConfig(state);
+  const samples = path.join(p.dir, `samples-${p.id}-${state.generation}`);
+  const launchers = planLaunchers(p, executable, script, platform, samples);
+  // Plan the warning against the exact settings the bridge refresh would leave.
+  const refreshText = bridge.previewRefresh(options, { settings, text });
+  const data = bridge.settingsText(settings, refreshText ?? text, () => addHooks(settings, hooks, state, launchers.command));
+  return { data, launchers, refreshText, resuming, samples, state };
+}
+
 function install(options) {
-  const { amount, executable, script, platform = process.platform } = options;
+  const { amount, executable, script } = options;
   if (!valid(amount)) throw new Error("Enter an amount greater than zero and no more than $1,000,000.");
   const p = paths(options);
-  // Checked before the bridge is refreshed, so a refused update leaves every file as it was.
-  const before = bridge.readSettings(p.settings);
-  if (before.error) throw new Error(before.error);
-  const beforeHooks = validateHooks(before.settings);
-  if ([beforeHooks.PostToolUse, beforeHooks.PostToolUseFailure].some(entries => entries?.some(ours))) validateInstalledConfig(readWarningFile(p.config, 16384));
-  if (bridge.status(options).installed) {
+  let source = bridge.readSettings(p.settings);
+  if (source.error) throw new Error(source.error);
+  const { data, launchers, refreshText, resuming, samples, state } = prepareInstall(p, source, options);
+  if (refreshText !== null) {
     const refreshed = bridge.install(options);
     if (refreshed.error) throw new Error(refreshed.error);
+    const current = bridge.readSettings(p.settings);
+    if (current.error) throw new Error(current.error);
+    if (current.text !== refreshText) throw new Error("Settings changed while saving. Try again.");
+    source = current;
   }
-  const { settings, text, identity, error } = bridge.readSettings(p.settings);
-  if (error) throw new Error(error);
-  const files = [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.launcher, p.backup];
-  const saved = snapshotFiles(files);
-  const hooks = validateHooks(settings);
-  const current = hooks.PostToolUse ?? [];
-  const failures = hooks.PostToolUseFailure ?? [];
-  const existing = current.some(ours) || failures.some(ours);
-  const previous = existing ? readWarningFile(p.config, 16384) : null;
-  if (existing) validateInstalledConfig(previous);
-  const resuming = existing && previous && /^[a-f0-9]{32}$/.test(previous.generation ?? "");
-  const state = resuming ? previous : { created: text === null, generation: randomUUID().replaceAll("-", ""), backup: p.backup };
+  const { settings, text, identity } = source;
+  const saved = snapshotFiles([p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.launcher, p.backup]);
   try {
     if (!resuming && text !== null) bridge.writeAtomic(p.backup, Buffer.from(text), 0o600);
-    const samples = path.join(p.dir, `samples-${p.id}-${state.generation}`);
-    const command = writeLaunchers(p, executable, script, platform, samples);
-    addHooks(settings, hooks, state, command);
     fs.mkdirSync(p.dir, { recursive: true });
+    for (const file of launchers.files) atomic(...file);
     fs.mkdirSync(samples, { recursive: true, mode: 0o700 });
-    const data = bridge.settingsText(settings, text);
     // An update of an untouched install moves the digest along, so undo still restores the original bytes.
     // After an outside edit it stays behind, and undo removes only the hooks.
     if (!resuming || state.wrote === hash(text)) state.wrote = hash(data);
@@ -236,23 +243,27 @@ function removeHooks(settings) {
   return changed;
 }
 
-function restoreSettings(p, settings, text, identity, state) {
-  if (state?.wrote === hash(text) && state.created) return bridge.removeSettings(p.settings, text, identity);
-  if (state?.wrote !== hash(text) || !fs.existsSync(p.backup)) return bridge.saveSettings(p.settings, settings, text, undefined, identity);
-  const backup = bridge.readBackup(p.backup);
-  let old;
-  try { old = JSON.parse(backup.toString("utf8").replace(/^﻿/, "")); } catch {}
-  const unsafe = [old?.hooks?.PreToolUse, old?.hooks?.PostToolUse, old?.hooks?.PostToolUseFailure]
-    .some(entries => Array.isArray(entries) && entries.some(ours));
-  return bridge.saveSettings(p.settings, settings, text, old && !unsafe ? backup : undefined, identity);
+function restoredText(p, settings, text, state) {
+  if (state?.wrote === hash(text)) {
+    if (state.created) return null;
+    if (fs.existsSync(p.backup)) {
+      const backup = bridge.readBackup(p.backup);
+      let old;
+      try { old = JSON.parse(backup.toString("utf8").replace(/^﻿/, "")); } catch {}
+      if (old && !hasWarningHooks(old)) return backup;
+    }
+  }
+  return bridge.settingsText(settings, text, () => removeHooks(settings));
 }
 
-function uninstall(options) {
+function uninstall(options, alsoRemoveBridge = false) {
   const p = paths(options);
   const { settings, text, identity, error } = bridge.readSettings(p.settings);
   if (error) throw new Error(error);
   // An unreadable config does not stop an undo. With no config, only our hooks are removed from the settings.
   const config = readQuiet(p.config, 16384);
+  const data = hasWarningHooks(settings) ? restoredText(p, settings, text, config) : undefined;
+  if (alsoRemoveBridge) bridge.previewUninstall(options, data === undefined ? text : data);
   let retired = null;
   let samples = null;
   if (/^[a-f0-9]{32}$/.test(config?.generation ?? "")) {
@@ -262,7 +273,8 @@ function uninstall(options) {
     catch (error) { if (error.code === "ENOENT") retired = null; else throw error; }
   }
   try {
-    if (removeHooks(settings)) restoreSettings(p, settings, text, identity, config);
+    if (data === null) bridge.removeSettings(p.settings, text, identity);
+    else if (data !== undefined) bridge.saveSettings(p.settings, settings, text, data, identity);
   } catch (error) {
     if (retired) {
       try { fs.renameSync(retired, samples); }
@@ -396,7 +408,7 @@ function refresh(options) {
 // An AppImage runs from a mount that is new on every launch, so its own file is the path to keep.
 const executablePath = (env, fallback) => env.APPIMAGE || fallback;
 function uninstallBridge(options) {
-  if (status(options).installed || status(options).cleanupPending) uninstall(options);
+  if (status(options).installed || status(options).cleanupPending) uninstall(options, true);
   return bridge.uninstall(options);
 }
 module.exports = { status, install, refresh, executablePath, uninstall, uninstallBridge, record, warning, notify, prune, folderKey, MARKER };

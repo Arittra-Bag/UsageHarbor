@@ -1,14 +1,17 @@
 "use strict";
 // Opt-in bridge into the Claude Code status line: a tiny shell script saves the JSON Claude Code passes on stdin
 // for the app and prints one short line. Install and uninstall edit the user's settings.json with great care.
+const { isUtf8 } = require("node:buffer");
 const { createHash, randomUUID } = require("node:crypto");
 const { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, readSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
 const { join, resolve, dirname, basename } = require("node:path");
+const { MAX_FILE_BYTES, settingsText } = require("./settings-text.cjs");
 
 const MARKER = "usage-harbor-statusline";
 // Our command in settings.json ends with the id of the folder it was installed from.
 const ENTRY = new RegExp(`${MARKER}.* ([0-9a-f]{12})$`);
 const FRESH_MINUTES = 15;
+const UTF8_ERROR = "Claude settings must be UTF-8. Nothing was changed.";
 
 const POSIX_SCRIPT = `#!/bin/sh
 # ${MARKER}: written by Usage Harbor, removed when you turn the status line off in the app.
@@ -207,11 +210,11 @@ function readBackup(file, expected) {
     const stat = fstatSync(fd);
     const large = "It is larger than 1 MiB, the most Usage Harbor reads. Make it smaller, then try again.";
     if (!stat.isFile()) throw new Error("It is not a regular file. Replace it with a normal file, then try again.");
-    if (stat.size > 1048576) throw new Error(large);
+    if (stat.size > MAX_FILE_BYTES) throw new Error(large);
     if (expected && (stat.dev !== expected.dev || stat.ino !== expected.ino)) throw new Error("It changed while Usage Harbor read it. Try again.");
-    const buffer = Buffer.alloc(1048577);
+    const buffer = Buffer.alloc(MAX_FILE_BYTES + 1);
     const length = readSync(fd, buffer, 0, buffer.length, 0);
-    if (length > 1048576) throw new Error(large);
+    if (length > MAX_FILE_BYTES) throw new Error(large);
     return buffer.subarray(0, length);
   } finally { closeSync(fd); }
 }
@@ -278,7 +281,9 @@ function readSettings(settingsFile) {
   try {
     identity = settingsIdentity(settingsFile);
     if (!identity) return { settings: {}, text: null, identity: null };
-    text = readBackup(identity.target, identity).toString("utf8");
+    const bytes = readBackup(identity.target, identity);
+    if (!isUtf8(bytes)) return { error: UTF8_ERROR };
+    text = bytes.toString("utf8");
     checkIdentity(settingsFile, identity);
   } catch (error) {
     return { error: `Could not read ${settingsFile}: ${error.message}` };
@@ -295,18 +300,12 @@ function readSettings(settingsFile) {
   return { settings, text, identity };
 }
 
-function settingsText(settings, text) {
-  const indent = text?.match(/\n([ \t]+)"/)?.[1] ?? 2;
-  const ending = text === null || /\n$/.test(text) ? "\n" : "";
-  return JSON.stringify(settings, null, indent) + ending;
-}
-
 const digest = text => createHash("sha256").update(text).digest("hex");
 
 function checkSettings(file, text, identity) {
   checkIdentity(file, identity);
-  const current = identity ? readBackup(identity.target, identity).toString("utf8") : null;
-  if (current !== text) throw new Error("Settings changed while saving. Try again.");
+  const same = identity ? readBackup(identity.target, identity).equals(Buffer.from(text)) : text === null;
+  if (!same) throw new Error("Settings changed while saving. Try again.");
   checkIdentity(file, identity);
 }
 
@@ -361,25 +360,45 @@ function status(options) {
   return { installed, previous, settingsFile, error: null };
 }
 
-status.helpers = { realPath, readSettings, settingsText, saveSettings, removeSettings, writeAtomic, readBackup };
+function installText({ dir, id }, settings, text, platform) {
+  const previous = settings.statusLine;
+  const installed = isOurs(previous);
+  const ours = command(dir, id, platform);
+  if (installed && previous.command === ours) return;
+  return settingsText(settings, text, () => {
+    const kept = previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {};
+    settings.statusLine = installed ? { ...kept, command: ours } : { ...kept, type: "command", command: ours };
+  });
+}
+
+function previewRefresh(options, { settings, text }) {
+  if (!isOurs(settings.statusLine)) return null;
+  const { platform = process.platform } = options;
+  return installText(paths(options), settings, text, platform) ?? text;
+}
+
+status.helpers = { realPath, readSettings, settingsText, saveSettings, removeSettings, writeAtomic, readBackup, previewRefresh, previewUninstall };
 
 function install({ claudeDir, dataDir, platform = process.platform }) {
   const p = paths({ claudeDir, dataDir });
   const { settings, text, identity, error } = readSettings(p.settingsFile);
   if (error) return { installed: false, previous: null, settingsFile: p.settingsFile, error };
-  let ours;
+  const had = Object.hasOwn(settings, "statusLine");
+  const previous = settings.statusLine;
+  const installed = isOurs(previous);
+  let data;
   try {
-    ours = command(p.dir, p.id, platform);
+    data = installText(p, settings, text, platform);
   } catch (failure) {
     return { installed: false, previous: null, settingsFile: p.settingsFile, error: failure.message };
   }
   mkdirSync(p.dir, { recursive: true });
   writeAtomic(join(p.dir, `${MARKER}.sh`), POSIX_SCRIPT, 0o755);
   writeAtomic(join(p.dir, `${MARKER}.ps1`), POWERSHELL_SCRIPT);
-  if (isOurs(settings.statusLine)) {
+  if (installed) {
     // An entry from an older install or another data folder: point it here, and rebuild the saved previous
     // statusline from the backup when this folder has none, so undo and chaining still work.
-    if (settings.statusLine.command !== ours) {
+    if (data !== undefined) {
       if (!existsSync(p.state)) {
         const backup = readBackupState(p.settingsFile + ".usage-harbor-backup");
         const previous = backup && Object.hasOwn(backup, "statusLine") && !isOurs(backup.statusLine) ? backup.statusLine : null;
@@ -387,17 +406,11 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
         if (typeof previous?.command === "string" && previous.command.trim()) writeAtomic(p.previous, previous.command);
         else rmSync(p.previous, { force: true });
       }
-      settings.statusLine = { ...settings.statusLine, command: ours };
-      saveSettings(p.settingsFile, settings, text, undefined, identity);
+      saveSettings(p.settingsFile, settings, text, data, identity);
     }
     return status({ claudeDir, dataDir });
   }
 
-  const had = Object.hasOwn(settings, "statusLine");
-  const previous = settings.statusLine;
-  const kept = previous && typeof previous === "object" && !Array.isArray(previous) ? previous : {};
-  settings.statusLine = { ...kept, type: "command", command: ours };
-  const data = settingsText(settings, text);
   const backup = p.settingsFile + ".usage-harbor-backup";
   // What these files held before, so a refused settings write below leaves no backup or state of this attempt behind.
   const before = [p.state, p.previous, backup].map(file => { try { return [file, readBackup(file)]; } catch { return [file, null]; } });
@@ -423,10 +436,7 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
   return status({ claudeDir, dataDir });
 }
 
-function uninstall({ claudeDir, dataDir }) {
-  const p = paths({ claudeDir, dataDir });
-  const { settings, text, identity, error } = readSettings(p.settingsFile);
-  if (error) return { installed: false, previous: null, settingsFile: p.settingsFile, error };
+function planUninstall(p, settings, text) {
   // Only our own value is replaced; a status line the user set since then stays as it is.
   // A bridge installed before ids followed symlinks passes its old id, and its state sits under that id. That state
   // is used only when it was saved for this same settings file.
@@ -440,19 +450,40 @@ function uninstall({ claudeDir, dataDir }) {
   // as the backup behind this path may belong to another folder a symlink now points at.
   const recorded = state?.backupFile || (typeof state?.settingsFile === "string" ? realPath(state.settingsFile + ".usage-harbor-backup") : null);
   const backupFile = recorded && realPath(recorded) === recorded ? recorded : null;
+  let data;
   if (text !== null && isOurs(settings.statusLine)) {
     const untouched = state?.wrote === digest(text);
     if (!state) {
       const backup = readBackupState(p.settingsFile + ".usage-harbor-backup");
       state = backup && Object.hasOwn(backup, "statusLine") && !isOurs(backup.statusLine) ? { had: true, previous: backup.statusLine } : { had: false };
     }
-    if (state.had) settings.statusLine = state.previous;
-    else delete settings.statusLine;
     // Nothing else changed since the install: the file it made goes, and an older file comes back byte for byte.
-    if (untouched && state.created) removeSettings(p.settingsFile, text, identity);
-    else if (untouched && backupFile && existsSync(backupFile) && !state.created) saveSettings(p.settingsFile, settings, text, readBackup(backupFile), identity);
-    else saveSettings(p.settingsFile, settings, text, undefined, identity);
+    if (untouched && state.created) data = null;
+    else if (untouched && backupFile && existsSync(backupFile) && !state.created) data = readBackup(backupFile);
+    else data = settingsText(settings, text, () => {
+      if (state.had) settings.statusLine = state.previous;
+      else delete settings.statusLine;
+    });
   }
+  return { backupFile, data, legacy, ownLegacy };
+}
+
+function previewUninstall(options, expected) {
+  if (expected === null) return;
+  if (Buffer.isBuffer(expected) && !isUtf8(expected)) throw new Error(UTF8_ERROR);
+  const text = expected.toString();
+  const settings = JSON.parse(text.replace(/^﻿/, ""));
+  if (!settings || typeof settings !== "object" || Array.isArray(settings)) throw new Error("Claude settings must contain a JSON object. Nothing was changed.");
+  planUninstall(paths(options), settings, text);
+}
+
+function uninstall({ claudeDir, dataDir }) {
+  const p = paths({ claudeDir, dataDir });
+  const { settings, text, identity, error } = readSettings(p.settingsFile);
+  if (error) return { installed: false, previous: null, settingsFile: p.settingsFile, error };
+  const { backupFile, data, legacy, ownLegacy } = planUninstall(p, settings, text);
+  if (data === null) removeSettings(p.settingsFile, text, identity);
+  else if (data !== undefined) saveSettings(p.settingsFile, settings, text, data, identity);
   rmSync(p.state, { force: true });
   rmSync(p.previous, { force: true });
   if (ownLegacy) { rmSync(legacy.state, { force: true }); rmSync(legacy.previous, { force: true }); }
