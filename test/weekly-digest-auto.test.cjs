@@ -54,27 +54,32 @@ test("folder choice is validated and saved, and a later startup creates the dige
 });
 
 
-test("a partial write leaves no published digest and can be retried", t => {
+test("a partial write stays pending and is retried with a numbered name", t => {
   const fs = require("node:fs");
   const dir = mkdtempSync(join(tmpdir(), "harbor-partial-")), folder = join(dir, "reports");
   mkdirSync(folder);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const ledger = openLedger(join(dir, "usage.sqlite")); ledger.close();
+  const settings = { digestAuto: true, digestFolder: folder }, now = new Date(2026, 2, 11, 12);
+  const name = weeklyDigestFilename(now), file = join(folder, name), numbered = name.replace(/\.md$/, " (2).md");
+  const record = join(dir, "weekly-digest.json");
   const id = require.resolve("../desktop/weekly-digest.cjs"), write = fs.writeFileSync;
-  fs.writeFileSync = (path, data, options) => {
-    write(path, String(data).slice(0, 12), options);
-    const error = new Error("disk full"); error.code = "ENOSPC"; throw error;
+  fs.writeFileSync = (target, data, options) => {
+    if (typeof target !== "number") return write(target, data, options);
+    write(target, data.slice(0, 12), options);
+    throw Object.assign(new Error("disk full"), { code: "ENOSPC" });
   };
   delete require.cache[id];
   try {
-    const { saveWeeklyDigest: interrupted } = require(id);
-    assert.throws(() => interrupted(dir, { digestAuto: true, digestFolder: folder }), /disk full/);
+    assert.throws(() => require(id).saveWeeklyDigest(dir, settings, now), { code: "ENOSPC" });
   } finally { fs.writeFileSync = write; delete require.cache[id]; }
-  const file = join(folder, weeklyDigestFilename());
-  assert.equal(fs.existsSync(file), false);
-  assert.deepEqual(fs.readdirSync(folder), []);
-  assert.equal(require(id).saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }), true);
-  assert.match(readFileSync(file, "utf8"), /Token counts are known subtotals/);
+  assert.equal(fs.existsSync(record), false);
+  assert.equal(readFileSync(file, "utf8"), "");
+  assert.deepEqual(fs.readdirSync(folder), [name]);
+  assert.equal(saveWeeklyDigest(dir, settings, now), true);
+  assert.match(readFileSync(join(folder, numbered), "utf8"), /Token counts are known subtotals/);
+  assert.deepEqual(JSON.parse(readFileSync(record, "utf8")), { folder, week: name, file: numbered });
+  assert.equal(readFileSync(file, "utf8"), "");
 });
 
 test("digest waits for a clean full import and retries after source and global failures", async t => {
@@ -101,21 +106,27 @@ test("digest waits for a clean full import and retries after source and global f
   assert.equal(fs.existsSync(file), true);
 });
 
-test("a file created during publication is never replaced", t => {
+test("a file created just before exclusive create is never replaced", t => {
   const fs = require("node:fs"), dir = mkdtempSync(join(tmpdir(), "harbor-race-"));
   const folder = join(dir, "reports"); mkdirSync(folder);
   t.after(() => rmSync(dir, { recursive: true, force: true }));
   const ledger = openLedger(join(dir, "usage.sqlite")); ledger.close();
-  const id = require.resolve("../desktop/weekly-digest.cjs"), link = fs.linkSync;
+  const now = new Date(2026, 2, 11, 12), name = weeklyDigestFilename(now), file = join(folder, name);
+  const id = require.resolve("../desktop/weekly-digest.cjs"), open = fs.openSync;
   let race = true;
-  fs.linkSync = (temporary, file) => { if (race) writeFileSync(file, "existing"); race = false; return link(temporary, file); };
+  fs.openSync = (target, flags, mode) => {
+    if (race && target === file && flags === "wx") {
+      race = false;
+      writeFileSync(file, "existing", { flag: "wx" });
+    }
+    return open(target, flags, mode);
+  };
   delete require.cache[id];
   try {
-    assert.equal(require(id).saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }), true);
-  } finally { fs.linkSync = link; delete require.cache[id]; }
-  assert.equal(readFileSync(join(folder, weeklyDigestFilename()), "utf8"), "existing");
-  // The digest goes next to the file that took its name.
-  assert.match(readFileSync(join(folder, weeklyDigestFilename().replace(/\.md$/, " (2).md")), "utf8"), /Usage Harbor weekly digest/);
+    assert.equal(require(id).saveWeeklyDigest(dir, { digestAuto: true, digestFolder: folder }, now), true);
+  } finally { fs.openSync = open; delete require.cache[id]; }
+  assert.equal(readFileSync(file, "utf8"), "existing");
+  assert.match(readFileSync(join(folder, name.replace(/\.md$/, " (2).md")), "utf8"), /Usage Harbor weekly digest/);
   assert.equal(fs.readdirSync(folder).length, 2);
 });
 
