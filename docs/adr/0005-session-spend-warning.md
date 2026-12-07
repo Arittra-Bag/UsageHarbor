@@ -8,7 +8,7 @@ A session can exceed a chosen amount between cost readings. The statusline bridg
 
 ## Decision
 
-Offer an opt-in per-folder PostToolUse and PostToolUseFailure hooks with a user-set amount. Keep the last observed cost keyed by hashed folder and session identifiers. Use the bundled Electron executable in Node mode to read only that session's cost. It requires Claude Code v2.1.295 or later and shows warnings in the statusline when it refreshes. After a tool runs, an async hook also tells Claude once per session and amount, on Claude's next turn. Claude Code does not show an async hook's notice to the user, so the statusline is the only place the user sees the warning. If no tool runs and the statusline does not refresh, it cannot warn. Unknown costs produce no warning. Uses the last known cost, so it can warn late. It never stops a session. Off by default and opt-in.
+Offer an opt-in per-folder PostToolUse and PostToolUseFailure hooks with a user-set amount. Keep the last observed cost keyed by hashed folder and session identifiers. Use the bundled Electron executable in Node mode to read only that session's cost. It shows warnings in the statusline when it refreshes. After a tool runs, an async hook also tells Claude once per session and amount, on Claude's next turn. Claude Code does not show an async hook's notice to the user, so the statusline is the only place the user sees the warning. If no tool runs and the statusline does not refresh, it cannot warn. Unknown costs produce no warning. Uses the last known cost, so it can warn late. It never stops a session. Off by default and opt-in.
 
 ## Consequences
 
