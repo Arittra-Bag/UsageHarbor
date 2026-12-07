@@ -254,20 +254,27 @@ const SAY = {
 };
 
 // test is true for Test connection, so the words say what to press next there.
-function explain(stderr, code, test = false) {
+function explain(stderr, code, test = false, stdout = '') {
   const said = String(stderr);
   if (/host identification has changed/i.test(said)) return SAY.changedKey;
   if (/host key verification failed|no matching host key/i.test(said)) return test ? SAY.newKeyTest : SAY.newKey;
-  if (/permission denied|too many authentication failures/i.test(said)) return SAY.login;
+  const denied = test ? /^(?:[^@\s]+@[^@\s]+: )?permission denied \([^\r\n)]+\)\.?\r?$/im : /permission denied/i;
+  if (denied.test(said) || /too many authentication failures/i.test(said)) return SAY.login;
   if (/timed out|timeout/i.test(said)) return SAY.timeout;
   if (/could not resolve hostname|name or service not known/i.test(said)) return SAY.noHost;
   if (/connection refused/i.test(said)) return SAY.refused;
   if (/no route to host|network is unreachable/i.test(said)) return SAY.noRoute;
   // ssh names the key file in its warnings about it ("Load key", "Identity file", "Permissions 0644 for"), so those
-  // lines never become a row's error text. A failure that says nothing else was the key not loading.
+  // lines never become error text. A key warning without other diagnostics still gets key help.
+  const keyWarning = /load key|identity file|private key|permissions 0?\d+ for/i;
   const lines = said.trim().split(/\r?\n/).filter(Boolean);
-  const last = lines.filter((line) => !/load key|identity file|private key|permissions 0?\d+ for|^@+$/i.test(line)).at(-1);
-  if (!last && lines.length) return SAY.login;
+  const output = test && stdout.trim() ? [...stdout.trim().split(/\r?\n/), ...lines] : lines;
+  const last = output.findLast((line) => !keyWarning.test(line) && !/^@+$/.test(line));
+  if (!last && (test ? lines.some((line) => keyWarning.test(line)) : lines.length)) return SAY.login;
+  if (test && !last) {
+    const printed = output.length ? 'no diagnostic text' : 'nothing';
+    return `The test failed (ssh ended with code ${code}). ssh printed ${printed}.`;
+  }
   return `The ${test ? 'test' : 'sync'} failed${last ? `: ${last.slice(0, 200)}` : ` (ssh ended with code ${code}).`}`;
 }
 
@@ -364,8 +371,8 @@ function probe({ host, key, ssh = systemSsh(), signal, limit = 30000 }) {
     const child = spawn(ssh, [...sshArgs(host, null, key).slice(0, -1), PROBE], { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal });
     let timedOut = false;
     // PROBE prints nothing, so any output came from the login and would come before a sync's archive too.
-    let printed = false;
-    child.stdout.on('data', () => { printed = true; });
+    let stdout = '';
+    child.stdout.on('data', (chunk) => { if (stdout.length < 8192) stdout += chunk; });
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, limit);
     let stderr = '';
     child.stderr.on('data', (chunk) => { if (stderr.length < 8192) stderr += chunk; });
@@ -376,8 +383,8 @@ function probe({ host, key, ssh = systemSsh(), signal, limit = 30000 }) {
     });
     child.on('close', (code) => {
       clearTimeout(timer);
-      if (code === 0 && !printed) resolve();
-      else reject(new Error(timedOut ? SAY.timeout : code === 0 ? SAY.printed : explain(stderr, code, true)));
+      if (code === 0 && !stdout) resolve();
+      else reject(new Error(timedOut ? SAY.timeout : code === 0 ? SAY.printed : explain(stderr, code, true, stdout)));
     });
   });
 }
