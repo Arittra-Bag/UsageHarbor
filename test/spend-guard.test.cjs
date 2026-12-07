@@ -897,3 +897,87 @@ test("undo with a malformed config keeps a settings symlink and rejects a concur
   assert.equal(JSON.parse(fs.readFileSync(target)).theme, "concurrent");
   assert.equal(guard.status(f).installed, false);
 });
+
+test("refresh repairs a moved app, leaves a working one alone and keeps one backup", t => {
+  const f = fixture(t);
+  const settings = path.join(f.claudeDir, "settings.json");
+  const original = '{ "model": "sample", "number": 1.0 }';
+  fs.writeFileSync(settings, original);
+  // The old app path never existed here, which is how a moved app looks to the saved paths.
+  guard.install({ ...f, executable: path.join(f.root, "old app") });
+  assert.equal(guard.status(f).moved, true);
+  const refreshed = guard.refresh({ ...f, executable: process.execPath });
+  assert.equal(refreshed.installed, true);
+  assert.equal(refreshed.amount, 5);
+  const command = JSON.parse(fs.readFileSync(settings)).hooks.PostToolUse[0].hooks[0].command;
+  assert.ok(command.includes(process.execPath));
+  // Paths that resolve are not rewritten: the settings file is not replaced.
+  const inode = fs.statSync(settings).ino;
+  guard.refresh({ ...f, executable: path.join(f.root, "another app") });
+  assert.equal(fs.statSync(settings).ino, inode);
+  // A repair is an update, so undo still restores the original bytes.
+  guard.uninstall(f);
+  assert.equal(fs.readFileSync(settings, "utf8"), original);
+  assert.equal(guard.executablePath({ APPIMAGE: "/tmp/example.AppImage" }, "/tmp/mounted"), "/tmp/example.AppImage");
+  assert.equal(guard.executablePath({}, "/tmp/mounted"), "/tmp/mounted");
+});
+
+test("refresh reports a refused repair and changes nothing when the saved warning is invalid", t => {
+  const f = fixture(t);
+  guard.install({ ...f, executable: path.join(f.root, "old app") });
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const state = JSON.parse(fs.readFileSync(config));
+  delete state.wrote;
+  fs.writeFileSync(config, JSON.stringify(state));
+  const settings = fs.readFileSync(path.join(f.claudeDir, "settings.json"), "utf8");
+  assert.throws(() => guard.refresh(f), /config/i);
+  assert.equal(fs.readFileSync(path.join(f.claudeDir, "settings.json"), "utf8"), settings);
+});
+
+test("refresh rejects FIFO settings and config without blocking", mkfifo, t => {
+  for (const target of ["settings", "config"]) {
+    const f = fixture(t);
+    guard.install({ ...f, executable: path.join(f.root, "old app") });
+    const file = target === "settings" ? path.join(f.claudeDir, "settings.json") : path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+    fs.rmSync(file);
+    assert.equal(spawnSync("mkfifo", [file]).status, 0);
+    const code = "const guard = require(process.argv[1]); guard.refresh(JSON.parse(process.argv[2]));";
+    const run = spawnSync(process.execPath, ["-e", code, f.script, JSON.stringify(f)], { env: { ...process.env, HOME: f.root, USERPROFILE: f.root }, timeout: 1500 });
+    assert.equal(run.error, undefined, target);
+    assert.equal(run.status, 0, target);
+    assert.equal(fs.lstatSync(file).isFIFO(), true);
+  }
+});
+
+test("refresh rejects settings, config and snapshot replacement races without blocking", mkfifo, t => {
+  for (const target of ["settings", "config", "snapshot"]) {
+    const f = fixture(t);
+    guard.install({ ...f, executable: path.join(f.root, "old app") });
+    const id = guard.folderKey(f.claudeDir);
+    const files = { settings: path.join(f.claudeDir, "settings.json"), config: path.join(f.dataDir, "spend-warning", `${id}.json`), snapshot: path.join(f.dataDir, "spend-warning", `capture-${id.slice(0, 12)}.sh`) };
+    const preload = path.join(f.root, "race.cjs");
+    fs.writeFileSync(preload, `const fs = require("node:fs"), cp = require("node:child_process"), open = fs.openSync;
+      fs.openSync = (file, ...args) => { if (file === process.env.TEST_FILE) { fs.unlinkSync(file); cp.execFileSync("mkfifo", [file]); } return open(file, ...args); };`);
+    const code = "const guard = require(process.argv[1]); try { guard.refresh(JSON.parse(process.argv[2])); } catch {}";
+    const env = { ...process.env, HOME: f.root, USERPROFILE: f.root, TEST_FILE: target === "settings" ? fs.realpathSync(files[target]) : files[target] };
+    const run = spawnSync(process.execPath, ["--require", preload, "-e", code, f.script, JSON.stringify(f)], { env, timeout: 1500 });
+    assert.equal(run.error, undefined, target);
+    assert.equal(run.status, 0, target);
+    assert.equal(fs.lstatSync(files[target]).isFIFO(), true, target);
+  }
+});
+
+test("refresh rejects a FIFO bridge state without blocking", mkfifo, t => {
+  const f = fixture(t);
+  const bridge = require("../desktop/statusline.cjs");
+  bridge.install(f);
+  guard.install({ ...f, executable: path.join(f.root, "old app") });
+  const state = path.join(f.dataDir, "statusline", fs.readdirSync(path.join(f.dataDir, "statusline")).find(name => name.startsWith("state-")));
+  fs.rmSync(state);
+  assert.equal(spawnSync("mkfifo", [state]).status, 0);
+  const code = "const guard = require(process.argv[1]); guard.refresh(JSON.parse(process.argv[2]));";
+  const run = spawnSync(process.execPath, ["-e", code, f.script, JSON.stringify(f)], { env: { ...process.env, HOME: f.root, USERPROFILE: f.root }, timeout: 1500 });
+  assert.equal(run.error, undefined);
+  assert.equal(run.status, 0);
+  assert.equal(fs.lstatSync(state).isFIFO(), true);
+});

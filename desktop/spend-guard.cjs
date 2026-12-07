@@ -72,7 +72,7 @@ function status(options) {
   const moved = hooked && [config?.executable, config?.script].some(file => typeof file === "string" && !fs.existsSync(file));
   const installed = hooked && !moved;
   const cleanupPending = !installed && [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.launcher, p.backup, kept(config)].some(file => file && fs.existsSync(file));
-  return { installed, cleanupPending, amount: config?.amount ?? null,
+  return { installed, cleanupPending, moved, amount: config?.amount ?? null,
     error: moved ? "Usage Harbor moved or was updated since this warning was turned on, so its hook cannot run. Turn it on again to repair it." : unreadable };
 }
 function snapshotFiles(files) {
@@ -312,8 +312,17 @@ if (require.main === module) {
   });
   process.stdin.on("error", () => { clearTimeout(deadline); process.exitCode = 0; });
 }
+// Run when the app starts. If the app moved or was updated since the warning was turned on, its hook points at paths
+// that are gone, so it is rewritten for the paths of this run. Nothing is written while the saved paths still resolve.
+function refresh(options) {
+  const current = status(options);
+  if (!current.moved || !valid(current.amount)) return current;
+  return install({ ...options, amount: current.amount });
+}
+// An AppImage runs from a mount that is new on every launch, so its own file is the path to keep.
+const executablePath = (env, fallback) => env.APPIMAGE || fallback;
 function uninstallBridge(options) {
   if (status(options).installed || status(options).cleanupPending) uninstall(options);
   return bridge.uninstall(options);
 }
-module.exports = { status, install, uninstall, uninstallBridge, record, warning, folderKey, MARKER };
+module.exports = { status, install, refresh, executablePath, uninstall, uninstallBridge, record, warning, folderKey, MARKER };

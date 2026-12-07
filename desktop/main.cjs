@@ -119,6 +119,8 @@ let statuslineSeen = null;
 let statuslineNote = null;
 let storedSources = { at: 0, rows: [] };
 let homes = [];
+// Why a Claude folder's warning could not be repaired at start, shown beside it until the person acts on it.
+const warningRepairErrors = new Map();
 let codexRun = null;
 const extraCodexRuns = new Map();
 const extraCodexStatus = new Map();
@@ -892,6 +894,7 @@ function statuslineView() {
     try {
       const current = statusline.status({ claudeDir: dir, dataDir: directory });
       const warning = spendWarning.status({ claudeDir: dir, dataDir: directory });
+      if (warningRepairErrors.has(dir)) warning.error = warningRepairErrors.get(dir);
       return { id, label, dir, isDefault, available: existsSync(dir), installed: current.installed, previous: current.previous ?? null, error: current.error ?? null, warning };
     } catch (error) {
       return { id, label, dir, isDefault, available: false, installed: false, previous: null, error: error.message };
@@ -1384,9 +1387,10 @@ async function initialize() {
   handler("set-spend-warning", (on, id, amount) => {
     if (typeof on !== "boolean") throw new Error("Unknown warning choice.");
     const home = bridgeHome(id);
-    const options = { claudeDir: home.dir, dataDir: directory, amount, executable: process.execPath, script: join(__dirname, "spend-guard.cjs") };
+    const options = { claudeDir: home.dir, dataDir: directory, amount, executable: spendWarning.executablePath(process.env, process.execPath), script: join(__dirname, "spend-guard.cjs") };
     if (on && !statusline.status(options).installed) throw new Error("Turn on the limits line for this folder first.");
     const result = on ? spendWarning.install(options) : spendWarning.uninstall(options);
+    warningRepairErrors.delete(home.dir);
     notify();
     return result;
   });
@@ -1740,6 +1744,10 @@ async function initialize() {
     } catch { /* The app still works from its window without a tray icon. */ }
   }
   readAccounts();
+  for (const home of homes.filter(home => home.kind === "claude")) {
+    try { spendWarning.refresh({ claudeDir: home.dir, dataDir: directory, executable: spendWarning.executablePath(process.env, process.execPath), script: join(__dirname, "spend-guard.cjs") }); }
+    catch (error) { warningRepairErrors.set(home.dir, `Warning launcher repair failed: ${error.message}`); }
+  }
   // Statusline readings used to go to the default folder's seat whichever folder's session sent them. With more than
   // one Claude folder there is no telling whose the saved ones were, so they go once and the next session sends fresh ones.
   if (!settings.limitsByFolder) {
