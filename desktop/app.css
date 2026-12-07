@@ -264,6 +264,7 @@ h3 { margin: 0 0 10px; font: 600 13px/1.4 var(--sans); color: var(--muted); }
 .limit:last-child { padding-bottom: 0; }
 .limit-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; }
 .limit-head .tag { flex-wrap: wrap; }
+.server-limit-name { min-width: 0; overflow-wrap: anywhere; }
 .windows { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px 28px; }
 .window { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .limit-row { display: flex; justify-content: space-between; gap: 12px; }

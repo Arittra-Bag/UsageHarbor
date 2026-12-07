@@ -625,7 +625,7 @@ function renderServerLimits() {
     const row = el("div", "limit");
     const head = el("div", "limit-head");
     const tag = el("span", "tag");
-    tag.append(swatch(sourceId), logo(sourceId, toolName), name, sourceChip(reading));
+    tag.append(swatch(sourceId), logo(sourceId, toolName), el("span", "server-limit-name", name), sourceChip(reading));
     head.append(tag);
     const grid = el("div", "windows");
     grid.append(...reading.windows.map(window => limitWindow(window, name, `server-${key}-${reading.server}`)));

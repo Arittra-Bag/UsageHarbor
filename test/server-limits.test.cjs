@@ -128,14 +128,20 @@ test("a server by itself shows a labelled quota bar, pace and run-out time", () 
   };
   vm.runInNewContext(APP + `\n;globalThis.draw = value => { state = value; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); renderServerLimits(); };`, stub.window);
   const now = Date.now();
-  const serverLimits = { codex: [{ server: remote.hostId("devbox"), label: "devbox", observedAt: iso(now),
+  const label = "m".repeat(63);
+  const serverLimits = { codex: [{ server: remote.hostId(label), label, observedAt: iso(now),
     windows: [{ name: "5 hour", usedPercent: 86, windowMinutes: 300, resetsAt: iso(now + 3 * 3600000), runOutAt: iso(now + 600000) }] }] };
   stub.window.draw({ serverLimits, limitSources: LIMIT_SOURCES });
   assert.equal(stub.get("limits").hidden, false);
   const list = stub.get("limit-list");
   assert.equal(list.children.length, 1);
+  assert.equal(list.querySelector(".server-limit-name")?.textContent, `Codex on ${label}`);
+  const css = readFileSync(join(__dirname, "../desktop/app.css"), "utf8");
+  const nameRule = css.match(/\.server-limit-name\s*\{([^}]+)\}/)?.[1] ?? "";
+  assert.match(nameRule, /min-width:\s*0;/);
+  assert.match(nameRule, /overflow-wrap:\s*anywhere;/);
   const track = list.querySelector(".track");
-  assert.equal(track.attrs["aria-label"], "Codex on devbox 5 hour limit");
+  assert.equal(track.attrs["aria-label"], `Codex on ${label} 5 hour limit`);
   assert.equal(track.attrs["aria-valuenow"], "86");
   assert.ok(track.querySelector(".pace-mark"));
   const notes = list.querySelectorAll(".note").map(node => node.textContent).join(" ");
