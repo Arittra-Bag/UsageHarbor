@@ -161,7 +161,7 @@ function refocus(key, fallback) {
 // note says to quit from the menu bar first. The install script is the other way to update. On Linux it runs sudo
 // apt-get, which can ask for a password, so only macOS and Windows say "No prompt".
 function updateWords({ version: next, download, restart, error, scoop, scoopCommand }, platform) {
-  if (scoop) return { text: `Usage Harbor ${next} is out.`, note: `Update with ${scoopCommand}`, command: scoopCommand };
+  if (scoop) return { text: `Usage Harbor ${next} is out.`, note: "Run this in PowerShell to update.", command: scoopCommand };
   const mac = /Mac/.test(platform);
   const windows = /Win/.test(platform);
   let about = "";
@@ -300,8 +300,7 @@ function render() {
   renderCompareModels(state.settings ?? {});
   renderBudgets();
   renderSettings();
-  for (const button of document.querySelectorAll("[data-new-target]")) button.disabled = !newFeatureAvailable(button.dataset.newTarget);
-  get("new-account-help").hidden = newFeatureAvailable("account-list");
+  renderNewFeatureStates(state);
   if (activeKey) refocus(activeKey);
 }
 
@@ -2104,7 +2103,11 @@ function renderSettings() {
   checkUpdates.setAttribute("aria-checked", String(checkUpdates.checked));
   for (const radio of document.querySelectorAll("[name=theme]")) radio.checked = radio.value === (settings.theme ?? "system");
   const sources = state.sources ?? [];
-  const items = sources.filter(source => !source.account).map(source => {
+  const items = [], unavailable = [];
+  const sourceFocus = document.activeElement?.dataset?.key;
+  let unavailableHadFocus = false;
+  for (const source of sources) {
+    if (source.account) continue;
     const item = el("li");
     const body = el("div", "body");
     const title = el("p", null, source.name);
@@ -2119,7 +2122,8 @@ function renderSettings() {
         : on ? "Not on this computer" : "Turned off");
     body.append(where);
     if (source.error) body.append(el("p", "error", source.error));
-    body.append(...folderParts(source, sources, settings));
+    const folders = folderParts(source, sources, settings);
+    body.append(...folders);
     const label = el("label", "switch", "Read");
     const toggle = el("input");
     Object.assign(toggle, { type: "checkbox", checked: on });
@@ -2130,8 +2134,13 @@ function renderSettings() {
       toggle.checked ? `Reading ${source.name} again.` : `Stopped reading ${source.name}. Numbers already counted stay.`));
     label.append(toggle);
     item.append(logo(source.id, source.name), body, label);
-    return item;
-  });
+    if (on && !source.found && !source.reading && !source.error && !folders.length) {
+      unavailable.push(item);
+      unavailableHadFocus ||= sourceFocus === toggle.dataset.key;
+    } else {
+      items.push(item);
+    }
+  }
   const relayItem = el("li");
   const relayBody = el("div", "body");
   const relayTitle = el("p", null, "API keys through the relay");
@@ -2143,6 +2152,12 @@ function renderSettings() {
   relayBody.append(relayTitle, relayWhere);
   relayItem.append(logo("relay", "API"), relayBody);
   get("sources").replaceChildren(...items, relayItem);
+  const disclosure = get("unavailable-sources-toggle");
+  const unavailableList = get("unavailable-sources-list");
+  get("unavailable-sources").hidden = !unavailable.length;
+  disclosure.textContent = `Tools not found (${count(unavailable.length)})`;
+  unavailableList.replaceChildren(...unavailable);
+  if (unavailableHadFocus && unavailableList.hidden) disclosure.focus({ preventScroll: true });
   renderPrices(settings);
 }
 
@@ -2159,30 +2174,10 @@ const PROVIDER_NAMES = {
   groq: "Groq", fireworks_ai: "Fireworks AI", together_ai: "Together AI", openrouter: "OpenRouter",
 };
 const providerName = id => PROVIDER_NAMES[id] ?? id.split(/[_-]+/).filter(Boolean).map(word => word[0].toUpperCase() + word.slice(1)).join(" ");
-const OWN_PRICES = "Your own prices";
 
 function renderCompareModels(settings) {
   const pinned = settings.compareModels ?? [];
-  const picker = get("compare-model-picker");
-  const selected = picker.value;
-  const options = (settings.compareModelOptions ?? []).filter(model => !pinned.includes(model));
-  // Grouped by provider name, A to Z after the person's own prices. A model priced only by the person has no provider.
-  const groups = new Map();
-  for (const model of options) {
-    const id = settings.compareModelProviders?.[model];
-    const provider = id ? providerName(id) : OWN_PRICES;
-    if (!groups.has(provider)) {
-      const group = el("optgroup");
-      group.label = provider;
-      groups.set(provider, group);
-    }
-    const option = el("option", null, model);
-    option.value = model;
-    groups.get(provider).append(option);
-  }
-  picker.replaceChildren(...[...groups.values()].sort((a, b) => (b.label === OWN_PRICES) - (a.label === OWN_PRICES) || a.label.localeCompare(b.label, "en")));
-  if (options.includes(selected)) picker.value = selected;
-  get("compare-model-add").disabled = pinned.length >= 10 || !picker.value;
+  renderCompareCatalog(settings);
   text("compare-model-count", `${pinned.length} of 10 added.`);
   get("compare-model-pins").replaceChildren(...pinned.map((model, i) => {
     const item = el("li");
@@ -2259,6 +2254,7 @@ function renderGeneral(settings) {
   text("digest-folder-path", settings.digestError || (settings.digestAuto ? tilde(settings.digestFolder) : "Off by default."));
   function renderPhone() {
     get("phone-view").checked = !!state.phone;
+    if (state.phone && get("status").textContent === "Select an available private local network.") say("");
     const phoneInterface = get("phone-interface"), selectedPhone = phoneInterface.value;
     const placeholder = el("option", null, (state.phoneInterfaces ?? []).length ? "Select a network" : "No private network address available");
     placeholder.value = "";
@@ -2840,8 +2836,11 @@ get("plans-form").addEventListener("submit", event => {
 });
 
 get("import-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.importNow(), "Logs updated just now."));
+get("compare-model-search").addEventListener("input", () => renderCompareCatalog(state?.settings ?? {}, ""));
+get("compare-model-picker").addEventListener("change", () => renderCompareModelAdd(state?.settings ?? {}));
 get("compare-model-add").addEventListener("click", event => {
   const model = get("compare-model-picker").value;
+  if (!model || event.currentTarget.disabled) return;
   void setCompareModels(event.currentTarget, { add: model }, `Added ${model} to the comparison.`,
     () => get("compare-model-picker").focus());
 });
@@ -2918,8 +2917,8 @@ for (const button of document.querySelectorAll("[data-new-target]")) button.addE
 function openNewPrerequisite() {
   showSettings();
   const target = (state.accounts ?? []).some(a => a.kind === "codex" && a.found) ? "account-list" : "add-folder";
+  if (target === "add-folder") return openFolderSheet("codex");
   const control = document.getElementById(target);
-  if (target === "add-folder") return control.click();
   control.scrollIntoView({ block: "center" });
   control.tabIndex = -1;
   control.focus({ preventScroll: true });
@@ -2935,7 +2934,7 @@ get("unpriced-link").addEventListener("click", event => {
 });
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true))
   .then(() => { if (get("survey").hidden) focusCurrentHeading(); }));
-get("run-out-warning").addEventListener("change", event => void act(null, () => harbor.setSetting("runOutWarning", event.target.value)));
+get("run-out-warning").addEventListener("change", event => void act(null, () => harbor.setSetting("runOutWarning", event.target.value), "Run-out warning saved."));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {
     const value = Number(chip.dataset.threshold);
@@ -2947,9 +2946,24 @@ for (const chip of document.querySelectorAll("[data-threshold]")) {
 get("window-switch").addEventListener("change", event => {
   if (event.target?.name === "window") { windowPick = event.target.value; morph(renderWindowUse); }
 });
-get("add-folder").addEventListener("click", () => {
+function openFolderSheet(source) {
+  const sheet = get("folder-sheet");
+  const picker = get("folder-tool");
+  if (state?.folderSources?.includes(source)) {
+    const previous = picker.value;
+    picker.value = source;
+    sheet.addEventListener("close", () => {
+      if (state?.folderSources?.includes(previous)) picker.value = previous;
+    }, { once: true });
+  }
   text("folder-error", "");
-  openSheet(get("folder-sheet"), get("folder-tool"));
+  openSheet(sheet, picker);
+}
+get("add-folder").addEventListener("click", () => openFolderSheet());
+get("unavailable-sources-toggle").addEventListener("click", event => {
+  const list = get("unavailable-sources-list");
+  list.hidden = !list.hidden;
+  event.currentTarget.setAttribute("aria-expanded", String(!list.hidden));
 });
 get("folder-form").addEventListener("submit", async event => {
   event.preventDefault();
@@ -3089,7 +3103,8 @@ get("switch-copy").addEventListener("click", async event => {
 get("codex-check").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheck", event.target.checked),
   event.target.checked ? "The Codex check is on." : "The Codex check is off."));
 get("server-sync-every").addEventListener("change", event => void act(null, () => harbor.setSetting("serverSyncEvery", event.target.value)));
-get("codex-check-every").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheckEvery", event.target.value)));
+get("codex-check-every").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheckEvery", event.target.value),
+  "Check frequency saved."));
 get("codex-check-now").addEventListener("click", event => void act(event.currentTarget, async () => {
   const check = await harbor.checkCodexNow();
   say(check?.throttledUntil ? `Please wait until ${new Date(check.throttledUntil).toLocaleTimeString()} to check again.`

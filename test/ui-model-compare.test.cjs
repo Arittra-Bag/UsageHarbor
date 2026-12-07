@@ -179,7 +179,7 @@ test("Price comparison has its own nav link below Suggestions and holds the whol
   assert.doesNotMatch(compare, /<h2|comparison-title/);
   for (const id of ["comparison-range", "compare-model-picker"]) assert.match(compare, new RegExp(`<span class="select"><select id="${id}">`));
   assert.match(compare, /<button id="comparison-run" type="button" class="btn">Compare prices<\/button>/);
-  assert.match(compare, /<button id="compare-model-add" type="button" class="btn small">Add<\/button>/);
+  assert.match(compare, /<button id="compare-model-add" type="button" class="btn small" disabled>Add<\/button>/);
   assert.match(compare, /id="compare-model-count"/);
   assert.match(compare, /id="compare-model-pins"/);
   assert.match(compare, /id="comparison-results"/);
@@ -212,7 +212,7 @@ test("added models show as rows with a Remove button and a count", () => {
 test("the picker groups its models under plain provider names and keeps each model's place in its group", () => {
   const { stub } = pins(["b1"], ["o1", "b1", "v1", "c1", "a1", "b2", "n1", "own", "a2"], { a1: "anthropic", b1: "bedrock", b2: "bedrock_converse",
     c1: "bedrock", a2: "anthropic", o1: "openai", v1: "vertex_ai-anthropic_models", n1: "new_cloud-ai" });
-  const groups = stub.get("compare-model-picker").children;
+  const [, ...groups] = stub.get("compare-model-picker").children;
   // Own prices first, then A to Z by name. Bedrock's two lists share one group, and an unknown id is tidied.
   assert.deepEqual(groups.map(group => [group.label, group.children.map(option => option.value)]),
     [["Your own prices", ["own"]], ["Amazon Bedrock", ["c1", "b2"]], ["Anthropic", ["a1", "a2"]],
@@ -223,7 +223,9 @@ test("the picker groups its models under plain provider names and keeps each mod
 test("Add saves the model, keeps focus on the picker and redraws a shown comparison", async () => {
   const { stub, sent, focused, compared } = pins(["one"]);
   await stub.get("comparison-run").listeners.click[0]();
-  stub.get("compare-model-picker").value = "two";
+  const picker = stub.get("compare-model-picker");
+  picker.value = "two";
+  picker.listeners.change[0]();
   await stub.get("compare-model-add").listeners.click[0]({ currentTarget: stub.get("compare-model-add") });
   await new Promise(resolve => setImmediate(resolve));
   assert.deepEqual(sent, [["compareModels", { add: "two" }]]);
@@ -263,7 +265,7 @@ test("two quick removals before any redraw each send their own model, so neither
 
 test("Add is disabled once 10 models are added", () => {
   const ten = Array.from({ length: 10 }, (_, i) => `m${i}`);
-  // The stand-in select keeps the value a test sets, as a real one shows its first option.
+  // Choose a model so this checks the cap independently from the empty selection.
   const draw = models => {
     const { stub } = pins(models, [...ten, "spare"]);
     stub.get("compare-model-picker").value = "spare";
