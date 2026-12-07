@@ -9,27 +9,38 @@ const hash = value => createHash("sha256").update(value).digest("hex");
 const valid = value => typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1000000;
 const folderKey = folder => hash(bridge.realPath(path.join(folder, "settings.json")));
 const atomic = bridge.writeAtomic;
-const read = file => { try { return JSON.parse(fs.readFileSync(file, "utf8")); } catch { return null; } };
+// Reads a small JSON file of ours without ever blocking: only a regular file is opened, with no link followed, and
+// the file opened must be the one checked. Anything else throws. A missing file is null.
+function readWarningFile(file, limit = 1024) {
+  let entry;
+  try { entry = fs.lstatSync(file); }
+  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  if (!entry.isFile()) throw new Error("Invalid warning file.");
+  const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
+  try {
+    const stat = fs.fstatSync(fd);
+    if (!stat.isFile() || stat.dev !== entry.dev || stat.ino !== entry.ino || stat.size > limit) throw new Error("Invalid warning file.");
+    const buffer = Buffer.alloc(limit + 1);
+    const length = fs.readSync(fd, buffer, 0, buffer.length, 0);
+    if (length > limit) throw new Error("Invalid warning file.");
+    return JSON.parse(buffer.toString("utf8", 0, length));
+  } finally { fs.closeSync(fd); }
+}
+// The same for callers that treat an unreadable file as an absent one.
+const readQuiet = (file, limit) => { try { return readWarningFile(file, limit); } catch { return null; } };
 function readConfig(file) {
   if (typeof file !== "string" || !path.isAbsolute(file) || path.normalize(file) !== file) return null;
   const dir = path.dirname(file);
   const name = path.basename(file);
   if (path.basename(dir) !== "spend-warning" || !/^[a-f0-9]{64}\.json$/.test(name)) return null;
-  let fd;
   try {
-    const entry = fs.lstatSync(file);
-    if (!entry.isFile()) return null;
-    fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0));
-    const stat = fs.fstatSync(fd);
-    if (!stat.isFile() || stat.dev !== entry.dev || stat.ino !== entry.ino || stat.size > 16384) return null;
-    const config = JSON.parse(fs.readFileSync(fd, "utf8"));
+    const config = readWarningFile(file, 16384);
     if (!config || typeof config.dataDir !== "string" || path.resolve(config.dataDir) !== dir ||
       typeof config.settingsFile !== "string" || !path.isAbsolute(config.settingsFile) ||
       path.basename(config.settingsFile) !== "settings.json" || config.folder !== name.slice(0, -5) ||
       folderKey(path.dirname(config.settingsFile)) !== config.folder) return null;
     return config;
   } catch { return null; }
-  finally { if (fd !== undefined) fs.closeSync(fd); }
 }
 const marked = command => typeof command === "string" && new RegExp(` # ${MARKER}(?: [a-f0-9]{32})?$`).test(command);
 // A hooks value that is not an array is not ours, and must not throw while status, undo or a capture reads it.
@@ -54,20 +65,22 @@ function status(options) {
   if (result.error) return { installed: false, amount: null, error: result.error };
   const hooks = result.settings.hooks;
   const hooked = [hooks?.PreToolUse, hooks?.PostToolUse, hooks?.PostToolUseFailure].some(entries => Array.isArray(entries) && entries.some(ours));
-  const config = read(p.config);
+  let config = null;
+  let unreadable = null;
+  try { config = readWarningFile(p.config, 16384); } catch (error) { unreadable = error.message; }
   // The hook runs the app from the paths saved at install. Once they stop resolving, it fails quietly, so it is not on.
   const moved = hooked && [config?.executable, config?.script].some(file => typeof file === "string" && !fs.existsSync(file));
   const installed = hooked && !moved;
   const cleanupPending = !installed && [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.launcher, p.backup, kept(config)].some(file => file && fs.existsSync(file));
   return { installed, cleanupPending, amount: config?.amount ?? null,
-    error: moved ? "Usage Harbor moved or was updated since this warning was turned on, so its hook cannot run. Turn it on again to repair it." : null };
+    error: moved ? "Usage Harbor moved or was updated since this warning was turned on, so its hook cannot run. Turn it on again to repair it." : unreadable };
 }
 function snapshotFiles(files) {
   return files.map(file => {
     try {
       const stat = fs.lstatSync(file);
       if (!stat.isFile()) throw new Error(`Cannot replace ${file}.`);
-      return { file, data: bridge.readBackup(file), mode: stat.mode & 0o777 };
+      return { file, data: bridge.readBackup(file, stat), mode: stat.mode & 0o777 };
     } catch (error) {
       if (error.code === "ENOENT") return { file, data: null };
       throw error;
@@ -150,7 +163,7 @@ function install(options) {
   const current = hooks.PostToolUse ?? [];
   const failures = hooks.PostToolUseFailure ?? [];
   const existing = current.some(ours) || failures.some(ours);
-  const previous = read(p.config);
+  const previous = existing ? readWarningFile(p.config, 16384) : null;
   const resuming = existing && previous && /^[a-f0-9]{32}$/.test(previous.generation ?? "");
   const state = resuming ? previous : { created: text === null, generation: randomUUID().replaceAll("-", ""), backup: p.backup };
   try {
@@ -189,8 +202,7 @@ function removeHooks(settings) {
   return changed;
 }
 
-function restoreSettings(p, settings, text, identity) {
-  const state = read(p.config);
+function restoreSettings(p, settings, text, identity, state) {
   if (state?.wrote === hash(text) && state.created) return bridge.removeSettings(p.settings, text, identity);
   if (state?.wrote !== hash(text) || !fs.existsSync(p.backup)) return bridge.saveSettings(p.settings, settings, text, undefined, identity);
   const backup = bridge.readBackup(p.backup);
@@ -205,7 +217,8 @@ function uninstall(options) {
   const p = paths(options);
   const { settings, text, identity, error } = bridge.readSettings(p.settings);
   if (error) throw new Error(error);
-  const config = read(p.config);
+  // An unreadable config does not stop an undo. With no config, only our hooks are removed from the settings.
+  const config = readQuiet(p.config, 16384);
   let retired = null;
   let samples = null;
   if (/^[a-f0-9]{32}$/.test(config?.generation ?? "")) {
@@ -215,7 +228,7 @@ function uninstall(options) {
     catch (error) { if (error.code === "ENOENT") retired = null; else throw error; }
   }
   try {
-    if (removeHooks(settings)) restoreSettings(p, settings, text, identity);
+    if (removeHooks(settings)) restoreSettings(p, settings, text, identity, config);
   } catch (error) {
     if (retired) {
       try { fs.renameSync(retired, samples); }
@@ -236,7 +249,7 @@ function record(dataDir, reading, generation) {
   if (!reading.folder || typeof reading.session !== "string" || !reading.session || reading.session.length > 512 || !Number.isFinite(reading.costUsd) || reading.costUsd < 0 || !Number.isFinite(time) || time < 0) return;
   const dir = path.join(dataDir, "spend-warning");
   const folder = folderKey(reading.folder);
-  const config = read(path.join(dir, `${folder}.json`));
+  const config = readQuiet(path.join(dir, `${folder}.json`), 16384);
   if (!/^[a-f0-9]{32}$/.test(config?.generation ?? "") || typeof config.settingsFile !== "string") return;
   // A capture started under one opt-in must not write into a later one.
   if (generation !== undefined && generation !== config.generation) return;
@@ -256,7 +269,7 @@ function warning(config, payload) {
   const samples = path.join(config.dataDir, `samples-${config.folder}-${config.generation}`);
   let names;
   try { names = fs.readdirSync(samples).filter(name => name.startsWith(`${hash(payload.session_id)}-`) && name.endsWith(".json")).sort(); } catch { return null; }
-  const reading = names.length ? read(path.join(samples, names.at(-1))) : null;
+  const reading = names.length ? readQuiet(path.join(samples, names.at(-1))) : null;
   return reading && Number.isFinite(reading.cost) && reading.cost >= config.amount ? `Usage Harbor: this session's last known cost is $${reading.cost.toFixed(2)}, at or above your $${config.amount.toFixed(2)} warning amount.` : null;
 }
 if (require.main === module) {

@@ -712,3 +712,102 @@ test("a capture bound to an earlier opt-in cannot write into a later one", t => 
   guard.record(f.dataDir, reading, current.generation);
   assert.equal(fs.readdirSync(samples).length, 1);
 });
+
+const mkfifo = { skip: process.platform === "win32" && "mkfifo" };
+
+test("warning cost samples reject special files and replacement races without blocking", mkfifo, t => {
+  const f = fixture(t);
+  guard.install(f);
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const data = JSON.parse(fs.readFileSync(config));
+  const samples = path.join(data.dataDir, `samples-${data.folder}-${data.generation}`);
+  const sample = path.join(samples, fs.readdirSync(samples)[0]);
+  const original = fs.readFileSync(sample, "utf8");
+  const env = { ...process.env, HOME: f.root, USERPROFILE: f.root };
+  const run = () => spawnSync(process.execPath, [f.script, config], { input: '{"session_id":"sample"}', encoding: "utf8", env, timeout: 1500 });
+  fs.rmSync(sample);
+  assert.equal(spawnSync("mkfifo", [sample]).status, 0);
+  const fifo = run();
+  assert.equal(fifo.error, undefined);
+  assert.equal(fifo.status, 0);
+  assert.equal(fifo.stdout, "");
+  fs.rmSync(sample);
+  const target = path.join(f.root, "sample-target");
+  fs.writeFileSync(target, original);
+  fs.symlinkSync(target, sample);
+  assert.equal(run().stdout, "");
+  fs.rmSync(sample);
+  fs.writeFileSync(sample, "x".repeat(2048));
+  assert.equal(run().stdout, "");
+  fs.writeFileSync(sample, original);
+  const code = `const fs = require("node:fs"), cp = require("node:child_process");
+    const sample = process.argv[1], guard = require(process.argv[2]), config = JSON.parse(fs.readFileSync(process.argv[3]));
+    const open = fs.openSync; fs.openSync = (file, ...args) => { if (file === sample) { fs.unlinkSync(file); cp.execFileSync("mkfifo", [file]); } return open(file, ...args); };
+    guard.warning(config, { session_id: "sample" });`;
+  const race = spawnSync(process.execPath, ["-e", code, sample, f.script, config], { encoding: "utf8", env, timeout: 1500 });
+  assert.equal(race.error, undefined);
+  assert.equal(race.status, 0);
+  assert.equal(fs.lstatSync(sample).isFIFO(), true);
+  fs.rmSync(sample);
+  fs.writeFileSync(sample, original);
+  assert.match(JSON.parse(run().stdout).systemMessage, /8\.00/);
+});
+
+test("config replacement with a FIFO does not block the hook", mkfifo, t => {
+  const f = fixture(t);
+  guard.install(f);
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const preload = path.join(f.root, "replace-config.cjs");
+  fs.writeFileSync(preload, `const fs = require("node:fs"), cp = require("node:child_process"), open = fs.openSync;
+    fs.openSync = (file, ...args) => { if (file === process.env.TEST_CONFIG) { fs.unlinkSync(file); cp.execFileSync("mkfifo", [file]); } return open(file, ...args); };`);
+  const env = { ...process.env, HOME: f.root, USERPROFILE: f.root, TEST_CONFIG: config };
+  const run = spawnSync(process.execPath, ["--require", preload, f.script, config], { input: '{"session_id":"sample"}', encoding: "utf8", env, timeout: 1500 });
+  assert.equal(run.error, undefined);
+  assert.equal(run.status, 0);
+  assert.equal(run.stdout, "");
+  assert.equal(fs.lstatSync(config).isFIFO(), true);
+});
+
+test("statusline capture skips a FIFO settings file without blocking", mkfifo, t => {
+  const f = fixture(t);
+  guard.install(f);
+  const settings = path.join(f.claudeDir, "settings.json");
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  fs.rmSync(settings);
+  assert.equal(spawnSync("mkfifo", [settings]).status, 0);
+  const payload = JSON.stringify({ session_id: "sample", cost: { total_cost_usd: 8 }, transcript_path: path.join(f.claudeDir, "projects", "sample", "sample.jsonl") });
+  const run = spawnSync(process.execPath, [f.script, "--record", config], { input: payload, encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root }, timeout: 1500 });
+  assert.equal(run.error, undefined);
+  assert.equal(run.status, 0);
+  assert.equal(run.stdout, "");
+});
+
+test("statusline capture accepts an existing settings symlink", t => {
+  const f = fixture(t);
+  const settings = path.join(f.claudeDir, "settings.json");
+  const target = path.join(f.root, "linked-settings");
+  fs.writeFileSync(target, '{}');
+  fs.symlinkSync(target, settings);
+  guard.install(f);
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const payload = JSON.stringify({ session_id: "sample", cost: { total_cost_usd: 8 }, transcript_path: path.join(f.claudeDir, "projects", "sample", "sample.jsonl") });
+  const run = spawnSync(process.execPath, [f.script, "--record", config], { input: payload, encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root }, timeout: 1500 });
+  assert.equal(run.status, 0);
+  assert.match(run.stdout, /8\.00/);
+  assert.equal(fs.lstatSync(settings).isSymbolicLink(), true);
+});
+
+test("an unreadable warning config shows as an error and does not block status or undo", mkfifo, t => {
+  const f = fixture(t);
+  guard.install(f);
+  const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  fs.rmSync(config);
+  assert.equal(spawnSync("mkfifo", [config]).status, 0);
+  const code = 'const guard = require(process.argv[1]); const o = JSON.parse(process.argv[2]); const s = guard.status(o); if (!s.error) process.exit(3); guard.uninstall(o);';
+  const run = spawnSync(process.execPath, ["-e", code, f.script, JSON.stringify(f)], { env: { ...process.env, HOME: f.root, USERPROFILE: f.root }, timeout: 1500 });
+  assert.equal(run.error, undefined);
+  assert.equal(run.status, 0, String(run.stderr));
+  assert.equal(guard.status(f).installed, false);
+  assert.equal(fs.existsSync(config), false);
+});
