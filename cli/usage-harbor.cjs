@@ -2,7 +2,7 @@
 "use strict";
 const { homedir } = require("node:os");
 const { join } = require("node:path");
-const { writeFileSync } = require("node:fs");
+const { existsSync, writeFileSync } = require("node:fs");
 const { weeklyDigest, finalizeWeeklyDigest, weeklyDigestFilename } = require("../desktop/export.cjs");
 const query = require("../desktop/query.cjs");
 const { SOURCES, LIMIT_SOURCES } = require("../desktop/sources.cjs");
@@ -28,11 +28,13 @@ function parseOptions(args, flags = ["--json", "--since", "--until", "--tool", "
   if (options.since && options.until && options.since > options.until) throw new UsageError("Invalid date range.");
   return { options, seen };
 }
-function dataDirectory() {
+const canServe = () => existsSync(join(__dirname, "serve.cjs"));
+
+function dataDirectory(name = "Usage Harbor") {
   if (process.env.USAGE_HARBOR_DATA || process.env.USAGE_HARBOR_HOME) return process.env.USAGE_HARBOR_DATA || process.env.USAGE_HARBOR_HOME;
-  if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", "Usage Harbor");
-  if (process.platform === "win32") return join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), "Usage Harbor");
-  return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), "Usage Harbor");
+  if (process.platform === "darwin") return join(homedir(), "Library", "Application Support", name);
+  if (process.platform === "win32") return join(process.env.APPDATA || join(homedir(), "AppData", "Roaming"), name);
+  return join(process.env.XDG_CONFIG_HOME || join(homedir(), ".config"), name);
 }
 function usage() {
   return [
@@ -45,6 +47,7 @@ function usage() {
     "  limits                  Latest stored plan limit readings",
     "  digest --week [--html]  Write a weekly digest file (Markdown or HTML)",
     "  mcp                     Run the local MCP server on stdio",
+    ...(canServe() ? ["  serve [--port 8765] [--every 10m] [--lan]  Serve local usage over SSH or LAN"] : []),
     "  help                    Show this help text",
     "",
     "Options:",
@@ -61,7 +64,7 @@ function usage() {
     "  USAGE_HARBOR_DATA       Override the ledger data folder",
   ].join("\n");
 }
-function main(args) {
+async function main(args) {
   const { LIMIT_SOURCES } = require("../desktop/sources.cjs");
   if (args[0] === "mcp" && args.length === 1) return require("./mcp.cjs").serve();
   const commands = { daily: query.daily, monthly: query.monthly, session: query.sessions, limits: query.limits };
@@ -71,6 +74,10 @@ function main(args) {
     return;
   }
   if (command === "digest") return digest(args);
+  if (command === "serve") {
+    if (!canServe()) throw new UsageError("Run serve from a Usage Harbor release checkout.");
+    return require("./serve.cjs").serve(args, dataDirectory("Usage Harbor Server"));
+  }
   if (!Object.hasOwn(commands, command)) throw new UsageError("Unknown command. Run with --help to see usage.");
   const { options, seen } = parseOptions(args);
   const directory = dataDirectory();
@@ -122,9 +129,9 @@ function localDay(at) {
   const d = new Date(at);
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
-if (require.main === module) try { main(process.argv.slice(2)); } catch (error) {
+if (require.main === module) main(process.argv.slice(2)).catch(error => {
   console.error(reportError(error).replace(/[\r\n]+/g, " "));
   process.exitCode = error instanceof UsageError || error instanceof UnknownServer ? 2 : 1;
-}
+});
 
 module.exports = { dataDirectory };

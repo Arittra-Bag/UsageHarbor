@@ -58,11 +58,46 @@ Usage stays on your computer unless you turn on phone view or local folder sync.
 
 ## Command line
 
-With Node 22.13 or later in the 22.x series, or Node 23.4 or later, run `node cli/usage-harbor.cjs daily` from the source checkout (or `--help` for usage). The commands are `daily`, `monthly`, `session`, `limits`, `digest` and `mcp`, which runs the [local MCP server](#local-mcp-server). `daily`, `monthly`, `session` and `limits` take `--json` for JSON, `--since YYYY-MM-DD` and `--until YYYY-MM-DD` for inclusive local dates, and `--tool <id>` to select a source. Token counts are known subtotals. Daily reports add `missingInput`, `missingCached` or `missingOutput` when records lack those counts. Monthly reports carry `missingInput` and `missingOutput` for the token total. Each marker counts affected records, and an absent marker means none are missing. Daily and monthly rows may also show positive known subtotals for `cacheWrite`, `cacheWrite1h` and `reasoning`. These components can be incomplete and are not extra tokens to add to input or output. An absent component does not establish zero, and partial one-hour and total cache-write subtotals can differ. Reports stop with an error if token sums exceed the safe integer range or cost totals are not finite. An unknown cost is null in JSON and blank in tables. The `unpriced` count and `partial` flag identify totals that omit unpriced calls. The app must have created its ledger first. Set `USAGE_HARBOR_DATA` to use another data folder.
+With Node 22.13 or later in the 22.x series, or Node 23.4 or later, run `node cli/usage-harbor.cjs daily` from the source checkout (or `--help` for usage). The commands are `daily`, `monthly`, `session`, `limits`, `digest` and `mcp`, which runs the [local MCP server](#local-mcp-server). The release checkout also supports [`serve`](#view-usage-on-a-server). `daily`, `monthly`, `session` and `limits` take `--json` for JSON, `--since YYYY-MM-DD` and `--until YYYY-MM-DD` for inclusive local dates, and `--tool <id>` to select a source. Token counts are known subtotals. Daily reports add `missingInput`, `missingCached` or `missingOutput` when records lack those counts. Monthly reports carry `missingInput` and `missingOutput` for the token total. Each marker counts affected records, and an absent marker means none are missing. Daily and monthly rows may also show positive known subtotals for `cacheWrite`, `cacheWrite1h` and `reasoning`. These components can be incomplete and are not extra tokens to add to input or output. An absent component does not establish zero, and partial one-hour and total cache-write subtotals can differ. Reports stop with an error if token sums exceed the safe integer range or cost totals are not finite. An unknown cost is null in JSON and blank in tables. The `unpriced` count and `partial` flag identify totals that omit unpriced calls. Reports read an existing ledger and use the desktop data folder by default. Set `USAGE_HARBOR_DATA` to point to another ledger folder, such as the one created by `serve`.
 
 Add `--server <label>` to filter a report to the exact server label in Settings. Use `--server local` for this computer, including folders currently added here. Filtered reports show how many calls they excluded because their label is missing from Settings. Filtered JSON returns an object with `rows` and `excluded` fields. The `excluded` field contains the call count and reason, even when the count is zero. Skipped session summaries are counted separately when present. For a named server, `limits --server <label>` reads saved Codex quota windows from its mirrored logs.
 
 Run `node cli/usage-harbor.cjs digest --week` to save a Markdown digest in the current folder. Add `--html` for HTML. To save in another folder, run the command there using the absolute path to `cli/usage-harbor.cjs`. The CLI refuses to overwrite an existing digest file. The Settings action uses the native save dialog. **Save a digest every Monday** in Settings saves the last completed week to a folder you choose. Token counts are known subtotals and may omit unreported counts. When servers are configured, **By server** breaks down the totals into local usage, configured servers, and **Removed or unknown** usage. Add `--server <label>` or `--server local` to `digest --week` to save a filtered digest.
+
+### View usage on a server
+
+On the server, use Node 22.13 or later in the 22.x series, or Node 23.4 or later. Run from a checkout of the release tag.
+
+```sh
+cd ~
+git clone --branch v2.4.0 --single-branch https://github.com/Arittra-Bag/UsageHarbor.git
+cd UsageHarbor
+node cli/usage-harbor.cjs serve
+```
+
+On your laptop, run `ssh -L 8765:127.0.0.1:8765 <host>`, replacing `<host>` with the SSH destination you normally use. Keep that session open, then open the full token link printed on the server. Use `--port` to change the port and follow the printed SSH command. Use the same port on both ends of `ssh -L` and open the printed `127.0.0.1` link as is. The server reads its local logs right away and waits 10 minutes between passes. Use `--every 30s`, `--every 10m` or `--every 1h` to change the wait.
+
+The page shows limits found in the logs, today's totals and this month's totals. Usage Harbor keeps the ledger in a separate `Usage Harbor Server` folder next to the desktop data folder. Set `USAGE_HARBOR_DATA` to use a dedicated folder of your choice. Press Ctrl+C to close the listener and finish any import in progress.
+
+To keep it running in tmux, start a session with `tmux new -s usage-harbor`, run the command from the checkout, and press Ctrl+B then D to detach. Use `tmux attach -t usage-harbor` to see the link again.
+
+On a systemd host, save this unit as `~/.config/systemd/user/usage-harbor.service`. Use the absolute path to your Node executable in `ExecStart` if it differs from `/usr/bin/node`.
+
+```ini
+[Unit]
+Description=Usage Harbor server view
+
+[Service]
+ExecStart=/usr/bin/node %h/UsageHarbor/cli/usage-harbor.cjs serve
+Restart=on-failure
+
+[Install]
+WantedBy=default.target
+```
+
+Run `systemctl --user daemon-reload` and `systemctl --user enable --now usage-harbor.service`. Read the token link with `journalctl --user -u usage-harbor.service -n 20`. Keep the link private. To keep the service running after logout, use `loginctl enable-linger "$USER"` if your host allows it.
+
+Use `--lan` to serve on the first available private IPv4 address instead of using the SSH tunnel. Anyone on that subnet with the link can see the page over unencrypted HTTP.
 
 ## What you get
 

@@ -10,6 +10,8 @@ Logs are opened read only. Usage Harbor never changes a tool's log or the data i
 
 The CLI and local MCP server use the same read-only access for Usage Harbor's ledger. Server filters and the weekly digest read the configured server and local folder labels from Usage Harbor's `settings.json` in the ledger folder. SQLite can leave `usage.sqlite-wal` and `usage.sqlite-shm` beside the ledger. The desktop app and report readers share them so readers can see commits the app has yet to copy into the main ledger file. SQLite can clean up the side files when a writer closes the ledger with no other connections open.
 
+The `serve` command uses the local tool logs and databases listed below and reads the bundled `desktop/prices.json`. It writes `usage.sqlite` and SQLite's temporary `usage.sqlite-wal` and `usage.sqlite-shm` files in its own `Usage Harbor Server` data folder, next to the desktop data folder. `USAGE_HARBOR_DATA` or `USAGE_HARBOR_HOME` can point it to a different folder. The command gets its usage and limit readings directly from the tool logs on that machine.
+
 In the table, `~` is your home folder. Three folders change by system:
 
 - `<config>` is `~/Library/Application Support` on macOS, `%APPDATA%` on Windows and `~/.config` (or `XDG_CONFIG_HOME`) on Linux.
@@ -159,6 +161,7 @@ Optional features can reach the network after you set them up.
 | Feature | Where it goes | What it sends | Setting |
 | --- | --- | --- | --- |
 | Phone view | No outbound request. Listens on one local network IPv4 address. | Limits and daily and monthly tool totals to clients holding the session link. | **Phone view on this network** in **Sources and settings**, off by default. |
+| Server view (`serve`) | No outbound request. Listens on `127.0.0.1` for use through your own SSH tunnel. With `--lan` it listens on one private IPv4 address and uses unencrypted HTTP. | Limits and daily and monthly tool totals to clients holding the token link. The link is printed and may be kept by the terminal or service journal. | Run `serve` from a release checkout. |
 | Relay | `api.openai.com` or `api.anthropic.com` | The calls your own tools send through it, with their own keys. It listens on 127.0.0.1 only and makes no request of its own. Nothing goes through it until you point a tool's base URL at it. | **Relay on** under Local relay in **Budgets** |
 | OpenAI report | `api.openai.com` | Your OpenAI Admin key, to read your organization's usage and cost for the last seven days. | **Match your OpenAI bill** in **Sources and settings**, or `OPENAI_ADMIN_KEY` |
 | Codex check | None from Usage Harbor. It starts your own `codex app-server` and talks to it over a local pipe. Codex may contact OpenAI with its own login to answer. | Nothing. Codex gets the app's environment without `OPENAI_ADMIN_KEY`. | **Codex check** in **Sources and settings**, off by default |
