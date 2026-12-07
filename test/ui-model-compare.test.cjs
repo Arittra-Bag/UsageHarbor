@@ -18,7 +18,7 @@ test("comparison displays coverage, missing prices and pagination boundaries", a
   const models = Array.from({ length: 51 }, (_, i) => ({ model: `model-${i}`, cost: i === 0 ? null : 1 }));
   const { get } = setup(async days => { assert.equal(days, 7); return { calls: 3, snapshots: 2, incomplete: 1, models }; });
   await get("comparison-run").listeners.click[0]();
-  const [coverage, search, scroll, pager] = get("comparison-results").children;
+  const [coverage, search, scroll, none, pager] = get("comparison-results").children;
   const [previous, label, next] = pager.children;
   assert.match(coverage.textContent, /3 eligible calls.*2 session snapshots excluded.*1 incomplete rows excluded/);
   const body = scroll.children[0].children[1];
@@ -40,6 +40,15 @@ test("comparison displays coverage, missing prices and pagination boundaries", a
   assert.equal(label.textContent, "Page 1 of 1");
   assert.equal(body.children.length, 11);
   assert.equal(body.children[0].children[0].textContent, "model-1");
+  assert.equal(next.disabled, true);
+  assert.equal(none.hidden, true);
+  search.value = "nothing like it";
+  search.listeners.input[0]();
+  assert.equal(body.children.length, 0);
+  assert.equal(scroll.children[0].hidden, true);
+  assert.equal(none.hidden, false);
+  assert.equal(none.textContent, "No model matches.");
+  assert.equal(label.textContent, "Page 1 of 1");
   assert.equal(next.disabled, true);
 });
 
@@ -121,7 +130,7 @@ test("comparison shows exclusions when no rows are eligible", async () => {
   assert.match(get("comparison-results").children[0].textContent, /0 eligible calls.*3 session snapshots excluded.*2 incomplete rows excluded/);
 });
 
-// The Suggestions card holds the picker, so its tests draw Suggestions. Each pin edit goes to main as one add or remove.
+// The Price comparison page holds the picker, so its tests draw the picker. Each pin edit goes to main as one add or remove.
 // Unless a test asks for the redraw, a failed state read stands in for it and the card keeps its first list.
 function pins(models, options = ["one", "two", "three"], providers, redraw = false) {
   const stub = page();
@@ -135,9 +144,9 @@ function pins(models, options = ["one", "two", "three"], providers, redraw = fal
     saved = value.remove ? saved.filter(model => model !== value.remove) : [...saved, value.add];
   };
   stub.harbor.state = async () => { if (!redraw) throw new Error("not drawn here"); return { settings: settings() }; };
-  vm.runInNewContext(APP + "\n;globalThis.app.renderSuggestions = renderSuggestions;", stub.window, { filename: "app.js" });
+  vm.runInNewContext(APP + "\n;globalThis.app.renderCompareModels = () => renderCompareModels(state.settings ?? {});", stub.window, { filename: "app.js" });
   stub.window.app.state = { settings: settings() };
-  stub.window.app.renderSuggestions();
+  stub.window.app.renderCompareModels();
   let focused = null;
   stub.get("compare-model-picker").focus = () => { focused = "picker"; };
   stub.document.querySelector = selector => {
@@ -149,15 +158,39 @@ function pins(models, options = ["one", "two", "three"], providers, redraw = fal
   return { stub, sent, focused: () => focused, compared: () => compared };
 }
 
-test("the comparison card in Suggestions holds the model picker and Settings has none", () => {
+test("Price comparison has its own nav link below Suggestions and holds the whole card", () => {
   const html = readFileSync(join(__dirname, "../desktop/index.html"), "utf8");
   const view = name => html.slice(html.indexOf(`<section id="view-${name}"`), html.indexOf("<!--", html.indexOf(`<section id="view-${name}"`)));
+  assert.deepEqual([...html.matchAll(/data-view="(\w+)"/g)].map(match => match[1]), ["overview", "activity", "suggestions", "compare", "budgets", "settings"]);
+  assert.match(html, /<li><a href="#compare" data-view="compare"><svg width="18" height="18" [^>]*aria-hidden="true">.*<\/svg>Price comparison<\/a><\/li>/);
+  assert.match(APP, /const VIEWS = \[[^\]]*"suggestions", "compare"/);
   assert.doesNotMatch(html, /compare-settings-title|compare-model-default/);
-  assert.doesNotMatch(view("settings"), /compare-model|Model price comparison/);
-  const suggestions = view("suggestions");
-  for (const id of ["comparison-range", "compare-model-picker"]) assert.match(suggestions, new RegExp(`<span class="select"><select id="${id}">`));
-  assert.match(suggestions, /<button id="compare-model-add" type="button" class="btn small">Add<\/button>/);
-  assert.match(suggestions, /id="compare-model-count"/);
+  for (const name of ["settings", "suggestions"]) assert.doesNotMatch(view(name), /compare-model|comparison-|Model price comparison/);
+  const compare = view("compare");
+  assert.match(compare, /<h1 id="compare-title">Price comparison<\/h1>/);
+  assert.match(compare, /<section class="card">/, "only the page section carries the name");
+  assert.doesNotMatch(compare, /<h2|comparison-title/);
+  for (const id of ["comparison-range", "compare-model-picker"]) assert.match(compare, new RegExp(`<span class="select"><select id="${id}">`));
+  assert.match(compare, /<button id="comparison-run" type="button" class="btn">Compare prices<\/button>/);
+  assert.match(compare, /<button id="compare-model-add" type="button" class="btn small">Add<\/button>/);
+  assert.match(compare, /id="compare-model-count"/);
+  assert.match(compare, /id="compare-model-pins"/);
+  assert.match(compare, /id="comparison-results"/);
+});
+
+test("the Price comparison link shows its view and marks itself current", () => {
+  const stub = page();
+  stub.window.location.hash = "#compare";
+  vm.runInNewContext(APP + "\n;globalThis.app.route = route;", stub.window, { filename: "app.js" });
+  const links = ["suggestions", "compare"].map(view => {
+    const link = { dataset: { view }, current: null, setAttribute(name, value) { if (name === "aria-current") link.current = value; }, removeAttribute() { link.current = null; } };
+    return link;
+  });
+  stub.document.querySelectorAll = selector => selector === ".links a" ? links : [];
+  stub.window.app.route(false);
+  assert.deepEqual(links.map(link => link.current), [null, "page"]);
+  assert.equal(stub.get("view-compare").hidden, false);
+  for (const name of ["overview", "activity", "suggestions", "budgets", "settings"]) assert.equal(stub.get("view-" + name).hidden, true);
 });
 
 test("added models show as rows with a Remove button and a count", () => {
@@ -227,7 +260,7 @@ test("Add is disabled once 10 models are added", () => {
   const draw = models => {
     const { stub } = pins(models, [...ten, "spare"]);
     stub.get("compare-model-picker").value = "spare";
-    stub.window.app.renderSuggestions();
+    stub.window.app.renderCompareModels();
     return stub;
   };
   const full = draw(ten);
@@ -251,4 +284,13 @@ test("every provider in the price list has a plain name", () => {
   const names = vm.runInNewContext(js.match(/const PROVIDER_NAMES = \{[\s\S]*?\n\};/)[0] + "\nPROVIDER_NAMES");
   const missing = [...new Set(Object.values(models).map(model => model.provider))].filter(id => !names[id]);
   assert.deepEqual(missing, []);
+});
+
+test("comparison rows mark added models only", async () => {
+  const { window, get } = setup(async () => ({ calls: 1, snapshots: 0, incomplete: 0, models: [{ model: "used", cost: 1 }, { model: "added", cost: 2 }] }));
+  window.app.state = { settings: { compareModels: ["added"] } };
+  await get("comparison-run").listeners.click[0]();
+  const body = get("comparison-results").children[2].children[0].children[1];
+  const chips = body.children.map(row => row.children[0].children.filter(chip => typeof chip === "object").map(chip => chip.textContent));
+  assert.deepEqual(chips, [[], ["Added"]]);
 });
