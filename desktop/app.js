@@ -2464,7 +2464,8 @@ function renderServers() {
     }
     body.append(title, line);
     if (server.error) body.append(el("p", "error", server.error));
-    else if (server.empty) body.append(el("p", null, "No usage logs found on this server yet."));
+    else if (server.empty && !server.note) body.append(el("p", null, "No usage logs found on this server yet."));
+    if (server.note) body.append(el("p", null, server.note));
     if (server.steps) {
       const list = el("ol", "steps");
       list.append(...stepItems(server.steps, "server-step-" + server.id));

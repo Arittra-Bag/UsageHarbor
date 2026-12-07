@@ -881,6 +881,25 @@ test("the server wiring", async t => {
     assert.equal((await call("state", 30)).servers.find(server => server.host === "bad").error, "The server did not answer.");
   });
 
+  await t.test("a partial copy explains the skipped files and retries from the previous sync", async () => {
+    const id = realRemote.hostId("box");
+    const previous = saved("box").syncedAt;
+    const first = call("sync-server", id);
+    await settle();
+    syncs.at(-1).resolve({ files: 0, oversized: 1, torn: 1 });
+    await first;
+    const row = (await call("state", 30)).servers.find(server => server.host === "box");
+    assert.equal(row.error, null);
+    assert.match(row.note, /200 MB.*next sync will retry/);
+    assert.equal(saved("box").syncedAt, previous);
+    const next = call("sync-server", id);
+    await settle();
+    assert.equal(syncs.at(-1).given.since, previous);
+    syncs.at(-1).resolve({ files: 0, oversized: 0, torn: 0 });
+    await next;
+    assert.equal((await call("state", 30)).servers.find(server => server.host === "box").note, null);
+  });
+
   const key = join(root, "keys", "id_test");
   put(key, "not a real key");
   // The key as one shell word, by the quoting rule in remote.cjs, so a temp path with a space still matches.
