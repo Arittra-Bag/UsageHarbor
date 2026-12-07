@@ -1582,6 +1582,7 @@ async function runComparison() {
       const previous = el("button", "btn small", "Previous");
       const next = el("button", "btn small", "Next");
       const pageLabel = el("span", "note");
+      const none = el("p", "note", "No model matches.");
       const showPage = () => {
         body.replaceChildren();
         const models = data.models.filter(item => item.model.toLowerCase().includes(search.value.toLowerCase()));
@@ -1592,6 +1593,8 @@ async function runComparison() {
           row.append(name, el("td", "num", item.cost == null ? "No price" : money(item.cost)));
           body.append(row);
         }
+        none.hidden = models.length > 0;
+        table.hidden = !models.length;
         previous.disabled = page === 0;
         next.disabled = (page + 1) * 50 >= models.length;
         pageLabel.textContent = `Page ${page + 1} of ${Math.max(1, Math.ceil(models.length / 50))}`;
@@ -1605,7 +1608,7 @@ async function runComparison() {
       scroll.append(table);
       const pager = el("div", "actions");
       pager.append(previous, pageLabel, next);
-      results.replaceChildren(el("p", "note", coverage), search, scroll, pager);
+      results.replaceChildren(el("p", "note", coverage), search, scroll, none, pager);
     }
   } catch (error) {
     if (run === comparisonRun) {

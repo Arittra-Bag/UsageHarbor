@@ -3,7 +3,7 @@ const { test } = require("node:test");
 const assert = require("node:assert/strict");
 const { comparisonForUi } = require("../desktop/model-compare.cjs");
 
-test("comparison lists only used and pinned priced models in cost order, not the rest of their provider", async () => {
+test("comparison lists used and pinned models in cost order, an unpriced used model last, not the rest of their provider", async () => {
   const catalog = { models: {
     expensive: { provider: "first", mode: "chat", input: 5, output: 5 },
     embedding: { provider: "first", mode: "embedding", input: 1, output: 1 },
@@ -14,11 +14,11 @@ test("comparison lists only used and pinned priced models in cost order, not the
     image: { provider: "first", mode: "image", input: 1, output: 1 },
     cheap: { provider: "first", mode: "chat", input: 1, output: 1 },
   } };
-  const ledger = { comparisonRows: async () => [{ model: "cheap", input: 1000000, output: 0, cached: 0, cacheWrite: 0 }], prices: () => [] };
+  const ledger = { comparisonRows: async () => ["cheap", "mystery"].map(model => ({ model, input: 1000000, output: 0, cached: 0, cacheWrite: 0 })), prices: () => [] };
   const result = await comparisonForUi(7, ledger, catalog, Date.parse("2026-01-08T00:00:00Z"), ["pinned"]);
-  assert.deepEqual(result.models, [{ model: "cheap", cost: 1 }, { model: "pinned", cost: 4 }]);
+  assert.deepEqual(result.models, [{ model: "cheap", cost: 2 }, { model: "pinned", cost: 8 }, { model: "mystery", cost: null }]);
   for (const model of ["expensive", "free", "other", "missing"]) assert.ok(!result.models.some(item => item.model === model), `${model} was neither used nor added`);
-  assert.equal(result.calls, 1);
+  assert.equal(result.calls, 2);
 });
 
 test("used aliases keep their own name and excluded rows still count as used, without losing tier pricing", async () => {

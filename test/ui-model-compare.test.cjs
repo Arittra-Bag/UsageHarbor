@@ -18,7 +18,7 @@ test("comparison displays coverage, missing prices and pagination boundaries", a
   const models = Array.from({ length: 51 }, (_, i) => ({ model: `model-${i}`, cost: i === 0 ? null : 1 }));
   const { get } = setup(async days => { assert.equal(days, 7); return { calls: 3, snapshots: 2, incomplete: 1, models }; });
   await get("comparison-run").listeners.click[0]();
-  const [coverage, search, scroll, pager] = get("comparison-results").children;
+  const [coverage, search, scroll, none, pager] = get("comparison-results").children;
   const [previous, label, next] = pager.children;
   assert.match(coverage.textContent, /3 eligible calls.*2 session snapshots excluded.*1 incomplete rows excluded/);
   const body = scroll.children[0].children[1];
@@ -40,6 +40,15 @@ test("comparison displays coverage, missing prices and pagination boundaries", a
   assert.equal(label.textContent, "Page 1 of 1");
   assert.equal(body.children.length, 11);
   assert.equal(body.children[0].children[0].textContent, "model-1");
+  assert.equal(next.disabled, true);
+  assert.equal(none.hidden, true);
+  search.value = "nothing like it";
+  search.listeners.input[0]();
+  assert.equal(body.children.length, 0);
+  assert.equal(scroll.children[0].hidden, true);
+  assert.equal(none.hidden, false);
+  assert.equal(none.textContent, "No model matches.");
+  assert.equal(label.textContent, "Page 1 of 1");
   assert.equal(next.disabled, true);
 });
 
@@ -159,6 +168,8 @@ test("Price comparison has its own nav link below Suggestions and holds the whol
   for (const name of ["settings", "suggestions"]) assert.doesNotMatch(view(name), /compare-model|comparison-|Model price comparison/);
   const compare = view("compare");
   assert.match(compare, /<h1 id="compare-title">Price comparison<\/h1>/);
+  assert.match(compare, /<section class="card" aria-labelledby="compare-title">/);
+  assert.doesNotMatch(compare, /<h2|comparison-title/);
   for (const id of ["comparison-range", "compare-model-picker"]) assert.match(compare, new RegExp(`<span class="select"><select id="${id}">`));
   assert.match(compare, /<button id="comparison-run" type="button" class="btn">Compare prices<\/button>/);
   assert.match(compare, /<button id="compare-model-add" type="button" class="btn small">Add<\/button>/);
