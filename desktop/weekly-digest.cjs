@@ -3,6 +3,7 @@ const { closeSync, fsyncSync, ftruncateSync, openSync, readFileSync, writeFileSy
 const { extname, join } = require("node:path");
 const query = require("./query.cjs");
 const exporter = require("./export.cjs");
+const { readReportAccounts } = require("./server-report.cjs");
 
 function saveWeeklyDigest(directory, settings, now = new Date()) {
   if (settings.digestAuto !== true || typeof settings.digestFolder !== "string" || !settings.digestFolder) return false;
@@ -15,7 +16,7 @@ function saveWeeklyDigest(directory, settings, now = new Date()) {
   if (saved?.folder === folder && saved?.week === name) return true;
   const db = query.open(directory);
   try {
-    const text = exporter.finalizeWeeklyDigest(exporter.weeklyDigest(db, { now }));
+    const text = exporter.finalizeWeeklyDigest(exporter.weeklyDigest(db, { now, accounts: readReportAccounts(directory) }));
     const ext = extname(name), stem = name.slice(0, name.length - ext.length);
     for (let n = 1; n <= 100; n++) {
       const file = n === 1 ? name : `${stem} (${n})${ext}`;

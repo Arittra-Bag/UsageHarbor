@@ -15,6 +15,7 @@
     "cli/mcp.cjs",
     "cli/report-output.cjs",
     "desktop/query.cjs",
+    "desktop/server-report.cjs",
     "desktop/export.cjs",
     "desktop/money.cjs",
     "desktop/ledger.cjs",

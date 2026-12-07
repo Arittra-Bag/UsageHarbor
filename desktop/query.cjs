@@ -1,6 +1,7 @@
 "use strict";
 const { existsSync } = require("node:fs");
 const { join, posix, win32 } = require("node:path");
+const { serverClause, countExclusion, includeAccount } = require("./server-report.cjs");
 
 class LedgerMissing extends Error {
   constructor() { super("Ledger not found."); this.name = "LedgerMissing"; }
@@ -43,19 +44,48 @@ function validateRow(row) {
   }
   if (row.cost !== null && !Number.isFinite(row.cost)) throw new Error("Cost is not finite.");
 }
-function* selected(db, { since, until, tool } = {}) {
+function callsQuery(db, { since, until, tool }, columns, { sql, values }) {
   const from = since ? new Date(Date.parse(since) - 86400000).toISOString() : null;
   const to = until && until < "9999-12-30" ? new Date(Date.parse(until) + 2 * 86400000).toISOString() : null;
-  const rows = db.prepare("SELECT at, source, model, project, session, input, cached, cache_write, cache_write_1h, output, reasoning, cost FROM calls WHERE (input IS NOT NULL OR output IS NOT NULL OR cost IS NOT NULL OR cached > 0 OR cache_write > 0 OR cache_write_1h > 0 OR reasoning > 0) AND (? IS NULL OR source = ?) AND (? IS NULL OR at >= ?) AND (? IS NULL OR at < ?)")
-    .iterate(tool ?? null, tool ?? null, from, from, to, to);
-  for (const row of rows) {
-    const day = localDay(row.at);
-    // Five-digit local years sort before four-digit years as strings.
-    const afterMaxYear = /^\d{5,}-/.test(day);
-    if ((!since || afterMaxYear || day >= since) && (!until || (!afterMaxYear && day <= until))) {
+  const statement = db.prepare(`SELECT ${columns} FROM calls
+    WHERE (input IS NOT NULL OR output IS NOT NULL OR cost IS NOT NULL OR cached > 0 OR cache_write > 0 OR cache_write_1h > 0 OR reasoning > 0)
+    AND (? IS NULL OR source = ?) AND (? IS NULL OR at >= ?) AND (? IS NULL OR at < ?)${sql}`);
+  return { statement, bindings: [tool ?? null, tool ?? null, from, from, to, to, ...values] };
+}
+
+function withinLocalDays(at, since, until) {
+  const day = localDay(at);
+  // Five-digit local years sort before four-digit years as strings.
+  const afterMaxYear = /^\d{5,}-/.test(day);
+  return (!since || afterMaxYear || day >= since) && (!until || (!afterMaxYear && day <= until));
+}
+
+function* selected(db, options) {
+  const { since, until, server, onCall } = options;
+  const columns = `at, source, model, project, session, input, cached, cache_write, cache_write_1h, output, reasoning, cost${server ? ", account, granularity" : onCall ? ", account" : ""}`;
+  const { statement, bindings } = callsQuery(db, options, columns, serverClause(server));
+  for (const row of statement.iterate(...bindings)) {
+    if (withinLocalDays(row.at, since, until) && includeAccount(server, row.account, row.granularity)) {
       validateRow(row);
       yield row;
     }
+  }
+}
+
+function countLimitExclusions(db, options) {
+  const { server } = options;
+  const clause = serverClause(server, { unknownOnly: true });
+  if (!options.since && !options.until) {
+    const columns = "count(*) FILTER (WHERE granularity IS NOT 'session') AS count, count(*) FILTER (WHERE granularity = 'session') AS sessionSummaries";
+    const { statement, bindings } = callsQuery(db, options, columns, clause);
+    const { count, sessionSummaries } = statement.get(...bindings);
+    server.excluded.count = count;
+    if (sessionSummaries) server.excluded.sessionSummaries = sessionSummaries;
+    return;
+  }
+  const { statement, bindings } = callsQuery(db, options, "at, granularity", clause);
+  for (const row of statement.iterate(...bindings)) {
+    if (withinLocalDays(row.at, options.since, options.until)) countExclusion(server.excluded, row.granularity);
   }
 }
 
@@ -85,6 +115,7 @@ function daily(db, options = {}) {
     }
     addCost(item, row.cost);
     result.set(key, item);
+    options.onCall?.(row, key);
   }
   return [...result.values()].sort((a, b) => a.day.localeCompare(b.day) || a.tool.localeCompare(b.tool) || (a.model ?? "").localeCompare(b.model ?? ""));
 }
@@ -128,8 +159,17 @@ function limitRow(provider, account, reading, window, now) {
     ...(reading.unverified ? { unverified: true } : {}),
   };
 }
-function limits(db, { now = new Date() } = {}) {
-  const values = require("./ledger.cjs").openLedger(null, { database: db }).limits(now);
+function limits(db, options = {}) {
+  const { now = new Date(), server, within } = options;
+  if (server) countLimitExclusions(db, options);
+  const ledger = require("./ledger.cjs").openLedger(null, { database: db });
+  if (server?.id) {
+    const values = ledger.serverLimits([{ id: server.id, label: server.label }], now);
+    return Object.entries(values).flatMap(([provider, readings]) => readings.flatMap(reading =>
+      reading.windows.map(window => limitRow(provider, server.label, reading, window, now))))
+      .filter(row => !within || within(row));
+  }
+  const values = ledger.limits(now);
   const seats = db.prepare("SELECT seat, source, label, account FROM seats").all();
   const rows = [];
   for (const [provider, value] of Object.entries(values)) {
@@ -138,8 +178,12 @@ function limits(db, { now = new Date() } = {}) {
     if (value.kind === "estimate") readings.unshift({ seat: null, windows: value.windows, origin: null, observedAt: null, kind: value.kind, cost: value.cost, calls: value.calls });
     for (const reading of readings) {
       const seat = seats.find(item => item.seat === reading.seat && item.source === provider);
+      if (server && !server.selected.has(seat?.account ?? null)) continue;
       const account = seat?.label ?? seat?.account ?? (reading.seat ? reading.seat.slice(0, 8) : "Default");
-      for (const window of reading.windows) rows.push(limitRow(provider, account, reading, window, now));
+      for (const window of reading.windows) {
+        const row = limitRow(provider, account, reading, window, now);
+        if (!within || within(row)) rows.push(row);
+      }
     }
   }
   return rows;
