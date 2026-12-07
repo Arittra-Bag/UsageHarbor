@@ -69,12 +69,14 @@ function status(options) {
   let config = null;
   let unreadable = null;
   try { config = readWarningFile(p.config, 16384); } catch (error) { unreadable = error.message; }
+  // Hooks without a usable config cannot warn, so they are reported for repair, and Turn off still removes them.
+  if (hooked && !unreadable) try { validateInstalledConfig(config); } catch { unreadable = "The saved warning is missing or damaged, so it cannot warn. Turn it off to clean it up, then turn it on again."; }
   // The hook runs the app from the paths saved at install. Once they stop resolving, it fails quietly, so it is not on.
   const moved = hooked && [config?.executable, config?.script].some(file => typeof file === "string" && !fs.existsSync(file));
   const installed = hooked && !moved;
   const cleanupPending = !installed && [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.launcher, p.backup, kept(config)].some(file => file && fs.existsSync(file));
-  return { installed, cleanupPending, moved, amount: config?.amount ?? null,
-    error: moved ? "Usage Harbor moved or was updated since this warning was turned on, so its hook cannot run. Turn it on again to repair it." : unreadable };
+  return { installed, cleanupPending, moved, amount: unreadable ? null : config?.amount ?? null,
+    error: unreadable ?? (moved ? "Usage Harbor moved or was updated since this warning was turned on, so its hook cannot run. Turn it on again to repair it." : null) };
 }
 function snapshotFiles(files) {
   return files.map(file => {

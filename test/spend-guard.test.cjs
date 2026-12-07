@@ -115,6 +115,25 @@ test("settings and warning file problems say what to do", posix, t => {
   fs.writeFileSync(config, "x".repeat(20000));
   assert.match(guard.status(f).error, /damaged. Turn the warning off/);
 });
+for (const kind of ["deleted", "an array"]) {
+  test(`hooks with a ${kind} config are reported for repair and turn off cleanly`, t => {
+    const f = fixture(t);
+    const settings = path.join(f.claudeDir, "settings.json");
+    fs.writeFileSync(settings, "{}");
+    guard.install(f);
+    const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+    if (kind === "deleted") fs.rmSync(config);
+    else fs.writeFileSync(config, "[]");
+    const broken = guard.status(f);
+    assert.equal(broken.installed, true);
+    assert.equal(broken.amount, null);
+    assert.match(broken.error, /missing or damaged.+Turn it off/);
+    const off = guard.uninstall(f);
+    assert.equal(off.installed, false);
+    assert.equal(off.error, null);
+    assert.deepEqual(JSON.parse(fs.readFileSync(settings)), {});
+  });
+}
 test("an older reading cannot replace a newer reading", t => {
   const f = fixture(t);
   guard.install(f);
@@ -971,7 +990,7 @@ test("refresh reports a refused repair and changes nothing when the saved warnin
   delete state.wrote;
   fs.writeFileSync(config, JSON.stringify(state));
   const settings = fs.readFileSync(path.join(f.claudeDir, "settings.json"), "utf8");
-  assert.throws(() => guard.refresh(f), /config/i);
+  assert.match(guard.refresh(f).error, /missing or damaged/);
   assert.equal(fs.readFileSync(path.join(f.claudeDir, "settings.json"), "utf8"), settings);
 });
 
