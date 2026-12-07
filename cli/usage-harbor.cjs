@@ -74,6 +74,7 @@ function main(args) {
   const db = openReport(dataDirectory());
   try {
     let rows = commands[command](db, options);
+    if (command === "monthly") rows.sort((a, b) => a.month.localeCompare(b.month) || a.tool.localeCompare(b.tool));
     if (command === "limits") rows = rows.filter(row => (!options.tool || LIMIT_SOURCES[row.provider] === options.tool) && (!options.since || localDay(row.readAt ?? row.end) >= options.since) && (!options.until || localDay(row.readAt ?? row.start) <= options.until));
     if (seen.has("--json")) console.log(JSON.stringify(rows));
     else if (rows.length) {

@@ -10,7 +10,7 @@ The CLI serves both people reading tables and integrations consuming JSON. Repor
 
 ## Decision
 
-Show a short limits table with the provider, account, window, usage and reset time. Preserve every field in `limits --json`. Sort monthly rows by month and tool in both formats.
+Show a short limits table with the provider, account, window, usage and reset time. Preserve every field in `limits --json`. Sort CLI monthly rows by month and tool in both formats.
 
 Use exit code 2 for invalid commands and flags. Operational failures use exit code 1, with plain messages for damaged or unreadable SQLite data and an existing weekly digest. Hide only the SQLite experimental warning during CLI and MCP report opens.
 

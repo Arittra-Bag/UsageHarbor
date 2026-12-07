@@ -7,6 +7,8 @@ const { tmpdir } = require("node:os");
 const { dirname, join } = require("node:path");
 const { weeklyDigestFilename } = require("../desktop/export.cjs");
 const { openLedger } = require("../desktop/ledger.cjs");
+const { pageData } = require("../desktop/phone.cjs");
+const query = require("../desktop/query.cjs");
 
 const root = join(__dirname, "..");
 const cli = join(root, "cli/usage-harbor.cjs");
@@ -136,7 +138,7 @@ test("CLI keeps limits JSON fields and prints a short human-readable table", t =
   assert.equal(records[0].account, "default");
 });
 
-test("CLI monthly sorts by month and tool in JSON and text", t => {
+test("CLI monthly sorts by month and tool while Phone view keeps its order", t => {
   const dir = scratch(t);
   const ledger = openLedger(ledgerFile(dir));
   ledger.insert([
@@ -153,6 +155,12 @@ test("CLI monthly sorts by month and tool in JSON and text", t => {
   const plain = run(dir, ["monthly"]);
   assert.equal(plain.status, 0, plain.stderr);
   assert.deepEqual(plain.stdout.trimEnd().split("\n").slice(1).map(row => row.split(/ {2,}/).slice(0, 2)), expected);
+
+  const db = query.open(dir);
+  try {
+    const phone = pageData(db, new Date(2026, 0, 15, 12));
+    assert.deepEqual(phone.monthly.map(({ tool }) => tool), ["Codex", "Claude Code"]);
+  } finally { db.close(); }
 });
 
 test("CLI usage errors exit 2 and internal TypeErrors exit 1", t => {
