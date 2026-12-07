@@ -39,6 +39,9 @@ const withoutOurs = entries => entries.flatMap(item => {
   const kept = item.hooks.filter(h => !(h?.type === "command" && marked(h.command)));
   return kept.length ? [{ ...item, hooks: kept }] : [];
 });
+// Folders that link to one settings file share one config, so the backup the first of them made is named there.
+// It is only ever deleted, and only under its own file name. Undo restores from this folder's own backup path.
+const kept = config => typeof config?.backup === "string" && path.isAbsolute(config.backup) && path.basename(config.backup) === `settings.json.${MARKER}-backup` ? config.backup : null;
 function paths({ claudeDir, dataDir }) {
   const settings = path.join(claudeDir, "settings.json");
   const dir = path.join(dataDir, "spend-warning");
@@ -55,7 +58,7 @@ function status(options) {
   // The hook runs the app from the paths saved at install. Once they stop resolving, it fails quietly, so it is not on.
   const moved = hooked && [config?.executable, config?.script].some(file => typeof file === "string" && !fs.existsSync(file));
   const installed = hooked && !moved;
-  const cleanupPending = !installed && [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.launcher, p.backup].some(file => fs.existsSync(file));
+  const cleanupPending = !installed && [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.launcher, p.backup, kept(config)].some(file => file && fs.existsSync(file));
   return { installed, cleanupPending, amount: config?.amount ?? null,
     error: moved ? "Usage Harbor moved or was updated since this warning was turned on, so its hook cannot run. Turn it on again to repair it." : null };
 }
@@ -149,7 +152,7 @@ function install(options) {
   const existing = current.some(ours) || failures.some(ours);
   const previous = read(p.config);
   const resuming = existing && previous && /^[a-f0-9]{32}$/.test(previous.generation ?? "");
-  const state = resuming ? previous : { created: text === null, generation: randomUUID().replaceAll("-", "") };
+  const state = resuming ? previous : { created: text === null, generation: randomUUID().replaceAll("-", ""), backup: p.backup };
   try {
     if (!resuming && text !== null) bridge.writeAtomic(p.backup, Buffer.from(text), 0o600);
     const command = writeLaunchers(p, executable, script, platform);
@@ -223,6 +226,7 @@ function uninstall(options) {
   fs.rmSync(`${p.capture}.ps1`, { force: true });
   fs.rmSync(p.launcher, { force: true });
   fs.rmSync(p.backup, { force: true });
+  if (kept(config)) fs.rmSync(kept(config), { force: true });
   return status(options);
 }
 function record(dataDir, reading) {

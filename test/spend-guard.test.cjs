@@ -624,3 +624,23 @@ test("a warning whose app paths stopped resolving is reported off and turning it
   fs.rmSync(second.executable);
   assert.equal(guard.uninstall(second).cleanupPending, false);
 });
+
+test("turning the warning off from a linked folder removes the backup the first folder made", t => {
+  const f = fixture(t);
+  const linked = { ...f, claudeDir: path.join(f.root, "linked config") };
+  const file = path.join(f.claudeDir, "settings.json");
+  const original = '{ "model": "sample", "env": { "KEY": "secret" } }';
+  fs.mkdirSync(linked.claudeDir);
+  fs.writeFileSync(file, original);
+  fs.symlinkSync(file, path.join(linked.claudeDir, "settings.json"));
+  assert.equal(guard.folderKey(f.claudeDir), guard.folderKey(linked.claudeDir));
+  guard.install(f);
+  guard.install(linked);
+  const backup = file + ".usage-harbor-spend-warning-backup";
+  assert.equal(fs.existsSync(backup), true);
+  guard.uninstall(linked);
+  assert.equal(fs.existsSync(backup), false);
+  assert.equal(guard.status(f).cleanupPending, false);
+  assert.equal(guard.status(linked).cleanupPending, false);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), JSON.parse(original));
+});
