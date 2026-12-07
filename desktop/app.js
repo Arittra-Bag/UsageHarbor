@@ -2442,8 +2442,14 @@ function stepItems(steps, id) {
 // takes keyboard focus off its buttons. The time since the last sync counts up in place on the 30 s tick.
 let serversKey = null;
 function renderServers() {
+  const pace = state.settings?.serverSyncEvery ?? "auto";
   const rows = (state.servers ?? []).map(server => ({ ...server,
+    auto: pace === "auto" && server.autoSyncMinutes,
     chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.empty ? "Connected" : server.lastAt ? "Synced" : "Waiting" }));
+  const minutes = new Set(rows.map(server => server.autoSyncMinutes));
+  const auto = minutes.size === 1 && minutes.values().next().value;
+  get("server-sync-auto").textContent = auto ? `Auto (now: every ${auto} minutes)` : "Auto (5 or 30 minutes)";
+  get("server-sync-every").value = pace;
   const key = JSON.stringify(rows);
   if (key === serversKey) return;
   serversKey = key;
@@ -2463,6 +2469,7 @@ function renderServers() {
       line.append("Last sync ", time, ` · ${plural(server.files, "file", "files")} copied · ${plural(server.calls, "call", "calls")} in this range`);
     }
     body.append(title, line);
+    if (server.auto) body.append(el("p", "note", `Auto (now: every ${server.auto} minutes)`));
     if (server.error) body.append(el("p", "error", server.error));
     else if (server.empty) body.append(el("p", null, "No usage logs found on this server yet."));
     if (server.steps) {
@@ -3074,6 +3081,7 @@ get("switch-copy").addEventListener("click", async event => {
 });
 get("codex-check").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheck", event.target.checked),
   event.target.checked ? "The Codex check is on." : "The Codex check is off."));
+get("server-sync-every").addEventListener("change", event => void act(null, () => harbor.setSetting("serverSyncEvery", event.target.value)));
 get("codex-check-every").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheckEvery", event.target.value)));
 get("codex-check-now").addEventListener("click", event => void act(event.currentTarget, async () => {
   const check = await harbor.checkCodexNow();
