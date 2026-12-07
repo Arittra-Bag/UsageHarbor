@@ -40,6 +40,28 @@ test("Windows launcher exits before starting the app when the literal folder has
   assert.ok(launcher.indexOf(gate) < launcher.indexOf("$env:ELECTRON_RUN_AS_NODE"));
 });
 
+test("native PowerShell starts the app once only when a notice is pending", { skip: process.platform !== "win32" && "native PowerShell" }, t => {
+  const options = { ...fixture(t), platform: "win32" };
+  const marker = path.join(options.root, "invocations.txt");
+  options.script = path.join(options.root, "mark-invocation.cjs");
+  fs.writeFileSync(options.script, `require("node:fs").appendFileSync(${JSON.stringify(marker)}, "invoked\\n");\n`);
+  const { dir, id, record } = install(options);
+  const launcher = path.join(dir, `usage-harbor-spend-warning-${id}.ps1`);
+  const run = () => {
+    const result = spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", launcher], {
+      input: '{"session_id":"sample"}', encoding: "utf8", timeout: 10000,
+      env: { ...process.env, HOME: options.root, USERPROFILE: options.root },
+    });
+    assert.ifError(result.error);
+    assert.equal(result.status, 0, result.stderr);
+  };
+  run();
+  assert.equal(fs.existsSync(marker), false);
+  record("sample");
+  run();
+  assert.equal(fs.readFileSync(marker, "utf8"), "invoked\n");
+});
+
 test("cleanup retires only matching warning sets when config is damaged and hooks are gone", t => {
   const options = fixture(t);
   const first = install(options);
