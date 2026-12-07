@@ -482,9 +482,17 @@ async function copyServer(id) {
   const started = Date.now();
   const dir = join(remoteDir(), id);
   // A mirror that is gone is filled again from the start.
-  const change = await remote.sync({ host: server.host, key: server.key, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal }).then(result => {
+  const change = await remote.sync({
+    host: server.host, key: server.key, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal,
+    publish: async install => {
+      // The worker must see either the previous database and its sidecars or their complete replacement.
+      while (importRun) await importRun;
+      install();
+    },
+  }).then(result => {
     // A server with no tool logs yet is connected, not broken. Its row says so in a neutral chip.
-    return { syncedAt: started, files: result.files, error: null, empty: !remote.extraRoots(remoteDir(), [server]).length };
+    return { ...(result.torn ? {} : { syncedAt: started }), files: result.files, error: null, note: remote.skipNote(result),
+      empty: !remote.extraRoots(remoteDir(), [server]).length };
   }, error => ({ error: error.message }));
   // Removed while it ran: what the run wrote after the removal goes too.
   if (!serverForSync(id)) return remote.removeMirror(remoteDir(), id);
@@ -1033,7 +1041,7 @@ function serversView(since, until) {
   const totals = settings.servers.length ? ledger.accountTotals(since, until) : [];
   return settings.servers.map(server => {
     const total = totals.find(row => row.account === remote.labelOf(server));
-    return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null, empty: server.empty === true,
+    return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null, note: server.note ?? null, empty: server.empty === true,
       steps: server.error ? remote.steps(server.error, { host: server.host, key: server.key, row: true }) : null,
       files: server.files ?? 0, syncing: serverSync.has(server.id), autoSyncMinutes: autoSyncMinutes(server), cost: total?.cost ?? 0, calls: total?.calls ?? 0 };
   });
@@ -1273,7 +1281,10 @@ async function initialize() {
   // A quit during a sync of a removed server leaves its mirror behind, so mirrors no saved server owns are deleted.
   try {
     for (const name of readdirSync(remoteDir())) {
-      if (!settings.servers.some(server => server.id === name)) try { remote.removeMirror(remoteDir(), name); } catch { /* Kept, and never read. */ }
+      try {
+        if (settings.servers.some(server => server.id === name)) remote.recover(join(remoteDir(), name));
+        else remote.removeMirror(remoteDir(), name);
+      } catch { /* Kept, and never read until recovery succeeds. */ }
     }
   } catch { /* No server was ever added. */ }
   // Settings from 1.0.5 have no first-run time, so the week before the survey prompt starts at the upgrade.

@@ -8,10 +8,11 @@ const fsp = require('node:fs/promises');
 const path = require('node:path');
 const { spawn } = require('node:child_process');
 const { createHash } = require('node:crypto');
+const mirrors = require('./remote-mirrors.cjs');
 
 // The only folders asked for, relative to the server's home, taken from each importer's default location on Linux.
 // root is the folder handed to that importer as an extra folder, from which it finds dir itself.
-// Tools that keep a live SQLite database are left out: a database copied while its tool writes it can arrive torn.
+// Additional tools use exact paths and grouped databases in remote-mirrors.cjs.
 const ALLOW = [
   { source: 'claude-code', dir: '.claude/projects', root: '.claude', suffixes: ['.jsonl'] },
   { source: 'claude-code', dir: '.config/claude/projects', root: '.config/claude', suffixes: ['.jsonl'] },
@@ -54,8 +55,12 @@ function allowed(name) {
   const rel = name.replace(/^(\.\/)+/, '');
   const parts = rel.split('/');
   if (parts.some((part) => part === '' || part === '.' || part === '..')) return null;
+  if (denied(parts.at(-1))) return null;
+  if (mirrors.isPlain(rel) || mirrors.isDatabase(rel)) {
+    return parts.some(part => denied(part) || /[\x00-\x1f]|(?:[. ]$)/.test(part)) ? null : rel;
+  }
   const entry = ALLOW.find((found) => rel.startsWith(found.dir + '/'));
-  if (!entry || !entry.suffixes.some((suffix) => rel.endsWith(suffix)) || denied(parts.at(-1))) return null;
+  if (!entry || !entry.suffixes.some((suffix) => rel.endsWith(suffix))) return null;
   return rel;
 }
 
@@ -88,11 +93,14 @@ const labelOf = (server) => (server.host.length > 128 ? server.id : server.host)
 // sh -c keeps it the same under any login shell. find names plain files only, so a link is never followed.
 // shortcut: needs find and tar with --null on the server (GNU, BSD), a BusyBox tar fails with a plain error, add a
 // newline separated list when someone needs it.
-function remoteCommand(minutes) {
+function remoteCommand(minutes, backfill = new Set()) {
   const names = SUFFIXES.map((suffix) => `-name \\*${suffix}`).join(' -o ');
   const skip = [...DENY_NAMES.map((name) => `! -iname ${name}`), ...DENY_PARTS.map((part) => `! -iname \\*${part}\\*`)].join(' ');
   const newer = Number.isInteger(minutes) && minutes > 0 ? ` -mmin -${minutes}` : '';
-  return `sh -c 'find ${ALLOW.map((entry) => entry.dir).join(' ')} -type f \\( ${names} \\) ${skip}${newer} -print0 2>/dev/null | tar -cf - --null -T -'`;
+  const legacy = `find ${ALLOW.map((entry) => entry.dir).join(' ')} -type f \\( ${names} \\) `;
+  const denyTree = [skip, ...DENY_NAMES.map(name => `! -ipath \\*/${name}/\\*`),
+    ...DENY_PARTS.map(part => `! -ipath \\*/\\*${part}\\*/\\*`), '! -iname \\._\\*', '! -ipath \\*/\\._\\*/\\*'].join(' ');
+  return mirrors.command(legacy, newer, skip, denyTree, backfill);
 }
 
 // A key file the person chose: an absolute path to a plain file that exists. Only its path is checked, the key is never
@@ -110,10 +118,10 @@ function checkKey(value) {
 // BatchMode means ssh never asks for a password, a passphrase or a host key. "--" ends the options, so the host can
 // never be read as one. Forwardings from the person's ssh config are left out, as a sync needs none. A chosen key goes
 // in as its own argument, and IdentitiesOnly keeps ssh to that key.
-function sshArgs(host, minutes, key) {
+function sshArgs(host, minutes, key, backfill) {
   const file = checkKey(key);
   return ['-T', '-o', 'BatchMode=yes', '-o', 'ConnectTimeout=10', '-o', 'ServerAliveInterval=15', '-o', 'ServerAliveCountMax=3',
-    '-o', 'ClearAllForwardings=yes', ...(file ? ['-i', file, '-o', 'IdentitiesOnly=yes'] : []), '--', checkHost(host), remoteCommand(minutes)];
+    '-o', 'ClearAllForwardings=yes', ...(file ? ['-i', file, '-o', 'IdentitiesOnly=yes'] : []), '--', checkHost(host), remoteCommand(minutes, backfill)];
 }
 
 // The connection test: logs in and checks that tar and find take the options a sync uses. It prints nothing and
@@ -156,8 +164,7 @@ function within(root, dir) {
 // archive are never created, so nothing in it can point outside dir.
 // A file is written over the old copy in place and cut to its new size at the end. A log only grows, so the importer's
 // saved position stays right and it reads just the new lines.
-// shortcut: a changed file is sent whole and there is no size cap, move to rsync when logs reach gigabytes.
-async function extract(stream, dir) {
+async function extract(stream, dir, staged) {
   const source = stream[Symbol.asyncIterator]();
   let buf = Buffer.alloc(0);
   const more = async () => {
@@ -180,6 +187,7 @@ async function extract(stream, dir) {
     }
   };
   const result = { files: 0, bytes: 0, skipped: 0, ended: false };
+  if (staged) Object.assign(result, { oversized: 0, torn: 0 });
   let longName = null;
   for (;;) {
     while (buf.length < 512 && await more());
@@ -208,19 +216,33 @@ async function extract(stream, dir) {
     }
     const rel = type === '0' || type === '\0' ? allowed(longName ?? headerName(head)) : null;
     longName = null;
-    if (!rel) {
+    const database = rel && mirrors.isDatabase(rel);
+    const oversized = rel && size > mirrors.MAX_FILE && (database || mirrors.isPlain(rel));
+    if (!rel || (database && !staged) || oversized) {
+      if (oversized && staged) {
+        result.oversized++;
+        if (database) staged.skip(rel);
+      }
       result.skipped += 1;
       await body(size);
       continue;
     }
-    const file = path.join(dir, ...rel.split('/'));
+    const file = database ? await staged.file(rel, size) : path.join(dir, ...rel.split('/'));
     await fsp.mkdir(path.dirname(file), { recursive: true });
     // A link already inside the mirror must not lead a write out of it.
     if (!within(dir, path.dirname(file))) throw new Error('The folder for this server holds a link that leads outside it. Remove the server and add it again.');
     const handle = await fsp.open(file, fs.constants.O_WRONLY | fs.constants.O_CREAT | (fs.constants.O_NOFOLLOW ?? 0), 0o600);
     try {
       let at = 0;
-      await body(size, async (part) => { await handle.write(part, 0, part.length, at); at += part.length; });
+      await body(size, async (part) => {
+        let written = 0;
+        while (written < part.length) {
+          const { bytesWritten } = await handle.write(part, written, part.length - written, at);
+          if (!bytesWritten) throw new Error('Could not save a file from the server.');
+          written += bytesWritten;
+          at += bytesWritten;
+        }
+      });
       await handle.truncate(size);
       // The server's file time, as an importer such as Droid's dates usage by it. Entries arrive in stream order and are
       // written one at a time, so NOSONAR marks this wait inside the loop as meant.
@@ -228,8 +250,10 @@ async function extract(stream, dir) {
     } finally {
       await handle.close();
     }
-    result.files += 1;
-    result.bytes += size;
+    if (!database) {
+      result.files += 1;
+      result.bytes += size;
+    }
   }
   // The rest of the stream is read to its end so ssh can finish.
   while (await more()) buf = Buffer.alloc(0);
@@ -332,35 +356,43 @@ const systemSsh = () => SSH.find((file) => fs.existsSync(file)) ?? SSH[0];
 
 // Copies what changed since the last good sync (a time in ms, or nothing for everything) into dir.
 // ssh is the program to run: tests pass a stand-in, the app always uses the system's ssh.
-function sync({ host, key, dir, since, ssh = systemSsh(), signal, now = Date.now(), limit = SYNC_LIMIT }) {
+async function sync({ host, key, dir, since, ssh = systemSsh(), signal, now = Date.now(), limit = SYNC_LIMIT, publish = install => install() }) {
+  if (mirrors.pending(dir)) await publish(() => mirrors.recover(dir));
   // Two spare minutes cover a file written while the last sync was reading.
   const minutes = since ? Math.ceil((now - since) / 60000) + 2 : null;
+  const backfill = since ? mirrors.backfill(dir, since) : undefined;
   return new Promise((resolve, reject) => {
-    const child = spawn(ssh, sshArgs(host, minutes, key), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal });
+    const child = spawn(ssh, sshArgs(host, minutes, key, backfill), { stdio: ['ignore', 'pipe', 'pipe'], windowsHide: true, signal });
     let timedOut = false;
     const timer = setTimeout(() => { timedOut = true; child.kill(); }, limit);
     // The limit counts only silence, so a long first sync that keeps sending can finish.
     child.stdout.on('data', () => timer.refresh());
-    let stderr = '';
+    const proof = mirrors.sourceProof();
+    const staged = mirrors.staging(dir);
     let failed = null;
-    child.stderr.on('data', (chunk) => { if (stderr.length < 8192) stderr += chunk; });
+    child.stderr.on('data', proof.add);
     const exit = new Promise((done) => {
       child.on('error', (error) => { failed = error; done(null); });
       child.on('close', (code) => done(code));
     });
-    const saved = extract(child.stdout, dir).catch((error) => { child.kill(); return error; });
-    Promise.all([exit, saved]).then(([code, result]) => {
+    const saved = extract(child.stdout, dir, staged).catch((error) => { child.kill(); return error; });
+    Promise.all([exit, saved]).then(async ([code, result]) => {
       clearTimeout(timer);
-      if (failed?.code === 'ENOENT') return reject(new Error(SAY.noSsh));
-      if (failed) return reject(new Error(failed.name === 'AbortError' ? 'The sync was stopped.' : `ssh could not start: ${failed.message}`));
-      if (timedOut) return reject(new Error(SAY.timeout));
+      if (failed?.code === 'ENOENT') throw new Error(SAY.noSsh);
+      if (failed) throw new Error(failed.name === 'AbortError' ? 'The sync was stopped.' : `ssh could not start: ${failed.message}`);
+      if (timedOut) throw new Error(SAY.timeout);
       // 255 is ssh's own failure. tar ends with 1 when a log grew while it was read, which still leaves a good copy.
-      if (code === 255) return reject(new Error(explain(stderr, code)));
-      if (result instanceof Error) return reject(result);
+      if (code === 255) throw new Error(explain(proof.stderr, code));
+      if (result instanceof Error) throw result;
       // Without the archive's end blocks the stream was cut, and files not yet sent would never be asked for again.
-      if (code !== 0 && (!result.ended || !result.files)) return reject(new Error(explain(stderr, code)));
-      return resolve(result);
-    }).catch(reject);
+      const ready = await staged.prepare(proof, result.ended, allowed, result);
+      if (code !== 0 && (!result.ended || (!result.files && !result.torn && !ready.length))) throw new Error(explain(proof.stderr, code));
+      if (ready.length) await publish(() => staged.publish(ready, result));
+      result.oversized += proof.oversized;
+      return result;
+    }).finally(() => staged.close()).then(resolve, error => {
+      reject(error?.path ? new Error('Could not save files from the server. Check the app data folder and its permissions.') : error);
+    });
   });
 }
 
@@ -402,14 +434,29 @@ function localLimits(limits, servers) {
 function extraRoots(remoteDir, servers) {
   const roots = new Map();
   for (const server of servers ?? []) {
-    for (const entry of ALLOW) {
-      const base = path.join(remoteDir, server.id);
+    const base = path.join(remoteDir, server.id);
+    const sqlite = mirrors.pending(base) ? [] : mirrors.SQLITE;
+    for (const entry of [...ALLOW, ...mirrors.PLAIN, ...sqlite]) {
       if (!fs.existsSync(path.join(base, ...entry.dir.split('/')))) continue;
+      if (entry.fileRoot) {
+        for (const file of mirrors.extraFiles(entry, base)) {
+          roots.set(`${entry.source}\n${file}`, { source: entry.source, path: file, label: labelOf(server) });
+        }
+        continue;
+      }
       const root = { source: entry.source, path: path.join(base, ...entry.root.split('/').filter(Boolean)), label: labelOf(server) };
       roots.set(`${root.source}\n${root.path}`, root);
     }
   }
   return [...roots.values()];
+}
+
+function skipNote({ oversized, torn }) {
+  const size = oversized === 1 ? 'Skipped one file larger than 200 MB.'
+    : oversized > 1 ? 'Skipped ' + oversized + ' files larger than 200 MB.' : '';
+  const incomplete = torn === 1 ? 'Skipped one database copy that changed or could not be read. The next sync will retry.'
+    : torn > 1 ? 'Skipped ' + torn + ' database copies that changed or could not be read. The next sync will retry.' : '';
+  return [size, incomplete].filter(Boolean).join(' ') || null;
 }
 
 // Deletes one server's mirror, and only a folder that sits directly inside remoteDir.
@@ -425,4 +472,4 @@ function removeMirror(remoteDir, id) {
   fs.rmSync(target, { recursive: true, force: true });
 }
 
-module.exports = { ALLOW, DENY_NAMES, DENY_PARTS, allowed, denied, checkHost, checkKey, hostId, labelOf, remoteCommand, sshArgs, PROBE, extract, explain, steps, sync, probe, extraRoots, removeMirror, localLimits, systemSsh };
+module.exports = { ALLOW, DENY_NAMES, DENY_PARTS, allowed, denied, checkHost, checkKey, hostId, labelOf, remoteCommand, sshArgs, PROBE, extract, explain, steps, sync, probe, extraRoots, skipNote, removeMirror, recover: mirrors.recover, localLimits, systemSsh };
