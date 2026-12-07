@@ -401,6 +401,7 @@ function renderOverview() {
 
   renderActiveSessions();
   renderLimits();
+  renderServerLimits();
   renderChart();
   renderModels();
   renderProjects();
@@ -616,6 +617,24 @@ function seatRow(kind, reading, toolName, prefix = "", notes = null, name = seat
   row.append(tag, grid);
   if (reading.usedSince) row.append(el("p", "note", "Snapshot reading. More was used since, so current usage is higher."));
   return row;
+}
+
+function renderServerLimits() {
+  const rows = limitTools().flatMap(([key, sourceId, toolName]) => (state.serverLimits?.[key] ?? []).map(reading => {
+    const name = `${toolName} on ${reading.label}`;
+    const row = el("div", "limit");
+    const head = el("div", "limit-head");
+    const tag = el("span", "tag");
+    tag.append(swatch(sourceId), logo(sourceId, toolName), el("span", "server-limit-name", name), sourceChip(reading));
+    head.append(tag);
+    const grid = el("div", "windows");
+    grid.append(...reading.windows.map(window => limitWindow(window, name, `server-${key}-${reading.server}`)));
+    row.append(head, grid);
+    return row;
+  }));
+  if (!rows.length) return;
+  get("limits").hidden = false;
+  get("limit-list").append(...rows);
 }
 
 function renderLimits() {
@@ -1372,10 +1391,13 @@ function renderSessions() {
     if (s.account) who.append(el("span", "sub", s.account));
     const tokens = el("td", "num", compact((s.input ?? 0) + (s.output ?? 0)));
     if (s.input > 0) tokens.append(el("span", "sub", `${percent((s.cached ?? 0) / s.input)} cached`));
+    const fill = s.contextFill;
+    const context = el("td", "num", fill ? percent(fill.share) : "unknown");
+    if (fill) context.title = fill.model + " · " + number.format(fill.tokens) + "-token documented window";
     row.append(where, who, el("td", null, s.model ?? "Unknown model"),
       el("td", "muted", started.format(new Date(s.startedAt))),
       el("td", "muted", s.endedAt ? duration(new Date(s.endedAt) - new Date(s.startedAt)) : ""),
-      tokens, el("td", "num strong", costText(s)));
+      tokens, context, el("td", "num strong", costText(s)));
     return row;
   }));
   const empty = get("sessions-empty");
@@ -1576,6 +1598,7 @@ async function runComparison() {
       results.replaceChildren(el("p", "note", coverage));
     } else {
       const table = el("table", "roles");
+      const scroll = el("div", "scroll");
       const head = el("tr");
       for (const name of ["Model", "Estimated price"]) {
         const th = el("th", name === "Model" ? null : "num", name);
@@ -1601,11 +1624,12 @@ async function runComparison() {
           const row = el("tr");
           const name = el("td", null, item.model);
           if (state?.settings?.compareModels?.includes(item.model)) name.append(" ", el("span", "chip off", "Added"));
-          row.append(name, el("td", "num", item.cost == null ? "No price" : money(item.cost)));
+          const cost = item.cost == null ? el("td", "num muted", "No price") : el("td", "num", money(item.cost));
+          row.append(name, cost);
           body.append(row);
         }
         none.hidden = models.length > 0;
-        table.hidden = !models.length;
+        scroll.hidden = !models.length;
         previous.disabled = page === 0;
         next.disabled = (page + 1) * 50 >= models.length;
         pageLabel.textContent = `Page ${page + 1} of ${Math.max(1, Math.ceil(models.length / 50))}`;
@@ -1615,7 +1639,6 @@ async function runComparison() {
       next.addEventListener("click", () => { page++; showPage(); });
       showPage();
       table.append(thead, body);
-      const scroll = el("div", "scroll");
       scroll.append(table);
       const pager = el("div", "actions");
       pager.append(previous, pageLabel, next);
@@ -1638,7 +1661,7 @@ get("comparison-run").addEventListener("click", runComparison);
 // Sends one add or remove for main to apply to its saved list, then redraws a comparison already on screen so no row is stale.
 async function setCompareModels(button, edit, done, focus) {
   await act(button, () => harbor.setSetting("compareModels", edit), done);
-  focus();
+  focus?.();
   if (get("comparison-results").children.length) await runComparison();
 }
 
@@ -1853,8 +1876,8 @@ function otherToolCard(item) {
     tr.append(
       mod,
       el("td", "num", count(m.calls)),
-      el("td", "num muted", m.cost > 0 ? percent(m.share) : "—"),
-      el("td", "num muted", m.cacheRate != null ? percent(m.cacheRate) : "—"),
+      el("td", "num muted", m.cost > 0 ? percent(m.share) : "None"),
+      el("td", "num muted", m.cacheRate != null ? percent(m.cacheRate) : "None"),
       el("td", "num strong", costText(m)),
     );
     tbody.append(tr);
@@ -2189,10 +2212,11 @@ function renderCompareModels(settings) {
     remove.type = "button";
     remove.setAttribute("aria-label", `Remove ${model}`);
     remove.dataset.key = "compare:" + model;
-    // Focus goes to the next Remove button, else the one before, else the picker.
-    const after = pinned[i + 1] ?? pinned[i - 1];
-    remove.addEventListener("click", () => void setCompareModels(remove, { remove: model }, `Removed ${model} from the comparison.`,
-      () => refocus(after && "compare:" + after, "compare-model-picker")));
+    remove.addEventListener("click", () => {
+      // Transfer focus before disabling Remove so a later state push can restore the surviving control.
+      focusAfterCompareRemove(remove, pinned[i + 1], pinned[i - 1]);
+      void setCompareModels(remove, { remove: model }, `Removed ${model} from the comparison.`);
+    });
     item.append(el("span", null, model), remove);
     return item;
   }));
@@ -2475,7 +2499,8 @@ function renderServers() {
     body.append(title, line);
     if (server.auto) body.append(el("p", "note", `Auto (now: every ${server.auto} minutes)`));
     if (server.error) body.append(el("p", "error", server.error));
-    else if (server.empty) body.append(el("p", null, "No usage logs found on this server yet."));
+    else if (server.empty && !server.note) body.append(el("p", null, "No usage logs found on this server yet."));
+    if (server.note) body.append(el("p", null, server.note));
     if (server.steps) {
       const list = el("ol", "steps");
       list.append(...stepItems(server.steps, "server-step-" + server.id));

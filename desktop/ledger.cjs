@@ -15,7 +15,7 @@ const FORECAST_DAYS = 56;
 const CALENDAR_DAYS = 182;
 const RHYTHM_DAYS = 90;
 const BLOCK = 5 * HOUR;
-const { SOURCES: LIST, LIMIT_SOURCES } = require("./sources.cjs");
+const { SOURCES: LIST, LIMIT_SOURCES, serverLimitKey } = require("./sources.cjs");
 const SOURCES = [...LIST.map(source => source.id), "relay"];
 const SUBSCRIPTION = Object.fromEntries(LIST.filter(source => source.subscriptionProvider).map(source => [source.subscriptionProvider, source.id]));
 // A row without its own client is named after the source's first tool.
@@ -127,24 +127,29 @@ const seatHash = id => {
 };
 // Codex rate limit windows by length. An unknown length counts as weekly, as in the app window.
 // ISO time from an ISO string, epoch seconds or epoch ms.
+const timeMillis = value => typeof value === "number" ? (value < 1e12 ? value * 1000 : value) : typeof value === "string" ? Date.parse(value) : NaN;
 const toIso = value => {
-  const ms = typeof value === "number" ? (value < 1e12 ? value * 1000 : value) : typeof value === "string" ? Date.parse(value) : NaN;
+  const ms = timeMillis(value);
   return Number.isFinite(ms) ? new Date(ms).toISOString() : null;
+};
+const toServerIso = value => {
+  const date = new Date(timeMillis(value));
+  return Number.isFinite(date.getTime()) ? date.toISOString() : null;
 };
 const windowName = minutes => minutes === 300 ? "5 hour" : minutes === 10080 || minutes == null ? "weekly" : `${minutes / 60} hour`;
 
 const iso = ms => new Date(ms).toISOString();
 
 // A stored limit value's windows as { name, usedPercent, windowMinutes, resetsAt }, before any are dropped.
-function limitWindows(source, value) {
+function limitWindows(source, value, resetIso = toIso) {
   // Codex rollout logs name two windows in snake case. The live check sends a windows list like every other source.
   if (source === "codex" && !Array.isArray(value.windows)) {
     return [value.primary, value.secondary].filter(window => window && typeof window === "object").map(window => ({
       name: windowName(finite(window.window_minutes)), usedPercent: finite(window.used_percent),
-      windowMinutes: finite(window.window_minutes), resetsAt: toIso(finite(window.resets_at)) }));
+      windowMinutes: finite(window.window_minutes), resetsAt: resetIso(finite(window.resets_at)) }));
   }
   return (Array.isArray(value.windows) ? value.windows : []).filter(window => window && typeof window === "object").map(window => {
-    const resetsAt = toIso(window.resetsAt);
+    const resetsAt = resetIso(window.resetsAt);
     let windowMinutes = finite(window.windowMinutes);
     // Copilot premium requests reset monthly, so the window runs from the same day a month before.
     if (windowMinutes === null && source === "copilot" && resetsAt) {
@@ -578,13 +583,33 @@ function openLedger(filename, { database = null } = {}) {
       }
     }
     const folder = source === "codex" && value.isDefault === false && typeof value.account === "string" ? value.account : null;
-    for (const window of limitWindows(source, value)) {
+    storeLimitHistory(source, limitWindows(source, value), at, reading, folder);
+  }
+
+  function storeLimitHistory(source, windows, at, reading, folder = null) {
+    for (const window of windows) {
       // Per folder, so revoking one folder's readings never takes another folder's only reading with them.
-      const last = lastReading.get(source, window.name, seat, folder);
+      const last = lastReading.get(source, window.name, reading.seat, folder);
       if (last && (at < last.at || (at < iso(Date.parse(last.at) + HISTORY_EVERY) && last.usedPercent === window.usedPercent))) continue;
       addReading.run(source, window.name, at, window.usedPercent, window.resetsAt, reading.origin, reading.observedAt, reading.seat, folder);
     }
     pruneReadings.run(iso(Date.parse(at) - HISTORY_KEEP));
+  }
+
+  function storeServerLimit(source, value) {
+    if (typeof value.server !== "string" || !/^[A-Za-z0-9._-]{1,60}-[a-f0-9]{8}$/.test(value.server)) return;
+    const at = Date.parse(toServerIso(value.at));
+    const now = Date.now();
+    if (!(at >= now - HISTORY_KEEP)) return;
+    const observedAt = iso(Math.min(at, now));
+    const windows = limitWindows(source, value, toServerIso).filter(window => Number.isFinite(window.usedPercent) && window.usedPercent >= 0
+      && window.windowMinutes > 0 && Number.isFinite(new Date(Date.parse(window.resetsAt) - window.windowMinutes * MINUTE).getTime()));
+    if (!windows.length) return;
+    const key = serverLimitKey(source, value.server);
+    const reading = { origin: "log", observedAt, seat: null };
+    // The namespace keeps these samples out of seat storage and out of existing report consumers.
+    if (!(storedLimit(key)?.at > observedAt)) putLimit.run(key, JSON.stringify({ at: observedAt, windows, ...reading }));
+    storeLimitHistory(key, windows, observedAt, reading);
   }
   const budgets = new Map();
   const capFor = db.prepare("SELECT daily FROM caps WHERE client = ?");
@@ -719,7 +744,7 @@ function openLedger(filename, { database = null } = {}) {
   function limitHistory(from, nowMs, localDay, midnight) {
     const days = new Map();
     for (const row of db.prepare(`SELECT source, name, at, used_percent AS usedPercent FROM limit_history WHERE at >= ? AND at <= ?
-      AND ${DEFAULT_ACCOUNT} ORDER BY at, rowid`).all(iso(from), iso(nowMs))) {
+      AND source NOT GLOB 'server:*' AND ${DEFAULT_ACCOUNT} ORDER BY at, rowid`).all(iso(from), iso(nowMs))) {
       const day = localDay(Date.parse(row.at));
       const key = [row.source, row.name, day].join("\n");
       const point = days.get(key);
@@ -786,7 +811,7 @@ function openLedger(filename, { database = null } = {}) {
     return use;
   }
 
-  function report({ now = new Date(), days = 7, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone, windowDetails = false } = {}) {
+  function report({ now = new Date(), days = 7, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone, windowDetails = false, contextFill } = {}) {
     if (!RANGES.includes(days)) throw new Error("Unknown range.");
     const nowMs = now.getTime();
     const offset = zoneOffset(timeZone);
@@ -1000,7 +1025,7 @@ function openLedger(filename, { database = null } = {}) {
       tools,
       models: modelList,
       projects: projectList,
-      sessions,
+      sessions: contextFill ? contextFill(db, sessions, ...range) : sessions,
       activeSessions,
       byVia: [...byVia.values()].sort((a, b) => b.cost - a.cost),
       calendar: calendarDays,
@@ -1058,7 +1083,7 @@ function openLedger(filename, { database = null } = {}) {
       if (reading.account && !(revokedUntil.get(key) >= reading.at)) revokedUntil.set(key, reading.at);
     }
     return db.prepare(`SELECT source, name, used_percent AS usedPercent, resets_at AS resetsAt, seat, ${DEFAULT_ACCOUNT} AS mine, at, origin, account
-      FROM limit_history WHERE at >= ? AND origin IS NOT 'claude-app' ORDER BY at`).all(since).flatMap(({ origin, account, ...row }) => {
+      FROM limit_history WHERE at >= ? AND source NOT GLOB 'server:*' AND origin IS NOT 'claude-app' ORDER BY at`).all(since).flatMap(({ origin, account, ...row }) => {
       const owners = row.source === "codex" && revokedReadings.get(JSON.stringify([row.seat, row.at, row.name, row.usedPercent, row.resetsAt]));
       if (row.source === "codex" && origin === "codex-check" && (revoked.has(row.seat)
         || (account !== null && row.at <= revokedUntil.get(row.seat + "\n" + account))
@@ -1089,7 +1114,10 @@ function openLedger(filename, { database = null } = {}) {
         if (repairingProjects && Array.isArray(repairProjects) && repairProjects.length) applyProjectRepairs(repairProjects);
         for (const [key, value] of Object.entries(states ?? {})) setState.run(key, JSON.stringify(value));
         for (const [source, value] of Object.entries(limits ?? {})) {
-          for (const one of [value].flat()) if (one && source in LIMIT_SOURCES) storeLimit(source, one, "log");
+          for (const one of [value].flat()) if (one && Object.hasOwn(LIMIT_SOURCES, source)) {
+            if (one.server !== undefined) storeServerLimit(source, one);
+            else storeLimit(source, one, "log");
+          }
         }
         return inserted;
       });
@@ -1288,6 +1316,13 @@ function openLedger(filename, { database = null } = {}) {
     // Only the limits, for alerts and the menu bar, without building a whole report.
     limits(now = new Date()) {
       return allLimits(now.getTime());
+    },
+    serverLimits(servers, now = new Date()) {
+      return Object.fromEntries(Object.keys(LIMIT_SOURCES).map(source => [source, servers.flatMap(({ id, label }) => {
+        const value = storedLimit(serverLimitKey(source, id));
+        const reading = value && liveLimit(source, now.getTime(), value, true);
+        return reading ? [{ ...reading, server: id, label }] : [];
+      })]));
     },
     hasLimitReadings(source, seat, window, now = new Date()) {
       if (!window.start || !window.resetsAt) return false;

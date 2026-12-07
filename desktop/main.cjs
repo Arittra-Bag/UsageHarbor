@@ -25,7 +25,9 @@ const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
 const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
+const { sessionsWithContext } = require("./context-fill.cjs");
 const remote = require("./remote.cjs");
+const { serverAlertRows } = require("./importers/server-limits.cjs");
 const { withLoginNameHelp } = require("./connection-help.cjs");
 const { autoSyncMinutes, createServerSyncSchedule, serverSyncPace, validServerSyncPace } = require("./server-sync-schedule.cjs");
 const exporter = require("./export.cjs");
@@ -408,19 +410,19 @@ function runImporter(only) {
     home: scanHome, env: process.env, platform: process.platform, state: ledger.getStates(), enabled: settings.sources,
     // A server's mirror is read like an added folder, under the host's name. Servers are kept apart from the added
     // folders, so a mirror is never an account home, a session switch target or a place to copy a session to.
-    extraRoots: [...settings.extraFolders, ...remote.extraRoots(remoteDir(), settings.servers)]
-      .filter(folder => settings.sources[folder.source] !== false).map(({ source, path, label }) => ({ source, path, label })),
+    extraRoots: [...settings.extraFolders, ...settings.servers.flatMap(server => remote.extraRoots(remoteDir(), [server])
+      .map(root => ({ ...root, ...(root.source === "codex" && { server: server.id }) })))]
+      .filter(folder => settings.sources[folder.source] !== false).map(({ source, path, label, server }) => ({ source, path, label, ...(server && { server }) })),
     copied: settings.copiedSessions,
     ...(only && { only }),
     onBatch: given => {
-      const batch = { ...given, limits: remote.localLimits(given.limits, settings.servers) };
-      ledger.commitImport(batch);
+      ledger.commitImport(given);
       // An added Codex folder's reading names its folder, so readAccounts can find that folder's seat after a restart.
       const defaultSeat = ledger.limits(new Date()).codex?.seat ?? homeSeats.get(homes.find(home => home.kind === "codex" && home.isDefault)?.dir)?.seat;
-      for (const reading of [batch.limits?.codex ?? []].flat()) if (reading.account) {
+      for (const reading of [given.limits?.codex ?? []].flat()) if (reading.account && reading.server === undefined) {
         ledger.upsertSeat({ seat: reading.seat, source: "codex", ...(reading.seat === defaultSeat ? {} : { account: reading.account }) });
       }
-      if (batch.rows.length) lastUpdate = new Date().toISOString();
+      if (given.rows.length) lastUpdate = new Date().toISOString();
       notify();
     },
     onProgress: progress => { if (full) { importProgress = progress; notify(); } },
@@ -482,9 +484,17 @@ async function copyServer(id) {
   const started = Date.now();
   const dir = join(remoteDir(), id);
   // A mirror that is gone is filled again from the start.
-  const change = await remote.sync({ host: server.host, key: server.key, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal }).then(result => {
+  const change = await remote.sync({
+    host: server.host, key: server.key, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal,
+    publish: async install => {
+      // The worker must see either the previous database and its sidecars or their complete replacement.
+      while (importRun) await importRun;
+      install();
+    },
+  }).then(result => {
     // A server with no tool logs yet is connected, not broken. Its row says so in a neutral chip.
-    return { syncedAt: started, files: result.files, error: null, empty: !remote.extraRoots(remoteDir(), [server]).length };
+    return { ...(result.torn ? {} : { syncedAt: started }), files: result.files, error: null, note: remote.skipNote(result),
+      empty: !remote.extraRoots(remoteDir(), [server]).length };
   }, error => ({ error: error.message }));
   // Removed while it ran: what the run wrote after the removal goes too.
   if (!serverForSync(id)) return remote.removeMirror(remoteDir(), id);
@@ -899,11 +909,15 @@ function statuslineView() {
     lastSeenAt, limitsSeenAt: ledger.limitAt("claude", "statusline"), note: statuslineNote };
 }
 
+const serverLimitsView = now => ledger.serverLimits(settings.servers.map(server => ({ id: server.id, label: remote.labelOf(server) })), now);
+
 function checkAlerts() {
   const now = new Date();
-  const limits = ledger.limits(now);
-  const { send, alerted } = alertsToSend(limits, settings.alertThresholds, settings.alerted, LIMIT_LABELS);
-  const runOut = alertsToSend(limits, [], settings.runOutAlerted, LIMIT_LABELS, true, settings.runOutWarning, (source, seat, window) => ledger.hasLimitReadings(source, seat, window, now));
+  const servers = serverAlertRows(serverLimitsView(now), LIMIT_LABELS);
+  const limits = { ...ledger.limits(now), ...Object.fromEntries(servers.map(([source, , reading]) => [source, reading])) };
+  const labels = [...LIMIT_LABELS, ...servers];
+  const { send, alerted } = alertsToSend(limits, settings.alertThresholds, settings.alerted, labels);
+  const runOut = alertsToSend(limits, [], settings.runOutAlerted, labels, true, settings.runOutWarning, (source, seat, window) => ledger.hasLimitReadings(source, seat, window, now));
   const notices = [...send, ...runOut.send.filter(alert => !send.some(sent => sent.source === alert.source && sent.seat === alert.seat && sent.window === alert.window))
     .map(alert => ({ ...alert, runOutOnly: true }))];
   const seats = notices.length ? ledger.seats() : [];
@@ -1033,7 +1047,7 @@ function serversView(since, until) {
   const totals = settings.servers.length ? ledger.accountTotals(since, until) : [];
   return settings.servers.map(server => {
     const total = totals.find(row => row.account === remote.labelOf(server));
-    return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null, empty: server.empty === true,
+    return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null, note: server.note ?? null, empty: server.empty === true,
       steps: server.error ? remote.steps(server.error, { host: server.host, key: server.key, row: true }) : null,
       files: server.files ?? 0, syncing: serverSync.has(server.id), autoSyncMinutes: autoSyncMinutes(server), cost: total?.cost ?? 0, calls: total?.calls ?? 0 };
   });
@@ -1125,11 +1139,12 @@ function recentProviderStatus(readings, rows) {
 function state(range) {
   const days = RANGES.includes(range) ? range : 30;
   const now = new Date();
-  const report = ledger.report({ now, days, timeZone, windowDetails: true });
+  const report = ledger.report({ now, days, timeZone, windowDetails: true, contextFill: sessionsWithContext });
   const compareModelOptionsList = compareModelOptions();
   return {
     ...report,
     staleLimits: staleLimitView(now, report.limits),
+    serverLimits: serverLimitsView(now),
     version,
     firstRun: !settings.onboarded,
     range: days,
@@ -1273,7 +1288,10 @@ async function initialize() {
   // A quit during a sync of a removed server leaves its mirror behind, so mirrors no saved server owns are deleted.
   try {
     for (const name of readdirSync(remoteDir())) {
-      if (!settings.servers.some(server => server.id === name)) try { remote.removeMirror(remoteDir(), name); } catch { /* Kept, and never read. */ }
+      try {
+        if (settings.servers.some(server => server.id === name)) remote.recover(join(remoteDir(), name));
+        else remote.removeMirror(remoteDir(), name);
+      } catch { /* Kept, and never read until recovery succeeds. */ }
     }
   } catch { /* No server was ever added. */ }
   // Settings from 1.0.5 have no first-run time, so the week before the survey prompt starts at the upgrade.

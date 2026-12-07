@@ -9,6 +9,7 @@
   <link rel="stylesheet" href="app.css">
   <link rel="stylesheet" href="connection-help.css">
   <script src="phone-qr.js" defer></script>
+  <script src="compare-focus.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -262,7 +263,7 @@
             <div class="chips" role="group" aria-label="App" id="app-chips" hidden></div>
             <div class="scroll">
               <table>
-                <thead><tr><th scope="col">Session</th><th scope="col">Tool</th><th scope="col">Model</th><th scope="col">Started</th><th scope="col">Length</th><th scope="col" class="num">Tokens</th><th scope="col" class="num">Cost</th></tr></thead>
+                <thead><tr><th scope="col">Session</th><th scope="col">Tool</th><th scope="col">Model</th><th scope="col">Started</th><th scope="col">Length</th><th scope="col" class="num">Tokens</th><th scope="col" class="num" title="Latest main-agent call as a share of the documented context window">Context used</th><th scope="col" class="num">Cost</th></tr></thead>
                 <tbody id="sessions"></tbody>
               </table>
             </div>

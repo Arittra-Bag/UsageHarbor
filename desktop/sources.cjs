@@ -42,5 +42,6 @@ const SOURCES = [
 ];
 
 const LIMIT_SOURCES = { claude: 'claude-code', codex: 'codex', copilot: 'copilot' };
+const serverLimitKey = (source, server) => `server:${source}:${server}`;
 
-module.exports = { SOURCES, LIMIT_SOURCES };
+module.exports = { SOURCES, LIMIT_SOURCES, serverLimitKey };

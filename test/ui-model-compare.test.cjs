@@ -24,6 +24,8 @@ test("comparison displays coverage, missing prices and pagination boundaries", a
   const body = scroll.children[0].children[1];
   assert.equal(body.children.length, 50);
   assert.equal(body.children[0].children[1].textContent, "No price");
+  assert.equal(body.children[0].children[1].className, "num muted");
+  assert.equal(body.children[1].children[1].className, "num");
   assert.equal(previous.disabled, true);
   assert.equal(next.disabled, false);
   next.listeners.click[0]();
@@ -45,11 +47,16 @@ test("comparison displays coverage, missing prices and pagination boundaries", a
   search.value = "nothing like it";
   search.listeners.input[0]();
   assert.equal(body.children.length, 0);
-  assert.equal(scroll.children[0].hidden, true);
+  assert.equal(scroll.hidden, true);
   assert.equal(none.hidden, false);
   assert.equal(none.textContent, "No model matches.");
   assert.equal(label.textContent, "Page 1 of 1");
   assert.equal(next.disabled, true);
+  search.value = "";
+  search.listeners.input[0]();
+  assert.equal(scroll.hidden, false);
+  assert.equal(none.hidden, true);
+  assert.equal(next.disabled, false);
 });
 
 test("comparison disables its button while pending and displays errors", async () => {

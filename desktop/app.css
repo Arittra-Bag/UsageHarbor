@@ -105,6 +105,10 @@ body.ambient-paused .ambient-flow::after { animation-play-state: paused; }
   .shell > main { padding: 20px 16px 40px; }
   h1 { font-size: 24px; }
 }
+@media (min-width: 610px) and (max-width: 760px) {
+  .links a { padding-inline: 6px; font-size: 12px; }
+  .links svg { display: none; }
+}
 @media (max-width: 480px) {
   .links svg { display: none; }
   .links a { padding: 0 9px; }
@@ -128,6 +132,7 @@ body.ambient-paused .ambient-flow::after { animation-play-state: paused; }
   font-size: 13px; font-weight: 560; box-shadow: 0 8px 24px var(--shadow);
   pointer-events: none;
 }
+#status.toast:has(~ :is(#view-suggestions, #view-compare):not([hidden])) { top: auto; bottom: 18px; }
 #status.toast::before {
   content: ""; flex: none; width: 14px; height: 14px;
   background: var(--harbor); mask: url("check.svg") center / contain no-repeat;
@@ -264,6 +269,7 @@ h3 { margin: 0 0 10px; font: 600 13px/1.4 var(--sans); color: var(--muted); }
 .limit:last-child { padding-bottom: 0; }
 .limit-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; }
 .limit-head .tag { flex-wrap: wrap; }
+.server-limit-name { min-width: 0; overflow-wrap: anywhere; }
 .windows { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px 28px; }
 .window { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .limit-row { display: flex; justify-content: space-between; gap: 12px; }
