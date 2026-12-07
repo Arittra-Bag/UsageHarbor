@@ -9,6 +9,7 @@ const hash = value => createHash("sha256").update(value).digest("hex");
 const valid = value => typeof value === "number" && Number.isFinite(value) && value > 0 && value <= 1000000;
 const folderKey = folder => hash(bridge.realPath(path.join(folder, "settings.json")));
 const atomic = bridge.writeAtomic;
+const REPAIR = "The saved warning is missing or damaged, so it cannot warn. Turn it off to clean it up, then turn it on again.";
 // Reads a small JSON file of ours without ever blocking: only a regular file is opened, with no link followed, and
 // the file opened must be the one checked. Anything else throws. A missing file is null.
 function readWarningFile(file, limit = 1024) {
@@ -24,7 +25,7 @@ function readWarningFile(file, limit = 1024) {
     const buffer = Buffer.alloc(limit + 1);
     const length = fs.readSync(fd, buffer, 0, buffer.length, 0);
     if (length > limit) throw new Error(damaged);
-    return JSON.parse(buffer.toString("utf8", 0, length));
+    try { return JSON.parse(buffer.toString("utf8", 0, length)); } catch { throw new Error(damaged); }
   } finally { fs.closeSync(fd); }
 }
 // The same for callers that treat an unreadable file as an absent one.
@@ -68,9 +69,10 @@ function status(options) {
   const hooked = [hooks?.PreToolUse, hooks?.PostToolUse, hooks?.PostToolUseFailure].some(entries => Array.isArray(entries) && entries.some(ours));
   let config = null;
   let unreadable = null;
-  try { config = readWarningFile(p.config, 16384); } catch (error) { unreadable = error.message; }
-  // Hooks without a usable config cannot warn, so they are reported for repair, and Turn off still removes them.
-  if (hooked && !unreadable) try { validateInstalledConfig(config); } catch { unreadable = "The saved warning is missing or damaged, so it cannot warn. Turn it off to clean it up, then turn it on again."; }
+  try { config = readWarningFile(p.config, 16384); } catch { unreadable = REPAIR; }
+  // Hooks without a config the hook itself accepts cannot warn, so they are reported for repair, and Turn off still
+  // removes them.
+  if (hooked && !unreadable) try { validateInstalledConfig(readConfig(p.config)); } catch { unreadable = REPAIR; }
   // The hook runs the app from the paths saved at install. Once they stop resolving, it fails quietly, so it is not on.
   const moved = hooked && [config?.executable, config?.script].some(file => typeof file === "string" && !fs.existsSync(file));
   const installed = hooked && !moved;
@@ -95,8 +97,9 @@ function writeLaunchers(p, executable, script, platform, samples) {
   const escapedQuote = String.raw`'\''`;
   const quote = value => `'${value.replaceAll("'", escapedQuote)}'`;
   const ps = value => `'${value.replaceAll("'", "''")}'`;
-  // The app starts only while a session has a notice pending, so most tool calls cost one shell test.
-  let command = `set -- ${quote(samples)}/*.pending; [ ! -e "$1" ] || ELECTRON_RUN_AS_NODE=1 ${quote(executable)} ${quote(script)} ${quote(p.config)} 2>/dev/null || true`;
+  // The app starts only while a session has a notice pending, so most tool calls cost one shell test. The test runs in
+  // sh, as a shell like zsh fails on a glob that matches nothing.
+  let command = `sh -c 'for f in "$1"/*.pending; do [ ! -e "$f" ] || ELECTRON_RUN_AS_NODE=1 "$2" "$3" "$4" 2>/dev/null; break; done' sh ${quote(samples)} ${quote(executable)} ${quote(script)} ${quote(p.config)} || true`;
   fs.mkdirSync(p.dir, { recursive: true });
   if (platform === "win32") {
     const launcher = p.launcher.replaceAll("\\", "/");
@@ -113,9 +116,9 @@ function addHooks(settings, hooks, state, command) {
   // The generation in the installed command proves that capture belongs to a committed setup.
   command += ` # ${MARKER} ${state.generation}`;
   const next = withoutOurs(hooks.PostToolUse ?? []);
-  next.push({ hooks: [{ type: "command", command, async: true, onFailure: "continue" }] });
+  next.push({ hooks: [{ type: "command", command, async: true }] });
   const failed = withoutOurs(hooks.PostToolUseFailure ?? []);
-  failed.push({ hooks: [{ type: "command", command, async: true, onFailure: "continue" }] });
+  failed.push({ hooks: [{ type: "command", command, async: true }] });
   settings.hooks = { ...hooks, PostToolUse: next, PostToolUseFailure: failed };
   const legacy = hooks.PreToolUse ?? [];
   if (legacy.some(ours)) {
@@ -155,7 +158,7 @@ function validateHooks(settings) {
 // original one and forget whether this install made the settings file. Such a config is refused instead.
 function validateInstalledConfig(config) {
   if (!valid(config?.amount) || typeof config.created !== "boolean" || !/^[a-f0-9]{64}$/.test(config.wrote ?? "") || !/^[a-f0-9]{32}$/.test(config.generation ?? "")) {
-    throw new Error("Warning config is invalid or missing. Nothing was changed.");
+    throw new Error(REPAIR);
   }
 }
 
@@ -282,8 +285,7 @@ function record(dataDir, reading, generation) {
   const previous = fs.readdirSync(samples).filter(item => item.startsWith(prefix) && item.endsWith(".json") && item < name);
   atomic(path.join(samples, name), JSON.stringify({ at: reading.at, cost: reading.costUsd }), 0o600);
   for (const item of previous) fs.rmSync(path.join(samples, item), { force: true });
-  // shortcut: a session that ends right after crossing leaves its pending file, so later tool calls start the app
-  // until the next turn-on. Upgrade to pruning old pending files if that cost shows up.
+  // A session that ends right after crossing leaves its pending file. The post-tool hook prunes it.
   if (valid(config.amount) && reading.costUsd >= config.amount && !fs.existsSync(path.join(samples, `${prefix.slice(0, -1)}.${config.amount}.warned`))) {
     atomic(path.join(samples, `${prefix.slice(0, -1)}.pending`), "", 0o600);
   }
@@ -298,6 +300,34 @@ function warning(config, payload) {
 }
 // The post-tool hook delivers a session's notice once per amount. Creating the warned file is the claim, so two
 // hooks of one session at the same moment still send it once.
+// shortcut: a pending file older than this is dropped, so a session that comes back later gets no notice to Claude,
+// only its statusline warning. Raise the bound if that gap matters.
+const PENDING_MS = 10 * 60 * 1000;
+// Runs only while some pending file exists, so pending files that can no longer deliver are removed here. Otherwise
+// every later tool call of any session would start the app. With no usable config, all of the folder's go.
+function prune(file, config, now = Date.now()) {
+  const dir = path.dirname(file);
+  const folder = path.basename(file, ".json");
+  let sets;
+  try { sets = fs.readdirSync(dir).filter(name => name.startsWith(`samples-${folder}-`)); } catch { return; }
+  for (const set of sets) {
+    const samples = path.join(dir, set);
+    const live = config && valid(config.amount) && set === `samples-${folder}-${config.generation}`;
+    let names;
+    try { names = fs.readdirSync(samples); } catch { continue; }
+    for (const name of names.filter(item => item.endsWith(".pending"))) {
+      const id = name.slice(0, -".pending".length);
+      const pending = path.join(samples, name);
+      try {
+        const readings = names.filter(item => item.startsWith(`${id}-`) && item.endsWith(".json")).sort();
+        const cost = readings.length ? readQuiet(path.join(samples, readings.at(-1)))?.cost : null;
+        const stale = !live || names.includes(`${id}.${config.amount}.warned`) || !(cost >= config.amount) ||
+          now - fs.statSync(pending).mtimeMs > PENDING_MS;
+        if (stale) fs.rmSync(pending, { force: true });
+      } catch {}
+    }
+  }
+}
 function notify(config, payload) {
   const message = warning(config, payload);
   if (!message) return null;
@@ -315,7 +345,8 @@ if (require.main === module) {
   process.stdin.on("end", () => {
     clearTimeout(deadline);
     try {
-      const payload = input.length <= 1048576 && JSON.parse(input);
+      let payload = null;
+      try { payload = input.length <= 1048576 && JSON.parse(input); } catch {}
       if (process.argv[2] === "--record") {
         const config = readConfig(process.argv[3]);
         const reading = bridge.normalizePayload(payload, new Date().toISOString());
@@ -325,7 +356,15 @@ if (require.main === module) {
           if (message) process.stdout.write(message);
         }
       }
-      const message = process.argv[2] !== "--record" && notify(readConfig(process.argv[2]), payload);
+      let message = null;
+      const file = process.argv[2];
+      if (file !== "--record") {
+        let config = readConfig(file);
+        // A config that shows Needs repair cannot warn, so all of its pending files are removed.
+        try { validateInstalledConfig(config); } catch { config = null; }
+        message = notify(config, payload);
+        if (typeof file === "string" && path.basename(path.dirname(file)) === "spend-warning" && /^[a-f0-9]{64}\.json$/.test(path.basename(file))) prune(file, config);
+      }
       const event = payload?.hook_event_name === "PostToolUseFailure" ? "PostToolUseFailure" : "PostToolUse";
       if (message) process.stdout.write(JSON.stringify({ systemMessage: message, hookSpecificOutput: { hookEventName: event, additionalContext: message } }));
     } catch {}

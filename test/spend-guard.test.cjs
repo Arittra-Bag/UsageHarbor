@@ -89,6 +89,12 @@ test("the post-tool notice is sent once per session and the app starts only whil
   const pending = () => fs.readdirSync(path.join(f.dataDir, "spend-warning", samples)).filter(name => name.endsWith(".pending"));
   guard.record(f.dataDir, { folder: f.claudeDir, session: "below", costUsd: 1, at });
   assert.deepEqual(pending(), []);
+  // The glob test runs in sh, so a hook shell that fails on an unmatched glob still exits 0 quietly.
+  for (const shell of ["sh", "zsh"]) {
+    const quiet = spawnSync(shell, ["-c", command], { input: "{}", encoding: "utf8" });
+    if (quiet.error?.code === "ENOENT") continue;
+    assert.deepEqual([quiet.status, quiet.stdout, quiet.stderr], [0, "", ""]);
+  }
   guard.record(f.dataDir, { folder: f.claudeDir, session: "one", costUsd: 8, at });
   guard.record(f.dataDir, { folder: f.claudeDir, session: "two", costUsd: 9, at });
   assert.equal(pending().length, 2);
@@ -118,7 +124,56 @@ test("settings and warning file problems say what to do", posix, t => {
   guard.install(f);
   const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
   fs.writeFileSync(config, "x".repeat(20000));
-  assert.match(guard.status(f).error, /damaged. Turn the warning off/);
+  assert.match(guard.status(f).error, /missing or damaged.+Turn it off/);
+  // A truncated config gets the same sentence, never the parser's text.
+  fs.writeFileSync(config, '{"amount": 5,');
+  assert.equal(guard.status(f).error, "The saved warning is missing or damaged, so it cannot warn. Turn it off to clean it up, then turn it on again.");
+  assert.throws(() => guard.install(f), error => !/JSON|position/.test(error.message));
+});
+test("a config the hook would refuse shows Needs repair, not On", t => {
+  const f = fixture(t);
+  guard.install(f);
+  const file = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
+  const good = JSON.parse(fs.readFileSync(file));
+  for (const change of [{ dataDir: path.join(f.root, "elsewhere") }, { folder: "a".repeat(64) }, { settingsFile: path.join(f.root, "settings.json") }, { dataDir: undefined, folder: undefined, settingsFile: undefined }]) {
+    fs.writeFileSync(file, JSON.stringify({ ...good, ...change }));
+    const result = guard.status(f);
+    assert.equal(result.installed, true);
+    assert.equal(result.amount, null);
+    assert.match(result.error, /missing or damaged/);
+  }
+  fs.writeFileSync(file, JSON.stringify(good));
+  assert.equal(guard.status(f).error, null);
+});
+test("a hook prunes pending files that can no longer deliver and still sends its own notice", posix, t => {
+  const f = fixture(t);
+  guard.install(f);
+  const settings = path.join(f.claudeDir, "settings.json");
+  const command = JSON.parse(fs.readFileSync(settings)).hooks.PostToolUse[0].hooks[0].command;
+  const run = session => spawnSync("sh", ["-c", command], { input: JSON.stringify({ session_id: session }), encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  const dir = path.join(f.dataDir, "spend-warning");
+  const samples = () => path.join(dir, fs.readdirSync(dir).find(name => name.startsWith("samples-")));
+  const pending = () => fs.readdirSync(samples()).filter(name => name.endsWith(".pending")).length;
+  const at = "2026-01-01T00:00:00.000Z";
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "abandoned", costUsd: 6, at });
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "fresh", costUsd: 6, at });
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "active", costUsd: 7, at });
+  const old = (Date.now() - 11 * 60 * 1000) / 1000;
+  const id = value => require("node:crypto").createHash("sha256").update(value).digest("hex");
+  fs.utimesSync(path.join(samples(), `${id("abandoned")}.pending`), old, old);
+  assert.equal(pending(), 3);
+  assert.match(JSON.parse(run("active").stdout).systemMessage, /7\.00/);
+  assert.deepEqual(fs.readdirSync(samples()).filter(name => name.endsWith(".pending")), [`${id("fresh")}.pending`]);
+  // After the amount is raised, a pending file below the new amount is dropped by any session's hook.
+  guard.install({ ...f, amount: 8 });
+  assert.equal(run("active").stdout, "");
+  assert.equal(pending(), 0);
+  // In the Needs repair state every pending file goes.
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "fresh", costUsd: 9, at: "2026-01-01T00:01:00.000Z" });
+  assert.equal(pending(), 1);
+  fs.writeFileSync(path.join(dir, guard.folderKey(f.claudeDir) + ".json"), "[]");
+  assert.equal(run("other").status, 0);
+  assert.equal(pending(), 0);
 });
 for (const kind of ["deleted", "an array"]) {
   test(`hooks with a ${kind} config are reported for repair and turn off cleanly`, t => {
@@ -494,7 +549,7 @@ test("both post-tool hooks continue on failure and keep unrelated hooks", t => {
   const settings = JSON.parse(fs.readFileSync(file));
   for (const event of ["PostToolUse", "PostToolUseFailure"]) {
     const hook = settings.hooks[event][1].hooks[0];
-    assert.equal(hook.onFailure, "continue");
+    assert.equal(hook.onFailure, undefined);
     assert.equal(hook.async, true);
   }
   assert.deepEqual(settings.hooks.PreToolUse, other.hooks.PreToolUse);
@@ -559,7 +614,7 @@ test("upgrading and undoing removes the old marked pre-tool hook without restori
   guard.install(f);
   const updated = JSON.parse(fs.readFileSync(file));
   assert.deepEqual(updated.hooks.PreToolUse[0].hooks, [unrelated]);
-  for (const event of ["PostToolUse", "PostToolUseFailure"]) assert.equal(updated.hooks[event][0].hooks[0].onFailure, "continue");
+  for (const event of ["PostToolUse", "PostToolUseFailure"]) assert.equal(updated.hooks[event][0].hooks[0].onFailure, undefined);
   guard.uninstall(f);
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), { hooks: { PreToolUse: [{ hooks: [unrelated] }] }, model: "sample" });
 });
@@ -658,7 +713,7 @@ test("Windows launchers stay isolated across folders, rollback and undo", t => {
   assert.ok(hook(firstFile).command.includes(path.basename(launcher(firstId))));
   assert.ok(hook(secondFile).command.includes(path.basename(launcher(secondId))));
   assert.equal(hook(firstFile).async, true);
-  assert.equal(hook(secondFile).onFailure, "continue");
+  assert.equal(hook(secondFile).onFailure, undefined);
   const at = "2026-01-01T00:00:00.000Z";
   guard.record(first.dataDir, { folder: first.claudeDir, session: "sample", costUsd: 8, at });
   guard.record(second.dataDir, { folder: second.claudeDir, session: "sample", costUsd: 1, at });
@@ -899,7 +954,7 @@ for (const kind of ["missing", "invalid", "generation", "wrote", "created"]) {
     const dirs = [f.claudeDir, path.join(f.dataDir, "statusline"), path.join(f.dataDir, "spend-warning")];
     const snapshot = () => dirs.flatMap(dir => fs.readdirSync(dir).sort().filter(name => fs.lstatSync(path.join(dir, name)).isFile()).map(name => [path.join(dir, name), fs.readFileSync(path.join(dir, name), "utf8")]));
     const before = snapshot();
-    assert.throws(() => guard.install(f), /config/i);
+    assert.throws(() => guard.install(f), /missing or damaged/);
     assert.deepEqual(snapshot(), before);
   });
 }
