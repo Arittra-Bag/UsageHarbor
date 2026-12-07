@@ -100,7 +100,7 @@ function monthly(db, options = {}) {
     }
     result.set(key, item);
   }
-  return [...result.values()];
+  return [...result.values()].sort((a, b) => a.month.localeCompare(b.month) || a.tool.localeCompare(b.tool));
 }
 function sessions(db, options = {}) {
   const result = new Map();

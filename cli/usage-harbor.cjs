@@ -7,23 +7,24 @@ const { weeklyDigest, finalizeWeeklyDigest, weeklyDigestFilename } = require("..
 const query = require("../desktop/query.cjs");
 const { SOURCES, LIMIT_SOURCES } = require("../desktop/sources.cjs");
 const { money } = require("../desktop/money.cjs");
+const { UsageError, openReport, limitDisplayRow, reportError } = require("./report-output.cjs");
 
 function parseOptions(args) {
   const options = {}, seen = new Set();
   for (let i = 0; i < args.length; i++) {
     const flag = args[i];
-    if (!["--json", "--since", "--until", "--tool"].includes(flag) || seen.has(flag)) throw new TypeError("Invalid arguments.");
+    if (!["--json", "--since", "--until", "--tool"].includes(flag) || seen.has(flag)) throw new UsageError("Invalid arguments.");
     seen.add(flag);
     if (flag === "--json") continue;
     const value = args[++i];
-    if (!value || value.startsWith("--")) throw new TypeError("Invalid arguments.");
+    if (!value || value.startsWith("--")) throw new UsageError("Invalid arguments.");
     const name = flag.slice(2);
     if (name === "tool") {
-      if (![...SOURCES.map(source => source.id), "relay"].includes(value)) throw new TypeError("Unknown tool.");
-    } else if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) throw new TypeError("Invalid date.");
+      if (![...SOURCES.map(source => source.id), "relay"].includes(value)) throw new UsageError("Unknown tool.");
+    } else if (!/^\d{4}-\d{2}-\d{2}$/.test(value) || !Number.isFinite(Date.parse(value)) || new Date(value).toISOString().slice(0, 10) !== value) throw new UsageError("Invalid date.");
     options[name] = value;
   }
-  if (options.since && options.until && options.since > options.until) throw new TypeError("Invalid date range.");
+  if (options.since && options.until && options.since > options.until) throw new UsageError("Invalid date range.");
   return { options, seen };
 }
 function dataDirectory() {
@@ -68,14 +69,15 @@ function main(args) {
     return;
   }
   if (command === "digest") return digest(args);
-  if (!Object.hasOwn(commands, command)) throw new TypeError("Unknown command. Run with --help to see usage.");
+  if (!Object.hasOwn(commands, command)) throw new UsageError("Unknown command. Run with --help to see usage.");
   const { options, seen } = parseOptions(args);
-  const db = query.open(dataDirectory());
+  const db = openReport(dataDirectory());
   try {
     let rows = commands[command](db, options);
     if (command === "limits") rows = rows.filter(row => (!options.tool || LIMIT_SOURCES[row.provider] === options.tool) && (!options.since || localDay(row.readAt ?? row.end) >= options.since) && (!options.until || localDay(row.readAt ?? row.start) <= options.until));
     if (seen.has("--json")) console.log(JSON.stringify(rows));
     else if (rows.length) {
+      if (command === "limits") rows = rows.map(limitDisplayRow);
       const columns = new Set();
       for (const row of rows) for (const key of Object.keys(row)) columns.add(key);
       const keys = [...columns];
@@ -89,13 +91,19 @@ function main(args) {
   } finally { db.close(); }
 }
 function digest(args) {
-  if (!args.includes("--week") || args.some(arg => !["--week", "--html"].includes(arg)) || new Set(args).size !== args.length) throw new TypeError("Invalid arguments.");
-  const db = query.open(dataDirectory());
+  if (!args.includes("--week") || args.some(arg => !["--week", "--html"].includes(arg)) || new Set(args).size !== args.length) throw new UsageError("Invalid arguments.");
+  const db = openReport(dataDirectory());
   try {
     const html = args.includes("--html");
     const now = new Date();
     const file = weeklyDigestFilename(now, html);
-    writeFileSync(file, finalizeWeeklyDigest(weeklyDigest(db, { now, html }), { html }), { encoding: "utf8", flag: "wx" });
+    const contents = finalizeWeeklyDigest(weeklyDigest(db, { now, html }), { html });
+    try {
+      writeFileSync(file, contents, { encoding: "utf8", flag: "wx" });
+    } catch (error) {
+      if (error.code === "EEXIST") throw new Error("This week's digest is already saved as " + file + ".");
+      throw error;
+    }
     console.log(`Saved ${file}.`);
   } finally { db.close(); }
 }
@@ -104,8 +112,8 @@ function localDay(at) {
   return `${d.getFullYear()}-${String(d.getMonth() + 1).padStart(2, "0")}-${String(d.getDate()).padStart(2, "0")}`;
 }
 if (require.main === module) try { main(process.argv.slice(2)); } catch (error) {
-  console.error(error.message.replace(/[\r\n]+/g, " "));
-  process.exitCode = error instanceof TypeError ? 2 : 1;
+  console.error(reportError(error).replace(/[\r\n]+/g, " "));
+  process.exitCode = error instanceof UsageError ? 2 : 1;
 }
 
 module.exports = { dataDirectory };

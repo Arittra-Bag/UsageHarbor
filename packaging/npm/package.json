@@ -13,6 +13,7 @@
   "files": [
     "cli/usage-harbor.cjs",
     "cli/mcp.cjs",
+    "cli/report-output.cjs",
     "desktop/query.cjs",
     "desktop/export.cjs",
     "desktop/money.cjs",
