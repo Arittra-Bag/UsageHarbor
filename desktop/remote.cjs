@@ -57,7 +57,7 @@ function allowed(name) {
   if (parts.some((part) => part === '' || part === '.' || part === '..')) return null;
   if (denied(parts.at(-1))) return null;
   if (mirrors.isPlain(rel) || mirrors.isDatabase(rel)) {
-    return parts.some(part => denied(part) || /[\x00-\x1f]|[. ]$/.test(part)) ? null : rel;
+    return parts.some(part => denied(part) || /[\x00-\x1f]|(?:[. ]$)/.test(part)) ? null : rel;
   }
   const entry = ALLOW.find((found) => rel.startsWith(found.dir + '/'));
   if (!entry || !entry.suffixes.some((suffix) => rel.endsWith(suffix))) return null;
