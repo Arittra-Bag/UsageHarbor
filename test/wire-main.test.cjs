@@ -4,7 +4,7 @@ const assert = require("node:assert/strict");
 const Module = require("node:module");
 const net = require("node:net");
 const { createHash } = require("node:crypto");
-const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, writeFileSync } = require("node:fs");
+const { existsSync, mkdirSync, mkdtempSync, readFileSync, readdirSync, realpathSync, rmSync, symlinkSync, utimesSync, writeFileSync } = require("node:fs");
 const { dirname, join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { pathToFileURL } = require("node:url");
@@ -380,21 +380,25 @@ test("the main process wiring", async t => {
     // The seeded reading went once, and the saved setting keeps that from running at the next launch.
     assert.equal(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).limitsByFolder, true);
     const resetsAt = Math.floor((now + 2 * HOUR) / 1000);
-    const send = (folder, used) => {
-      put(join(profile, "statusline", "latest.json"), { session_id: SESSION, transcript_path: join(home, folder, "projects", "-work-app", `${SESSION}.jsonl`),
+    const writtenAt = Date.now();
+    const saveReading = (name, folder, used, millisecondsAgo) => {
+      const file = join(profile, "statusline", name);
+      put(file, { session_id: SESSION, transcript_path: join(home, folder, "projects", "-work-app", `${SESSION}.jsonl`),
         rate_limits: { five_hour: { used_percentage: used, resets_at: resetsAt } } });
-      readStatusline();
+      // Keep the file times distinct and newer than the desktop samples above.
+      const mtime = new Date(writtenAt - millisecondsAgo);
+      utimesSync(file, mtime, mtime);
     };
-    send(".claude-work", 41);
-    send(".claude-unknown", 42);
+    saveReading("latest.json", ".claude-work", 41, 800);
+    readStatusline();
+    saveReading("latest.json", ".claude-unknown", 42, 600);
+    readStatusline();
     const { claude } = (await call("state", 30)).limits;
     assert.deepEqual(claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
       [[hash("org-home"), "claude-cache", 86], [hash("org-work"), "statusline", 41]].sort());
     // From 2.1 each folder's command saves under its own id, so two sessions that report between two reads both land.
-    for (const [id, folder, used] of [["aaaaaaaaaaaa", ".claude-work", 43], ["bbbbbbbbbbbb", ".claude", 87]]) {
-      put(join(profile, "statusline", `latest-${id}.json`), { session_id: SESSION, transcript_path: join(home, folder, "projects", "-work-app", `${SESSION}.jsonl`),
-        rate_limits: { five_hour: { used_percentage: used, resets_at: resetsAt } } });
-    }
+    saveReading("latest-aaaaaaaaaaaa.json", ".claude-work", 43, 400);
+    saveReading("latest-bbbbbbbbbbbb.json", ".claude", 87, 200);
     readStatusline();
     assert.deepEqual((await call("state", 30)).limits.claude.bySeat.map(seat => [seat.seat, seat.origin, seat.windows[0].usedPercent]).sort(),
       [[hash("org-home"), "statusline", 87], [hash("org-work"), "statusline", 43]].sort());
