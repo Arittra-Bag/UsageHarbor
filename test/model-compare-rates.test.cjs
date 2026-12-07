@@ -15,7 +15,7 @@ test("comparison retains paid models when this usage is free and respects tiers 
     comparisonRows: async () => [{ model: "cached", input: 1000000, output: 0, cached: 1000000, cacheWrite: 0 }],
     prices: () => [{ model: "overriddenPaid", input: 1, output: 1, cached: 0 }, { model: "overriddenFree", input: 0, output: 0 }],
   };
-  const result = await comparisonForUi(7, ledger, catalog, Date.parse("2026-01-08T00:00:00Z"));
+  const result = await comparisonForUi(7, ledger, catalog, Date.parse("2026-01-08T00:00:00Z"), ["tiered", "overriddenPaid", "overriddenFree", "free"]);
   assert.deepEqual(result.models, [{ model: "cached", cost: 0 }, { model: "tiered", cost: 0 }, { model: "overriddenPaid", cost: 0 }]);
 });
 

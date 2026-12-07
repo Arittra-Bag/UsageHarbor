@@ -3,12 +3,16 @@ const query = require("../desktop/query.cjs");
 const { SOURCES, LIMIT_SOURCES } = require("../desktop/sources.cjs");
 const models = require("../desktop/prices.json").models;
 const { version } = require("../package.json");
+const { openReport } = require("./report-output.cjs");
+const { readReportAccounts, resolveServer, UnknownServer } = require("../desktop/server-report.cjs");
+
+const server = { type: "string", description: "Configured server label, or local for this computer." };
 
 const tools = [
-  { name: "limits", description: "Current limit readings without account labels.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
-  { name: "usage_today", description: "Usage for the current local day.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
-  { name: "usage_range", description: "Daily usage for an inclusive local date range. Models outside the bundled price list show as null and are counted in unidentifiedModelRows.", inputSchema: { type: "object", properties: { since: { type: "string", format: "date" }, until: { type: "string", format: "date" } }, required: ["since", "until"], additionalProperties: false } },
-  { name: "top_models", description: "Usage by model for an inclusive local date range. Models outside the bundled price list show as null and are counted in unidentifiedModelRows.", inputSchema: { type: "object", properties: { since: { type: "string", format: "date" }, until: { type: "string", format: "date" } }, required: ["since", "until"], additionalProperties: false } }
+  { name: "limits", description: "Current limit readings without account labels.", inputSchema: { type: "object", properties: { server }, additionalProperties: false } },
+  { name: "usage_today", description: "Usage for the current local day.", inputSchema: { type: "object", properties: { server }, additionalProperties: false } },
+  { name: "usage_range", description: "Daily usage for an inclusive local date range. Models outside the bundled price list show as null and are counted in unidentifiedModelRows.", inputSchema: { type: "object", properties: { since: { type: "string", format: "date" }, until: { type: "string", format: "date" }, server }, required: ["since", "until"], additionalProperties: false } },
+  { name: "top_models", description: "Usage by model for an inclusive local date range. Models outside the bundled price list show as null and are counted in unidentifiedModelRows.", inputSchema: { type: "object", properties: { since: { type: "string", format: "date" }, until: { type: "string", format: "date" }, server }, required: ["since", "until"], additionalProperties: false } }
 ];
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const keys = (value, allowed) => object(value) && Object.keys(value).every(key => allowed.includes(key));
@@ -54,14 +58,14 @@ function aggregateUsage(rows, name) {
   return [...totals.values()];
 }
 function report(name, args, db) {
-  if (name === "limits") return query.limits(db, {}).map(row => ({
+  if (name === "limits") return query.limits(db, args).map(row => ({
     provider: Object.hasOwn(LIMIT_SOURCES, row.provider) ? row.provider : null,
     window: typeof row.window === "string" && (/^\d+(?:\.\d+)? hour$/.test(row.window) || ["weekly", "premium requests"].includes(row.window)) ? row.window : null,
     usedPercent: number(row.usedPercent), used: number(row.used), entitlement: number(row.entitlement), unlimited: row.unlimited === true, resetsAt: safeTime(row.resetsAt), readAt: safeTime(row.readAt), runOutAt: safeTime(row.runOutAt),
     kind: ["actual", "estimate"].includes(row.kind) ? row.kind : null, usedSince: row.usedSince === true, unverified: row.unverified === true
   }));
   const today = day(new Date());
-  const rows = query.daily(db, name === "usage_today" ? { since: today, until: today } : args).map(safeUsage);
+  const rows = query.daily(db, name === "usage_today" ? { ...args, since: today, until: today } : args).map(safeUsage);
   const unidentifiedModelRows = rows.filter(row => row.model === null).length;
   const result = aggregateUsage(rows, name);
   if (name === "top_models") result.sort((a, b) => (b.cost ?? -1) - (a.cost ?? -1));
@@ -88,13 +92,19 @@ function serve(input = process.stdin, output = process.stdout) {
     if (!keys(request.params, ["name", "arguments", "_meta"]) || (Object.hasOwn(request.params ?? {}, "_meta") && !object(request.params._meta)) || typeof request.params.name !== "string" || !tools.some(tool => tool.name === request.params.name)) return error(id, -32602, "Invalid tool");
     const { name } = request.params, args = Object.hasOwn(request.params, "arguments") ? request.params.arguments : {};
     const range = name === "usage_range" || name === "top_models";
-    if (!keys(args, range ? ["since", "until"] : []) || (range && (!validDate(args.since) || !validDate(args.until) || args.since > args.until))) return error(id, -32602, "Invalid arguments");
+    if (!keys(args, range ? ["since", "until", "server"] : ["server"]) ||
+        (Object.hasOwn(args, "server") && (typeof args.server !== "string" || !args.server)) ||
+        (range && (!validDate(args.since) || !validDate(args.until) || args.since > args.until))) return error(id, -32602, "Invalid arguments");
     try {
-      const db = query.open(require("./usage-harbor.cjs").dataDirectory());
+      const directory = require("./usage-harbor.cjs").dataDirectory();
+      const scope = args.server === undefined ? undefined : resolveServer(readReportAccounts(directory), args.server);
+      const db = openReport(directory);
       let result;
-      try { result = report(name, args, db); } finally { db.close(); }
+      try { result = report(name, { ...args, server: scope }, db); } finally { db.close(); }
+      if (scope) result = { ...(Array.isArray(result) ? { rows: result } : result), excluded: scope.excluded };
       return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });
     } catch (err) {
+      if (err instanceof UnknownServer) return error(id, -32602, err.message);
       const text = err instanceof query.LedgerMissing || PLAIN_LEDGER_ERRORS.has(err?.message) ? err.message : "Unable to read the ledger.";
       return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text }], isError: true } });
     }

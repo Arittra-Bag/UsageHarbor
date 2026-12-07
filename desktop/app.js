@@ -161,7 +161,7 @@ function refocus(key, fallback) {
 // note says to quit from the menu bar first. The install script is the other way to update. On Linux it runs sudo
 // apt-get, which can ask for a password, so only macOS and Windows say "No prompt".
 function updateWords({ version: next, download, restart, error, scoop, scoopCommand }, platform) {
-  if (scoop) return { text: `Usage Harbor ${next} is out.`, note: `Update with ${scoopCommand}`, command: scoopCommand };
+  if (scoop) return { text: `Usage Harbor ${next} is out.`, note: "Run this in PowerShell to update.", command: scoopCommand };
   const mac = /Mac/.test(platform);
   const windows = /Win/.test(platform);
   let about = "";
@@ -297,16 +297,16 @@ function render() {
   renderActivity();
   renderSuggestions();
   void loadSuggestions();
+  renderCompareModels(state.settings ?? {});
   renderBudgets();
   renderSettings();
-  for (const button of document.querySelectorAll("[data-new-target]")) button.disabled = !newFeatureAvailable(button.dataset.newTarget);
-  get("new-account-help").hidden = newFeatureAvailable("account-list");
+  renderNewFeatureStates(state);
   if (activeKey) refocus(activeKey);
 }
 
 // Navigation
 
-const VIEWS = ["overview", "activity", "suggestions", "budgets", "settings"];
+const VIEWS = ["overview", "activity", "suggestions", "compare", "budgets", "settings"];
 function route(moveFocus) {
   const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
   for (const name of VIEWS) get("view-" + name).hidden = name !== view;
@@ -400,6 +400,7 @@ function renderOverview() {
 
   renderActiveSessions();
   renderLimits();
+  renderServerLimits();
   renderChart();
   renderModels();
   renderProjects();
@@ -592,11 +593,12 @@ const homeTitle = (home, info) => {
   return home.isDefault && seat ? seat : [homeName(home), seat].filter(Boolean).join(" · ");
 };
 // A tool with no account folders, as Copilot CLI, has one reading for this computer, so it is never another account.
-function seatName(kind, seat) {
+function seatName(kind, seat, showDefaultCodexFolder = false) {
   const home = seatHome(kind, seat);
   if (home) {
     const info = home.seats.find(s => s.seat === seat);
-    return homeTitle(home, info) + (info?.folderOnly ? " · folder log, account unknown" : "");
+    const name = showDefaultCodexFolder && kind === "codex" && home.isDefault && !info?.orgName ? homeName(home) : homeTitle(home, info);
+    return name + (info?.folderOnly ? " · folder log, account unknown" : "");
   }
   return (state.accounts ?? []).some(a => a.kind === kind) ? "Another account" : "This computer";
 }
@@ -604,23 +606,65 @@ function seatName(kind, seat) {
 const behind = (reading, w) => reading.usedSince ? { ...w, asOf: reading.observedAt ?? reading.at } : w;
 
 // prefix keeps another view's copy of a bar apart for view transitions. notes holds a note per window name.
-function seatRow(kind, reading, toolName, prefix = "", notes = null) {
+function seatRow(kind, reading, toolName, prefix = "", notes = null, name = seatName(kind, reading.seat)) {
   const row = el("div", "seat");
-  const name = seatName(kind, reading.seat);
   const tag = el("span", "tag");
   tag.append(name, sourceChip(reading));
   const grid = el("div", "windows");
   grid.append(...reading.windows.filter(w => w.usedPercent != null || w.unlimited)
     .map(w => limitWindow(behind(reading, w), `${toolName} ${name}`, `${prefix}${kind}-${reading.seat ?? "default"}`, notes?.[w.name])));
   row.append(tag, grid);
-  if (reading.usedSince) row.append(el("p", "note", "Snapshot reading — more was used since, so current usage is higher."));
+  if (reading.usedSince) row.append(el("p", "note", "Snapshot reading. More was used since, so current usage is higher."));
   return row;
+}
+
+function renderServerLimits() {
+  const rows = limitTools().flatMap(([key, sourceId, toolName]) => (state.serverLimits?.[key] ?? []).map(reading => {
+    const name = `${toolName} on ${reading.label}`;
+    const row = el("div", "limit");
+    const head = el("div", "limit-head");
+    const tag = el("span", "tag");
+    tag.append(swatch(sourceId), logo(sourceId, toolName), el("span", "server-limit-name", name), sourceChip(reading));
+    head.append(tag);
+    const grid = el("div", "windows");
+    grid.append(...reading.windows.map(window => limitWindow(window, name, `server-${key}-${reading.server}`)));
+    row.append(head, grid);
+    return row;
+  }));
+  if (!rows.length) return;
+  get("limits").hidden = false;
+  get("limit-list").append(...rows);
 }
 
 function renderLimits() {
   const limits = state.limits ?? {};
   const present = limitTools().filter(([key]) => limits[key] || state.staleLimits?.[key]?.length);
-  get("limits").hidden = !present.length;
+  const { closest, closestRunOut, earliest, current, total } = limitHeadline.summarize(state);
+  get("limits").hidden = !present.length && !total;
+  get("limit-headline").hidden = !total;
+  const coverage = total === 1 ? `${count(current)} of 1 account has a current limit reading`
+    : `${count(current)} of ${count(total)} accounts have a current limit reading`;
+  let headline = coverage;
+  if (closest) {
+    const label = ({ kind, reading, isDefault }) => {
+      const source = state.limitSources[kind], name = TOOL_NAMES[source] ?? source;
+      if (reading.server != null) return `${name} on ${reading.label ?? reading.server}`;
+      const defaultFolder = kind === "codex" && isDefault && reading.seat && !seatHome(kind, reading.seat)?.isDefault;
+      return `${name} (${defaultFolder ? "Default folder" : seatName(kind, reading.seat, true)})`;
+    };
+    const { window, snapshot, elapsed, resetsAt } = closest;
+    const limitName = w => windowName(w).replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase());
+    const last = snapshot ? " at last reading" : "";
+    const reset = resetsAt ? `with a reset ${when(resetsAt)}` : "with reset time unavailable";
+    let forecast = "and no reliable run-out estimate";
+    if (!snapshot && window.usedPercent >= 100) forecast = "and is at the limit";
+    else if (elapsed) forecast = "and is likely at the limit";
+    else if (closestRunOut) forecast = `and is projected to hit its ${limitName(closestRunOut.window)} ${when(closestRunOut.runOutAt)}`;
+    else if (!snapshot && window.usedPercent === 0) forecast = "and no usage recorded yet";
+    const first = earliest ? `, while the earliest projected run-out is for ${label(earliest)} ${when(earliest.runOutAt)}` : "";
+    headline = `Closest known is ${label(closest)} at ${Math.round(window.usedPercent)}% of its ${limitName(window)} used${last}, ${reset} ${forecast}${first} (${coverage})`;
+  }
+  text("limit-headline", total ? `${headline}.` : "");
   get("limit-list").replaceChildren(...present.map(([key, sourceId, toolName]) => {
     const limit = limits[key] ?? { kind: "none", windows: [] };
     const seats = limit.bySeat ?? [];
@@ -647,17 +691,20 @@ function renderLimits() {
     const tightest = limitPace.tightest(readingList);
     let summary = "Tightest known: no limit reading.";
     if (tightest) {
-      const snapshot = tightest.reading.usedSince ? " at last reading" : "";
+      const { reading, window } = tightest;
+      const snapshot = reading.usedSince || window.projectedRunOutPassed ? " at last reading" : "";
+      const name = windowName(window).replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase());
       let forecast = "Run-out time unavailable.";
-      if (!tightest.reading.usedSince && tightest.window.runOutAt) forecast = `Runs out ${when(tightest.window.runOutAt)}.`;
-      summary = `Tightest known: ${seatName(key, tightest.reading.seat)}, ${windowName(tightest.window).toLowerCase()}, ${Math.round(tightest.window.usedPercent)}% of limit used${snapshot}. ${forecast}`;
+      if (window.projectedRunOutPassed) forecast = "Likely at the limit.";
+      else if (!reading.usedSince && window.runOutAt) forecast = `Runs out ${when(window.runOutAt)}.`;
+      summary = `Tightest known: ${seatName(key, reading.seat, true)}, ${name}, ${Math.round(window.usedPercent)}% of limit used${snapshot}. ${forecast}`;
     }
     item.append(el("p", "note", summary));
     const missingReading = readHomes.some(home => home.seats.length
       ? home.seats.some(seat => !readingList.some(reading => reading.seat === seat.seat
         || (!reading.seat && home.isDefault && home.seats.length === 1)))
       : !readingList.some(reading => seatHome(key, reading.seat) === home));
-    if (missingReading) item.append(el("p", "note", "Some accounts have no limit reading."));
+    if (missingReading) item.append(el("p", "note", "Some accounts have no current limit reading."));
     const usage = state.providerUsage?.[sourceId];
     const shownRange = state.range ?? range;
     const period = shownRange === 1 ? "today" : `last ${shownRange} days`;
@@ -696,7 +743,7 @@ function renderLimits() {
       if (windows.length) grid.append(...windows.map(w => limitWindow(behind(limit, w), toolName, key)));
       else if (limit.start && limit.end) grid.append(estimateWindow(limit));
       item.append(grid);
-      if (actual && limit.usedSince) item.append(el("p", "note", "Snapshot reading — more was used since, so current usage is higher."));
+      if (actual && limit.usedSince) item.append(el("p", "note", "Snapshot reading. More was used since, so current usage is higher."));
     }
     if (!actual) {
       const why = el("p", "note", `${toolName} does not write its limits to its logs, so this is estimated from your activity. `);
@@ -705,11 +752,18 @@ function renderLimits() {
       why.append(link, key === "claude" ? " in Sources and settings." : "");
       item.append(why);
     }
-    if (perSeat) item.append(...seats.map(reading => seatRow(key, reading, toolName)));
-    for (const reading of state.staleLimits?.[key] ?? []) {
-      const names = reading.windows.map(name => windowName({ name })).join(", ");
-      item.append(el("p", "note", `${seatName(key, reading.seat)}: ${names} reading from ${ORIGINS[reading.origin] ?? "Logs"}, ${age(reading.observedAt)} is stale.`));
-    }
+    // An old reading sits in its own seat's row. A seatless one is the default folder's, as in missingReading.
+    const sameSeat = (a, b) => a === b || (!a || !b) && Boolean(seatHome(key, a ?? b)?.isDefault);
+    const staleNote = reading => `${reading.windows.map(name => windowName({ name }).replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase())).join(" and ")} ${reading.windows.length > 1 ? "limits have" : "limit has"} reset since the last reading ${age(reading.observedAt)}.`;
+    const sentence = text => text[0].toUpperCase() + text.slice(1);
+    let stale = state.staleLimits?.[key] ?? [];
+    if (perSeat) item.append(...seats.map(reading => {
+      const row = seatRow(key, reading, toolName, "", null, seatName(key, reading.seat, true));
+      row.append(...stale.filter(old => sameSeat(old.seat, reading.seat)).map(old => el("p", "note", sentence(staleNote(old)))));
+      return row;
+    }));
+    if (perSeat) stale = stale.filter(old => !seats.some(reading => sameSeat(old.seat, reading.seat)));
+    for (const reading of stale) item.append(el("p", "note", `${seatName(key, reading.seat)}: ${staleNote(reading)}`));
 
     const peaks = dailyPeaks((state.limitHistory?.[key] ?? []).filter(p => p.name === limit.name && p.usedPercent != null));
     if (limit.kind !== "none" && peaks.filter(v => v != null).length > 1) {
@@ -824,7 +878,7 @@ function renderSwitch() {
   text("switch-to-name", many ? "To" : "Folder");
   const seat = seatName(kind, reading.seat);
   const carry = offer.full ? `All other ${toolName} folders are at or above ${offer.first}% too.`
-    : "Continue in another account folder — Usage Harbor only copies on your click.";
+    : "Continue in another account folder. Usage Harbor only copies on your click.";
   const folder = home => home.isDefault ? "the default folder" : home.label;
   text("switch-title", urgent ? `Switch to ${folder(to)}` : "Continue in another folder");
   text("switch-copy", to ? `Copy to ${folder(to)}` : "Copy session");
@@ -976,7 +1030,8 @@ function renderWindowUse() {
     }));
     if (!rows.length) get(id).append(el("li", "note", "Nothing yet."));
   };
-  ranked(use.bySession ?? [], "window-sessions", r => r.folder ?? "No folder", r => plural(r.calls ?? 0, "call", "calls"),
+  ranked(use.bySession ?? [], "window-sessions", r => r.folder ?? "No folder",
+    r => [plural(r.calls ?? 0, "call", "calls"), r.firstCallAt && started.format(new Date(r.firstCallAt))].filter(Boolean).join(" · "),
     undefined, r => r.via && viaChip(r.via));
   ranked(use.byProject ?? [], "window-projects", r => r.name ?? "No folder", () => null);
   ranked(use.byModel ?? [], "window-models", r => r.name ?? "Unknown model", () => null, r => makerLogo(r.name));
@@ -1083,7 +1138,7 @@ function renderChart() {
   }
   const peak = buckets.reduce((a, b) => b.total > a.total ? b : a);
   get("chart").setAttribute("aria-label", `${hourly ? "Cost by hour today" : `Daily cost for the last ${range} days`}, stacked by tool. `
-    + `Highest ${money(peak.total)} at ${hourly ? bucketLabel(peak) : peak.label}.${showAverage ? ` 7 day average ${money(average)}.` : ""} Use the arrow keys to read each ${hourly ? "hour" : "day"}.`);
+    + `Highest ${money(peak.total)} at ${bucketLabel(peak)}.${showAverage ? ` 7 day average ${money(average)}.` : ""} Use the arrow keys to read each ${hourly ? "hour" : "day"}.`);
 }
 
 function rankItem(name, sub, cost, meterParts, mark) {
@@ -1360,10 +1415,13 @@ function renderSessions() {
     if (s.account) who.append(el("span", "sub", s.account));
     const tokens = el("td", "num", compact((s.input ?? 0) + (s.output ?? 0)));
     if (s.input > 0) tokens.append(el("span", "sub", `${percent((s.cached ?? 0) / s.input)} cached`));
+    const fill = s.contextFill;
+    const context = el("td", "num", fill ? percent(fill.share) : "unknown");
+    if (fill) context.title = fill.model + " · " + number.format(fill.tokens) + "-token documented window";
     row.append(where, who, el("td", null, s.model ?? "Unknown model"),
       el("td", "muted", started.format(new Date(s.startedAt))),
       el("td", "muted", s.endedAt ? duration(new Date(s.endedAt) - new Date(s.startedAt)) : ""),
-      tokens, el("td", "num strong", costText(s)));
+      tokens, context, el("td", "num strong", costText(s)));
     return row;
   }));
   const empty = get("sessions-empty");
@@ -1564,6 +1622,7 @@ async function runComparison() {
       results.replaceChildren(el("p", "note", coverage));
     } else {
       const table = el("table", "roles");
+      const scroll = el("div", "scroll");
       const head = el("tr");
       for (const name of ["Model", "Estimated price"]) {
         const th = el("th", name === "Model" ? null : "num", name);
@@ -1581,14 +1640,20 @@ async function runComparison() {
       const previous = el("button", "btn small", "Previous");
       const next = el("button", "btn small", "Next");
       const pageLabel = el("span", "note");
+      const none = el("p", "note", "No model matches.");
       const showPage = () => {
         body.replaceChildren();
         const models = data.models.filter(item => item.model.toLowerCase().includes(search.value.toLowerCase()));
         for (const item of models.slice(page * 50, (page + 1) * 50)) {
           const row = el("tr");
-          row.append(el("td", null, item.model), el("td", "num", item.cost == null ? "No price" : money(item.cost)));
+          const name = el("td", null, item.model);
+          if (state?.settings?.compareModels?.includes(item.model)) name.append(" ", el("span", "chip off", "Added"));
+          const cost = item.cost == null ? el("td", "num muted", "No price") : el("td", "num", money(item.cost));
+          row.append(name, cost);
           body.append(row);
         }
+        none.hidden = models.length > 0;
+        scroll.hidden = !models.length;
         previous.disabled = page === 0;
         next.disabled = (page + 1) * 50 >= models.length;
         pageLabel.textContent = `Page ${page + 1} of ${Math.max(1, Math.ceil(models.length / 50))}`;
@@ -1598,11 +1663,10 @@ async function runComparison() {
       next.addEventListener("click", () => { page++; showPage(); });
       showPage();
       table.append(thead, body);
-      const scroll = el("div", "scroll");
       scroll.append(table);
       const pager = el("div", "actions");
       pager.append(previous, pageLabel, next);
-      results.replaceChildren(el("p", "note", coverage), search, scroll, pager);
+      results.replaceChildren(el("p", "note", coverage), search, scroll, none, pager);
     }
   } catch (error) {
     if (run === comparisonRun) {
@@ -1621,7 +1685,7 @@ get("comparison-run").addEventListener("click", runComparison);
 // Sends one add or remove for main to apply to its saved list, then redraws a comparison already on screen so no row is stale.
 async function setCompareModels(button, edit, done, focus) {
   await act(button, () => harbor.setSetting("compareModels", edit), done);
-  focus();
+  focus?.();
   if (get("comparison-results").children.length) await runComparison();
 }
 
@@ -1836,8 +1900,8 @@ function otherToolCard(item) {
     tr.append(
       mod,
       el("td", "num", count(m.calls)),
-      el("td", "num muted", m.cost > 0 ? percent(m.share) : "—"),
-      el("td", "num muted", m.cacheRate != null ? percent(m.cacheRate) : "—"),
+      el("td", "num muted", m.cost > 0 ? percent(m.share) : "None"),
+      el("td", "num muted", m.cacheRate != null ? percent(m.cacheRate) : "None"),
       el("td", "num strong", costText(m)),
     );
     tbody.append(tr);
@@ -1880,7 +1944,6 @@ function logAdviceCard(finding) {
 }
 
 function renderSuggestions() {
-  renderCompareModels(state.settings ?? {});
   const prices = state.prices ?? {};
   text("suggest-prices", `Prices per 1M tokens are API list prices for each exact version, from ${/litellm/i.test(prices.source ?? "") || !prices.source
     ? "the open LiteLLM price list" : prices.source}${prices.updatedAt ? `, updated ${dateTime.format(new Date(prices.updatedAt))}` : ""}.`);
@@ -2076,6 +2139,7 @@ function renderSettings() {
   const enabled = settings.sources ?? {};
   const relay = state.relay ?? {};
   renderStatusline();
+  renderSpendWarning();
   renderThresholds();
   renderAccounts();
   renderFolderTools();
@@ -2086,7 +2150,11 @@ function renderSettings() {
   checkUpdates.setAttribute("aria-checked", String(checkUpdates.checked));
   for (const radio of document.querySelectorAll("[name=theme]")) radio.checked = radio.value === (settings.theme ?? "system");
   const sources = state.sources ?? [];
-  const items = sources.filter(source => !source.account).map(source => {
+  const items = [], unavailable = [];
+  const sourceFocus = document.activeElement?.dataset?.key;
+  let unavailableHadFocus = false;
+  for (const source of sources) {
+    if (source.account) continue;
     const item = el("li");
     const body = el("div", "body");
     const title = el("p", null, source.name);
@@ -2101,7 +2169,8 @@ function renderSettings() {
         : on ? "Not on this computer" : "Turned off");
     body.append(where);
     if (source.error) body.append(el("p", "error", source.error));
-    body.append(...folderParts(source, sources, settings));
+    const folders = folderParts(source, sources, settings);
+    body.append(...folders);
     const label = el("label", "switch", "Read");
     const toggle = el("input");
     Object.assign(toggle, { type: "checkbox", checked: on });
@@ -2112,8 +2181,13 @@ function renderSettings() {
       toggle.checked ? `Reading ${source.name} again.` : `Stopped reading ${source.name}. Numbers already counted stay.`));
     label.append(toggle);
     item.append(logo(source.id, source.name), body, label);
-    return item;
-  });
+    if (on && !source.found && !source.reading && !source.error && !folders.length) {
+      unavailable.push(item);
+      unavailableHadFocus ||= sourceFocus === toggle.dataset.key;
+    } else {
+      items.push(item);
+    }
+  }
   const relayItem = el("li");
   const relayBody = el("div", "body");
   const relayTitle = el("p", null, "API keys through the relay");
@@ -2125,6 +2199,12 @@ function renderSettings() {
   relayBody.append(relayTitle, relayWhere);
   relayItem.append(logo("relay", "API"), relayBody);
   get("sources").replaceChildren(...items, relayItem);
+  const disclosure = get("unavailable-sources-toggle");
+  const unavailableList = get("unavailable-sources-list");
+  get("unavailable-sources").hidden = !unavailable.length;
+  disclosure.textContent = `Tools not found (${count(unavailable.length)})`;
+  unavailableList.replaceChildren(...unavailable);
+  if (unavailableHadFocus && unavailableList.hidden) disclosure.focus({ preventScroll: true });
   renderPrices(settings);
 }
 
@@ -2141,30 +2221,10 @@ const PROVIDER_NAMES = {
   groq: "Groq", fireworks_ai: "Fireworks AI", together_ai: "Together AI", openrouter: "OpenRouter",
 };
 const providerName = id => PROVIDER_NAMES[id] ?? id.split(/[_-]+/).filter(Boolean).map(word => word[0].toUpperCase() + word.slice(1)).join(" ");
-const OWN_PRICES = "Your own prices";
 
 function renderCompareModels(settings) {
   const pinned = settings.compareModels ?? [];
-  const picker = get("compare-model-picker");
-  const selected = picker.value;
-  const options = (settings.compareModelOptions ?? []).filter(model => !pinned.includes(model));
-  // Grouped by provider name, A to Z after the person's own prices. A model priced only by the person has no provider.
-  const groups = new Map();
-  for (const model of options) {
-    const id = settings.compareModelProviders?.[model];
-    const provider = id ? providerName(id) : OWN_PRICES;
-    if (!groups.has(provider)) {
-      const group = el("optgroup");
-      group.label = provider;
-      groups.set(provider, group);
-    }
-    const option = el("option", null, model);
-    option.value = model;
-    groups.get(provider).append(option);
-  }
-  picker.replaceChildren(...[...groups.values()].sort((a, b) => (b.label === OWN_PRICES) - (a.label === OWN_PRICES) || a.label.localeCompare(b.label, "en")));
-  if (options.includes(selected)) picker.value = selected;
-  get("compare-model-add").disabled = pinned.length >= 10 || !picker.value;
+  renderCompareCatalog(settings);
   text("compare-model-count", `${pinned.length} of 10 added.`);
   get("compare-model-pins").replaceChildren(...pinned.map((model, i) => {
     const item = el("li");
@@ -2172,10 +2232,11 @@ function renderCompareModels(settings) {
     remove.type = "button";
     remove.setAttribute("aria-label", `Remove ${model}`);
     remove.dataset.key = "compare:" + model;
-    // Focus goes to the next Remove button, else the one before, else the picker.
-    const after = pinned[i + 1] ?? pinned[i - 1];
-    remove.addEventListener("click", () => void setCompareModels(remove, { remove: model }, `Removed ${model} from the comparison.`,
-      () => refocus(after && "compare:" + after, "compare-model-picker")));
+    remove.addEventListener("click", () => {
+      // Transfer focus before disabling Remove so a later state push can restore the surviving control.
+      focusAfterCompareRemove(remove, pinned[i + 1], pinned[i - 1]);
+      void setCompareModels(remove, { remove: model }, `Removed ${model} from the comparison.`);
+    });
     item.append(el("span", null, model), remove);
     return item;
   }));
@@ -2240,6 +2301,7 @@ function renderGeneral(settings) {
   text("digest-folder-path", settings.digestError || (settings.digestAuto ? tilde(settings.digestFolder) : "Off by default."));
   function renderPhone() {
     get("phone-view").checked = !!state.phone;
+    if (state.phone && get("status").textContent === "Select an available private local network.") say("");
     const phoneInterface = get("phone-interface"), selectedPhone = phoneInterface.value;
     const placeholder = el("option", null, (state.phoneInterfaces ?? []).length ? "Select a network" : "No private network address available");
     placeholder.value = "";
@@ -2429,8 +2491,14 @@ function stepItems(steps, id) {
 // takes keyboard focus off its buttons. The time since the last sync counts up in place on the 30 s tick.
 let serversKey = null;
 function renderServers() {
+  const pace = state.settings?.serverSyncEvery ?? "auto";
   const rows = (state.servers ?? []).map(server => ({ ...server,
+    auto: pace === "auto" && server.autoSyncMinutes,
     chip: server.syncing ? "Syncing" : server.error ? "Problem" : server.empty ? "Connected" : server.lastAt ? "Synced" : "Waiting" }));
+  const minutes = new Set(rows.map(server => server.autoSyncMinutes));
+  const auto = minutes.size === 1 && minutes.values().next().value;
+  get("server-sync-auto").textContent = auto ? `Auto (now: every ${auto} minutes)` : "Auto (5 or 30 minutes)";
+  get("server-sync-every").value = pace;
   const key = JSON.stringify(rows);
   if (key === serversKey) return;
   serversKey = key;
@@ -2450,8 +2518,10 @@ function renderServers() {
       line.append("Last sync ", time, ` · ${plural(server.files, "file", "files")} copied · ${plural(server.calls, "call", "calls")} in this range`);
     }
     body.append(title, line);
+    if (server.auto) body.append(el("p", "note", `Auto (now: every ${server.auto} minutes)`));
     if (server.error) body.append(el("p", "error", server.error));
-    else if (server.empty) body.append(el("p", null, "No usage logs found on this server yet."));
+    else if (server.empty && !server.note) body.append(el("p", null, "No usage logs found on this server yet."));
+    if (server.note) body.append(el("p", null, server.note));
     if (server.steps) {
       const list = el("ol", "steps");
       list.append(...stepItems(server.steps, "server-step-" + server.id));
@@ -2483,7 +2553,9 @@ function renderServers() {
 }
 
 // The bridge control's name says which folder it changes, as several folders each have one.
-const bridgeFolder = folder => folder.isDefault ? "default" : folder.label;
+// Two default folders (a CLAUDE_CONFIG_DIR list) also get their path, so no two controls share a name.
+const bridgeFolder = folder => !folder.isDefault ? folder.label
+  : (state.statusline?.folders ?? []).filter(other => other.isDefault).length > 1 ? `default ${tilde(folder.dir)}` : "default";
 const bridgeName = folder => folder.installed ? `Undo the limits line in the ${bridgeFolder(folder)} Claude Code folder`
   : `Show real limits from the ${bridgeFolder(folder)} Claude Code folder`;
 
@@ -2514,7 +2586,7 @@ function renderStatusline() {
       const place = folder.isDefault ? "the default folder" : `the ${folder.label} folder`;
       button.addEventListener("click", () => void act(button, () => harbor.setStatusline(!folder.installed, folder.id), !folder.installed
         ? `Added the limits line to Claude Code in ${place}. Real numbers arrive the next time it runs.`
-        : `Removed the limits line from ${place}. Its statusline is back to how it was.`).then(() => refocus(button.dataset.key)));
+        : `Removed the limits line and any session warning from ${place}. Its statusline is back to how it was.`).then(() => refocus(button.dataset.key)));
       item.append(swatch("claude-code"), body, button);
       return item;
     }));
@@ -2532,6 +2604,67 @@ function renderStatusline() {
     : line.limitsSeenAt ? `Installed. Claude Code last shared its limits ${ago(line.limitsSeenAt)}.`
     : line.lastSeenAt ? `Installed. Claude Code last ran ${ago(line.lastSeenAt)} without sharing plan limits.`
     : "Installed. Limits appear after Claude Code next runs.";
+}
+
+let warningKey = null;
+function renderSpendWarning() {
+  const folders = state.statusline?.folders ?? [];
+  const key = JSON.stringify(folders);
+  if (key === warningKey) return;
+  warningKey = key;
+  const multipleDefaults = folders.filter(folder => folder.isDefault).length > 1;
+  get("spend-warning-list").replaceChildren(...folders.map(folder => {
+    const item = el("li");
+    const body = el("div", "body");
+    const warning = folder.warning ?? {};
+    const place = `the ${bridgeFolder(folder)} Claude Code folder`;
+    const suffix = multipleDefaults && folder.isDefault ? ` (${tilde(folder.dir)})` : "";
+    const title = el("p", null, `Claude Code · ${homeName(folder)}${suffix}`);
+    title.id = `spend-warning-folder-${folder.id}`;
+    title.tabIndex = -1;
+    const repair = warning.error && (warning.installed || warning.cleanupPending);
+    title.append(el("span", repair ? "chip stop" : warning.installed ? "chip" : "chip off", repair ? "Needs repair" : warning.installed ? "On" : "Off"));
+    const where = el("p");
+    where.append(el("code", null, tilde(folder.dir)));
+    body.append(title, where);
+    const form = el("form");
+    const label = el("label", null, "Warning amount in dollars ");
+    const amount = el("input");
+    amount.type = "number";
+    amount.min = "0.01";
+    amount.max = "1000000";
+    amount.step = "0.01";
+    amount.required = true;
+    amount.value = folder.warning?.amount ?? "";
+    amount.setAttribute("aria-label", `Warning amount in dollars for ${place}`);
+    label.append(amount);
+    const save = el("button", "btn small primary", folder.warning?.installed ? "Update" : "Turn on");
+    save.type = "submit";
+    save.setAttribute("aria-label", `${folder.warning?.installed ? "Update" : "Turn on"} the session warning for ${place}`);
+    save.disabled = !folder.installed;
+    form.append(label, save);
+    form.addEventListener("submit", event => { event.preventDefault(); void act(save, () => harbor.setSpendWarning(true, folder.id, Number(amount.value)), "Session warning saved."); });
+    if (!repair || warning.moved) body.append(form);
+    if (folder.warning?.installed || folder.warning?.cleanupPending) {
+      const undo = el("button", "btn small", folder.warning?.cleanupPending ? "Retry cleanup" : "Turn off");
+      undo.type = "button";
+      undo.setAttribute("aria-label", folder.warning?.cleanupPending ? `Retry cleanup of the session warning for ${place}` : `Turn off the session warning for ${place}`);
+      undo.addEventListener("click", () => void act(undo, () => harbor.setSpendWarning(false, folder.id, null), "Session warning turned off."));
+      body.append(undo);
+    }
+    if (warning.hasReadings) {
+      const remove = el("button", "btn small", "Delete readings");
+      remove.type = "button";
+      remove.setAttribute("aria-label", `Delete session warning readings for ${place}`);
+      remove.addEventListener("click", () => void act(remove, async () => {
+        if (await harbor.deleteSpendWarningReadings(folder.id)) say("Session warning readings deleted.");
+      }).then(() => refocus(null, title.id)));
+      body.append(remove);
+    }
+    if (folder.warning?.error) body.append(el("p", "error", tilde(folder.warning.error)));
+    item.append(body);
+    return item;
+  }));
 }
 
 const thresholdsOf = () => state.settings?.alertThresholds ?? [80, 95];
@@ -2762,8 +2895,11 @@ get("plans-form").addEventListener("submit", event => {
 });
 
 get("import-now").addEventListener("click", event => void act(event.currentTarget, () => harbor.importNow(), "Logs updated just now."));
+get("compare-model-search").addEventListener("input", () => renderCompareCatalog(state?.settings ?? {}, ""));
+get("compare-model-picker").addEventListener("change", () => renderCompareModelAdd(state?.settings ?? {}));
 get("compare-model-add").addEventListener("click", event => {
   const model = get("compare-model-picker").value;
+  if (!model || event.currentTarget.disabled) return;
   void setCompareModels(event.currentTarget, { add: model }, `Added ${model} to the comparison.`,
     () => get("compare-model-picker").focus());
 });
@@ -2840,8 +2976,8 @@ for (const button of document.querySelectorAll("[data-new-target]")) button.addE
 function openNewPrerequisite() {
   showSettings();
   const target = (state.accounts ?? []).some(a => a.kind === "codex" && a.found) ? "account-list" : "add-folder";
+  if (target === "add-folder") return openFolderSheet("codex");
   const control = document.getElementById(target);
-  if (target === "add-folder") return control.click();
   control.scrollIntoView({ block: "center" });
   control.tabIndex = -1;
   control.focus({ preventScroll: true });
@@ -2857,7 +2993,7 @@ get("unpriced-link").addEventListener("click", event => {
 });
 get("survey-later").addEventListener("click", event => void act(event.currentTarget, () => harbor.setSetting("surveyDismissed", true))
   .then(() => { if (get("survey").hidden) focusCurrentHeading(); }));
-get("run-out-warning").addEventListener("change", event => void act(null, () => harbor.setSetting("runOutWarning", event.target.value)));
+get("run-out-warning").addEventListener("change", event => void act(null, () => harbor.setSetting("runOutWarning", event.target.value), "Run-out warning saved."));
 for (const chip of document.querySelectorAll("[data-threshold]")) {
   chip.addEventListener("click", () => {
     const value = Number(chip.dataset.threshold);
@@ -2869,9 +3005,24 @@ for (const chip of document.querySelectorAll("[data-threshold]")) {
 get("window-switch").addEventListener("change", event => {
   if (event.target?.name === "window") { windowPick = event.target.value; morph(renderWindowUse); }
 });
-get("add-folder").addEventListener("click", () => {
+function openFolderSheet(source) {
+  const sheet = get("folder-sheet");
+  const picker = get("folder-tool");
+  if (state?.folderSources?.includes(source)) {
+    const previous = picker.value;
+    picker.value = source;
+    sheet.addEventListener("close", () => {
+      if (state?.folderSources?.includes(previous)) picker.value = previous;
+    }, { once: true });
+  }
   text("folder-error", "");
-  openSheet(get("folder-sheet"), get("folder-tool"));
+  openSheet(sheet, picker);
+}
+get("add-folder").addEventListener("click", () => openFolderSheet());
+get("unavailable-sources-toggle").addEventListener("click", event => {
+  const list = get("unavailable-sources-list");
+  list.hidden = !list.hidden;
+  event.currentTarget.setAttribute("aria-expanded", String(!list.hidden));
 });
 get("folder-form").addEventListener("submit", async event => {
   event.preventDefault();
@@ -3010,7 +3161,9 @@ get("switch-copy").addEventListener("click", async event => {
 });
 get("codex-check").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheck", event.target.checked),
   event.target.checked ? "The Codex check is on." : "The Codex check is off."));
-get("codex-check-every").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheckEvery", event.target.value)));
+get("server-sync-every").addEventListener("change", event => void act(null, () => harbor.setSetting("serverSyncEvery", event.target.value)));
+get("codex-check-every").addEventListener("change", event => void act(null, () => harbor.setSetting("codexCheckEvery", event.target.value),
+  "Check frequency saved."));
 get("codex-check-now").addEventListener("click", event => void act(event.currentTarget, async () => {
   const check = await harbor.checkCodexNow();
   say(check?.throttledUntil ? `Please wait until ${new Date(check.throttledUntil).toLocaleTimeString()} to check again.`

@@ -53,7 +53,7 @@ test('ssh never prompts, gets an argument array and has -- before the host', () 
 
 test('the command for the server names only allowlisted folders and log files', () => {
   const command = remote.remoteCommand();
-  assert.match(command, /^sh -c 'find [^']+ \| tar -cf - --null -T -'$/);
+  assert.match(command, /^sh -c '.* \| tar -cf - --null -T -; .*'$/);
   for (const entry of remote.ALLOW) assert.ok(command.includes(` ${entry.dir} `), entry.dir);
   for (const dir of ['.claude/projects', '.codex/sessions', '.codex/archived_sessions', '.gemini/tmp']) assert.ok(command.includes(dir), dir);
   assert.ok(command.includes('-type f'));
@@ -405,12 +405,12 @@ test('a sync through a stand-in ssh copies only logs, and the import labels them
   // Nothing changed on the server: a later sync asks only for recent files and copies none.
   const old = new Date(now - 3600000);
   for (const file of COPIED) fs.utimesSync(path.join(home, ...file.split('/')), old, old);
-  const quiet = await remote.sync({ host: server.host, dir, ssh, since: Date.now() - 60000 });
+  const quiet = await remote.sync({ host: server.host, dir, ssh, since: now - 60000, now });
   assert.equal(quiet.files, 0);
   assert.match(fs.readFileSync(process.env.FAKE_SSH_ARGS, 'utf8'), / -mmin -3 /);
   // One log grew: only that one comes over, and the mirror's copy grows in place.
   fs.appendFileSync(path.join(home, ...COPIED[0].split('/')), '{"type":"summary"}\n');
-  const grown = await remote.sync({ host: server.host, dir, ssh, since: Date.now() - 60000 });
+  const grown = await remote.sync({ host: server.host, dir, ssh, since: now - 60000, now });
   assert.equal(grown.files, 1);
   assert.equal(fs.readFileSync(path.join(dir, ...COPIED[0].split('/')), 'utf8'), fs.readFileSync(path.join(home, ...COPIED[0].split('/')), 'utf8'));
   assert.deepEqual(tree(dir), COPIED);
@@ -527,17 +527,6 @@ test('a slow sync that keeps sending is not cut by the time limit', { skip: !pos
   assert.equal(result.files, 4);
   // Silence longer than the limit still ends the sync.
   await assert.rejects(remote.sync({ host: 'box', dir: path.join(base, 'mirror'), ssh: standIn(base, 'exec sleep 3'), limit: 1000 }), /did not answer in time/);
-});
-
-test('a server\'s plan limit readings are dropped before they are stored, and a local folder\'s stay', () => {
-  const servers = [{ id: remote.hostId('devbox'), host: 'devbox' }];
-  const own = { seat: 'a', windows: [] };
-  const added = { seat: 'b', account: 'work', isDefault: false, windows: [] };
-  const server = { seat: 'c', account: 'devbox', isDefault: false, windows: [] };
-  assert.deepEqual(remote.localLimits({ codex: [own, added, server], claude: server, copilot: null }, servers),
-    { codex: [own, added], claude: [], copilot: [] });
-  assert.equal(remote.localLimits(null, servers), null);
-  assert.deepEqual(remote.localLimits({ codex: own }, []), { codex: [own] });
 });
 
 test('the app runs the system\'s own ssh at a fixed path, never one found through PATH', () => {

@@ -15,6 +15,8 @@ contextBridge.exposeInMainWorld("harbor", {
   finishOnboarding: () => ipcRenderer.invoke("harbor:finish-onboarding"),
   exportCsv: () => ipcRenderer.invoke("harbor:export-csv"),
   showDataFolder: () => ipcRenderer.invoke("harbor:show-data-folder"),
+  setSpendWarning: (on, folderId, amount) => ipcRenderer.invoke("harbor:set-spend-warning", on, folderId, amount),
+  deleteSpendWarningReadings: folderId => ipcRenderer.invoke("harbor:delete-spend-warning-readings", folderId),
   setStatusline: (on, folderId) => ipcRenderer.invoke("harbor:set-statusline", on, folderId),
   setCodexFolderCheck: (on, folderId) => ipcRenderer.invoke("harbor:set-codex-folder-check", on, folderId),
   addFolder: (source, label) => ipcRenderer.invoke("harbor:add-folder", source, label),

@@ -265,7 +265,7 @@ async function main() {
     await page.locator("#switch-to").selectOption({ index: 2 });
     await page.waitForFunction(() => /gemini --resume smoke-gemini\b/.test(document.getElementById("switch-command").textContent)).catch(showCard);
     assert.equal(await page.locator("#switch-why").textContent(),
-      "No limit data for Gemini CLI. Continue in another account folder — Usage Harbor only copies on your click.");
+      "No limit data for Gemini CLI. Continue in another account folder. Usage Harbor only copies on your click.");
     assert.match(await page.locator("#switch-session").textContent(), /^Your latest Gemini CLI session in the default folder, /);
     if (process.platform !== "win32") assert.equal(await page.locator("#switch-command").textContent(), "GEMINI_CLI_HOME=~/'.gemini-team' gemini --resume smoke-gemini");
     assert.match(await page.locator("#switch-notes").textContent(), /GEMINI_FORCE_ENCRYPTED_FILE_STORAGE/);
@@ -288,7 +288,7 @@ async function main() {
     };
     await collapse();
     assert.equal(await page.locator("#switch-why").textContent(),
-      "Claude Code on work · Acme · Standard is at 96% of its limit. Continue in another account folder — Usage Harbor only copies on your click.");
+      "Claude Code on work · Acme · Standard is at 96% of its limit. Continue in another account folder. Usage Harbor only copies on your click.");
     if (shots) await shootThemes(page, shots, "switch-collapsed", "#switch", true);
     // From the keyboard: Enter opens the picker, strip and command, focus stays on the button, and Enter closes them.
     await switchOpen.focus();
@@ -620,13 +620,25 @@ async function main() {
       const start = document.startViewTransition.bind(document);
       document.startViewTransition = update => (window.lastMorph = start(update));
     });
-    for (const view of ["overview", "activity", "suggestions", "budgets", "settings"]) {
+    for (const view of ["overview", "activity", "suggestions", "compare", "budgets", "settings"]) {
       await page.locator(`a[href="#${view}"]`).first().click();
       await page.locator(`#view-${view}`).waitFor();
       await page.evaluate(() => window.lastMorph?.finished.catch(() => {}));
       assert.ok(await page.evaluate(() => document.documentElement.scrollWidth <= window.innerWidth + 1), `${view} overflows at 420 px`);
       if (shots) await page.screenshot({ path: path.join(shots, `narrow-${view}.png`), fullPage: true });
     }
+    // The settings view is still open at 420 px. Long SSH output and server names must wrap inside their own rows.
+    const [diagnosticFits, hintFits] = await page.evaluate(() => {
+      const error = document.getElementById("server-error");
+      error.textContent = "The test failed: " + "W".repeat(200);
+      showServerSteps([{ text: "If the server uses a different name, type name@" + "W".repeat(63) + ".example.test." }]);
+      const fits = [error, document.querySelector("#server-steps li")].map(node => node.scrollWidth <= node.clientWidth);
+      error.textContent = "";
+      showServerSteps(null);
+      return fits;
+    });
+    assert.ok(diagnosticFits, "The SSH diagnostic overflows at 420 px.");
+    assert.ok(hintFits, "The SSH user-name hint overflows at 420 px.");
     // The collapsed switch card, closed and opened, fits at 420 px too.
     await page.locator('a[href="#overview"]').first().click();
     await collapse();
@@ -701,6 +713,14 @@ async function main() {
       const end = await models.evaluate(node => node.getBoundingClientRect().bottom + scrollY);
       await page.setViewportSize({ width: 1240, height: Math.ceil(end) + 12 });
       await shootThemes(page, shots, "readme-suggestions", "body");
+    }
+    for (const width of [610, 700, 760]) {
+      await page.setViewportSize({ width, height: 900 });
+      const links = await page.getByRole("navigation", { name: "Main" }).getByRole("link").evaluateAll(nodes =>
+        nodes.map(node => node.getBoundingClientRect().toJSON()));
+      assert.equal(links.length, 6, `All six navigation links must be visible at ${width} px`);
+      assert.equal(new Set(links.map(link => link.top)).size, 1, `Navigation wraps at ${width} px`);
+      assert.ok(links.every(link => link.left >= 0 && link.right <= width), `Navigation overflows at ${width} px`);
     }
     assert.deepEqual(problems, []);
 

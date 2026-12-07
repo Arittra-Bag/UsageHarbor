@@ -57,7 +57,7 @@ test("a missing account reading is disclosed without hiding the available card",
   const provider = stub.get("limit-list").children[0];
   assert.equal(provider.children.filter(node => node.className === "seat").length, 1);
   assert.ok(provider.children.some(node => String(node.textContent).includes("Tightest known")));
-  assert.ok(provider.children.some(node => String(node.textContent).includes("Some accounts have no limit reading.")));
+  assert.ok(provider.children.some(node => String(node.textContent).includes("Some accounts have no current limit reading.")));
 });
 
 
