@@ -21,6 +21,15 @@ test('every file the import worker requires outside its folder is unpacked from 
   }
 });
 
+test('the desktop app includes the third-party notices with the price list', () => {
+  const yml = fs.readFileSync(path.join(root, 'electron-builder.yml'), 'utf8');
+  const files = /^files:\r?\n((?: {2}- .+\r?\n)+)/m.exec(yml)[1].split(/\r?\n/);
+  assert.ok(files.includes('  - desktop/prices.json'));
+  assert.ok(files.includes('  - THIRD_PARTY_NOTICES.md'));
+  const notices = fs.readFileSync(path.join(root, 'THIRD_PARTY_NOTICES.md'), 'utf8');
+  assert.match(notices, /LiteLLM price list.*Copyright \(c\) 2023 Berri AI/);
+});
+
 test('the Windows app ID for notifications matches the installer appId', () => {
   const appId = /^appId: (.+)$/m.exec(fs.readFileSync(path.join(root, 'electron-builder.yml'), 'utf8'))[1].trim();
   const main = fs.readFileSync(path.join(root, 'desktop', 'main.cjs'), 'utf8');
