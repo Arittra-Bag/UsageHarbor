@@ -3,6 +3,7 @@
 const test = require("node:test");
 const assert = require("node:assert/strict");
 const vm = require("node:vm");
+const { openLedger } = require("../desktop/ledger.cjs");
 const { summarize } = require("../desktop/limit-headline.js");
 const { page, APP } = require("./page.cjs");
 
@@ -63,14 +64,20 @@ test("a live closest account with no projection can differ from the earliest run
 
 test("a server row does not share a seat or projection with a local account", () => {
   const local = reading("shared", window(85, late));
-  const server = { ...reading("shared", window(65, early)), server: "devbox" };
-  const result = summary({ codex: provider(local, server) }, {
+  const server = { ...reading("shared", window(65, early)), server: "server-id", label: "Devbox" };
+  const result = summary({ codex: provider(local) }, {
     accounts: [{ kind: "codex", isDefault: true, seats: [{ seat: "shared" }] }],
+    serverLimits: { codex: [server] },
   });
   assert.equal(result.closest.reading, local);
   assert.equal(result.earliest.reading, server);
   assert.equal(result.current, 2);
   assert.equal(result.total, 2);
+  const stub = page();
+  vm.runInNewContext(APP, stub.window);
+  stub.window.app.state = { updatedAt, limits: { codex: local }, serverLimits: { codex: [server] } };
+  stub.window.app.render();
+  assert.match(stub.get("limit-headline").textContent, /earliest projected run-out is for Codex on Devbox.*2 of 2 accounts/);
 });
 
 test("coverage counts the default account once and distinguishes snapshots from current readings", () => {
@@ -107,6 +114,58 @@ test("the current default reading supplies a missing default seat", () => {
   });
   assert.equal(result.current, 1);
   assert.equal(result.total, 1);
+});
+
+test("an expired checked default and a current seatless Codex log cover the same account", t => {
+  const ledger = openLedger(":memory:");
+  t.after(() => ledger.close());
+  const clock = new Date(updatedAt);
+  const old = { at: "2026-12-07T06:00:00.000Z", origin: "codex-check", windows: [{ ...window(55), resetsAt: "2026-12-07T08:00:00.000Z" }] };
+  ledger.setLimit("codex", { ...old, seat: "checked-default" });
+  ledger.setLimit("codex", { at: updatedAt, origin: "log", windows: [window(70)] });
+
+  const read = () => summary(ledger.limits(clock), {
+    accounts: [{ kind: "codex", isDefault: true, seats: [] }],
+    staleLimits: ledger.staleLimits(clock),
+  });
+  assert.equal(read().total, 1);
+  assert.equal(read().current, 1);
+
+  ledger.setLimit("codex", { ...old, seat: "checked-extra", isDefault: false, account: "extra" });
+  assert.equal(read().total, 2);
+  assert.equal(read().current, 1);
+});
+
+test("a persisted Codex default names the default folder before the account map is rebuilt", t => {
+  const ledger = openLedger(":memory:");
+  t.after(() => ledger.close());
+  ledger.setLimit("codex", { at: updatedAt, origin: "codex-check", seat: "checked-default", windows: [window(75)] });
+  const report = ledger.report({ now: new Date(updatedAt), windowDetails: true });
+  const stub = page();
+  vm.runInNewContext(APP, stub.window);
+  stub.window.app.state = { ...report, firstRun: false, accounts: [{ kind: "codex", isDefault: true, seats: [] }] };
+  stub.window.app.render();
+  assert.match(stub.get("limit-headline").textContent, /Closest known is Codex \(Default folder\).*1 of 1 account/);
+  assert.ok(stub.get("limit-list").children[0].children.some(node => /Tightest known: Another account/.test(node.textContent)));
+});
+
+test("an exact 100% Claude reading is current even when the ledger marks its projection elapsed", t => {
+  const ledger = openLedger(":memory:");
+  t.after(() => ledger.close());
+  ledger.setLimit("claude", { at: updatedAt, windows: [window(100)] });
+  const report = ledger.report({ now: new Date(updatedAt), windowDetails: true });
+  const limit = report.limits.claude.bySeat[0];
+  assert.equal(limit.windows[0].projectedRunOutPassed, true);
+  assert.equal(summary({ claude: { ...limit, usedSince: true } }).current, 0);
+
+  const stub = page();
+  vm.runInNewContext(APP, stub.window);
+  stub.window.app.state = { ...report, firstRun: false };
+  stub.window.app.render();
+  const headline = stub.get("limit-headline").textContent;
+  assert.match(headline, /100%.*is at the limit.*1 of 1 account has a current limit reading/);
+  assert.doesNotMatch(headline, /at last reading|likely|projected/);
+  assert.ok(stub.get("limit-list").children[0].children.some(node => /at last reading.*Likely at the limit/.test(node.textContent)));
 });
 
 test("Overview names the earliest projection and shows no-usage and elapsed states without a forecast", () => {

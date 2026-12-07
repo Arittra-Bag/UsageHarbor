@@ -1341,12 +1341,13 @@ function openLedger(filename, { database = null } = {}) {
     // Old readings are shown separately and never enter the live limits used by alerts and forecasts.
     staleLimits(now = new Date()) {
       const nowMs = now.getTime();
-      return Object.fromEntries(Object.keys(LIMIT_SOURCES).map(source => [source, storedLimits(source).flatMap(({ value }) => {
+      return Object.fromEntries(Object.keys(LIMIT_SOURCES).map(source => [source, storedLimits(source).flatMap(({ value, isDefault }) => {
         const at = toIso(value.at) ?? toIso(value.observedAt);
         if (!at || (value.revokedCheck && value.origin === "codex-check")) return [];
         const windows = limitWindows(source, value).filter(window => (window.resetsAt && Date.parse(window.resetsAt) <= nowMs)
           || (window.windowMinutes !== null && nowMs - Date.parse(at) > window.windowMinutes * MINUTE)).map(window => window.name);
-        return windows.length ? [{ seat: value.seat ?? null, origin: value.origin ?? (source === "claude" ? "statusline" : "log"), observedAt: at, windows }] : [];
+        return windows.length ? [{ seat: value.seat ?? null, origin: value.origin ?? (source === "claude" ? "statusline" : "log"), observedAt: at, windows,
+          ...(source === "codex" && value.seat && isDefault && { isDefault }) }] : [];
       })]));
     },
     // A shared seat remains valid, but a revoked folder must no longer supply its anonymous log alias.
