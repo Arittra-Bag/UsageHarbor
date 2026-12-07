@@ -705,11 +705,17 @@ function renderLimits() {
       why.append(link, key === "claude" ? " in Sources and settings." : "");
       item.append(why);
     }
-    if (perSeat) item.append(...seats.map(reading => seatRow(key, reading, toolName)));
-    for (const reading of state.staleLimits?.[key] ?? []) {
-      const names = reading.windows.map(name => windowName({ name })).join(", ");
-      item.append(el("p", "note", `${seatName(key, reading.seat)}: ${names} reading from ${ORIGINS[reading.origin] ?? "Logs"}, ${age(reading.observedAt)} is stale.`));
-    }
+    // An old reading sits in its own seat's row. A seatless one is the default folder's, as in missingReading.
+    const sameSeat = (a, b) => a === b || (!a || !b) && Boolean(seatHome(key, a ?? b)?.isDefault);
+    const staleNote = reading => `${reading.windows.map(name => windowName({ name })).join(" and ")} ${reading.windows.length > 1 ? "limits" : "limit"}: last reading ${age(reading.observedAt)}, too old to show.`;
+    let stale = state.staleLimits?.[key] ?? [];
+    if (perSeat) item.append(...seats.map(reading => {
+      const row = seatRow(key, reading, toolName);
+      row.append(...stale.filter(old => sameSeat(old.seat, reading.seat)).map(old => el("p", "note", staleNote(old))));
+      return row;
+    }));
+    if (perSeat) stale = stale.filter(old => !seats.some(reading => sameSeat(old.seat, reading.seat)));
+    for (const reading of stale) item.append(el("p", "note", `${seatName(key, reading.seat)}, ${staleNote(reading)}`));
 
     const peaks = dailyPeaks((state.limitHistory?.[key] ?? []).filter(p => p.name === limit.name && p.usedPercent != null));
     if (limit.kind !== "none" && peaks.filter(v => v != null).length > 1) {
