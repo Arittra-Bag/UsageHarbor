@@ -50,6 +50,11 @@ test("empty, stale and estimated readings never become a current reading or proj
   assert.deepEqual(result, { closest: null, closestRunOut: null, earliest: null, current: 0, total: 3 });
 });
 
+test("a null source mapping yields no headline even when readings exist", () => {
+  const codex = reading(null, window(90, early));
+  assert.deepEqual(summary({ codex }, { limitSources: null }), summary({}));
+});
+
 test("a live closest account with no projection can differ from the earliest run-out", () => {
   const closest = reading("work", window(90));
   const other = reading("personal", window(70, early));
@@ -78,6 +83,10 @@ test("a server row does not share a seat or projection with a local account", ()
   stub.window.app.state = { updatedAt, limits: { codex: local }, serverLimits: { codex: [server] } };
   stub.window.app.render();
   assert.match(stub.get("limit-headline").textContent, /earliest projected run-out is for Codex on Devbox.*2 of 2 accounts/);
+  stub.window.app.state = { updatedAt, serverLimits: { codex: [server] } };
+  stub.window.app.render();
+  assert.equal(stub.get("limits").hidden, false);
+  assert.match(stub.get("limit-headline").textContent, /Closest known is Codex on Devbox.*1 of 1 account/);
 });
 
 test("coverage counts the default account once and distinguishes snapshots from current readings", () => {

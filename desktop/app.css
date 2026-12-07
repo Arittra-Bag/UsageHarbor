@@ -258,6 +258,7 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 
 /* Plan limits */
 h3 { margin: 0 0 10px; font: 600 13px/1.4 var(--sans); color: var(--muted); }
+#limit-headline { overflow-wrap: anywhere; }
 .limit-list { display: flex; flex-direction: column; }
 .limit { display: flex; flex-direction: column; gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); }
 .limit:first-child { border-top: 0; padding-top: 0; }

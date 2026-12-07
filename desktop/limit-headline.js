@@ -6,7 +6,7 @@ const limitHeadline = {
     const now = Date.parse(updatedAt);
     let closest = null, first = null;
 
-    for (const kind of Object.keys(limitSources)) {
+    for (const kind of Object.keys(limitSources ?? {})) {
       const limit = limits[kind];
       const top = limit?.kind === "actual" && limit.server == null ? limit : null;
       const stale = staleLimits[kind] ?? [];
