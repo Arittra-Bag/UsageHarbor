@@ -27,6 +27,7 @@ const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
 const { withLoginNameHelp } = require("./connection-help.cjs");
+const { autoSyncMinutes, createServerSyncSchedule, serverSyncPace, validServerSyncPace } = require("./server-sync-schedule.cjs");
 const exporter = require("./export.cjs");
 const sync = require("./sync.cjs");
 const { saveWeeklyDigest } = require("./weekly-digest.cjs");
@@ -71,7 +72,7 @@ const keepsRunning = process.platform !== "linux";
 const canWatch = process.platform !== "linux";
 // Only installed builds register a login item, so a development run never adds Electron itself.
 const loginItemSupported = (process.platform === "darwin" || process.platform === "win32") && app.isPackaged;
-const DEFAULTS = { codexCheckEvery: "auto",
+const DEFAULTS = { codexCheckEvery: "auto", serverSyncEvery: "auto",
   onboarded: false, openAtLogin: true, trayTitle: true, trayTitleMode: null, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, runOutWarning: "auto", runOutAlerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
@@ -142,8 +143,7 @@ let pendingDigest = null;
 let statusReadings = {};
 const statusRunning = new Set();
 const capped = new Set();
-// Server id to its running sync.
-const syncing = new Map();
+let serverSync;
 const watchers = new Map();
 const changed = new Set();
 
@@ -473,32 +473,23 @@ function importNow() {
 
 const remoteDir = () => join(directory, "remote");
 
-// Copies one server's new logs into its mirror, then reads them. The outcome is kept on the server's entry, so its
-// row says in plain words what happened. A second ask while one runs gets the same run.
-function syncServer(id) {
-  const server = settings.servers.find(found => found.id === id);
-  if (!server) throw new Error("Unknown server.");
-  if (syncing.has(id)) return syncing.get(id);
+const serverForSync = id => settings.servers.find(server => server.id === id);
+
+// Copies one server's new logs into its mirror, then reads them. Its row uses the outcome saved here.
+async function copyServer(id) {
+  const server = serverForSync(id);
+  if (!server) return;
   const started = Date.now();
   const dir = join(remoteDir(), id);
   // A mirror that is gone is filled again from the start.
-  const run = remote.sync({ host: server.host, key: server.key, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal }).then(result => {
+  const change = await remote.sync({ host: server.host, key: server.key, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal }).then(result => {
     // A server with no tool logs yet is connected, not broken. Its row says so in a neutral chip.
     return { syncedAt: started, files: result.files, error: null, empty: !remote.extraRoots(remoteDir(), [server]).length };
-  }, error => ({ error: error.message })).then(change => {
-    syncing.delete(id);
-    // Removed while it ran: what the run wrote after the removal goes too.
-    if (!settings.servers.some(found => found.id === id)) return remote.removeMirror(remoteDir(), id);
-    saveSettings({ servers: settings.servers.map(found => (found.id === id ? { ...found, ...change, lastAt: new Date().toISOString() } : found)) });
-    if (change.files) void importNow();
-  }).catch(() => {}).finally(notify);
-  syncing.set(id, run);
-  notify();
-  return run;
-}
-
-function syncServers() {
-  for (const server of settings.servers) void syncServer(server.id);
+  }, error => ({ error: error.message }));
+  // Removed while it ran: what the run wrote after the removal goes too.
+  if (!serverForSync(id)) return remote.removeMirror(remoteDir(), id);
+  saveSettings({ servers: settings.servers.map(found => (found.id === id ? { ...found, ...change, lastAt: new Date().toISOString() } : found)) });
+  if (change.files) void importNow();
 }
 
 function importChanged() {
@@ -1044,7 +1035,7 @@ function serversView(since, until) {
     const total = totals.find(row => row.account === remote.labelOf(server));
     return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null, empty: server.empty === true,
       steps: server.error ? remote.steps(server.error, { host: server.host, key: server.key, row: true }) : null,
-      files: server.files ?? 0, syncing: syncing.has(server.id), cost: total?.cost ?? 0, calls: total?.calls ?? 0 };
+      files: server.files ?? 0, syncing: serverSync.has(server.id), autoSyncMinutes: autoSyncMinutes(server), cost: total?.cost ?? 0, calls: total?.calls ?? 0 };
   });
 }
 
@@ -1167,7 +1158,7 @@ function state(range) {
     whatsNew: !isNewer("2.3.0", version) && settings.onboarded && settings.whatsNewSeen !== "2.3.0",
     survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
-      providerStatus: settings.providerStatus, codexCheckEvery: settings.codexCheckEvery,
+      providerStatus: settings.providerStatus, codexCheckEvery: settings.codexCheckEvery, serverSyncEvery: settings.serverSyncEvery,
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
       trayTitleMode: settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off"), autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
@@ -1197,6 +1188,12 @@ function setSetting(name, value) {
   if (name === "codexCheckEvery") {
     if (!["auto", "15min", "hour"].includes(value)) throw new Error("Unknown Codex check interval.");
     saveSettings({ codexCheckEvery: value });
+    return notify();
+  }
+  if (name === "serverSyncEvery") {
+    if (!validServerSyncPace(value)) throw new Error("Unknown server sync interval.");
+    saveSettings({ serverSyncEvery: value });
+    serverSync.setPace(value, settings.servers.map(server => server.id));
     return notify();
   }
   if (name === "compareModels") {
@@ -1265,6 +1262,11 @@ async function initialize() {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(directory, 0o700);
   settings = readSettings();
+  settings.serverSyncEvery = serverSyncPace(settings.serverSyncEvery);
+  serverSync = createServerSyncSchedule({
+    pace: settings.serverSyncEvery, copy: copyServer, getServer: serverForSync, onChange: notify,
+    onError: () => console.error("A server sync result could not be saved or read."),
+  });
   if (settings.digestAuto === true && typeof settings.digestFolder === "string" && settings.digestFolder) {
     pendingDigest = { folder: settings.digestFolder, now: new Date() };
   }
@@ -1502,7 +1504,7 @@ async function initialize() {
     const free = () => {
       if (settings.servers.some(server => server.host === host)) throw new Error("That server is already added.");
       // A run from before a removal would save its sync time onto the new entry, and later syncs would skip what it deleted.
-      if (syncing.has(remote.hostId(host))) throw new Error("That server is still finishing its last sync. Try again in a minute.");
+      if (serverSync.has(remote.hostId(host))) throw new Error("That server is still finishing its last sync. Try again in a minute.");
       if (settings.servers.length >= 20) throw new Error("Remove a server before you add another.");
       // The host is the name its calls are grouped under, as a folder's name is.
       if (settings.extraFolders.some(folder => folder.label.toLowerCase() === host.toLowerCase())) throw new Error("A folder already has that name. Use another ssh alias.");
@@ -1517,15 +1519,19 @@ async function initialize() {
     free();
     const server = { id: remote.hostId(host), host, ...(key ? { key } : {}), syncedAt: null, lastAt: null, error: null, files: 0 };
     saveSettings({ servers: [...settings.servers, server] });
-    void syncServer(server.id);
+    serverSync.runInBackground(server.id);
     return { id: server.id, host };
   });
-  handler("sync-server", id => syncServer(id));
+  handler("sync-server", id => {
+    if (!serverForSync(id)) throw new Error("Unknown server.");
+    return serverSync.request(id);
+  });
   // Deletes the copy of the server's logs. Calls already counted stay, as with a removed folder. A sync still running
   // finds the server gone when it ends and clears what it wrote.
   handler("remove-server", id => {
     if (!settings.servers.some(server => server.id === id)) throw new Error("Unknown server.");
     saveSettings({ servers: settings.servers.filter(server => server.id !== id) });
+    serverSync.remove(id);
     remote.removeMirror(remoteDir(), id);
     notify();
   });
@@ -1760,14 +1766,13 @@ async function initialize() {
   refreshSummary();
   if (!settings.onboarded || !openedAtLogin()) showWindow();
   void importNow();
-  syncServers();
+  serverSync.start(settings.servers.map(server => server.id));
   void refreshProviderStatus();
   setInterval(() => void refreshProviderStatus(), 60000).unref();
   setInterval(readClaudeLimits, CLAUDE_LIMITS_EVERY).unref();
   scheduleCodexChecks();
   setInterval(importChanged, QUICK_EVERY).unref();
-  // Servers are asked for new logs on the same 10 minutes, and each sync that brought files starts a read itself.
-  setInterval(() => { void importNow(); syncServers(); }, FULL_EVERY).unref();
+  setInterval(() => void importNow(), FULL_EVERY).unref();
   // refreshPrices and checkForUpdate record their own failures, so these runs need no handler.
   void refreshPrices(false);
   setInterval(() => void refreshPrices(false), 3600000).unref();
@@ -1803,6 +1808,7 @@ else {
   // Closing destroys the window to free its renderer. The tray keeps the app running and showWindow builds a new one.
   app.on("window-all-closed", () => { if (!keepsRunning) app.quit(); });
   app.on("will-quit", () => {
+    serverSync?.close();
     quitting.abort();
     clearTimeout(codexTimer);
     clearTimeout(notice);

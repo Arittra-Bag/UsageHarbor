@@ -800,7 +800,7 @@ test("the server wiring", async t => {
   const profile = join(root, "profile");
   put(join(home, ".codex", "config.toml"), "");
   put(join(home, ".codex-work", "config.toml"), "");
-  put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false });
+  put(join(profile, "settings.json"), { onboarded: true, autoPrices: false, checkUpdates: false, serverSyncEvery: "bad" });
   const realRemote = require("../desktop/remote.cjs");
   // A quit during the sync of a removed server left this mirror with no saved server.
   const orphan = join(profile, "remote", realRemote.hostId("gone"));
@@ -855,6 +855,17 @@ test("the server wiring", async t => {
 
   await t.test("a mirror no saved server owns is deleted at launch", () => assert.equal(existsSync(orphan), false));
 
+  await t.test("an unknown saved server pace loads as Auto and the Sync servers setting persists valid choices", async () => {
+    assert.equal((await call("state", 30)).settings.serverSyncEvery, "auto");
+    await assert.rejects(call("set-setting", "serverSyncEvery", "bad"), /Unknown server sync interval/);
+    for (const choice of ["5min", "30min", "hour", "manual", "auto"]) {
+      await call("set-setting", "serverSyncEvery", choice);
+      assert.equal((await call("state", 30)).settings.serverSyncEvery, choice);
+      assert.equal(JSON.parse(readFileSync(join(profile, "settings.json"), "utf8")).serverSyncEvery, choice);
+    }
+    assert.equal(syncs.length, 0);
+  });
+
   await t.test("a sync that ends during a full read gets a full read after it, over the new mirror", async () => {
     assert.equal(runs.length, 1);
     await call("add-server", "box");
@@ -871,6 +882,7 @@ test("the server wiring", async t => {
     await settle();
     assert.equal(runs.length, 2);
     assert.ok(saved("box").syncedAt);
+    assert.equal((await call("state", 30)).servers.find(server => server.host === "box").autoSyncMinutes, 5);
   });
 
   await t.test("a failed sync keeps no sync time and says why", async () => {
@@ -950,7 +962,7 @@ test("the server wiring", async t => {
     await settle();
     // It answered but holds no tool logs yet: connected, not a problem.
     const plain = (await call("state", 30)).servers.find(server => server.host === "plain");
-    assert.deepEqual([plain.error, plain.empty, plain.steps], [null, true, null]);
+    assert.deepEqual([plain.error, plain.empty, plain.steps, plain.autoSyncMinutes], [null, true, null, 30]);
     assert.equal((await call("state", 30)).servers.find(server => server.host === "box").empty, false);
   });
 
