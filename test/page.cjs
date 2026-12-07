@@ -8,6 +8,7 @@ const SUBSCRIPTION_SOURCES = Object.fromEntries(SOURCES.filter(source => source.
 
 // app.js with the names the tests read or set handed out on globalThis.app. A test runs it against page().window.
 const APP = readFileSync(join(__dirname, "..", "desktop", "limit-pace.js"), "utf8") + "\n"
+  + readFileSync(join(__dirname, "..", "desktop", "limit-headline.js"), "utf8") + "\n"
   + readFileSync(join(__dirname, "..", "desktop", "compare-focus.js"), "utf8") + "\n"
   + readFileSync(join(__dirname, "..", "desktop", "compare-catalog.js"), "utf8") + "\n"
   + readFileSync(join(__dirname, "..", "desktop", "settings-polish.js"), "utf8") + "\n"
