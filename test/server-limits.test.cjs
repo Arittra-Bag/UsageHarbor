@@ -8,7 +8,7 @@ const { test } = require("node:test");
 const vm = require("node:vm");
 const { alertsToSend, alertTitle, alertBody, alertTimeFormatter } = require("../desktop/alerts.cjs");
 const { runImport } = require("../desktop/importers/host.cjs");
-const { serverAlertRows } = require("../desktop/importers/server-limits.cjs");
+const { serverAlertRows, serverLimitTracker } = require("../desktop/importers/server-limits.cjs");
 const { openLedger } = require("../desktop/ledger.cjs");
 const remote = require("../desktop/remote.cjs");
 const { LIMIT_SOURCES, serverLimitKey } = require("../desktop/sources.cjs");
@@ -46,7 +46,7 @@ test("existing mirrors recover their quota without becoming local accounts or ch
   const mirror = join(dir, "remote");
   const servers = ["devbox", "buildbox"].map(host => ({ id: remote.hostId(host), host }));
   rollout(home, "local", +now, reset, [81, 82]);
-  const files = [rollout(join(mirror, servers[0].id), "dev", +now, reset, [82, 86]),
+  const files = [rollout(join(mirror, servers[0].id), "dev", +now, reset, [30, 87, 87]),
     rollout(join(mirror, servers[1].id), "build", +now, reset, [83, 91])];
   await runImport({ home, env: {}, platform: process.platform, state: {}, extraRoots: remote.extraRoots(mirror, servers),
     onBatch: batch => ledger.commitImport({ ...batch, limits: { codex: (batch.limits?.codex ?? []).filter(reading => !reading.account) } }) });
@@ -56,7 +56,7 @@ test("existing mirrors recover their quota without becoming local accounts or ch
   const originalSeats = ledger.seats();
   const planner = () => ledger.plannerRows(iso(+now - 3600000), true).readings;
   const originalPlanner = planner();
-  assert.equal(original.totals.calls, 6);
+  assert.equal(original.totals.calls, 7);
   assert.equal(original.plans.openai.monthly, 20);
   assert.deepEqual(ledger.serverLimits(limitsFor(servers), now).codex, []);
 
@@ -75,7 +75,8 @@ test("existing mirrors recover their quota without becoming local accounts or ch
   ledger = openLedger(file);
   const readings = ledger.serverLimits(limitsFor(servers), now);
   assert.deepEqual(readings.codex.map(reading => [reading.label, reading.seat, reading.plan, reading.windows[0].usedPercent]),
-    [["devbox", null, null, 86], ["buildbox", null, null, 91]]);
+    [["devbox", null, null, 87], ["buildbox", null, null, 91]]);
+  assert.equal(readings.codex[0].observedAt, iso(+now - 60000));
   assert.deepEqual(ledger.serverLimits(limitsFor(servers), new Date(reset)).codex, []);
   assert.deepEqual(ledger.serverLimits([], now).codex, []);
 
@@ -89,12 +90,36 @@ test("existing mirrors recover their quota without becoming local accounts or ch
     (source, seat, window) => ledger.hasLimitReadings(source, seat, window, now));
   assert.deepEqual(Object.keys(thresholds({}).alerted), keys);
   assert.deepEqual(thresholds({ [keys[0]]: 80 }).send.map(alert => alertTitle(alert)),
-    ["Codex on devbox 5 hour limit at 86%", "Codex on buildbox 5 hour limit at 91%"]);
+    ["Codex on devbox 5 hour limit at 87%", "Codex on buildbox 5 hour limit at 91%"]);
   const runOut = warnings({ [keys[2]]: 1 });
   assert.deepEqual(Object.keys(runOut.alerted), keys);
   assert.deepEqual(runOut.send.map(alert => alertTitle({ ...alert, runOutOnly: true })), ["Codex on devbox 5 hour limit may run out before it resets"]);
   assert.match(alertBody(runOut.send[0], alertTimeFormatter()), /before it resets/);
   assert.deepEqual(warnings(runOut.alerted).send, []);
+});
+
+test("the server tracker keeps earlier progress for each active window across repeated observations", () => {
+  const tracker = serverLimitTracker();
+  const now = Date.UTC(2026, 11, 1, 12);
+  const primaryReset = now / 1000 + 10800;
+  const secondaryReset = now / 1000 + 345600;
+  const offer = (minute, primary, secondary, reset = primaryReset) => tracker.offer("devbox", {
+    at: iso(now + minute * 60000), primary: { used_percent: primary, window_minutes: 300, resets_at: reset },
+    secondary: { used_percent: secondary, window_minutes: 10080, resets_at: secondaryReset },
+  });
+  offer(-3, 30, 40, primaryReset + 15);
+  offer(-2, 87, 40);
+  offer(-1, 87, 90, primaryReset + 15);
+  offer(0, 87, 90);
+  assert.deepEqual(tracker.take().map(value => value.at), [-3, -2, 0].map(minute => iso(now + minute * 60000)));
+
+  offer(179, 87, 90);
+  offer(181, 10, 91, primaryReset + 18000);
+  offer(182, 10, 92, primaryReset + 18000);
+  assert.deepEqual(tracker.take().map(value => value.at), [181, 182].map(minute => iso(now + minute * 60000)));
+
+  for (const minute of [200, 206, 212]) offer(minute, 10, 92, primaryReset + 18000);
+  assert.deepEqual(tracker.take().map(value => value.at), [200, 212].map(minute => iso(now + minute * 60000)));
 });
 
 test("out-of-range server timestamps, resets and window lengths leave the last valid quota intact", t => {
