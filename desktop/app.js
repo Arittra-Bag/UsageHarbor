@@ -657,7 +657,7 @@ function renderLimits() {
       ? home.seats.some(seat => !readingList.some(reading => reading.seat === seat.seat
         || (!reading.seat && home.isDefault && home.seats.length === 1)))
       : !readingList.some(reading => seatHome(key, reading.seat) === home));
-    if (missingReading) item.append(el("p", "note", "Some accounts have no limit reading."));
+    if (missingReading) item.append(el("p", "note", "Some accounts have no current limit reading."));
     const usage = state.providerUsage?.[sourceId];
     const shownRange = state.range ?? range;
     const period = shownRange === 1 ? "today" : `last ${shownRange} days`;
@@ -707,15 +707,16 @@ function renderLimits() {
     }
     // An old reading sits in its own seat's row. A seatless one is the default folder's, as in missingReading.
     const sameSeat = (a, b) => a === b || (!a || !b) && Boolean(seatHome(key, a ?? b)?.isDefault);
-    const staleNote = reading => `${reading.windows.map(name => windowName({ name })).join(" and ")} ${reading.windows.length > 1 ? "limits" : "limit"}: last reading ${age(reading.observedAt)}, too old to show.`;
+    const staleNote = reading => `${reading.windows.map(name => windowName({ name }).toLowerCase()).join(" and ")} ${reading.windows.length > 1 ? "limits have" : "limit has"} reset since the last reading ${age(reading.observedAt)}.`;
+    const sentence = text => text[0].toUpperCase() + text.slice(1);
     let stale = state.staleLimits?.[key] ?? [];
     if (perSeat) item.append(...seats.map(reading => {
       const row = seatRow(key, reading, toolName);
-      row.append(...stale.filter(old => sameSeat(old.seat, reading.seat)).map(old => el("p", "note", staleNote(old))));
+      row.append(...stale.filter(old => sameSeat(old.seat, reading.seat)).map(old => el("p", "note", sentence(staleNote(old)))));
       return row;
     }));
     if (perSeat) stale = stale.filter(old => !seats.some(reading => sameSeat(old.seat, reading.seat)));
-    for (const reading of stale) item.append(el("p", "note", `${seatName(key, reading.seat)}, ${staleNote(reading)}`));
+    for (const reading of stale) item.append(el("p", "note", `${seatName(key, reading.seat)}: ${staleNote(reading)}`));
 
     const peaks = dailyPeaks((state.limitHistory?.[key] ?? []).filter(p => p.name === limit.name && p.usedPercent != null));
     if (limit.kind !== "none" && peaks.filter(v => v != null).length > 1) {

@@ -36,7 +36,7 @@ test("the limit card labels an old reading even when no live limit remains", () 
   const nodes = node => [node, ...node.children.flatMap(child => typeof child === "object" ? nodes(child) : [])];
   const text = nodes(stub.get("limit-list")).map(node => node.textContent).join(" ");
   assert.match(text, /Stale/);
-  assert.match(text, /This computer, 5 hour limit: last reading 6 h ago, too old to show\./);
+  assert.match(text, /This computer: 5 hour limit has reset since the last reading 6 h ago\./);
 });
 
 
@@ -79,7 +79,7 @@ test("bridge consent exposes sanitized expired windows without changing the ledg
   vm.runInNewContext(APP + `\n;globalThis.drawLimits = value => { state = { limitSources: LIMIT_SOURCES, ...value }; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); };`, Object.assign(stub.window, { LIMIT_SOURCES }));
   stub.window.drawLimits({ limits: {}, accounts: [], staleLimits: result });
   const nodes = node => [node, ...node.children.flatMap(child => typeof child === "object" ? nodes(child) : [])];
-  assert.match(nodes(stub.get("limit-list")).map(node => node.textContent).join(" "), /5 hour limit: last reading 6 h ago, too old to show\./);
+  assert.match(nodes(stub.get("limit-list")).map(node => node.textContent).join(" "), /5 hour limit has reset since the last reading 6 h ago\./);
   assert.deepEqual(ledger.plannerRows(new Date(now - 24 * 3600000).toISOString(), true).readings.map(row => row.name), ["weekly"]);
   assert.deepEqual(statusline.readStale(dataDir, [home], now + 2 * 3600000)[0].windows, ["5 hour", "weekly"]);
   statusline.uninstall({ claudeDir, dataDir });
@@ -226,13 +226,13 @@ test("an old reading shows once inside its own seat row and never draws a bar", 
   const { card, rows, textOf } = drawCard({ limits, accounts: ACCOUNTS, staleLimits });
   assert.equal(rows.length, 2);
   // The default folder's row has no seat, and its seat's old reading still lands in it.
-  assert.match(textOf(rows[0]), /5 hour limit: last reading 16 h ago, too old to show\./);
-  assert.match(textOf(rows[1]), /5 hour and Weekly limits: last reading 8 h ago, too old to show\./);
+  assert.match(textOf(rows[0]), /5 hour limit has reset since the last reading 16 h ago\./);
+  assert.match(textOf(rows[1]), /5 hour and weekly limits have reset since the last reading 8 h ago\./);
   assert.doesNotMatch(textOf(rows[1]), /Statusline.*Statusline/);
   // red has no live row, so its line stays at the card bottom with the seat name.
   const bottom = card.children.filter(node => node.className === "note").map(textOf);
-  assert.deepEqual(bottom.filter(text => /too old/.test(text)), ["red · rtCamp RED Team · Team Standard, 5 hour limit: last reading 8 h ago, too old to show."]);
-  assert.equal(textOf(card).match(/too old to show/g).length, 3);
+  assert.deepEqual(bottom.filter(text => /reset since/.test(text)), ["red · rtCamp RED Team · Team Standard: 5 hour limit has reset since the last reading 8 h ago."]);
+  assert.equal(textOf(card).match(/reset since/g).length, 3);
   // Only the live weekly bars are drawn: an old 5 hour window never gets one.
   const windows = node => [node, ...(node.children ?? []).filter(child => typeof child === "object").flatMap(windows)];
   assert.ok(!windows(card).some(node => node.className === "window" && /5 hour/.test(textOf(node))));
@@ -247,7 +247,7 @@ test("a seatless old reading lands in the default seat's row", () => {
   ] } };
   const staleLimits = { claude: [{ seat: null, origin: "claude-app", observedAt: ago(96), windows: ["5 hour"] }] };
   const { card, rows, textOf } = drawCard({ limits, accounts: ACCOUNTS, staleLimits });
-  assert.match(textOf(rows[0]), /5 hour limit: last reading 4 days ago, too old to show\./);
-  assert.doesNotMatch(textOf(rows[1]), /too old/);
-  assert.equal(textOf(card).match(/too old to show/g).length, 1);
+  assert.match(textOf(rows[0]), /5 hour limit has reset since the last reading 4 days ago\./);
+  assert.doesNotMatch(textOf(rows[1]), /reset since/);
+  assert.equal(textOf(card).match(/reset since/g).length, 1);
 });
