@@ -389,14 +389,6 @@ function probe({ host, key, ssh = systemSsh(), signal, limit = 30000 }) {
   });
 }
 
-// Plan limit readings found in a server's logs are not this computer's accounts, so they are dropped before they are
-// stored. Otherwise a server would show up as another local seat and the switch card would offer to leave it.
-function localLimits(limits, servers) {
-  if (!limits) return limits;
-  const labels = new Set((servers ?? []).map(labelOf));
-  return Object.fromEntries(Object.entries(limits).map(([source, value]) => [source, [value].flat().filter((one) => one && !labels.has(one.account))]));
-}
-
 // One extra folder per tool found in a server's mirror, labelled with the host. A tool is listed only when its folder
 // is there, because an importer handed a folder without it would read the whole mirror.
 function extraRoots(remoteDir, servers) {
@@ -425,4 +417,4 @@ function removeMirror(remoteDir, id) {
   fs.rmSync(target, { recursive: true, force: true });
 }
 
-module.exports = { ALLOW, DENY_NAMES, DENY_PARTS, allowed, denied, checkHost, checkKey, hostId, labelOf, remoteCommand, sshArgs, PROBE, extract, explain, steps, sync, probe, extraRoots, removeMirror, localLimits, systemSsh };
+module.exports = { ALLOW, DENY_NAMES, DENY_PARTS, allowed, denied, checkHost, checkKey, hostId, labelOf, remoteCommand, sshArgs, PROBE, extract, explain, steps, sync, probe, extraRoots, removeMirror, systemSsh };

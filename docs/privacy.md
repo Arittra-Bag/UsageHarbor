@@ -73,6 +73,8 @@ The copies go to `remote/<host>` in Usage Harbor's own folder, laid out like the
 
 ### Plan limits and accounts
 
+When a server's mirrored Codex logs report plan limits, Usage Harbor saves the usage percentages and window times with the server ID in its local database. Plan limits shows those readings under the server's label until the window resets or you remove the server.
+
 These files are read on their own schedule, not as usage logs.
 
 | What | File | What is used |
