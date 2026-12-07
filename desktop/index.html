@@ -6,10 +6,13 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Usage Harbor</title>
   <script src="limit-pace.js" defer></script>
+  <script src="limit-headline.js" defer></script>
   <link rel="stylesheet" href="app.css">
   <link rel="stylesheet" href="connection-help.css">
   <script src="phone-qr.js" defer></script>
   <script src="compare-focus.js" defer></script>
+  <script src="compare-catalog.js" defer></script>
+  <script src="settings-polish.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -48,13 +51,13 @@
           <ul class="list">
             <li id="whats-new-warning"><div class="body"><p>Run-out warning <span class="chip">On</span></p><p>Warns once when you are on pace to use up a limit before it resets.</p></div>
               <span class="actions"><button type="button" class="btn small" id="whats-new-warning-off">Turn off</button></span></li>
-            <li><div class="body"><p>Codex account checks</p><p>Reads an account's Codex limits on a schedule, more often as it nears the limit.</p><p id="new-account-help" hidden> Add a Codex folder first. <button type="button" class="btn small" id="new-account-prerequisite">Find or add folder</button></p></div>
+            <li><div class="body"><p>Codex account checks <span class="chip" id="new-on-account-list" tabindex="-1" hidden>On</span></p><p>Reads an account's Codex limits on a schedule, more often as it nears the limit.</p><p id="new-account-help" hidden> Add a Codex folder first. <button type="button" class="btn small" id="new-account-prerequisite">Find or add folder</button></p></div>
               <span class="actions"><button type="button" class="btn small" data-new-target="account-list">Set up</button></span></li>
-            <li><div class="body"><p>Provider status</p><p>Shows a banner when a provider you used this week reports an outage. Asks its public status page.</p></div>
+            <li><div class="body"><p>Provider status <span class="chip" id="new-on-provider-status" tabindex="-1" hidden>On</span></p><p>Shows a banner when a provider you used this week reports an outage. Asks its public status page.</p></div>
               <span class="actions"><button type="button" class="btn small" data-new-target="provider-status">Turn on</button></span></li>
-            <li><div class="body"><p>Phone view</p><p>A page with your limits and today's cost for a phone on the same network.</p></div>
+            <li><div class="body"><p>Phone view <span class="chip" id="new-on-phone-interface" tabindex="-1" hidden>On</span></p><p>A page with your limits and today's cost for a phone on the same network.</p></div>
               <span class="actions"><button type="button" class="btn small" data-new-target="phone-interface">Set up</button></span></li>
-            <li><div class="body"><p>Weekly digest</p><p>Saves last week's summary to a folder you pick, every Monday.</p></div>
+            <li><div class="body"><p>Weekly digest <span class="chip" id="new-on-digest-auto" tabindex="-1" hidden>On</span></p><p>Saves last week's summary to a folder you pick, every Monday.</p></div>
               <span class="actions"><button type="button" class="btn small" data-new-target="digest-auto">Choose folder</button></span></li>
             <li><div class="body"><p>Editor add-ons</p><p>Your limits in the VS Code status bar or the GNOME top bar.</p></div>
               <span class="actions"><a class="btn small" href="https://github.com/Arittra-Bag/UsageHarbor#editor-add-ons" data-source aria-label="Setup guide for the VS Code and GNOME add-ons">Setup guide</a></span></li>
@@ -108,6 +111,7 @@
 
           <section class="card" id="limits" aria-labelledby="limits-title">
             <div class="card-head"><h2 id="limits-title">Plan limits</h2><span class="note">Live readings where shared, estimates elsewhere</span></div>
+            <p class="note" id="limit-headline" hidden></p>
             <div class="limit-list" id="limit-list"></div>
           </section>
 
@@ -300,8 +304,9 @@
               <button id="comparison-run" type="button" class="btn">Compare prices</button>
             </div>
             <div class="row-form">
+              <label class="field">Search the catalog<input id="compare-model-search" type="search" placeholder="Model or provider" spellcheck="false"></label>
               <label class="field">Add a model<span class="select"><select id="compare-model-picker"></select></span></label>
-              <button id="compare-model-add" type="button" class="btn small">Add</button>
+              <button id="compare-model-add" type="button" class="btn small" disabled>Add</button>
             </div>
             <p class="note"><span id="compare-model-count"></span> Auto compares models from your usage, and added models join them.</p>
             <ul class="folders" id="compare-model-pins" aria-label="Added comparison models"></ul>
@@ -392,6 +397,10 @@
               <button type="button" class="btn" id="add-folder">Add folder</button>
             </div>
             <ul class="list" id="sources"></ul>
+            <div id="unavailable-sources" hidden>
+              <button type="button" class="btn small collapse-btn" id="unavailable-sources-toggle" aria-expanded="false" aria-controls="unavailable-sources-list">Tools not found</button>
+              <ul class="list" id="unavailable-sources-list" hidden></ul>
+            </div>
           </section>
 
           <section class="card" aria-labelledby="servers-title">
@@ -421,9 +430,9 @@
             <div><h2 id="accounts-title">Accounts</h2><p class="note">Each Claude Code and Codex folder on this computer and the account it is signed in to. The email shows only here.</p></div>
             <ul class="list" id="account-list"></ul>
             <div class="rows" id="codex-check-rows">
-              <label class="line"><span>Codex check<span class="note block">Opt-in. Runs your own Codex while this window is open and asks it for your plan limits.</span></span><input type="checkbox" role="switch" id="codex-check"></label>
+              <label class="line"><span><span id="codex-check-label">Codex check</span><span class="note block" id="codex-check-help">Opt-in. Runs your own Codex while this window is open and asks it for your plan limits.</span></span><input type="checkbox" role="switch" id="codex-check" aria-labelledby="codex-check-label" aria-describedby="codex-check-help"></label>
               <div class="line"><label for="codex-check-every">Check frequency</label><span class="select"><select id="codex-check-every"><option value="auto" id="codex-check-auto">Auto (5 to 60 minutes, faster near the limit)</option><option value="15min">Every 15 minutes</option><option value="hour">Every hour</option></select></span></div>
-              <div class="line"><span class="note" id="codex-check-state" role="status"></span><button type="button" class="btn" id="codex-check-now">Check now</button></div>
+              <div class="line"><span class="note" id="codex-check-state" role="status"></span><button type="button" class="btn" id="codex-check-now">Check Codex limits</button></div>
             </div>
           </section>
 
@@ -513,7 +522,7 @@
           <section class="card" aria-labelledby="phone-title">
             <h2 id="phone-title">Phone view</h2>
             <label class="field">Local network address<span class="select"><select id="phone-interface"><option value="">Select a network</option></select></span></label>
-            <label class="line"><span>Phone view on this network<span class="note block">Choose a trusted network. Private addresses can include VPNs and routed networks. Anyone with the link on that subnet can see individual limit readings and today's and this month's usage totals. The connection is unencrypted.</span></span><input type="checkbox" role="switch" id="phone-view" aria-describedby="phone-link" disabled></label>
+            <label class="line"><span><span id="phone-view-label">Phone view on this network</span><span class="note block" id="phone-view-help">Choose a trusted network. Private addresses can include VPNs and routed networks. Anyone with the link on that subnet can see individual limit readings and today's and this month's usage totals. The connection is unencrypted.</span></span><input type="checkbox" role="switch" id="phone-view" aria-labelledby="phone-view-label" aria-describedby="phone-view-help phone-link" disabled></label>
             <p class="note" id="phone-link"></p><svg id="phone-qr" role="img" aria-label="Phone pairing QR code" width="245" height="245" hidden></svg>
           </section>
 
@@ -533,11 +542,11 @@
                 <label><input type="radio" name="tray-title-mode" value="both">Both</label>
                 <label><input type="radio" name="tray-title-mode" value="off">Off</label>
               </div></div>
-              <label class="line"><span>Check provider status<span class="note block">Checks Claude and GitHub for service incidents at most every 15 minutes. Nothing about your usage is sent.</span></span><input type="checkbox" role="switch" id="provider-status"></label>
+              <label class="line"><span><span id="provider-status-label">Check provider status</span><span class="note block" id="provider-status-help">Checks Claude and GitHub for service incidents at most every 15 minutes. Nothing about your usage is sent.</span></span><input type="checkbox" role="switch" id="provider-status" aria-labelledby="provider-status-label" aria-describedby="provider-status-help"></label>
               <div class="line"><label for="check-updates"><span>Check for updates<span class="note block">Looks for a newer release when the app starts, every hour and when the computer wakes. Nothing about your usage is sent.</span></span></label>
-                <span class="actions"><button type="button" class="btn small" id="check-updates-now">Check now</button><input type="checkbox" role="switch" aria-checked="true" id="check-updates"></span></div>
+                <span class="actions"><button type="button" class="btn small" id="check-updates-now">Check for updates now</button><input type="checkbox" role="switch" aria-checked="true" id="check-updates"></span></div>
               <div class="line"><span>Your data</span><span class="actions"><button type="button" class="btn" id="settings-export-summary">Export summary</button><button type="button" class="btn" id="settings-export-weekly">Save weekly digest</button><button type="button" class="btn" id="export-csv">Export CSV</button><button type="button" class="btn" id="show-folder">Show folder</button></span></div>
-              <div class="line"><label for="digest-auto"><span>Save a digest every Monday<span class="note block">Saves the last completed week on the first app start after Monday.</span><span class="note block" id="digest-folder-path">Off by default.</span></span></label><input type="checkbox" role="switch" id="digest-auto"></div>
+              <div class="line"><label for="digest-auto"><span><span id="digest-auto-label">Save a digest every Monday</span><span class="note block" id="digest-auto-help">Saves the last completed week on the first app start after Monday.</span><span class="note block" id="digest-folder-path">Off by default.</span></span></label><input type="checkbox" role="switch" id="digest-auto" aria-labelledby="digest-auto-label" aria-describedby="digest-auto-help digest-folder-path"></div>
               <div class="line"><span>Would you miss Usage Harbor?<span class="note block">A few quick questions on GitHub help decide what comes next.</span></span><button type="button" class="btn" id="settings-survey">Answer on GitHub</button></div>
               <p class="line note" id="trademarks">Tool names and logos belong to their owners and only name each tool. Usage Harbor is not affiliated with or endorsed by any of them.</p>
               <p class="line note" id="version"></p>

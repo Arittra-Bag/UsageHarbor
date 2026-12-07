@@ -19,10 +19,16 @@ files:
   - package.json
   - THIRD_PARTY_NOTICES.md
   - desktop/icons/NOTICE.md
-# Worker threads load their script from disk, so the importers live outside the asar archive.
+# Worker scripts and their dependencies load from disk outside the asar archive.
 asarUnpack:
   - desktop/importers/**
   - desktop/sources.cjs
+  - desktop/ledger-snapshot.cjs
+  - desktop/ledger.cjs
+  - desktop/context-fill.cjs
+  - desktop/plan-window-details.cjs
+  - desktop/provider-usage.cjs
+  - desktop/roles.cjs
 mac:
   target: dmg
   icon: build/UsageHarbor.icns

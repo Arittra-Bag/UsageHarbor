@@ -11,12 +11,13 @@ for (const [source, dependency, file] of [
   ["cli/usage-harbor.cjs", "./mcp.cjs", "cli/mcp.cjs"],
   ["cli/usage-harbor.cjs", "./report-output.cjs", "cli/report-output.cjs"],
   ["desktop/ledger.cjs", "./provider-usage.cjs", "desktop/provider-usage.cjs"],
+  ["desktop/ledger.cjs", "./plan-window-details.cjs", "desktop/plan-window-details.cjs"],
   ["desktop/query.cjs", "./server-report.cjs", "desktop/server-report.cjs"],
 ]) {
   if (readFileSync(join(__dirname, "../..", source), "utf8").includes(dependency) && !existsSync(join(__dirname, "../..", file))) throw new Error(`Required ${file} is missing`);
 }
 if (existsSync(join(__dirname, "../../cli/mcp.cjs")) && !existsSync(join(__dirname, "../../desktop/prices.json"))) throw new Error("Required desktop/prices.json is missing");
-for (const file of ["cli/report-output.cjs", "desktop/money.cjs", "cli/mcp.cjs", "desktop/provider-usage.cjs", "desktop/prices.json", "desktop/server-report.cjs"]) {
+for (const file of ["cli/report-output.cjs", "desktop/money.cjs", "cli/mcp.cjs", "desktop/provider-usage.cjs", "desktop/plan-window-details.cjs", "desktop/prices.json", "desktop/server-report.cjs"]) {
   if (existsSync(join(__dirname, "../..", file))) files.push(file);
 }
 for (const file of files) {

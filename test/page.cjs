@@ -8,7 +8,10 @@ const SUBSCRIPTION_SOURCES = Object.fromEntries(SOURCES.filter(source => source.
 
 // app.js with the names the tests read or set handed out on globalThis.app. A test runs it against page().window.
 const APP = readFileSync(join(__dirname, "..", "desktop", "limit-pace.js"), "utf8") + "\n"
+  + readFileSync(join(__dirname, "..", "desktop", "limit-headline.js"), "utf8") + "\n"
   + readFileSync(join(__dirname, "..", "desktop", "compare-focus.js"), "utf8") + "\n"
+  + readFileSync(join(__dirname, "..", "desktop", "compare-catalog.js"), "utf8") + "\n"
+  + readFileSync(join(__dirname, "..", "desktop", "settings-polish.js"), "utf8") + "\n"
   + readFileSync(join(__dirname, "..", "desktop", "app.js"), "utf8")
   + `\n;globalThis.app = { render, renderChart, renderActivity, renderSwitch, renderSettings, set state(value) { state = { limitSources: ${JSON.stringify(LIMIT_SOURCES)}, planSources: ${JSON.stringify(SUBSCRIPTION_SOURCES)}, ...value }; }, get switchFlow() { return switchFlow; } };`;
 

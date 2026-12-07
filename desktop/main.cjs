@@ -7,6 +7,7 @@ const { mkdtemp, rm } = require("node:fs/promises");
 const { pathToFileURL } = require("node:url");
 const { app, BrowserWindow, Menu, Notification, nativeTheme, ipcMain, dialog, shell, powerMonitor } = require("electron");
 const { openLedger, RANGES } = require("./ledger.cjs");
+const { createLedgerSnapshots } = require("./ledger-snapshot.cjs");
 const { startRelay } = require("./relay.cjs");
 const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
@@ -25,7 +26,6 @@ const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
 const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
-const { sessionsWithContext } = require("./context-fill.cjs");
 const remote = require("./remote.cjs");
 const { serverAlertRows } = require("./importers/server-limits.cjs");
 const { withLoginNameHelp } = require("./connection-help.cjs");
@@ -97,6 +97,7 @@ let phoneView = null;
 let phoneChanging = false;
 let relayError = null;
 let ledger;
+let ledgerSnapshots;
 let secrets;
 let settings;
 let catalog;
@@ -121,7 +122,6 @@ let updateError = null;
 let summaryNotice;
 let statuslineSeen = null;
 let statuslineNote = null;
-let storedSources = { at: 0, rows: [] };
 let homes = [];
 // Why a Claude folder's warning could not be repaired at start, shown beside it until the person acts on it.
 const warningRepairErrors = new Map();
@@ -456,7 +456,7 @@ function runImporter(only) {
     fullRunning = false;
     importProgress = null;
     // Counts taken during a read are stale once it ends.
-    storedSources.at = 0;
+    ledgerSnapshots.invalidateSources();
     checkAlerts();
     notify();
   });
@@ -1018,10 +1018,8 @@ function handler(name, fn) {
 }
 
 // Files, folders and errors come from the last full read. Call counts come from the ledger, which keeps every call.
-// Counting means a pass over every call, so the counts are reused for 10 seconds.
-function sourcesView() {
-  if (Date.now() - storedSources.at > 10000) storedSources = { at: Date.now(), rows: ledger.sources() };
-  const count = (id, account) => storedSources.rows.find(row => row.source === id && (row.account ?? null) === account);
+function sourcesView(rows) {
+  const count = (id, account) => rows.find(row => row.source === id && (row.account ?? null) === account);
   const found = new Map((importSummary?.sources ?? []).map(source => [source.id, source]));
   const defaults = SOURCES.map(([id, name]) => ({
     id, enabled: settings.sources[id] !== false, reading: !importSummary, ...found.get(id),
@@ -1136,10 +1134,10 @@ function recentProviderStatus(readings, rows) {
   return Object.fromEntries(Object.entries(readings).filter(([key]) => rows.some(row => sources[key]?.includes(row.source))));
 }
 
-function state(range) {
+async function state(range) {
   const days = RANGES.includes(range) ? range : 30;
   const now = new Date();
-  const report = ledger.report({ now, days, timeZone, windowDetails: true, contextFill: sessionsWithContext });
+  const { report, sources } = await ledgerSnapshots.read({ now, days, timeZone });
   const compareModelOptionsList = compareModelOptions();
   return {
     ...report,
@@ -1150,7 +1148,7 @@ function state(range) {
     range: days,
     comparisonRanges: RANGES,
     updatedAt: lastUpdate,
-    sources: sourcesView(),
+    sources: sourcesView(sources),
     servers: serversView(report.rangeStart, now.toISOString()),
     folderSources: [...FOLDER_SOURCES],
     accounts: accountsView(),
@@ -1303,7 +1301,9 @@ async function initialize() {
   const glass = process.platform === "darwin" && !nativeTheme.prefersReducedTransparency;
   nativeTheme.on("updated", () => { if (!glass && window && !window.isDestroyed()) window.setBackgroundColor(background()); });
   secrets = openSecrets(join(directory, "secrets.json"));
-  ledger = openLedger(join(directory, "usage.sqlite"));
+  const ledgerPath = join(directory, "usage.sqlite");
+  ledger = openLedger(ledgerPath);
+  ledgerSnapshots = createLedgerSnapshots(ledgerPath);
   loadPrices();
   // An upgraded 1.0.3 ledger or an app version change reprices stored calls once, so new bundled prices apply.
   const fullReprice = ledger.needsReprice() || settings.pricedBy !== version;
@@ -1850,6 +1850,7 @@ else {
     relay?.close();
     relay?.closeAllConnections();
     tray?.destroy();
+    void ledgerSnapshots?.close();
     // Closing the database flushes its write-ahead log and frees the file, which Windows needs before it can be removed.
     ledger?.close();
   });

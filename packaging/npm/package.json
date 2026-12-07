@@ -1,6 +1,6 @@
 {
   "name": "usage-harbor",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Local usage reports for Usage Harbor",
   "license": "MIT",
   "repository": "github:Arittra-Bag/UsageHarbor",
@@ -19,6 +19,7 @@
     "desktop/export.cjs",
     "desktop/money.cjs",
     "desktop/ledger.cjs",
+    "desktop/plan-window-details.cjs",
     "desktop/sources.cjs",
     "desktop/provider-usage.cjs",
     "desktop/prices.json",

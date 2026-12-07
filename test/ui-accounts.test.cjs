@@ -275,16 +275,16 @@ test("release notice gives add-on instructions and routes missing prerequisites 
   const nav = js.match(/function showSettings\(\) \{[\s\S]*?\n\}/)[0];
   const code = js.match(/function openNewPrerequisite\(\) \{[\s\S]*?\n\}/)[0];
   const calls = [];
-  const nodes = { "add-folder": { click: () => calls.push("choose folder") },
-    "account-list": { scrollIntoView() {}, focus: () => calls.push("choose account") } };
+  const nodes = { "account-list": { scrollIntoView() {}, focus: () => calls.push("choose account") } };
+  const openFolderSheet = source => calls.push(source);
   const location = {};
   const history = { pushState(_state, _title, url) { location.hash = url; } };
-  const context = { state: { statusline: { folders: [] } }, document: { getElementById: id => nodes[id] }, location, history, route() {} };
+  const context = { state: { statusline: { folders: [] } }, document: { getElementById: id => nodes[id] }, location, history, openFolderSheet, route() {} };
   vm.runInNewContext(nav + "\n" + code, context);
   context.openNewPrerequisite("account");
   context.state.accounts = [{ kind: "codex", found: true, added: false }];
   context.openNewPrerequisite("account");
-  assert.deepEqual(calls, ["choose folder", "choose account"]);
+  assert.deepEqual(calls, ["codex", "choose account"]);
   assert.equal(context.location.hash, "#settings");
 });
 
