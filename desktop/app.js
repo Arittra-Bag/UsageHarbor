@@ -1576,6 +1576,7 @@ async function runComparison() {
       results.replaceChildren(el("p", "note", coverage));
     } else {
       const table = el("table", "roles");
+      const scroll = el("div", "scroll");
       const head = el("tr");
       for (const name of ["Model", "Estimated price"]) {
         const th = el("th", name === "Model" ? null : "num", name);
@@ -1601,11 +1602,12 @@ async function runComparison() {
           const row = el("tr");
           const name = el("td", null, item.model);
           if (state?.settings?.compareModels?.includes(item.model)) name.append(" ", el("span", "chip off", "Added"));
-          row.append(name, el("td", "num", item.cost == null ? "No price" : money(item.cost)));
+          const cost = item.cost == null ? el("td", "num muted", "No price") : el("td", "num", money(item.cost));
+          row.append(name, cost);
           body.append(row);
         }
         none.hidden = models.length > 0;
-        table.hidden = !models.length;
+        scroll.hidden = !models.length;
         previous.disabled = page === 0;
         next.disabled = (page + 1) * 50 >= models.length;
         pageLabel.textContent = `Page ${page + 1} of ${Math.max(1, Math.ceil(models.length / 50))}`;
@@ -1615,7 +1617,6 @@ async function runComparison() {
       next.addEventListener("click", () => { page++; showPage(); });
       showPage();
       table.append(thead, body);
-      const scroll = el("div", "scroll");
       scroll.append(table);
       const pager = el("div", "actions");
       pager.append(previous, pageLabel, next);
@@ -1638,7 +1639,7 @@ get("comparison-run").addEventListener("click", runComparison);
 // Sends one add or remove for main to apply to its saved list, then redraws a comparison already on screen so no row is stale.
 async function setCompareModels(button, edit, done, focus) {
   await act(button, () => harbor.setSetting("compareModels", edit), done);
-  focus();
+  focus?.();
   if (get("comparison-results").children.length) await runComparison();
 }
 
@@ -1853,8 +1854,8 @@ function otherToolCard(item) {
     tr.append(
       mod,
       el("td", "num", count(m.calls)),
-      el("td", "num muted", m.cost > 0 ? percent(m.share) : "—"),
-      el("td", "num muted", m.cacheRate != null ? percent(m.cacheRate) : "—"),
+      el("td", "num muted", m.cost > 0 ? percent(m.share) : "None"),
+      el("td", "num muted", m.cacheRate != null ? percent(m.cacheRate) : "None"),
       el("td", "num strong", costText(m)),
     );
     tbody.append(tr);
@@ -2189,10 +2190,11 @@ function renderCompareModels(settings) {
     remove.type = "button";
     remove.setAttribute("aria-label", `Remove ${model}`);
     remove.dataset.key = "compare:" + model;
-    // Focus goes to the next Remove button, else the one before, else the picker.
-    const after = pinned[i + 1] ?? pinned[i - 1];
-    remove.addEventListener("click", () => void setCompareModels(remove, { remove: model }, `Removed ${model} from the comparison.`,
-      () => refocus(after && "compare:" + after, "compare-model-picker")));
+    remove.addEventListener("click", () => {
+      // Transfer focus before disabling Remove so a later state push can restore the surviving control.
+      focusAfterCompareRemove(remove, pinned[i + 1], pinned[i - 1]);
+      void setCompareModels(remove, { remove: model }, `Removed ${model} from the comparison.`);
+    });
     item.append(el("span", null, model), remove);
     return item;
   }));
