@@ -405,12 +405,12 @@ test('a sync through a stand-in ssh copies only logs, and the import labels them
   // Nothing changed on the server: a later sync asks only for recent files and copies none.
   const old = new Date(now - 3600000);
   for (const file of COPIED) fs.utimesSync(path.join(home, ...file.split('/')), old, old);
-  const quiet = await remote.sync({ host: server.host, dir, ssh, since: Date.now() - 60000 });
+  const quiet = await remote.sync({ host: server.host, dir, ssh, since: now - 60000, now });
   assert.equal(quiet.files, 0);
   assert.match(fs.readFileSync(process.env.FAKE_SSH_ARGS, 'utf8'), / -mmin -3 /);
   // One log grew: only that one comes over, and the mirror's copy grows in place.
   fs.appendFileSync(path.join(home, ...COPIED[0].split('/')), '{"type":"summary"}\n');
-  const grown = await remote.sync({ host: server.host, dir, ssh, since: Date.now() - 60000 });
+  const grown = await remote.sync({ host: server.host, dir, ssh, since: now - 60000, now });
   assert.equal(grown.files, 1);
   assert.equal(fs.readFileSync(path.join(dir, ...COPIED[0].split('/')), 'utf8'), fs.readFileSync(path.join(home, ...COPIED[0].split('/')), 'utf8'));
   assert.deepEqual(tree(dir), COPIED);

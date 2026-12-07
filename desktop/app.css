@@ -329,6 +329,8 @@ h3 { margin: 0 0 10px; font: 600 13px/1.4 var(--sans); color: var(--muted); }
 .rank .name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .rank .name > span:first-of-type:not(.swatch) { font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rank .sub { flex-shrink: 0; max-width: 50%; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#window-sessions .name { flex-wrap: wrap; row-gap: 2px; }
+#window-sessions .sub { flex-shrink: 1; max-width: none; white-space: normal; }
 .rank .cost { font-weight: 650; font-variant-numeric: tabular-nums; }
 .rank .meter { grid-column: 1 / -1; display: flex; gap: 1px; height: 6px; border-radius: 99px; overflow: hidden; background: var(--track); }
 .rank .meter i { display: block; height: 100%; }
