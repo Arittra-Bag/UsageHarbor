@@ -88,11 +88,12 @@ function snapshotFiles(files) {
   });
 }
 
-function writeLaunchers(p, executable, script, platform) {
+function writeLaunchers(p, executable, script, platform, samples) {
   const escapedQuote = String.raw`'\''`;
   const quote = value => `'${value.replaceAll("'", escapedQuote)}'`;
   const ps = value => `'${value.replaceAll("'", "''")}'`;
-  let command = `ELECTRON_RUN_AS_NODE=1 ${quote(executable)} ${quote(script)} ${quote(p.config)} || true`;
+  // The app starts only while a session has a notice pending, so most tool calls cost one shell test.
+  let command = `set -- ${quote(samples)}/*.pending; [ ! -e "$1" ] || ELECTRON_RUN_AS_NODE=1 ${quote(executable)} ${quote(script)} ${quote(p.config)} 2>/dev/null || true`;
   fs.mkdirSync(p.dir, { recursive: true });
   if (platform === "win32") {
     const launcher = p.launcher.replaceAll("\\", "/");
@@ -182,10 +183,11 @@ function install(options) {
   const state = resuming ? previous : { created: text === null, generation: randomUUID().replaceAll("-", ""), backup: p.backup };
   try {
     if (!resuming && text !== null) bridge.writeAtomic(p.backup, Buffer.from(text), 0o600);
-    const command = writeLaunchers(p, executable, script, platform);
+    const samples = path.join(p.dir, `samples-${p.id}-${state.generation}`);
+    const command = writeLaunchers(p, executable, script, platform, samples);
     addHooks(settings, hooks, state, command);
     fs.mkdirSync(p.dir, { recursive: true });
-    fs.mkdirSync(path.join(p.dir, `samples-${p.id}-${state.generation}`), { recursive: true, mode: 0o700 });
+    fs.mkdirSync(samples, { recursive: true, mode: 0o700 });
     const data = bridge.settingsText(settings, text);
     // An update of an untouched install moves the digest along, so undo still restores the original bytes.
     // After an outside edit it stays behind, and undo removes only the hooks.
@@ -277,6 +279,11 @@ function record(dataDir, reading, generation) {
   const previous = fs.readdirSync(samples).filter(item => item.startsWith(prefix) && item.endsWith(".json") && item < name);
   atomic(path.join(samples, name), JSON.stringify({ at: reading.at, cost: reading.costUsd }), 0o600);
   for (const item of previous) fs.rmSync(path.join(samples, item), { force: true });
+  // shortcut: a session that ends right after crossing leaves its pending file, so later tool calls start the app
+  // until the next turn-on. Upgrade to pruning old pending files if that cost shows up.
+  if (valid(config.amount) && reading.costUsd >= config.amount && !fs.existsSync(path.join(samples, `${prefix.slice(0, -1)}.${config.amount}.warned`))) {
+    atomic(path.join(samples, `${prefix.slice(0, -1)}.pending`), "", 0o600);
+  }
 }
 function warning(config, payload) {
   if (!config || !valid(config.amount) || typeof config.folder !== "string" || !/^[a-f0-9]{64}$/.test(config.folder) || typeof config.dataDir !== "string" || !/^[a-f0-9]{32}$/.test(config.generation ?? "") || typeof payload?.session_id !== "string" || !payload.session_id || payload.session_id.length > 512) return null;
@@ -285,6 +292,17 @@ function warning(config, payload) {
   try { names = fs.readdirSync(samples).filter(name => name.startsWith(`${hash(payload.session_id)}-`) && name.endsWith(".json")).sort(); } catch { return null; }
   const reading = names.length ? readQuiet(path.join(samples, names.at(-1))) : null;
   return reading && Number.isFinite(reading.cost) && reading.cost >= config.amount ? `Usage Harbor: this session's last known cost is $${reading.cost.toFixed(2)}, at or above your $${config.amount.toFixed(2)} warning amount.` : null;
+}
+// The post-tool hook delivers a session's notice once per amount. Creating the warned file is the claim, so two
+// hooks of one session at the same moment still send it once.
+function notify(config, payload) {
+  const message = warning(config, payload);
+  if (!message) return null;
+  const samples = path.join(config.dataDir, `samples-${config.folder}-${config.generation}`);
+  const id = hash(payload.session_id);
+  fs.rmSync(path.join(samples, `${id}.pending`), { force: true });
+  try { fs.writeFileSync(path.join(samples, `${id}.${config.amount}.warned`), "", { flag: "wx", mode: 0o600 }); } catch { return null; }
+  return message;
 }
 if (require.main === module) {
   const deadline = setTimeout(() => process.exit(0), 5000);
@@ -304,7 +322,7 @@ if (require.main === module) {
           if (message) process.stdout.write(message);
         }
       }
-      const message = process.argv[2] !== "--record" && warning(readConfig(process.argv[2]), payload);
+      const message = process.argv[2] !== "--record" && notify(readConfig(process.argv[2]), payload);
       const event = payload?.hook_event_name === "PostToolUseFailure" ? "PostToolUseFailure" : "PostToolUse";
       if (message) process.stdout.write(JSON.stringify({ systemMessage: message, hookSpecificOutput: { hookEventName: event, additionalContext: message } }));
     } catch {}
@@ -325,4 +343,4 @@ function uninstallBridge(options) {
   if (status(options).installed || status(options).cleanupPending) uninstall(options);
   return bridge.uninstall(options);
 }
-module.exports = { status, install, refresh, executablePath, uninstall, uninstallBridge, record, warning, folderKey, MARKER };
+module.exports = { status, install, refresh, executablePath, uninstall, uninstallBridge, record, warning, notify, folderKey, MARKER };

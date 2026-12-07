@@ -74,6 +74,33 @@ test("installed shell command sends only a matching warning and succeeds when ru
   assert.equal(run(missing).status, 0);
 });
 
+test("the post-tool notice is sent once per session and the app starts only while one is pending", posix, t => {
+  const f = fixture(t);
+  guard.install(f);
+  const command = JSON.parse(fs.readFileSync(path.join(f.claudeDir, "settings.json"))).hooks.PostToolUse[0].hooks[0].command;
+  const run = session => spawnSync("sh", ["-c", command], { input: JSON.stringify({ session_id: session }), encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+  const at = "2026-01-01T00:00:00.000Z";
+  const samples = fs.readdirSync(path.join(f.dataDir, "spend-warning")).find(name => name.startsWith("samples-"));
+  const pending = () => fs.readdirSync(path.join(f.dataDir, "spend-warning", samples)).filter(name => name.endsWith(".pending"));
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "below", costUsd: 1, at });
+  assert.deepEqual(pending(), []);
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "one", costUsd: 8, at });
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "two", costUsd: 9, at });
+  assert.equal(pending().length, 2);
+  assert.match(JSON.parse(run("one").stdout).systemMessage, /8\.00/);
+  const again = run("one");
+  assert.equal(again.status, 0);
+  assert.equal(again.stdout, "");
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "one", costUsd: 10, at: "2026-01-01T00:01:00.000Z" });
+  assert.equal(pending().length, 1);
+  assert.match(JSON.parse(run("two").stdout).systemMessage, /9\.00/);
+  assert.equal(run("two").stdout, "");
+  assert.deepEqual(pending(), []);
+  // A higher amount is a new warning for the same session.
+  guard.install({ ...f, amount: 9.5 });
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "one", costUsd: 11, at: "2026-01-01T00:02:00.000Z" });
+  assert.match(JSON.parse(run("one").stdout).systemMessage, /11\.00/);
+});
 test("an older reading cannot replace a newer reading", t => {
   const f = fixture(t);
   guard.install(f);
@@ -433,10 +460,10 @@ test("both post-tool hooks continue on failure and keep unrelated hooks", t => {
     assert.equal(hook.async, true);
   }
   assert.deepEqual(settings.hooks.PreToolUse, other.hooks.PreToolUse);
-  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
   const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
   for (const event of ["PostToolUse", "PostToolUseFailure"]) {
-    const run = spawnSync(process.execPath, [f.script, config], { input: JSON.stringify({ session_id: "sample", hook_event_name: event }), encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
+    guard.record(f.dataDir, { folder: f.claudeDir, session: event, costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
+    const run = spawnSync(process.execPath, [f.script, config], { input: JSON.stringify({ session_id: event, hook_event_name: event }), encoding: "utf8", env: { ...process.env, HOME: f.root, USERPROFILE: f.root } });
     const output = JSON.parse(run.stdout);
     assert.equal(run.status, 0);
     assert.equal(output.hookSpecificOutput.hookEventName, event);
@@ -710,7 +737,7 @@ test("a capture bound to an earlier opt-in cannot write into a later one", t => 
   guard.record(f.dataDir, reading, earlier);
   assert.deepEqual(fs.readdirSync(samples), []);
   guard.record(f.dataDir, reading, current.generation);
-  assert.equal(fs.readdirSync(samples).length, 1);
+  assert.equal(fs.readdirSync(samples).filter(name => name.endsWith(".json")).length, 1);
 });
 
 const mkfifo = { skip: process.platform === "win32" && "mkfifo" };
