@@ -168,7 +168,7 @@ test("Price comparison has its own nav link below Suggestions and holds the whol
   for (const name of ["settings", "suggestions"]) assert.doesNotMatch(view(name), /compare-model|comparison-|Model price comparison/);
   const compare = view("compare");
   assert.match(compare, /<h1 id="compare-title">Price comparison<\/h1>/);
-  assert.match(compare, /<section class="card" aria-labelledby="compare-title">/);
+  assert.match(compare, /<section class="card">/, "only the page section carries the name");
   assert.doesNotMatch(compare, /<h2|comparison-title/);
   for (const id of ["comparison-range", "compare-model-picker"]) assert.match(compare, new RegExp(`<span class="select"><select id="${id}">`));
   assert.match(compare, /<button id="comparison-run" type="button" class="btn">Compare prices<\/button>/);
