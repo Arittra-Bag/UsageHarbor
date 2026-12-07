@@ -1,8 +1,8 @@
 "use strict";
 // Opt-in bridge into the Claude Code status line: a tiny shell script saves the JSON Claude Code passes on stdin
 // for the app and prints one short line. Install and uninstall edit the user's settings.json with great care.
-const { createHash } = require("node:crypto");
-const { copyFileSync, existsSync, mkdirSync, readdirSync, readFileSync, realpathSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
+const { createHash, randomUUID } = require("node:crypto");
+const { closeSync, constants, existsSync, fstatSync, lstatSync, mkdirSync, openSync, readdirSync, readFileSync, realpathSync, readSync, renameSync, rmSync, statSync, writeFileSync } = require("node:fs");
 const { join, resolve, dirname, basename } = require("node:path");
 
 const MARKER = "usage-harbor-statusline";
@@ -22,11 +22,15 @@ if [ -n "$input" ]; then
   tmp="$dir/latest$key.json.$$"
   if printf '%s' "$input" > "$tmp"; then mv -f "$tmp" "$dir/latest$key.json" || rm -f "$tmp"; fi
 fi
+capture="$dir/../spend-warning/capture-$1.sh"
+warning=""
+if [ -n "$1" ] && [ -f "$capture" ]; then warning=$(printf '%s' "$input" | sh "$capture" 2>/dev/null); fi
 prev="$dir/previous-$1.txt"
 if [ -n "$1" ] && [ -s "$prev" ]; then
   if command -v bash >/dev/null; then run=bash; else run=sh; fi
   printf '%s' "$input" | "$run" "$prev"
 fi
+[ -n "$warning" ] && printf '%s\\n' "$warning"
 line="$dir/line$key.txt"
 if [ -n "$(find "$line" -mmin -${FRESH_MINUTES})" ]; then
   printf '%s\\n' "$(cat "$line")"
@@ -61,6 +65,11 @@ try {
     if (Test-Path -LiteralPath $dest) { [IO.File]::Replace($tmp, $dest, $null) } else { [IO.File]::Move($tmp, $dest) }
   }
 } catch {}
+$warning = $null
+try {
+  $capture = Join-Path $dir ('../spend-warning/capture-' + $args[0] + '.ps1')
+  if ($args[0] -and (Test-Path -LiteralPath $capture)) { $warning = $raw | & powershell -NoProfile -ExecutionPolicy Bypass -File $capture }
+} catch {}
 try {
   $prev = Join-Path $dir ('previous-' + $args[0] + '.txt')
   if ($args[0] -and (Test-Path -LiteralPath $prev)) {
@@ -76,6 +85,7 @@ try {
     }
   }
 } catch {}
+if ($warning) { Write-Output $warning }
 try {
   $line = Join-Path $dir ('line' + $key + '.txt')
   $item = Get-Item -LiteralPath $line
@@ -172,14 +182,38 @@ function readStale(dataDir, homes, now = Date.now()) {
 }
 
 function writeAtomic(file, text, mode) {
-  const tmp = `${file}.${process.pid}.tmp`;
-  writeFileSync(tmp, text, mode === undefined ? undefined : { mode });
+  const beforeRename = arguments[3];
+  const tmp = `${file}.${randomUUID()}.tmp`;
+  let fd;
+  let created = false;
   try {
+    fd = openSync(tmp, constants.O_WRONLY | constants.O_CREAT | constants.O_EXCL | (constants.O_NOFOLLOW ?? 0), mode ?? 0o600);
+    created = true;
+    writeFileSync(fd, text);
+    closeSync(fd);
+    fd = undefined;
+    if (beforeRename) beforeRename();
     renameSync(tmp, file);
-  } catch (error) {
-    rmSync(tmp, { force: true });
-    throw error;
+  } finally {
+    if (fd !== undefined) closeSync(fd);
+    if (created) rmSync(tmp, { force: true });
   }
+}
+
+// shortcut: files over 1 MiB are refused, raise the cap if larger settings need support.
+function readBackup(file, expected) {
+  const fd = openSync(file, constants.O_RDONLY | (constants.O_NOFOLLOW ?? 0) | (constants.O_NONBLOCK ?? 0));
+  try {
+    const stat = fstatSync(fd);
+    const large = "It is larger than 1 MiB, the most Usage Harbor reads. Make it smaller, then try again.";
+    if (!stat.isFile()) throw new Error("It is not a regular file. Replace it with a normal file, then try again.");
+    if (stat.size > 1048576) throw new Error(large);
+    if (expected && (stat.dev !== expected.dev || stat.ino !== expected.ino)) throw new Error("It changed while Usage Harbor read it. Try again.");
+    const buffer = Buffer.alloc(1048577);
+    const length = readSync(fd, buffer, 0, buffer.length, 0);
+    if (length > 1048576) throw new Error(large);
+    return buffer.subarray(0, length);
+  } finally { closeSync(fd); }
 }
 
 // The line the script prints while it is fresh. With claudeDir it is that folder's own line, named by the id its
@@ -217,13 +251,36 @@ function paths({ claudeDir, dataDir }) {
   return { settingsFile, dir, id, state: join(dir, `state-${id}.json`), previous: join(dir, `previous-${id}.txt`) };
 }
 
+function settingsIdentity(file) {
+  let entry;
+  try { entry = lstatSync(file); } catch (error) {
+    if (error.code === "ENOENT") { return null; }
+    throw error;
+  }
+  let target;
+  try { target = realpathSync(file); } catch (error) {
+    if (error.code === "ENOENT") throw new Error("It is a link to a file that no longer exists. Fix or remove the link, then try again.");
+    throw error;
+  }
+  const object = statSync(target);
+  return { target, entryDev: entry.dev, entryIno: entry.ino, dev: object.dev, ino: object.ino };
+}
+
+function checkIdentity(file, expected) {
+  const actual = settingsIdentity(file);
+  if (JSON.stringify(actual) !== JSON.stringify(expected)) throw new Error("Settings changed while saving. Try again.");
+}
+
 // Strict read: a missing file is an empty object, anything that is not a JSON object is refused.
 function readSettings(settingsFile) {
   let text;
+  let identity;
   try {
-    text = readFileSync(settingsFile, "utf8");
+    identity = settingsIdentity(settingsFile);
+    if (!identity) return { settings: {}, text: null, identity: null };
+    text = readBackup(identity.target, identity).toString("utf8");
+    checkIdentity(settingsFile, identity);
   } catch (error) {
-    if (error.code === "ENOENT") return { settings: {}, text: null };
     return { error: `Could not read ${settingsFile}: ${error.message}` };
   }
   let settings;
@@ -235,7 +292,7 @@ function readSettings(settingsFile) {
   if (!settings || typeof settings !== "object" || Array.isArray(settings)) {
     return { error: `${settingsFile} does not hold a JSON object. Fix it first; nothing was changed.` };
   }
-  return { settings, text };
+  return { settings, text, identity };
 }
 
 function settingsText(settings, text) {
@@ -246,11 +303,26 @@ function settingsText(settings, text) {
 
 const digest = text => createHash("sha256").update(text).digest("hex");
 
+function checkSettings(file, text, identity) {
+  checkIdentity(file, identity);
+  const current = identity ? readBackup(identity.target, identity).toString("utf8") : null;
+  if (current !== text) throw new Error("Settings changed while saving. Try again.");
+  checkIdentity(file, identity);
+}
+
 // Follow a symlinked settings.json (dotfile managers) so the link itself survives.
-function saveSettings(settingsFile, settings, text, data = settingsText(settings, text)) {
-  const target = text === null ? settingsFile : realpathSync(settingsFile);
-  const mode = text === null ? undefined : statSync(target).mode & 0o777;
-  writeAtomic(target, data, mode);
+function saveSettings(settingsFile, settings, text, data, identity) {
+  if (data === undefined) data = settingsText(settings, text);
+  checkSettings(settingsFile, text, identity);
+  const target = identity?.target ?? settingsFile;
+  const mode = identity ? statSync(target).mode & 0o777 : undefined;
+  writeAtomic(target, data, mode, () => checkSettings(settingsFile, text, identity));
+}
+
+function removeSettings(settingsFile, text, identity) {
+  if (!lstatSync(settingsFile).isFile()) throw new Error("Settings changed while saving. Try again.");
+  checkSettings(settingsFile, text, identity);
+  rmSync(identity.target);
 }
 
 const isOurs = statusLine => typeof statusLine?.command === "string" && statusLine.command.includes(MARKER);
@@ -266,9 +338,17 @@ function command(dir, id, platform) {
 
 function readState(file) {
   try {
-    return JSON.parse(readFileSync(file, "utf8"));
+    return JSON.parse(readBackup(file).toString("utf8"));
   } catch {
     return null;
+  }
+}
+
+function readBackupState(file) {
+  try { return JSON.parse(readBackup(file).toString("utf8")); }
+  catch (error) {
+    if (error.code === "ENOENT" || error instanceof SyntaxError) return null;
+    throw error;
   }
 }
 
@@ -281,9 +361,11 @@ function status(options) {
   return { installed, previous, settingsFile, error: null };
 }
 
+status.helpers = { realPath, readSettings, settingsText, saveSettings, removeSettings, writeAtomic, readBackup };
+
 function install({ claudeDir, dataDir, platform = process.platform }) {
   const p = paths({ claudeDir, dataDir });
-  const { settings, text, error } = readSettings(p.settingsFile);
+  const { settings, text, identity, error } = readSettings(p.settingsFile);
   if (error) return { installed: false, previous: null, settingsFile: p.settingsFile, error };
   let ours;
   try {
@@ -299,14 +381,14 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
     // statusline from the backup when this folder has none, so undo and chaining still work.
     if (settings.statusLine.command !== ours) {
       if (!existsSync(p.state)) {
-        const backup = readState(p.settingsFile + ".usage-harbor-backup");
+        const backup = readBackupState(p.settingsFile + ".usage-harbor-backup");
         const previous = backup && Object.hasOwn(backup, "statusLine") && !isOurs(backup.statusLine) ? backup.statusLine : null;
         writeAtomic(p.state, JSON.stringify({ settingsFile: p.settingsFile, had: previous !== null, previous }));
         if (typeof previous?.command === "string" && previous.command.trim()) writeAtomic(p.previous, previous.command);
         else rmSync(p.previous, { force: true });
       }
       settings.statusLine = { ...settings.statusLine, command: ours };
-      saveSettings(p.settingsFile, settings, text);
+      saveSettings(p.settingsFile, settings, text, undefined, identity);
     }
     return status({ claudeDir, dataDir });
   }
@@ -317,6 +399,8 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
   settings.statusLine = { ...kept, type: "command", command: ours };
   const data = settingsText(settings, text);
   const backup = p.settingsFile + ".usage-harbor-backup";
+  // What these files held before, so a refused settings write below leaves no backup or state of this attempt behind.
+  const before = [p.state, p.previous, backup].map(file => { try { return [file, readBackup(file)]; } catch { return [file, null]; } });
   // wrote lets undo put the original bytes back while the file is as this install left it. created: there was none.
   // The backup's real path, so undo never follows a folder symlink that points somewhere else by then.
   writeAtomic(p.state, JSON.stringify({ settingsFile: p.settingsFile, backupFile: realPath(backup), had, previous: had ? previous : null,
@@ -325,15 +409,23 @@ function install({ claudeDir, dataDir, platform = process.platform }) {
   else rmSync(p.previous, { force: true });
 
   // A fresh backup on every fresh install, so undo never falls back to a statusline from an older install.
-  if (text !== null) copyFileSync(p.settingsFile, backup);
+  if (text !== null) writeAtomic(backup, Buffer.from(text), 0o600);
   else mkdirSync(claudeDir, { recursive: true });
-  saveSettings(p.settingsFile, settings, text, data);
+  try { saveSettings(p.settingsFile, settings, text, data, identity); }
+  catch (error) {
+    // The settings file was not replaced, so whatever it holds now, an editor's change included, stays as it is.
+    const failed = [];
+    for (const [file, was] of before) {
+      try { if (was === null) rmSync(file, { force: true }); else writeAtomic(file, was, 0o600); } catch (cause) { failed.push(cause.message); }
+    }
+    throw failed.length ? new Error(`${error.message} Cleanup failed: ${failed.join(", ")}`) : error;
+  }
   return status({ claudeDir, dataDir });
 }
 
 function uninstall({ claudeDir, dataDir }) {
   const p = paths({ claudeDir, dataDir });
-  const { settings, text, error } = readSettings(p.settingsFile);
+  const { settings, text, identity, error } = readSettings(p.settingsFile);
   if (error) return { installed: false, previous: null, settingsFile: p.settingsFile, error };
   // Only our own value is replaced; a status line the user set since then stays as it is.
   // A bridge installed before ids followed symlinks passes its old id, and its state sits under that id. That state
@@ -351,15 +443,15 @@ function uninstall({ claudeDir, dataDir }) {
   if (text !== null && isOurs(settings.statusLine)) {
     const untouched = state?.wrote === digest(text);
     if (!state) {
-      const backup = readState(p.settingsFile + ".usage-harbor-backup");
+      const backup = readBackupState(p.settingsFile + ".usage-harbor-backup");
       state = backup && Object.hasOwn(backup, "statusLine") && !isOurs(backup.statusLine) ? { had: true, previous: backup.statusLine } : { had: false };
     }
     if (state.had) settings.statusLine = state.previous;
     else delete settings.statusLine;
     // Nothing else changed since the install: the file it made goes, and an older file comes back byte for byte.
-    if (untouched && state.created) rmSync(realpathSync(p.settingsFile));
-    else if (untouched && backupFile && existsSync(backupFile) && !state.created) saveSettings(p.settingsFile, settings, text, readFileSync(backupFile));
-    else saveSettings(p.settingsFile, settings, text);
+    if (untouched && state.created) removeSettings(p.settingsFile, text, identity);
+    else if (untouched && backupFile && existsSync(backupFile) && !state.created) saveSettings(p.settingsFile, settings, text, readBackup(backupFile), identity);
+    else saveSettings(p.settingsFile, settings, text, undefined, identity);
   }
   rmSync(p.state, { force: true });
   rmSync(p.previous, { force: true });

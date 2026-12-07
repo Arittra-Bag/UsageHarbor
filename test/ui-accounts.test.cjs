@@ -427,10 +427,10 @@ test("add-on guide includes source CLI installation and platform executable path
 });
 
 
-test("release card and release documents omit the deferred spend warning", () => {
+test("the 2.3.0 release notes and README stay free of the spend warning, which ships in the app from 2.4.0", () => {
   const release = readFileSync(join(__dirname, "..", "docs", "releases", "2.3.0.md"), "utf8");
   const readme = readFileSync(join(__dirname, "..", "README.md"), "utf8");
-  for (const content of [html, js, release, readme]) {
+  for (const content of [release, readme]) {
     assert.doesNotMatch(content, /session spend warning|spend.warning.list|new.spend|spend.guard/i);
   }
 });

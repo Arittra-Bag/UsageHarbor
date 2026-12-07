@@ -432,6 +432,11 @@
             <p class="note" id="statusline-state"></p>
           </section>
 
+          <section class="card" aria-labelledby="spend-warning-title">
+            <div><h2 id="spend-warning-title">Session spend warning</h2><p class="note">Uses the last known cost, so it can warn late. It never stops a session. Off by default and opt-in.</p><p class="note">The statusline shows warnings when it refreshes. After a tool runs, a background hook also tells Claude once per session for each warning amount. You do not see that notice. If no tool runs and the statusline does not refresh, it cannot warn. Turn on the limits line above for each folder first. Turning it off also turns off the warning.</p></div>
+            <ul class="list" id="spend-warning-list"></ul>
+          </section>
+
           <section class="card" aria-labelledby="alerts-title">
             <div><h2 id="alerts-title">Alerts</h2><p class="note">Usage Harbor tells you when a plan limit passes each mark you pick.</p></div>
             <div class="chips" role="group" aria-labelledby="alerts-title" id="thresholds">

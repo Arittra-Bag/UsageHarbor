@@ -2088,6 +2088,7 @@ function renderSettings() {
   const enabled = settings.sources ?? {};
   const relay = state.relay ?? {};
   renderStatusline();
+  renderSpendWarning();
   renderThresholds();
   renderAccounts();
   renderFolderTools();
@@ -2495,7 +2496,9 @@ function renderServers() {
 }
 
 // The bridge control's name says which folder it changes, as several folders each have one.
-const bridgeFolder = folder => folder.isDefault ? "default" : folder.label;
+// Two default folders (a CLAUDE_CONFIG_DIR list) also get their path, so no two controls share a name.
+const bridgeFolder = folder => !folder.isDefault ? folder.label
+  : (state.statusline?.folders ?? []).filter(other => other.isDefault).length > 1 ? `default ${tilde(folder.dir)}` : "default";
 const bridgeName = folder => folder.installed ? `Undo the limits line in the ${bridgeFolder(folder)} Claude Code folder`
   : `Show real limits from the ${bridgeFolder(folder)} Claude Code folder`;
 
@@ -2526,7 +2529,7 @@ function renderStatusline() {
       const place = folder.isDefault ? "the default folder" : `the ${folder.label} folder`;
       button.addEventListener("click", () => void act(button, () => harbor.setStatusline(!folder.installed, folder.id), !folder.installed
         ? `Added the limits line to Claude Code in ${place}. Real numbers arrive the next time it runs.`
-        : `Removed the limits line from ${place}. Its statusline is back to how it was.`).then(() => refocus(button.dataset.key)));
+        : `Removed the limits line and any session warning from ${place}. Its statusline is back to how it was.`).then(() => refocus(button.dataset.key)));
       item.append(swatch("claude-code"), body, button);
       return item;
     }));
@@ -2544,6 +2547,55 @@ function renderStatusline() {
     : line.limitsSeenAt ? `Installed. Claude Code last shared its limits ${ago(line.limitsSeenAt)}.`
     : line.lastSeenAt ? `Installed. Claude Code last ran ${ago(line.lastSeenAt)} without sharing plan limits.`
     : "Installed. Limits appear after Claude Code next runs.";
+}
+
+let warningKey = null;
+function renderSpendWarning() {
+  const folders = state.statusline?.folders ?? [];
+  const key = JSON.stringify(folders);
+  if (key === warningKey) return;
+  warningKey = key;
+  get("spend-warning-list").replaceChildren(...folders.map(folder => {
+    const item = el("li");
+    const body = el("div", "body");
+    const warning = folder.warning ?? {};
+    const place = `the ${bridgeFolder(folder)} Claude Code folder`;
+    const title = el("p", null, `Claude Code · ${homeName(folder)}`);
+    const repair = warning.error && (warning.installed || warning.cleanupPending);
+    title.append(el("span", repair ? "chip stop" : warning.installed ? "chip" : "chip off", repair ? "Needs repair" : warning.installed ? "On" : "Off"));
+    const where = el("p");
+    where.append(el("code", null, tilde(folder.dir)));
+    body.append(title, where);
+    const form = el("form");
+    const label = el("label", null, "Warning amount in dollars ");
+    const amount = el("input");
+    amount.type = "number";
+    amount.min = "0.01";
+    amount.max = "1000000";
+    amount.step = "0.01";
+    amount.required = true;
+    amount.value = folder.warning?.amount ?? "";
+    amount.setAttribute("aria-label", `Warning amount in dollars for ${place}`);
+    label.append(amount);
+    const save = el("button", "btn small primary", folder.warning?.installed ? "Update" : "Turn on");
+    save.type = "submit";
+    save.setAttribute("aria-label", `${folder.warning?.installed ? "Update" : "Turn on"} the session warning for ${place}`);
+    save.disabled = !folder.installed;
+    form.append(label, save);
+    form.addEventListener("submit", event => { event.preventDefault(); void act(save, () => harbor.setSpendWarning(true, folder.id, Number(amount.value)), "Session warning saved."); });
+    // A damaged config can only be turned off, so its row offers nothing else.
+    if (!(warning.installed && warning.error)) body.append(form);
+    if (folder.warning?.installed || folder.warning?.cleanupPending) {
+      const undo = el("button", "btn small", folder.warning?.cleanupPending ? "Retry cleanup" : "Turn off");
+      undo.type = "button";
+      undo.setAttribute("aria-label", folder.warning?.cleanupPending ? `Retry cleanup of the session warning for ${place}` : `Turn off the session warning for ${place}`);
+      undo.addEventListener("click", () => void act(undo, () => harbor.setSpendWarning(false, folder.id, null), "Session warning turned off."));
+      body.append(undo);
+    }
+    if (folder.warning?.error) body.append(el("p", "error", tilde(folder.warning.error)));
+    item.append(body);
+    return item;
+  }));
 }
 
 const thresholdsOf = () => state.settings?.alertThresholds ?? [80, 95];
