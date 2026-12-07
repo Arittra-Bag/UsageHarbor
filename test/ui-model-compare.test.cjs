@@ -274,3 +274,12 @@ test("every provider in the price list has a plain name", () => {
   const missing = [...new Set(Object.values(models).map(model => model.provider))].filter(id => !names[id]);
   assert.deepEqual(missing, []);
 });
+
+test("comparison rows mark added models only", async () => {
+  const { window, get } = setup(async () => ({ calls: 1, snapshots: 0, incomplete: 0, models: [{ model: "used", cost: 1 }, { model: "added", cost: 2 }] }));
+  window.app.state = { settings: { compareModels: ["added"] } };
+  await get("comparison-run").listeners.click[0]();
+  const body = get("comparison-results").children[2].children[0].children[1];
+  const chips = body.children.map(row => row.children[0].children.filter(chip => typeof chip === "object").map(chip => chip.textContent));
+  assert.deepEqual(chips, [[], ["Added"]]);
+});

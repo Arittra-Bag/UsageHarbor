@@ -55,7 +55,7 @@ const tokenCount = value => Number.isSafeInteger(value) && value >= 0;
 async function comparisonForUi(days, ledger, catalog, now = Date.now(), pinned = []) {
   try {
     const overrides = ledger.prices();
-    catalog = { ...catalog, models: { ...Object.fromEntries(pinned.map(model => [model, lookup(catalog.models, model) ?? { mode: "chat" }])), ...catalog.models } };
+    catalog = { ...catalog, models: { ...catalog.models } };
     const result = await calculateComparison(days, ledger, catalog, now, row => {
       if (!tokenCount(row.input) || !tokenCount(row.output)
           || ![row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || tokenCount(value))) return false;
@@ -64,9 +64,10 @@ async function comparisonForUi(days, ledger, catalog, now = Date.now(), pinned =
       if (row.cacheWrite1h == null) return row.cacheWrite === 0;
       return row.cacheWrite1h <= row.cacheWrite;
     }, overrides, rows => {
-      const providers = new Set([...new Set(rows.map(row => row.model))].map(model => lookup(catalog.models, model)?.provider).filter(Boolean));
-      return Object.entries(catalog.models).filter(([model, entry]) =>
-        (pinned.includes(model) || providers.has(entry.provider)) && ["chat", "responses"].includes(entry.mode)).map(([model]) => model);
+      // Only the models in this range plus the added ones. Each joins this copy of the list under its own name, so an alias keeps its base price.
+      const names = [...new Set([...rows.map(row => row.model).filter(model => typeof model === "string" && model), ...pinned])];
+      for (const model of names) catalog.models[model] ??= lookup(catalog.models, model) ?? { mode: "chat" };
+      return names.filter(model => ["chat", "responses"].includes(catalog.models[model].mode));
     });
     const custom = Object.fromEntries(overrides.filter(o => o && typeof o.model === "string" && Number.isFinite(o.input) && Number.isFinite(o.output)).map(o => [o.model, o]));
     const fields = ["input", "output", "cacheRead", "cacheWrite", "cacheWrite1h"];

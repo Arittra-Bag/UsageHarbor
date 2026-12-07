@@ -1587,7 +1587,9 @@ async function runComparison() {
         const models = data.models.filter(item => item.model.toLowerCase().includes(search.value.toLowerCase()));
         for (const item of models.slice(page * 50, (page + 1) * 50)) {
           const row = el("tr");
-          row.append(el("td", null, item.model), el("td", "num", item.cost == null ? "No price" : money(item.cost)));
+          const name = el("td", null, item.model);
+          if (state?.settings?.compareModels?.includes(item.model)) name.append(" ", el("span", "chip off", "Added"));
+          row.append(name, el("td", "num", item.cost == null ? "No price" : money(item.cost)));
           body.append(row);
         }
         previous.disabled = page === 0;
