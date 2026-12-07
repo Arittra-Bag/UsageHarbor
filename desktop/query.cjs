@@ -162,7 +162,14 @@ function limitRow(provider, account, reading, window, now) {
 function limits(db, options = {}) {
   const { now = new Date(), server, within } = options;
   if (server) countLimitExclusions(db, options);
-  const values = require("./ledger.cjs").openLedger(null, { database: db }).limits(now);
+  const ledger = require("./ledger.cjs").openLedger(null, { database: db });
+  if (server?.id) {
+    const values = ledger.serverLimits([{ id: server.id, label: server.label }], now);
+    return Object.entries(values).flatMap(([provider, readings]) => readings.flatMap(reading =>
+      reading.windows.map(window => limitRow(provider, server.label, reading, window, now))))
+      .filter(row => !within || within(row));
+  }
+  const values = ledger.limits(now);
   const seats = db.prepare("SELECT seat, source, label, account FROM seats").all();
   const rows = [];
   for (const [provider, value] of Object.entries(values)) {
@@ -172,7 +179,7 @@ function limits(db, options = {}) {
     for (const reading of readings) {
       const seat = seats.find(item => item.seat === reading.seat && item.source === provider);
       if (server && !server.selected.has(seat?.account ?? null)) continue;
-      const account = server?.label ?? seat?.label ?? seat?.account ?? (reading.seat ? reading.seat.slice(0, 8) : "Default");
+      const account = seat?.label ?? seat?.account ?? (reading.seat ? reading.seat.slice(0, 8) : "Default");
       for (const window of reading.windows) {
         const row = limitRow(provider, account, reading, window, now);
         if (!within || within(row)) rows.push(row);

@@ -33,9 +33,9 @@ function readReportAccounts(directory) {
     const label = server.host;
     // Remote import uses the persisted mirror ID when the typed label exceeds the ledger's account limit.
     const account = label.length > 128 ? server.id : label;
-    servers.set(label, account);
+    servers.set(label, { id: server.id, account });
   }
-  const remote = new Set(servers.values());
+  const remote = new Set([...servers.values()].map(server => server.account));
   const folders = Array.isArray(saved?.extraFolders) ? saved.extraFolders : [];
   // shortcut: old rows follow the new owner when a server or folder label is reused, add a durable row origin in a later release.
   const local = new Set([null, "default", ...folders.map(folder => folder?.label).filter(label => typeof label === "string" && label)]
@@ -45,10 +45,12 @@ function readReportAccounts(directory) {
 
 function resolveServer({ servers, local, known }, label) {
   if (label === undefined) return undefined;
-  if (label !== "local" && !servers.has(label)) throw new UnknownServer();
+  const named = label === "local" ? null : servers.get(label);
+  if (named === undefined) throw new UnknownServer();
   return {
-    label: label === "local" ? null : label,
-    selected: label === "local" ? local : new Set([servers.get(label)]),
+    label: named ? label : null,
+    id: named?.id,
+    selected: named ? new Set([named.account]) : local,
     known,
     excluded: { count: 0, reason: "The account label is missing from the current server and local folder settings." },
   };
@@ -98,7 +100,7 @@ function addDigestTotals(total, row, unpriced) {
 function digestServerSplit(accounts, server) {
   const labels = [...(accounts?.servers ?? [])].filter(([label]) => !server || server.label === label);
   if (!labels.length) return;
-  const remote = new Map(labels.map(([, account]) => [account, new Map()]));
+  const remote = new Map(labels.map(([, { account }]) => [account, new Map()]));
   const local = new Map(), unknown = new Map();
 
   return {
@@ -110,7 +112,7 @@ function digestServerSplit(accounts, server) {
       rows.set(key, total);
     },
     format(html) {
-      const groups = labels.map(([label, account]) => [html ? `<code>${label}</code>` : `\`${label}\``, remote.get(account)]);
+      const groups = labels.map(([label, { account }]) => [html ? `<code>${label}</code>` : `\`${label}\``, remote.get(account)]);
       if (local.size) groups.unshift(["Local", local]);
       if (unknown.size) groups.push(["Removed or unknown", unknown]);
       const items = groups.map(([label, rows]) => {

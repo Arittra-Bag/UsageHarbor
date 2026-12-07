@@ -7,7 +7,9 @@ const { join } = require("node:path");
 const { spawnSync } = require("node:child_process");
 const { weeklyDigest, weeklyDigestFilename } = require("../desktop/export.cjs");
 const { openLedger } = require("../desktop/ledger.cjs");
-const { checkHost, hostId, labelOf } = require("../desktop/remote.cjs");
+const { runImport } = require("../desktop/importers/host.cjs");
+const { checkHost, extraRoots, hostId, labelOf } = require("../desktop/remote.cjs");
+const { SOURCES } = require("../desktop/sources.cjs");
 const { readReportAccounts } = require("../desktop/server-report.cjs");
 const { saveWeeklyDigest } = require("../desktop/weekly-digest.cjs");
 const { settingsSaver } = require("./weekly-digest-test-support.cjs");
@@ -38,11 +40,15 @@ function fixture(t) {
       { session: "literal-default", account: "default", input: 32, knownCost: 32 },
     ].map(row => ({ source: "codex", at: at.toISOString(), model, output: 1, ...row })));
   }
-  for (const [seat, account, usedPercent] of [["first", null, 10], ["extra", folderLabel, 20], ["server", longAccount, 30], ["detached", detached, 40]]) {
+  for (const [seat, account, usedPercent] of [["first", null, 10], ["extra", folderLabel, 20], ["detached", detached, 40]]) {
     ledger.upsertSeat({ source: "codex", seat, account, label: "private-seat-" + seat });
     ledger.setLimit("codex", { at: now.toISOString(), seat, isDefault: account === null,
       windows: [{ name: "5 hour", usedPercent, resetsAt: new Date(now.getTime() + 3600000).toISOString() }] });
   }
+  ledger.commitImport({ limits: { codex: [{
+    server: hosts[1].id, at: now.toISOString(),
+    primary: { used_percent: 30, window_minutes: 300, resets_at: Math.floor((+now + 3600000) / 1000) },
+  }] } });
   ledger.close();
   const env = { PATH: process.env.PATH, HOME: dir, USERPROFILE: dir, XDG_CONFIG_HOME: dir, USAGE_HARBOR_DATA: dir, TZ: "UTC" };
   return { dir, run: (args, input) => spawnSync(process.execPath, [cli, ...args], { cwd: dir, env, input, encoding: "utf8" }) };
@@ -272,30 +278,65 @@ test("report settings accept the same valid server entries as desktop settings",
     try { return server.id === hostId(checkHost(server.host)) && (server.key === undefined || typeof server.key === "string"); } catch { return false; }
   });
   writeFileSync(join(dir, "settings.json"), JSON.stringify({ servers: candidates }));
-  assert.deepEqual(readReportAccounts(dir).servers, new Map(accepted.map(server => [server.host, labelOf(server)])));
+  assert.deepEqual(readReportAccounts(dir).servers, new Map(accepted.map(server => [server.host, { id: server.id, account: labelOf(server) }])));
   const result = run(["daily", "--server", "different-id"]);
   assert.deepEqual([result.status, result.stdout, result.stderr], [2, "", "Unknown server.\n"]);
 });
 
-test("limits spell a selected server's default label as typed", t => {
+test("named limits read canonical mirrored Codex quotas and keep the exact labels", async t => {
   const { dir, run } = fixture(t);
-  const host = "default";
-  writeFileSync(join(dir, "settings.json"), JSON.stringify({ servers: [{ host, id: hostId(host) }] }));
-  const ledger = openLedger(join(dir, "usage.sqlite"));
-  ledger.upsertSeat({ seat: "first", source: "codex", label: "default" });
-  ledger.upsertSeat({ seat: "server-default", source: "codex", label: "legacy-server-name", account: host });
-  const now = new Date();
-  ledger.setLimit("codex", { at: now.toISOString(), seat: "server-default", isDefault: false,
-    windows: [{ name: "5 hour", usedPercent: 60, resetsAt: new Date(now.getTime() + 3600000).toISOString() }] });
-  ledger.close();
-  const named = run(["limits", "--server", host]);
+  const defaultServer = { host: "default", id: hostId("default") };
+  const servers = [defaultServer, ...hosts];
+  writeFileSync(join(dir, "settings.json"), JSON.stringify({ servers, extraFolders: [{ label: folderLabel }] }));
+  const mirror = join(dir, "mirror");
+  const now = new Date(), reset = Math.floor((+now + 3600000) / 1000);
+  for (const [server, usedPercent] of [[defaultServer, 60], [hosts[1], 75]]) {
+    const sessions = join(mirror, server.id, ".codex", "sessions");
+    mkdirSync(sessions, { recursive: true });
+    const lines = [
+      { type: "session_meta", payload: { id: "fixture-quota-rollout-" + usedPercent, creator_account_id: "private-quota-seat" } },
+      { timestamp: now.toISOString(), type: "event_msg", payload: { type: "token_count",
+        rate_limits: { primary: { used_percent: usedPercent, window_minutes: 300, resets_at: reset } },
+        info: { total_token_usage: { input_tokens: 1, output_tokens: 1, total_tokens: 2 } },
+      } },
+    ];
+    writeFileSync(join(sessions, "fixture.jsonl"), lines.map(line => JSON.stringify(line)).join("\n") + "\n");
+  }
+  const ledgerFile = join(dir, "usage.sqlite"), settingsFile = join(dir, "settings.json");
+  const ledger = openLedger(ledgerFile);
+  try {
+    ledger.upsertSeat({ seat: "first", source: "codex", label: "default" });
+    await runImport({ home: join(dir, "empty-home"), env: {}, platform: process.platform,
+      enabled: Object.fromEntries(SOURCES.filter(tool => tool.id !== "codex").map(tool => [tool.id, false])),
+      extraRoots: servers.flatMap(server => extraRoots(mirror, [server]).map(root => ({ ...root, server: server.id }))),
+      onBatch: batch => ledger.commitImport(batch),
+    });
+    assert.deepEqual(ledger.serverLimits(servers.map(server => ({ id: server.id, label: server.host }))).codex
+      .map(reading => [reading.label, reading.windows[0].usedPercent]), [["default", 60], [longLabel, 75]]);
+  } finally { ledger.close(); }
+
+  const original = readFileSync(ledgerFile), settings = readFileSync(settingsFile);
+  const named = run(["limits", "--server", "default"]);
   assert.equal(named.status, 0, named.stderr);
   assert.match(named.stdout, /^codex {2,}default {2,}/m);
-  assert.doesNotMatch(named.stdout, /legacy-server-name/);
-  assert.equal(cliRows(run, "limits", "--server", host)[0].account, host);
-  for (const flags of [[], ["--server", "local"]]) {
+  assert.doesNotMatch(named.stdout, /private-quota-seat/);
+  assert.ok(!named.stdout.includes(defaultServer.id));
+  for (const [expected, cutoff] of [
+    [[["default", 60]], ["--tool", "codex", "--since", now.toISOString().slice(0, 10)]],
+    [[], ["--tool", "gemini"]],
+    [[], ["--since", "2099-01-01"]],
+  ]) {
+    const rows = cliRows(run, "limits", "--server", "default", ...cutoff);
+    assert.deepEqual(rows.map(row => [row.account, row.usedPercent]), expected);
+  }
+  assert.deepEqual(cliRows(run, "limits", "--server", longLabel).map(row => [row.account, row.usedPercent]), [[longLabel, 75]]);
+  assert.deepEqual(cliRows(run, "limits", "--server", label), []);
+  for (const [flags, percents] of [[[], [10, 20, 40]], [["--server", "local"], [10, 20]]]) {
     const existing = run(["limits", ...flags]);
     assert.equal(existing.status, 0, existing.stderr);
     assert.match(existing.stdout, /^codex {2,}Default {2,}/m);
+    assert.deepEqual(cliRows(run, "limits", ...flags).map(row => row.usedPercent).sort(), percents);
   }
+  assert.deepEqual(readFileSync(ledgerFile), original);
+  assert.deepEqual(readFileSync(settingsFile), settings);
 });
