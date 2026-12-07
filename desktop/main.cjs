@@ -25,6 +25,7 @@ const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
 const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
+const { sessionsWithContext } = require("./context-fill.cjs");
 const remote = require("./remote.cjs");
 const exporter = require("./export.cjs");
 const sync = require("./sync.cjs");
@@ -1133,7 +1134,7 @@ function recentProviderStatus(readings, rows) {
 function state(range) {
   const days = RANGES.includes(range) ? range : 30;
   const now = new Date();
-  const report = ledger.report({ now, days, timeZone });
+  const report = ledger.report({ now, days, timeZone, contextFill: sessionsWithContext });
   const compareModelOptionsList = compareModelOptions();
   return {
     ...report,
