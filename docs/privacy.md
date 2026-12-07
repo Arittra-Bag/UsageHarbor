@@ -82,6 +82,8 @@ Usage Harbor checks database groups in a temporary `.incoming-*` folder inside t
 
 ### Plan limits and accounts
 
+When a server's mirrored Codex logs report plan limits, Usage Harbor saves the usage percentages and window times with the server ID in its local database. Plan limits shows current readings under the server's label. Removing the server hides those readings. The latest reading can remain in the database, and Usage Harbor prunes older quota history as it records new readings.
+
 These files are read on their own schedule, not as usage logs.
 
 | What | File | What is used |

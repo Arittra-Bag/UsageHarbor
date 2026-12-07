@@ -401,6 +401,7 @@ function renderOverview() {
 
   renderActiveSessions();
   renderLimits();
+  renderServerLimits();
   renderChart();
   renderModels();
   renderProjects();
@@ -616,6 +617,24 @@ function seatRow(kind, reading, toolName, prefix = "", notes = null, name = seat
   row.append(tag, grid);
   if (reading.usedSince) row.append(el("p", "note", "Snapshot reading. More was used since, so current usage is higher."));
   return row;
+}
+
+function renderServerLimits() {
+  const rows = limitTools().flatMap(([key, sourceId, toolName]) => (state.serverLimits?.[key] ?? []).map(reading => {
+    const name = `${toolName} on ${reading.label}`;
+    const row = el("div", "limit");
+    const head = el("div", "limit-head");
+    const tag = el("span", "tag");
+    tag.append(swatch(sourceId), logo(sourceId, toolName), el("span", "server-limit-name", name), sourceChip(reading));
+    head.append(tag);
+    const grid = el("div", "windows");
+    grid.append(...reading.windows.map(window => limitWindow(window, name, `server-${key}-${reading.server}`)));
+    row.append(head, grid);
+    return row;
+  }));
+  if (!rows.length) return;
+  get("limits").hidden = false;
+  get("limit-list").append(...rows);
 }
 
 function renderLimits() {

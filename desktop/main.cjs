@@ -27,6 +27,7 @@ const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const { sessionsWithContext } = require("./context-fill.cjs");
 const remote = require("./remote.cjs");
+const { serverAlertRows } = require("./importers/server-limits.cjs");
 const { withLoginNameHelp } = require("./connection-help.cjs");
 const { autoSyncMinutes, createServerSyncSchedule, serverSyncPace, validServerSyncPace } = require("./server-sync-schedule.cjs");
 const exporter = require("./export.cjs");
@@ -409,19 +410,19 @@ function runImporter(only) {
     home: scanHome, env: process.env, platform: process.platform, state: ledger.getStates(), enabled: settings.sources,
     // A server's mirror is read like an added folder, under the host's name. Servers are kept apart from the added
     // folders, so a mirror is never an account home, a session switch target or a place to copy a session to.
-    extraRoots: [...settings.extraFolders, ...remote.extraRoots(remoteDir(), settings.servers)]
-      .filter(folder => settings.sources[folder.source] !== false).map(({ source, path, label }) => ({ source, path, label })),
+    extraRoots: [...settings.extraFolders, ...settings.servers.flatMap(server => remote.extraRoots(remoteDir(), [server])
+      .map(root => ({ ...root, ...(root.source === "codex" && { server: server.id }) })))]
+      .filter(folder => settings.sources[folder.source] !== false).map(({ source, path, label, server }) => ({ source, path, label, ...(server && { server }) })),
     copied: settings.copiedSessions,
     ...(only && { only }),
     onBatch: given => {
-      const batch = { ...given, limits: remote.localLimits(given.limits, settings.servers) };
-      ledger.commitImport(batch);
+      ledger.commitImport(given);
       // An added Codex folder's reading names its folder, so readAccounts can find that folder's seat after a restart.
       const defaultSeat = ledger.limits(new Date()).codex?.seat ?? homeSeats.get(homes.find(home => home.kind === "codex" && home.isDefault)?.dir)?.seat;
-      for (const reading of [batch.limits?.codex ?? []].flat()) if (reading.account) {
+      for (const reading of [given.limits?.codex ?? []].flat()) if (reading.account && reading.server === undefined) {
         ledger.upsertSeat({ seat: reading.seat, source: "codex", ...(reading.seat === defaultSeat ? {} : { account: reading.account }) });
       }
-      if (batch.rows.length) lastUpdate = new Date().toISOString();
+      if (given.rows.length) lastUpdate = new Date().toISOString();
       notify();
     },
     onProgress: progress => { if (full) { importProgress = progress; notify(); } },
@@ -908,11 +909,15 @@ function statuslineView() {
     lastSeenAt, limitsSeenAt: ledger.limitAt("claude", "statusline"), note: statuslineNote };
 }
 
+const serverLimitsView = now => ledger.serverLimits(settings.servers.map(server => ({ id: server.id, label: remote.labelOf(server) })), now);
+
 function checkAlerts() {
   const now = new Date();
-  const limits = ledger.limits(now);
-  const { send, alerted } = alertsToSend(limits, settings.alertThresholds, settings.alerted, LIMIT_LABELS);
-  const runOut = alertsToSend(limits, [], settings.runOutAlerted, LIMIT_LABELS, true, settings.runOutWarning, (source, seat, window) => ledger.hasLimitReadings(source, seat, window, now));
+  const servers = serverAlertRows(serverLimitsView(now), LIMIT_LABELS);
+  const limits = { ...ledger.limits(now), ...Object.fromEntries(servers.map(([source, , reading]) => [source, reading])) };
+  const labels = [...LIMIT_LABELS, ...servers];
+  const { send, alerted } = alertsToSend(limits, settings.alertThresholds, settings.alerted, labels);
+  const runOut = alertsToSend(limits, [], settings.runOutAlerted, labels, true, settings.runOutWarning, (source, seat, window) => ledger.hasLimitReadings(source, seat, window, now));
   const notices = [...send, ...runOut.send.filter(alert => !send.some(sent => sent.source === alert.source && sent.seat === alert.seat && sent.window === alert.window))
     .map(alert => ({ ...alert, runOutOnly: true }))];
   const seats = notices.length ? ledger.seats() : [];
@@ -1139,6 +1144,7 @@ function state(range) {
   return {
     ...report,
     staleLimits: staleLimitView(now, report.limits),
+    serverLimits: serverLimitsView(now),
     version,
     firstRun: !settings.onboarded,
     range: days,

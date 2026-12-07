@@ -51,10 +51,14 @@ function inside(dir, file) {
 // Returns a Map of file to account label (null for default folders).
 function collect(roots, suffixes, only) {
   const accounts = new Map();
-  for (const { dir, account } of roots) {
+  for (const { dir, account, server } of roots) {
     const files = only ? only.filter((file) => inside(dir, file) && suffixes.some((suffix) => file.endsWith(suffix)))
       : listFiles(dir, suffixes, () => { accounts.partialError = true; });
-    for (const file of files) if (!accounts.has(file)) accounts.set(file, account ?? null);
+    for (const file of files) {
+      if (!accounts.has(file)) accounts.set(file, account ?? null);
+      // An overlapping local root still reads the mirror's quotas as server readings.
+      if (server) (accounts.servers ??= new Map()).set(file, server);
+    }
   }
   return accounts;
 }
@@ -67,7 +71,8 @@ function extraRoots(extra, id, derive) {
     if (root?.source !== id || typeof root.path !== 'string' || !root.path) continue;
     const base = path.resolve(root.path);
     const dirs = derive(base).filter(exists);
-    for (const dir of dirs.length ? dirs : [base].filter(exists)) roots.push({ dir, account: typeof root.label === 'string' ? root.label : null });
+    for (const dir of dirs.length ? dirs : [base].filter(exists)) roots.push({ dir, account: typeof root.label === 'string' ? root.label : null,
+      ...(root.server && { server: root.server }) });
   }
   return roots;
 }
@@ -332,7 +337,9 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
       summary.skipped++;
       continue;
     }
-    const identity = identityOf(file, stat);
+    const server = accounts?.servers?.get(file);
+    // Read existing mirrors again once so a previously skipped quota can be recovered from the same log.
+    const identity = server ? `${server}:${identityOf(file, stat)}` : identityOf(file, stat);
     const previous = state[key];
     // A saved position is trusted only for the same file. Without a matching identity the file is read again from the
     // start, and ids keep the calls it already gave from counting twice.
