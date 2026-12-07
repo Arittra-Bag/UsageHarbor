@@ -86,7 +86,6 @@ Run `node cli/usage-harbor.cjs digest --week` to save a Markdown digest in the c
 | **Export summary & local folder sync** | Copy or save an anonymized **Markdown or JSON summary** (no file paths, session IDs or emails) or full **Export CSV**. Optionally sync aggregate device summaries through a synced folder you pick (iCloud Drive, Syncthing, Dropbox). |
 | **Optional daily caps** | A local HTTP relay (`127.0.0.1:8766`) that forwards each tool's own API key and enforces hard daily spend caps per app. |
 | **Update notice & on-demand check** | Automatic startup/hourly release check, with a **Check for updates** switch and a **Check for updates now** button in **Sources and settings**, with checksum-verified in-app updates on writable macOS installs and Windows outside Scoop and the Microsoft Store. Scoop uses `scoop update usage-harbor`. |
-| **Claude Code session spend warning** | Off by default. In **Sources and settings**, turn on **Show real Claude limits** for a folder, then set its dollar amount under **Session spend warning**. The statusline shows warnings when it refreshes. **Delete readings** clears that folder's saved readings and notice markers. See [what changes in Claude Code](docs/privacy.md#files-it-writes-outside-its-own-folder). |
 | **Looks at home** | System, Light and Dark appearance, native window chrome, accessible switches and radio groups, subtle ambient motion (off under Reduced Motion), and 24×24 crisp tool/maker icons. |
 
 <p align="center">
