@@ -16,7 +16,8 @@ const WINDOWS = [
   const { source, checked } = NOTES[tool][0];
   return { tool, model, tokens, source, checked };
 });
-const byTool = Map.groupBy(WINDOWS, row => row.tool);
+// shortcut: Copilot's stored calls do not identify helpers, include Copilot when imports preserve call provenance.
+const byTool = Map.groupBy(WINDOWS.filter(row => row.tool !== "copilot"), row => row.tool);
 const key = (tool, id) => tool + "\n" + id;
 
 function sessionsWithContext(db, sessions, since, until) {
@@ -36,7 +37,7 @@ function sessionsWithContext(db, sessions, since, until) {
     if (ids.size) calls.push(...latest.all(tool, "", since, JSON.stringify([...ids])));
     for (const call of calls) {
       const window = windows.find(row => row.model === call.model);
-      // Claude sums fresh, reads and writes. Codex records input_tokens and Copilot's input also includes its cache.
+      // Claude sums fresh, reads and writes. Codex records input_tokens with the cache already included.
       // A zero can come from a Codex counter record with missing input.
       if (window && Number.isSafeInteger(call.input) && call.input > 0) {
         fills.set(key(tool, call.session), { share: call.input / window.tokens, model: call.model, tokens: window.tokens });

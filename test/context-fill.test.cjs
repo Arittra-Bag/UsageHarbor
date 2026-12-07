@@ -81,7 +81,7 @@ test("session context uses the latest classified main call, including after a mo
   assert.deepEqual({ ...rest, sessions: sessions.map(({ contextFill: _, ...row }) => row) }, report);
 });
 
-test("the three importers provide total prompt tokens without adding cached tokens twice", async t => {
+test("imported context uses Claude and Codex totals and stays unknown for Copilot helper calls", async t => {
   const ledger = setup(t);
   const home = mkdtempSync(join(tmpdir(), "harbor-context-"));
   t.after(() => rmSync(home, { recursive: true, force: true }));
@@ -103,20 +103,22 @@ test("the three importers provide total prompt tokens without adding cached toke
       input_tokens: 100_000, cached_input_tokens: 50_000, cache_write_input_tokens: 20_000, output_tokens: 10_000,
     } } },
   ]);
-  log(".copilot/session-state/copilot/events.jsonl", [{
-    type: "session.usage_record", data: { usage: { serviceRequestId: "copilot-usage", initiator: "user",
-      model: "claude-opus-5.5", inputTokens: 200_000, cacheReadTokens: 100_000, cacheWriteTokens: 50_000, outputTokens: 10_000 } },
-  }]);
-  log(".copilot/session-state/copilot-call/events.jsonl", [{
-    type: "model.model_call_success", data: { requestId: "copilot-call", modelCall: { model: "gpt-6-luna", initiator: "user" },
-      responseUsage: { prompt_tokens: 200_000, completion_tokens: 10_000,
-        prompt_tokens_details: { cached_tokens: 100_000, cache_write_tokens: 50_000 } } },
+  log(".copilot/session-state/copilot/events.jsonl", [
+    { type: "session.usage_record", data: { usage: { serviceRequestId: "copilot-usage", initiator: "user",
+      model: "claude-opus-5.5", inputTokens: 200_000, cacheReadTokens: 100_000, cacheWriteTokens: 50_000, outputTokens: 10_000 } } },
+    { type: "model.model_call_success", timestamp: at(3), data: { serviceRequestId: "copilot-helper",
+      modelCall: { model: "gpt-6-luna", initiator: "agent" },
+      responseUsage: { prompt_tokens: 2_000, completion_tokens: 20 }, copilotUsage: { total_nano_aiu: 1e8 } } },
+  ]);
+  log(".copilot/session-state/copilot-legacy/events.jsonl", [{
+    type: "session.usage_record", data: { usage: { serviceRequestId: "copilot-legacy", initiator: "user",
+      model: "claude-opus-5.5", inputTokens: 200_000, outputTokens: 10_000 } },
   }]);
   for (const importer of [importClaude, importCodex, importCopilot]) {
     await importer({ home, env: {}, state: {}, commit: batch => ledger.commitImport(batch) });
   }
   const { sessions } = ledger.report({ ...options, contextFill: sessionsWithContext });
-  assert.deepEqual(sessions.map(row => [row.id, row.contextFill?.share]).sort(), [
-    ["claude", 0.2], ["codex", 0.2], ["copilot", 0.2], ["copilot-call", 0.2],
+  assert.deepEqual(sessions.map(row => [row.id, row.input, row.contextFill?.share ?? null]).sort(), [
+    ["claude", 200_000, 0.2], ["codex", 100_000, 0.2], ["copilot", 202_000, null], ["copilot-legacy", 200_000, null],
   ]);
 });
