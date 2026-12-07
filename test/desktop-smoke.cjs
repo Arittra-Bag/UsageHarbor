@@ -265,7 +265,7 @@ async function main() {
     await page.locator("#switch-to").selectOption({ index: 2 });
     await page.waitForFunction(() => /gemini --resume smoke-gemini\b/.test(document.getElementById("switch-command").textContent)).catch(showCard);
     assert.equal(await page.locator("#switch-why").textContent(),
-      "No limit data for Gemini CLI. Continue in another account folder — Usage Harbor only copies on your click.");
+      "No limit data for Gemini CLI. Continue in another account folder. Usage Harbor only copies on your click.");
     assert.match(await page.locator("#switch-session").textContent(), /^Your latest Gemini CLI session in the default folder, /);
     if (process.platform !== "win32") assert.equal(await page.locator("#switch-command").textContent(), "GEMINI_CLI_HOME=~/'.gemini-team' gemini --resume smoke-gemini");
     assert.match(await page.locator("#switch-notes").textContent(), /GEMINI_FORCE_ENCRYPTED_FILE_STORAGE/);
@@ -288,7 +288,7 @@ async function main() {
     };
     await collapse();
     assert.equal(await page.locator("#switch-why").textContent(),
-      "Claude Code on work · Acme · Standard is at 96% of its limit. Continue in another account folder — Usage Harbor only copies on your click.");
+      "Claude Code on work · Acme · Standard is at 96% of its limit. Continue in another account folder. Usage Harbor only copies on your click.");
     if (shots) await shootThemes(page, shots, "switch-collapsed", "#switch", true);
     // From the keyboard: Enter opens the picker, strip and command, focus stays on the button, and Enter closes them.
     await switchOpen.focus();

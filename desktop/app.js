@@ -614,7 +614,7 @@ function seatRow(kind, reading, toolName, prefix = "", notes = null) {
   grid.append(...reading.windows.filter(w => w.usedPercent != null || w.unlimited)
     .map(w => limitWindow(behind(reading, w), `${toolName} ${name}`, `${prefix}${kind}-${reading.seat ?? "default"}`, notes?.[w.name])));
   row.append(tag, grid);
-  if (reading.usedSince) row.append(el("p", "note", "Snapshot reading — more was used since, so current usage is higher."));
+  if (reading.usedSince) row.append(el("p", "note", "Snapshot reading. More was used since, so current usage is higher."));
   return row;
 }
 
@@ -658,7 +658,7 @@ function renderLimits() {
       ? home.seats.some(seat => !readingList.some(reading => reading.seat === seat.seat
         || (!reading.seat && home.isDefault && home.seats.length === 1)))
       : !readingList.some(reading => seatHome(key, reading.seat) === home));
-    if (missingReading) item.append(el("p", "note", "Some accounts have no limit reading."));
+    if (missingReading) item.append(el("p", "note", "Some accounts have no current limit reading."));
     const usage = state.providerUsage?.[sourceId];
     const shownRange = state.range ?? range;
     const period = shownRange === 1 ? "today" : `last ${shownRange} days`;
@@ -697,7 +697,7 @@ function renderLimits() {
       if (windows.length) grid.append(...windows.map(w => limitWindow(behind(limit, w), toolName, key)));
       else if (limit.start && limit.end) grid.append(estimateWindow(limit));
       item.append(grid);
-      if (actual && limit.usedSince) item.append(el("p", "note", "Snapshot reading — more was used since, so current usage is higher."));
+      if (actual && limit.usedSince) item.append(el("p", "note", "Snapshot reading. More was used since, so current usage is higher."));
     }
     if (!actual) {
       const why = el("p", "note", `${toolName} does not write its limits to its logs, so this is estimated from your activity. `);
@@ -706,11 +706,18 @@ function renderLimits() {
       why.append(link, key === "claude" ? " in Sources and settings." : "");
       item.append(why);
     }
-    if (perSeat) item.append(...seats.map(reading => seatRow(key, reading, toolName)));
-    for (const reading of state.staleLimits?.[key] ?? []) {
-      const names = reading.windows.map(name => windowName({ name })).join(", ");
-      item.append(el("p", "note", `${seatName(key, reading.seat)}: ${names} reading from ${ORIGINS[reading.origin] ?? "Logs"}, ${age(reading.observedAt)} is stale.`));
-    }
+    // An old reading sits in its own seat's row. A seatless one is the default folder's, as in missingReading.
+    const sameSeat = (a, b) => a === b || (!a || !b) && Boolean(seatHome(key, a ?? b)?.isDefault);
+    const staleNote = reading => `${reading.windows.map(name => windowName({ name }).replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase())).join(" and ")} ${reading.windows.length > 1 ? "limits have" : "limit has"} reset since the last reading ${age(reading.observedAt)}.`;
+    const sentence = text => text[0].toUpperCase() + text.slice(1);
+    let stale = state.staleLimits?.[key] ?? [];
+    if (perSeat) item.append(...seats.map(reading => {
+      const row = seatRow(key, reading, toolName);
+      row.append(...stale.filter(old => sameSeat(old.seat, reading.seat)).map(old => el("p", "note", sentence(staleNote(old)))));
+      return row;
+    }));
+    if (perSeat) stale = stale.filter(old => !seats.some(reading => sameSeat(old.seat, reading.seat)));
+    for (const reading of stale) item.append(el("p", "note", `${seatName(key, reading.seat)}: ${staleNote(reading)}`));
 
     const peaks = dailyPeaks((state.limitHistory?.[key] ?? []).filter(p => p.name === limit.name && p.usedPercent != null));
     if (limit.kind !== "none" && peaks.filter(v => v != null).length > 1) {
@@ -825,7 +832,7 @@ function renderSwitch() {
   text("switch-to-name", many ? "To" : "Folder");
   const seat = seatName(kind, reading.seat);
   const carry = offer.full ? `All other ${toolName} folders are at or above ${offer.first}% too.`
-    : "Continue in another account folder — Usage Harbor only copies on your click.";
+    : "Continue in another account folder. Usage Harbor only copies on your click.";
   const folder = home => home.isDefault ? "the default folder" : home.label;
   text("switch-title", urgent ? `Switch to ${folder(to)}` : "Continue in another folder");
   text("switch-copy", to ? `Copy to ${folder(to)}` : "Copy session");

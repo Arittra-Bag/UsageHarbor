@@ -40,7 +40,7 @@ test("plan spend and missing reading ignore un-added folders and honor default p
   });
   assert.ok(withDefaultRows[0].some(label => label.includes("Plan spend: $100.00/month.")));
   assert.ok(withDefaultRows[1].some(label => label.includes("Plan spend: $20.00/month.")));
-  assert.ok(!withDefaultRows[1].some(label => label.includes("Some accounts have no limit reading.")));
+  assert.ok(!withDefaultRows[1].some(label => label.includes("Some accounts have no current limit reading.")));
 
   // Case 2: Only provider defaults set, no custom account rows
   const providerDefaultsOnly = renderCards({
@@ -51,7 +51,7 @@ test("plan spend and missing reading ignore un-added folders and honor default p
   });
   assert.ok(providerDefaultsOnly[0].some(label => label.includes("Plan spend: $100.00/month.")));
   assert.ok(providerDefaultsOnly[1].some(label => label.includes("Plan spend: $20.00/month.")));
-  assert.ok(!providerDefaultsOnly[1].some(label => label.includes("Some accounts have no limit reading.")));
+  assert.ok(!providerDefaultsOnly[1].some(label => label.includes("Some accounts have no current limit reading.")));
 
   // Case 3: No price set at all
   const unset = renderCards({

@@ -1085,15 +1085,19 @@ function staleLimitView(now, limits) {
     stale.claude.push({ seat, origin: "statusline", observedAt: reading.observedAt, windows: reading.windows });
   }
   for (const [source, readings] of Object.entries(stale)) {
-    const seen = new Set();
+    // A reading without a seat is the default folder's, so it counts as that folder's seat.
+    const fallback = homeSeats.get(homes.find(home => home.kind === source && home.isDefault)?.dir)?.seat ?? null;
+    const own = seat => seat ?? fallback;
+    // Only the newest old reading per seat and window is shown, whatever its origin.
+    const newest = new Map();
+    for (const reading of readings) for (const name of reading.windows) {
+      const key = `${own(reading.seat)}|${name}`;
+      if (!(newest.get(key)?.observedAt >= reading.observedAt)) newest.set(key, reading);
+    }
     stale[source] = readings.flatMap(reading => {
-      const live = limits[source]?.bySeat?.find(row => row.seat === reading.seat);
-      const windows = reading.windows.filter(name => {
-        const key = `${reading.seat}|${reading.observedAt}|${name}`;
-        if (seen.has(key) || (live && live.observedAt >= reading.observedAt && live.windows.some(window => window.name === name))) return false;
-        seen.add(key);
-        return true;
-      });
+      const live = limits[source]?.bySeat?.find(row => own(row.seat) === own(reading.seat));
+      const windows = reading.windows.filter(name => newest.get(`${own(reading.seat)}|${name}`) === reading
+        && !(live && live.observedAt >= reading.observedAt && live.windows.some(window => window.name === name)));
       return windows.length ? [{ ...reading, windows }] : [];
     });
   }
