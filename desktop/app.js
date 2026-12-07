@@ -2555,12 +2555,16 @@ function renderSpendWarning() {
   const key = JSON.stringify(folders);
   if (key === warningKey) return;
   warningKey = key;
+  const multipleDefaults = folders.filter(folder => folder.isDefault).length > 1;
   get("spend-warning-list").replaceChildren(...folders.map(folder => {
     const item = el("li");
     const body = el("div", "body");
     const warning = folder.warning ?? {};
     const place = `the ${bridgeFolder(folder)} Claude Code folder`;
-    const title = el("p", null, `Claude Code · ${homeName(folder)}`);
+    const suffix = multipleDefaults && folder.isDefault ? ` (${tilde(folder.dir)})` : "";
+    const title = el("p", null, `Claude Code · ${homeName(folder)}${suffix}`);
+    title.id = `spend-warning-folder-${folder.id}`;
+    title.tabIndex = -1;
     const repair = warning.error && (warning.installed || warning.cleanupPending);
     title.append(el("span", repair ? "chip stop" : warning.installed ? "chip" : "chip off", repair ? "Needs repair" : warning.installed ? "On" : "Off"));
     const where = el("p");
@@ -2583,14 +2587,22 @@ function renderSpendWarning() {
     save.disabled = !folder.installed;
     form.append(label, save);
     form.addEventListener("submit", event => { event.preventDefault(); void act(save, () => harbor.setSpendWarning(true, folder.id, Number(amount.value)), "Session warning saved."); });
-    // A damaged config can only be turned off, so its row offers nothing else.
-    if (!(warning.installed && warning.error)) body.append(form);
+    if (!repair || warning.moved) body.append(form);
     if (folder.warning?.installed || folder.warning?.cleanupPending) {
       const undo = el("button", "btn small", folder.warning?.cleanupPending ? "Retry cleanup" : "Turn off");
       undo.type = "button";
       undo.setAttribute("aria-label", folder.warning?.cleanupPending ? `Retry cleanup of the session warning for ${place}` : `Turn off the session warning for ${place}`);
       undo.addEventListener("click", () => void act(undo, () => harbor.setSpendWarning(false, folder.id, null), "Session warning turned off."));
       body.append(undo);
+    }
+    if (warning.hasReadings) {
+      const remove = el("button", "btn small", "Delete readings");
+      remove.type = "button";
+      remove.setAttribute("aria-label", `Delete session warning readings for ${place}`);
+      remove.addEventListener("click", () => void act(remove, async () => {
+        if (await harbor.deleteSpendWarningReadings(folder.id)) say("Session warning readings deleted.");
+      }).then(() => refocus(null, title.id)));
+      body.append(remove);
     }
     if (folder.warning?.error) body.append(el("p", "error", tilde(folder.warning.error)));
     item.append(body);

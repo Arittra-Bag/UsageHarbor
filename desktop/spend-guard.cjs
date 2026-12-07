@@ -3,6 +3,7 @@ const fs = require("node:fs");
 const path = require("node:path");
 const { createHash, randomUUID } = require("node:crypto");
 const bridge = require("./statusline.cjs");
+const readings = require("./spend-readings.cjs");
 for (const [name, helper] of Object.entries(bridge.status.helpers)) bridge[name] ??= helper;
 const MARKER = "usage-harbor-spend-warning";
 const hash = value => createHash("sha256").update(value).digest("hex");
@@ -10,6 +11,7 @@ const valid = value => typeof value === "number" && Number.isFinite(value) && va
 const folderKey = folder => hash(bridge.realPath(path.join(folder, "settings.json")));
 const atomic = bridge.writeAtomic;
 const REPAIR = "The saved warning is missing or damaged, so it cannot warn. Turn it off to clean it up, then turn it on again.";
+const RETRY_REPAIR = "The saved warning is missing or damaged, so it cannot warn. Select Retry cleanup, then turn it on again.";
 // Reads a small JSON file of ours without ever blocking: only a regular file is opened, with no link followed, and
 // the file opened must be the one checked. Anything else throws. A missing file is null.
 function readWarningFile(file, limit = 1024) {
@@ -61,6 +63,13 @@ const marked = command => typeof command === "string" && new RegExp(` # ${MARKER
 const ours = item => Array.isArray(item?.hooks) && item.hooks.some(h => h?.type === "command" && marked(h.command));
 const hasWarningHooks = settings => [settings.hooks?.PreToolUse, settings.hooks?.PostToolUse, settings.hooks?.PostToolUseFailure]
   .some(entries => Array.isArray(entries) && entries.some(ours));
+function hasCommittedHooks(config) {
+  if (typeof config.settingsFile !== "string") return false;
+  const settings = bridge.readSettings(config.settingsFile).settings;
+  const marker = ` # ${MARKER} ${config.generation}`;
+  return [settings?.hooks?.PostToolUse, settings?.hooks?.PostToolUseFailure].some(entries => Array.isArray(entries) && entries.some(item =>
+    Array.isArray(item?.hooks) && item.hooks.some(h => h?.type === "command" && typeof h.command === "string" && h.command.endsWith(marker))));
+}
 const withoutOurs = entries => entries.flatMap(item => {
   if (!ours(item)) return [item];
   const kept = item.hooks.filter(h => !(h?.type === "command" && marked(h.command)));
@@ -80,20 +89,22 @@ function paths({ claudeDir, dataDir }) {
 function status(options) {
   const p = paths(options);
   const result = bridge.readSettings(p.settings);
-  if (result.error) return { installed: false, amount: null, error: result.error };
+  const hasReadings = readings.hasReadings(p);
+  if (result.error) return { installed: false, amount: null, error: result.error, hasReadings };
   const hooked = hasWarningHooks(result.settings);
   let config = null;
   let unreadable = null;
   try { config = readWarningFile(p.config, 16384); } catch { unreadable = REPAIR; }
   // Hooks without a config the hook itself accepts cannot warn, so they are reported for repair, and Turn off still
   // removes them.
-  if (hooked && !unreadable) try { validateInstalledConfig(readConfig(p.config)); } catch { unreadable = REPAIR; }
+  if ((hooked || config !== null) && !unreadable) try { validateInstalledConfig(readConfig(p.config)); } catch { unreadable = REPAIR; }
   // The hook runs the app from the paths saved at install. Once they stop resolving, it fails quietly, so it is not on.
-  const moved = hooked && [config?.executable, config?.script].some(file => typeof file === "string" && !fs.existsSync(file));
+  const moved = hooked && !unreadable && [config?.executable, config?.script].some(file => typeof file === "string" && !fs.existsSync(file));
   const installed = hooked && !moved;
-  const cleanupPending = !installed && [p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.launcher, p.backup, kept(config)].some(file => file && fs.existsSync(file));
-  return { installed, cleanupPending, moved, amount: unreadable ? null : config?.amount ?? null,
-    error: unreadable ?? (moved ? "Usage Harbor moved or was updated since this warning was turned on, so its hook cannot run. Turn it on again to repair it." : null) };
+  const cleanupPending = !installed && ([p.config, `${p.capture}.sh`, `${p.capture}.ps1`, p.launcher, p.backup, kept(config)].some(file => file && fs.existsSync(file)) ||
+    readings.sets(p.dir, p.id).some(set => path.basename(set).startsWith("samples-")));
+  return { installed, cleanupPending, moved, hasReadings, amount: unreadable ? null : config?.amount ?? null,
+    error: unreadable ? (hooked ? REPAIR : RETRY_REPAIR) : moved ? "Usage Harbor moved or was updated since this warning was turned on, so its hook cannot run. Turn it on again to repair it." : null };
 }
 function snapshotFiles(files) {
   return files.map(file => {
@@ -119,7 +130,8 @@ function planLaunchers(p, executable, script, platform, samples) {
   if (platform === "win32") {
     const launcher = p.launcher.replaceAll("\\", "/");
     if (/["`$]/.test(launcher)) throw new Error("The data folder path cannot be quoted for the hook.");
-    files.push([launcher, `$env:ELECTRON_RUN_AS_NODE = '1'\ntry { & ${ps(executable)} ${ps(script)} ${ps(p.config)} } catch {}\nexit 0\n`]);
+    const pending = `Get-ChildItem -LiteralPath ${ps(samples)} -Filter '*.pending' -File -ErrorAction SilentlyContinue | Select-Object -First 1`;
+    files.push([launcher, `if (-not (${pending})) { exit 0 }\n$env:ELECTRON_RUN_AS_NODE = '1'\ntry { & ${ps(executable)} ${ps(script)} ${ps(p.config)} } catch {}\nexit 0\n`]);
     command = `powershell -NoProfile -ExecutionPolicy Bypass -File "${launcher}"; exit 0`;
   }
   files.push([`${p.capture}.sh`, `#!/bin/sh\nELECTRON_RUN_AS_NODE=1 ${quote(executable)} ${quote(script)} --record ${quote(p.config)} 2>/dev/null\nexit 0\n`, 0o700]);
@@ -264,24 +276,10 @@ function uninstall(options, alsoRemoveBridge = false) {
   const config = readQuiet(p.config, 16384);
   const data = hasWarningHooks(settings) ? restoredText(p, settings, text, config) : undefined;
   if (alsoRemoveBridge) bridge.previewUninstall(options, data === undefined ? text : data);
-  let retired = null;
-  let samples = null;
-  if (/^[a-f0-9]{32}$/.test(config?.generation ?? "")) {
-    samples = path.join(p.dir, `samples-${p.id}-${config.generation}`);
-    retired = path.join(p.dir, `retired-${p.id}-${config.generation}`);
-    try { fs.renameSync(samples, retired); }
-    catch (error) { if (error.code === "ENOENT") retired = null; else throw error; }
-  }
-  try {
+  readings.retire(p, () => {
     if (data === null) bridge.removeSettings(p.settings, text, identity);
     else if (data !== undefined) bridge.saveSettings(p.settings, settings, text, data, identity);
-  } catch (error) {
-    if (retired) {
-      try { fs.renameSync(retired, samples); }
-      catch (cause) { throw new Error(`${error.message} Could not restore the warning data: ${cause.message}`); }
-    }
-    throw error;
-  }
+  });
   fs.rmSync(p.config, { force: true });
   fs.rmSync(`${p.capture}.sh`, { force: true });
   fs.rmSync(`${p.capture}.ps1`, { force: true });
@@ -299,14 +297,13 @@ function record(dataDir, reading, generation) {
   if (!/^[a-f0-9]{32}$/.test(config?.generation ?? "") || typeof config.settingsFile !== "string") return;
   // A capture started under one opt-in must not write into a later one.
   if (generation !== undefined && generation !== config.generation) return;
-  const settings = bridge.readSettings(config.settingsFile).settings;
-  const marker = ` # ${MARKER} ${config.generation}`;
-  const committed = [settings?.hooks?.PostToolUse, settings?.hooks?.PostToolUseFailure].some(entries => Array.isArray(entries) && entries.some(item => Array.isArray(item?.hooks) && item.hooks.some(h => h?.type === "command" && typeof h.command === "string" && h.command.endsWith(marker))));
-  if (!committed) return;
+  if (!hasCommittedHooks(config)) return;
   const samples = path.join(dir, `samples-${folder}-${config.generation}`);
   const prefix = `${hash(reading.session)}-`;
   const name = `${prefix}${String(time).padStart(16, "0")}-${randomUUID()}.json`;
-  const previous = fs.readdirSync(samples).filter(item => item.startsWith(prefix) && item.endsWith(".json") && item < name);
+  const names = fs.readdirSync(samples);
+  readings.pruneOld(samples, names, time);
+  const previous = names.filter(item => item.startsWith(prefix) && item.endsWith(".json") && item < name);
   atomic(path.join(samples, name), JSON.stringify({ at: reading.at, cost: reading.costUsd }), 0o600);
   for (const item of previous) fs.rmSync(path.join(samples, item), { force: true });
   // A session that ends right after crossing leaves its pending file. The post-tool hook prunes it.
@@ -316,6 +313,7 @@ function record(dataDir, reading, generation) {
 }
 function warning(config, payload) {
   if (!config || !valid(config.amount) || typeof config.folder !== "string" || !/^[a-f0-9]{64}$/.test(config.folder) || typeof config.dataDir !== "string" || !/^[a-f0-9]{32}$/.test(config.generation ?? "") || typeof payload?.session_id !== "string" || !payload.session_id || payload.session_id.length > 512) return null;
+  if (!hasCommittedHooks(config)) return null;
   const samples = path.join(config.dataDir, `samples-${config.folder}-${config.generation}`);
   let names;
   try { names = fs.readdirSync(samples).filter(name => name.startsWith(`${hash(payload.session_id)}-`) && name.endsWith(".json")).sort(); } catch { return null; }
@@ -335,9 +333,10 @@ function prune(argument, config, now = Date.now()) {
   const dir = path.dirname(file);
   const folder = path.basename(file, ".json");
   let sets;
-  try { sets = fs.readdirSync(dir).filter(name => name.startsWith(`samples-${folder}-`)); } catch { return; }
-  for (const set of sets) {
-    const samples = path.join(dir, set);
+  try { sets = readings.sets(dir, folder); } catch { return; }
+  for (const samples of sets) {
+    const set = path.basename(samples);
+    if (!set.startsWith("samples-")) continue;
     const live = config && valid(config.amount) && set === `samples-${folder}-${config.generation}`;
     let names;
     try { names = fs.readdirSync(samples); } catch { continue; }
@@ -398,9 +397,9 @@ if (require.main === module) {
   });
   process.stdin.on("error", () => { clearTimeout(deadline); process.exitCode = 0; });
 }
-// Run when the app starts. If the app moved or was updated since the warning was turned on, its hook points at paths
-// that are gone, so it is rewritten for the paths of this run. Nothing is written while the saved paths still resolve.
+// Run when the app starts. Rewrite the hooks if a move or update left them pointing at missing paths.
 function refresh(options) {
+  readings.pruneFolder(paths(options));
   const current = status(options);
   if (!current.moved || !valid(current.amount)) return current;
   return install({ ...options, amount: current.amount });
@@ -411,4 +410,9 @@ function uninstallBridge(options) {
   if (status(options).installed || status(options).cleanupPending) uninstall(options, true);
   return bridge.uninstall(options);
 }
-module.exports = { status, install, refresh, executablePath, uninstall, uninstallBridge, record, warning, notify, prune, folderKey, MARKER };
+function deleteReadings(options, approvedFolder) {
+  const p = paths(options);
+  if (p.id !== approvedFolder) throw new Error("The warning folder changed. Try again.");
+  readings.deleteReadings(p);
+}
+module.exports = { status, install, refresh, executablePath, uninstall, uninstallBridge, record, warning, notify, prune, deleteReadings, folderKey, MARKER };
