@@ -37,7 +37,8 @@ test("Scoop update banner gives the package manager command", () => {
   const source = readFileSync(join(root, "desktop/app.js"), "utf8");
   const words = vm.runInNewContext(source.match(/function updateWords\([\s\S]*?\n\}/)[0] + "; updateWords");
   const result = words({ version: "3.0.0", scoop: true, scoopCommand: "scoop update fixture" }, "Win32");
-  assert.equal(result.note, "Update with scoop update fixture");
+  assert.doesNotMatch(result.note, /scoop update fixture/);
+  assert.equal(result.note, "Run this in PowerShell to update.");
   assert.equal(result.command, "scoop update fixture");
 });
 
