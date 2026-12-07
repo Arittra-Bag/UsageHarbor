@@ -613,7 +613,7 @@ function seatRow(kind, reading, toolName, prefix = "", notes = null) {
   grid.append(...reading.windows.filter(w => w.usedPercent != null || w.unlimited)
     .map(w => limitWindow(behind(reading, w), `${toolName} ${name}`, `${prefix}${kind}-${reading.seat ?? "default"}`, notes?.[w.name])));
   row.append(tag, grid);
-  if (reading.usedSince) row.append(el("p", "note", "Snapshot reading — more was used since, so current usage is higher."));
+  if (reading.usedSince) row.append(el("p", "note", "Snapshot reading. More was used since, so current usage is higher."));
   return row;
 }
 
@@ -696,7 +696,7 @@ function renderLimits() {
       if (windows.length) grid.append(...windows.map(w => limitWindow(behind(limit, w), toolName, key)));
       else if (limit.start && limit.end) grid.append(estimateWindow(limit));
       item.append(grid);
-      if (actual && limit.usedSince) item.append(el("p", "note", "Snapshot reading — more was used since, so current usage is higher."));
+      if (actual && limit.usedSince) item.append(el("p", "note", "Snapshot reading. More was used since, so current usage is higher."));
     }
     if (!actual) {
       const why = el("p", "note", `${toolName} does not write its limits to its logs, so this is estimated from your activity. `);
@@ -830,7 +830,7 @@ function renderSwitch() {
   text("switch-to-name", many ? "To" : "Folder");
   const seat = seatName(kind, reading.seat);
   const carry = offer.full ? `All other ${toolName} folders are at or above ${offer.first}% too.`
-    : "Continue in another account folder — Usage Harbor only copies on your click.";
+    : "Continue in another account folder. Usage Harbor only copies on your click.";
   const folder = home => home.isDefault ? "the default folder" : home.label;
   text("switch-title", urgent ? `Switch to ${folder(to)}` : "Continue in another folder");
   text("switch-copy", to ? `Copy to ${folder(to)}` : "Copy session");
