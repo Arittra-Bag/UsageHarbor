@@ -122,6 +122,30 @@ test("the server tracker keeps earlier progress for each active window across re
   assert.deepEqual(tracker.take().map(value => value.at), [200, 212].map(minute => iso(now + minute * 60000)));
 });
 
+test("a malformed rollout quota cannot discard earlier valid readings in the first import", async t => {
+  const dir = mkdtempSync(join(tmpdir(), "harbor-malformed-server-limits-"));
+  const ledger = openLedger(":memory:");
+  t.after(() => { ledger.close(); rmSync(dir, { recursive: true, force: true }); });
+  const now = Date.now();
+  const reset = Math.floor((now + 3 * 3600000) / 1000) * 1000;
+  const server = { id: remote.hostId("devbox"), host: "devbox" };
+  const mirror = join(dir, "remote");
+  const file = rollout(join(mirror, server.id), "dev", now, reset, [30, 87, 94]);
+  const lines = readFileSync(file, "utf8").trimEnd().split("\n");
+  const malformed = JSON.parse(lines.pop());
+  malformed.payload.rate_limits.primary.resets_at = 9e15;
+  writeFileSync(file, `${[...lines, JSON.stringify(malformed)].join("\n")}\n`);
+
+  await runImport({ home: join(dir, "home"), env: {}, platform: process.platform,
+    extraRoots: remote.extraRoots(mirror, [server]).map(root => ({ ...root, server: server.id })),
+    onBatch: batch => ledger.commitImport(batch) });
+  const [limit] = ledger.serverLimits(limitsFor([server]), new Date(now)).codex;
+  assert.equal(limit?.observedAt, iso(now - 120000));
+  assert.equal(limit.windows[0].usedPercent, 87);
+  assert.equal(ledger.hasLimitReadings(serverLimitKey("codex", server.id), null, limit.windows[0], new Date(now)), true);
+  assert.deepEqual(ledger.plannerRows(iso(now - 3600000), true).readings, []);
+});
+
 test("out-of-range server timestamps, resets and window lengths leave the last valid quota intact", t => {
   const ledger = openLedger(":memory:");
   t.after(() => ledger.close());
