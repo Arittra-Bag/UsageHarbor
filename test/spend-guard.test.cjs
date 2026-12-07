@@ -6,6 +6,7 @@ const os = require("node:os");
 const path = require("node:path");
 const { spawnSync } = require("node:child_process");
 const guard = require("../desktop/spend-guard.cjs");
+const posix = { skip: process.platform === "win32" && "POSIX script" };
 function fixture(t) {
   const root = fs.mkdtempSync(path.join(os.tmpdir(), "warning-"));
   t.after(() => fs.rmSync(root, { recursive: true, force: true }));
@@ -61,7 +62,7 @@ test("warnings use only the matching folder and session and fail open", t => {
   assert.equal(bad.stdout, "");
 });
 
-test("installed shell command sends only a matching warning and succeeds when runtime is missing", t => {
+test("installed shell command sends only a matching warning and succeeds when runtime is missing", posix, t => {
   const f = fixture(t);
   guard.install(f);
   guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 8, at: "2026-01-01T00:00:00.000Z" });
@@ -103,7 +104,7 @@ test("Windows hook launcher uses a fail-open command accepted by both shells", t
   assert.match(fs.readFileSync(path.join(f.dataDir, "spend-warning", `usage-harbor-spend-warning-${guard.folderKey(f.claudeDir)}.ps1`), "utf8"), /exit 0/);
 });
 
-test("bridge captures concurrent sessions before the folder snapshot is replaced", t => {
+test("bridge captures concurrent sessions before the folder snapshot is replaced", posix, t => {
   const f = { ...fixture(t), platform: process.platform };
   const bridge = require("../desktop/statusline.cjs");
   bridge.install(f);
@@ -430,7 +431,7 @@ test("both post-tool hooks continue on failure and keep unrelated hooks", t => {
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), other);
 });
 
-test("an interrupted install cannot record from an uncommitted generation", t => {
+test("an interrupted install cannot record from an uncommitted generation", posix, t => {
   const f = { ...fixture(t), platform: process.platform };
   const bridge = require("../desktop/statusline.cjs");
   bridge.install(f);
@@ -449,7 +450,7 @@ test("an interrupted install cannot record from an uncommitted generation", t =>
   assert.equal(guard.uninstall(f).cleanupPending, false);
 });
 
-test("statusline warns without a tool call and preserves the previous line", t => {
+test("statusline warns without a tool call and preserves the previous line", posix, t => {
   const f = { ...fixture(t), platform: process.platform };
   const bridge = require("../desktop/statusline.cjs");
   const file = path.join(f.claudeDir, "settings.json");
@@ -491,7 +492,7 @@ test("an async hook with an unfinished input exits successfully on its own", asy
   assert.equal(result, 0);
 });
 
-test("the installed shell command quotes spaces, apostrophes and dollar signs", t => {
+test("the installed shell command quotes spaces, apostrophes and dollar signs", posix, t => {
   const f = fixture(t);
   f.dataDir = path.join(f.root, "data ' $ name");
   guard.install(f);
