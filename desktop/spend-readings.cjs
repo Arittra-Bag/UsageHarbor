@@ -24,7 +24,8 @@ function* files(set) {
 
 function hasReadings(paths) {
   for (const set of sets(paths.dir, paths.id)) {
-    for (const _file of files(set)) return true;
+    const [file] = files(set);
+    if (file !== undefined) return true;
   }
   return false;
 }

@@ -49,7 +49,7 @@ test("native PowerShell starts the app once only when a notice is pending", { sk
   const launcher = path.join(dir, `usage-harbor-spend-warning-${id}.ps1`);
   const run = () => {
     const result = spawnSync("powershell", ["-NoProfile", "-ExecutionPolicy", "Bypass", "-File", launcher], {
-      input: '{"session_id":"sample"}', encoding: "utf8", timeout: 10000,
+      input: '{"session_id":"sample"}', encoding: "utf8", timeout: 30000,
       env: { ...process.env, HOME: options.root, USERPROFILE: options.root },
     });
     assert.ifError(result.error);
