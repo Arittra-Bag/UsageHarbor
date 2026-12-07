@@ -8,6 +8,8 @@ Usage Harbor reads the usage logs your AI tools already keep and shows them on y
 
 Logs are opened read only. Usage Harbor never changes a tool's log or the data in its database. Opening a SQLite database read only can still leave its `-shm` and `-wal` side files next to it, because SQLite needs them to read a database that another program is writing. They hold no data from Usage Harbor.
 
+The CLI and local MCP server use the same read-only access for Usage Harbor's ledger. SQLite can leave `usage.sqlite-wal` and `usage.sqlite-shm` beside the ledger. The desktop app and report readers share them so readers can see commits the app has yet to copy into the main ledger file. SQLite can clean up the side files when a writer closes the ledger with no other connections open.
+
 In the table, `~` is your home folder. Three folders change by system:
 
 - `<config>` is `~/Library/Application Support` on macOS, `%APPDATA%` on Windows and `~/.config` (or `XDG_CONFIG_HOME`) on Linux.

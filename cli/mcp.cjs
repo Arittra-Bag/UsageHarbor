@@ -3,6 +3,7 @@ const query = require("../desktop/query.cjs");
 const { SOURCES, LIMIT_SOURCES } = require("../desktop/sources.cjs");
 const models = require("../desktop/prices.json").models;
 const { version } = require("../package.json");
+const { openReport } = require("./report-output.cjs");
 
 const tools = [
   { name: "limits", description: "Current limit readings without account labels.", inputSchema: { type: "object", properties: {}, additionalProperties: false } },
@@ -90,7 +91,7 @@ function serve(input = process.stdin, output = process.stdout) {
     const range = name === "usage_range" || name === "top_models";
     if (!keys(args, range ? ["since", "until"] : []) || (range && (!validDate(args.since) || !validDate(args.until) || args.since > args.until))) return error(id, -32602, "Invalid arguments");
     try {
-      const db = query.open(require("./usage-harbor.cjs").dataDirectory());
+      const db = openReport(require("./usage-harbor.cjs").dataDirectory());
       let result;
       try { result = report(name, args, db); } finally { db.close(); }
       return send({ jsonrpc: "2.0", id, result: { content: [{ type: "text", text: JSON.stringify(result) }] } });
