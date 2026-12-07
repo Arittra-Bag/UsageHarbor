@@ -786,7 +786,7 @@ function openLedger(filename, { database = null } = {}) {
     return use;
   }
 
-  function report({ now = new Date(), days = 7, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone, windowDetails = false } = {}) {
+  function report({ now = new Date(), days = 7, timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone, windowDetails = false, contextFill } = {}) {
     if (!RANGES.includes(days)) throw new Error("Unknown range.");
     const nowMs = now.getTime();
     const offset = zoneOffset(timeZone);
@@ -1000,7 +1000,7 @@ function openLedger(filename, { database = null } = {}) {
       tools,
       models: modelList,
       projects: projectList,
-      sessions,
+      sessions: contextFill ? contextFill(db, sessions, ...range) : sessions,
       activeSessions,
       byVia: [...byVia.values()].sort((a, b) => b.cost - a.cost),
       calendar: calendarDays,

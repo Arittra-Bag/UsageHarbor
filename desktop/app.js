@@ -1372,10 +1372,13 @@ function renderSessions() {
     if (s.account) who.append(el("span", "sub", s.account));
     const tokens = el("td", "num", compact((s.input ?? 0) + (s.output ?? 0)));
     if (s.input > 0) tokens.append(el("span", "sub", `${percent((s.cached ?? 0) / s.input)} cached`));
+    const fill = s.contextFill;
+    const context = el("td", "num", fill ? percent(fill.share) : "unknown");
+    if (fill) context.title = fill.model + " · " + number.format(fill.tokens) + "-token documented window";
     row.append(where, who, el("td", null, s.model ?? "Unknown model"),
       el("td", "muted", started.format(new Date(s.startedAt))),
       el("td", "muted", s.endedAt ? duration(new Date(s.endedAt) - new Date(s.startedAt)) : ""),
-      tokens, el("td", "num strong", costText(s)));
+      tokens, context, el("td", "num strong", costText(s)));
     return row;
   }));
   const empty = get("sessions-empty");
