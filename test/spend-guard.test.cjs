@@ -175,6 +175,23 @@ test("a hook prunes pending files that can no longer deliver and still sends its
   assert.equal(run("other").status, 0);
   assert.equal(pending(), 0);
 });
+test("prune touches nothing for a path with .. or outside a spend-warning folder", posix, t => {
+  const f = fixture(t);
+  guard.install(f);
+  guard.record(f.dataDir, { folder: f.claudeDir, session: "sample", costUsd: 6, at: "2026-01-01T00:00:00.000Z" });
+  const dir = path.join(f.dataDir, "spend-warning");
+  const samples = path.join(dir, fs.readdirSync(dir).find(name => name.startsWith("samples-")));
+  const before = fs.readdirSync(samples).sort();
+  assert.ok(before.some(name => name.endsWith(".pending")));
+  const name = guard.folderKey(f.claudeDir) + ".json";
+  const other = path.join(f.dataDir, "other");
+  fs.cpSync(dir, other, { recursive: true });
+  for (const file of [`${dir}/../spend-warning/${name}`, `${dir}/x/../${name}`, path.join(other, name), `spend-warning/${name}`]) guard.prune(file, null);
+  assert.deepEqual(fs.readdirSync(samples).sort(), before);
+  assert.deepEqual(fs.readdirSync(path.join(other, path.basename(samples))).sort(), before);
+  guard.prune(path.join(dir, name), null);
+  assert.equal(fs.readdirSync(samples).some(item => item.endsWith(".pending")), false);
+});
 for (const kind of ["deleted", "an array"]) {
   test(`hooks with a ${kind} config are reported for repair and turn off cleanly`, t => {
     const f = fixture(t);

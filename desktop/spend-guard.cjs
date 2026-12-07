@@ -15,7 +15,10 @@ const REPAIR = "The saved warning is missing or damaged, so it cannot warn. Turn
 function readWarningFile(file, limit = 1024) {
   let entry;
   try { entry = fs.lstatSync(file); }
-  catch (error) { if (error.code === "ENOENT") return null; throw error; }
+  catch (error) {
+    if (error.code === "ENOENT") return null;
+    throw error;
+  }
   const damaged = "A Usage Harbor warning file is damaged. Turn the warning off to clean it up, then turn it on again.";
   if (!entry.isFile()) throw new Error(damaged);
   const fd = fs.openSync(file, fs.constants.O_RDONLY | (fs.constants.O_NOFOLLOW ?? 0) | (fs.constants.O_NONBLOCK ?? 0));
@@ -30,11 +33,20 @@ function readWarningFile(file, limit = 1024) {
 }
 // The same for callers that treat an unreadable file as an absent one.
 const readQuiet = (file, limit) => { try { return readWarningFile(file, limit); } catch { return null; } };
-function readConfig(file) {
-  if (typeof file !== "string" || !path.isAbsolute(file) || path.normalize(file) !== file) return null;
+// The hook's config path comes from the command line, so only an absolute, already resolved path to a
+// spend-warning/<64 hex>.json file is used, rebuilt from its checked parts. Anything else is null.
+function configPath(file) {
+  if (typeof file !== "string" || !path.isAbsolute(file) || path.resolve(file) !== file) return null;
   const dir = path.dirname(file);
   const name = path.basename(file);
   if (path.basename(dir) !== "spend-warning" || !/^[a-f0-9]{64}\.json$/.test(name)) return null;
+  return path.join(dir, name);
+}
+function readConfig(argument) {
+  const file = configPath(argument);
+  if (!file) return null;
+  const dir = path.dirname(file);
+  const name = path.basename(file);
   try {
     const config = readWarningFile(file, 16384);
     if (!config || typeof config.dataDir !== "string" || path.resolve(config.dataDir) !== dir ||
@@ -305,7 +317,9 @@ function warning(config, payload) {
 const PENDING_MS = 10 * 60 * 1000;
 // Runs only while some pending file exists, so pending files that can no longer deliver are removed here. Otherwise
 // every later tool call of any session would start the app. With no usable config, all of the folder's go.
-function prune(file, config, now = Date.now()) {
+function prune(argument, config, now = Date.now()) {
+  const file = configPath(argument);
+  if (!file) return;
   const dir = path.dirname(file);
   const folder = path.basename(file, ".json");
   let sets;
@@ -363,7 +377,7 @@ if (require.main === module) {
         // A config that shows Needs repair cannot warn, so all of its pending files are removed.
         try { validateInstalledConfig(config); } catch { config = null; }
         message = notify(config, payload);
-        if (typeof file === "string" && path.basename(path.dirname(file)) === "spend-warning" && /^[a-f0-9]{64}\.json$/.test(path.basename(file))) prune(file, config);
+        prune(file, config);
       }
       const event = payload?.hook_event_name === "PostToolUseFailure" ? "PostToolUseFailure" : "PostToolUse";
       if (message) process.stdout.write(JSON.stringify({ systemMessage: message, hookSpecificOutput: { hookEventName: event, additionalContext: message } }));
@@ -385,4 +399,4 @@ function uninstallBridge(options) {
   if (status(options).installed || status(options).cleanupPending) uninstall(options);
   return bridge.uninstall(options);
 }
-module.exports = { status, install, refresh, executablePath, uninstall, uninstallBridge, record, warning, notify, folderKey, MARKER };
+module.exports = { status, install, refresh, executablePath, uninstall, uninstallBridge, record, warning, notify, prune, folderKey, MARKER };
