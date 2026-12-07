@@ -124,7 +124,11 @@ importer.createImporter = options => {
   assert.equal(child.kill("SIGINT"), true);
   await until(async () => {
     try { await request(data); }
-    catch (error) { if (error.code === "ECONNREFUSED") return true; throw error; }
+    catch (error) {
+      if (error.code === "ECONNREFUSED") return true;
+      // Closing active connections can reset a request that was already in flight.
+      if (error.code !== "ECONNRESET") throw error;
+    }
     return false;
   }, "The listener stayed open during shutdown.");
   assert.equal(child.exitCode, null);
