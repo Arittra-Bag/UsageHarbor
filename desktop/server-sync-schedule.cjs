@@ -45,7 +45,7 @@ function createServerSyncSchedule({ pace, copy, getServer, onChange, onError }) 
   }
 
   function drain() {
-    while (!closed && waiting.size && running.size < 4) {
+    while (waiting.size && running.size < 4) {
       const [id, job] = waiting.entries().next().value;
       waiting.delete(id);
       running.set(id, job);
