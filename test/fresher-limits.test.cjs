@@ -32,11 +32,17 @@ test("the limit card labels an old reading even when no live limit remains", () 
   const stub = page();
   vm.runInNewContext(APP + `\n;globalThis.drawLimits = value => { state = { limitSources: LIMIT_SOURCES, ...value }; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); };`, Object.assign(stub.window, { LIMIT_SOURCES }));
   const observedAt = new Date(Date.now() - 6 * 3600000).toISOString();
-  stub.window.drawLimits({ limits: {}, accounts: [], staleLimits: { codex: [{ seat: null, origin: "log", observedAt, windows: ["5 hour"] }] } });
+  stub.window.drawLimits({ limits: {}, accounts: [], staleLimits: {
+    codex: [{ seat: null, origin: "log", observedAt, windows: ["5 hour"] }],
+    claude: [{ seat: null, origin: "claude-app", observedAt, windows: ["weekly"] }],
+    copilot: [{ seat: null, origin: "log", observedAt, windows: ["premium requests"] }],
+  } });
   const nodes = node => [node, ...node.children.flatMap(child => typeof child === "object" ? nodes(child) : [])];
   const text = nodes(stub.get("limit-list")).map(node => node.textContent).join(" ");
   assert.match(text, /Stale/);
-  assert.match(text, /5 hour.*Logs.*6 h ago is stale/);
+  assert.match(text, /This computer: 5 hour limit has reset since the last reading 6 h ago\./);
+  assert.match(text, /This computer: weekly limit has reset since the last reading 6 h ago\./);
+  assert.match(text, /This computer: AI credits limit has reset since the last reading 6 h ago\./);
 });
 
 
@@ -79,7 +85,7 @@ test("bridge consent exposes sanitized expired windows without changing the ledg
   vm.runInNewContext(APP + `\n;globalThis.drawLimits = value => { state = { limitSources: LIMIT_SOURCES, ...value }; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); };`, Object.assign(stub.window, { LIMIT_SOURCES }));
   stub.window.drawLimits({ limits: {}, accounts: [], staleLimits: result });
   const nodes = node => [node, ...node.children.flatMap(child => typeof child === "object" ? nodes(child) : [])];
-  assert.match(nodes(stub.get("limit-list")).map(node => node.textContent).join(" "), /5 hour.*Statusline.*stale/);
+  assert.match(nodes(stub.get("limit-list")).map(node => node.textContent).join(" "), /5 hour limit has reset since the last reading 6 h ago\./);
   assert.deepEqual(ledger.plannerRows(new Date(now - 24 * 3600000).toISOString(), true).readings.map(row => row.name), ["weekly"]);
   assert.deepEqual(statusline.readStale(dataDir, [home], now + 2 * 3600000)[0].windows, ["5 hour", "weekly"]);
   statusline.uninstall({ claudeDir, dataDir });
@@ -155,4 +161,99 @@ test("limit cards retain their status labels", () => {
     stub.window.drawLimits({ limits: { codex: limit }, accounts: [] });
     assert.ok(nodes(stub.get("limit-list")).some(node => node.textContent === label), label);
   }
+});
+
+// The owner's screen: three Claude accounts, old readings from several origins and ages for the same seats.
+function staleFixture(t) {
+  const vm = require("node:vm");
+  const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
+  const code = main.slice(main.indexOf("function staleLimitView("), main.indexOf("\nfunction state(range)"));
+  const now = Date.now();
+  const ago = hours => new Date(now - hours * 3600000).toISOString();
+  const homes = [{ kind: "claude", dir: "/personal", isDefault: true }, { kind: "claude", dir: "/work" }, { kind: "claude", dir: "/red" }];
+  const homeSeats = new Map([["/personal", { seat: "personal" }], ["/work", { seat: "work" }], ["/red", { seat: "red" }]]);
+  const ledgerStale = [
+    { seat: null, origin: "claude-app", observedAt: ago(96), windows: ["5 hour"] },
+    { seat: "personal", origin: "claude-cache", observedAt: ago(16), windows: ["5 hour"] },
+    { seat: "work", origin: "statusline", observedAt: ago(48), windows: ["5 hour"] },
+  ];
+  const bridge = [{ folder: "/work", observedAt: ago(8), windows: ["5 hour"] }, { folder: "/red", observedAt: ago(8), windows: ["5 hour"] }];
+  const view = vm.runInNewContext(code + "\nstaleLimitView", { homes, homeSeats, directory: "/data",
+    ledger: { staleLimits: () => ({ claude: ledgerStale.map(row => ({ ...row })), codex: [] }) },
+    statusline: { readStale: () => bridge } });
+  return { view: limits => JSON.parse(JSON.stringify(view(new Date(now), limits))), ago, now };
+}
+
+function drawCard(value) {
+  const vm = require("node:vm");
+  const { page, APP } = require("./page.cjs");
+  const stub = page();
+  vm.runInNewContext(APP + `\n;globalThis.drawLimits = value => { state = { limitSources: LIMIT_SOURCES, ...value }; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); };`, Object.assign(stub.window, { LIMIT_SOURCES }));
+  stub.window.drawLimits(value);
+  const textOf = node => typeof node === "string" ? node : [node.textContent || "", ...(node.children ?? []).map(textOf)].join(" ");
+  const card = stub.get("limit-list").children[0];
+  return { card, textOf, rows: card.children.filter(node => node.className === "seat") };
+}
+
+const ACCOUNTS = [
+  { kind: "claude", isDefault: true, label: "default", seats: [{ seat: "personal", orgName: "Personal", orgType: "claude_max" }] },
+  { kind: "claude", label: "work", added: true, seats: [{ seat: "work", orgName: "rtCamp", seatTier: "team_standard" }] },
+  { kind: "claude", label: "red", added: true, seats: [{ seat: "red", orgName: "rtCamp RED Team", seatTier: "team_standard" }] },
+];
+const weekly = { name: "weekly", usedPercent: 20, windowMinutes: 10080, resetsAt: null };
+
+test("each seat and window keeps only its newest old reading across origins", () => {
+  const { view, ago } = staleFixture();
+  const stale = view({ claude: { kind: "none", windows: [], bySeat: [] } });
+  assert.deepEqual(stale.claude.map(({ seat, observedAt, windows }) => ({ seat, observedAt, windows })), [
+    { seat: "personal", observedAt: ago(16), windows: ["5 hour"] },
+    { seat: "work", observedAt: ago(8), windows: ["5 hour"] },
+    { seat: "red", observedAt: ago(8), windows: ["5 hour"] },
+  ]);
+  // A newer live window for the seat still hides its old reading, and the older duplicate never comes back.
+  const live = { kind: "none", windows: [], bySeat: [{ seat: "work", observedAt: ago(1), windows: [{ name: "5 hour" }] }] };
+  assert.deepEqual(view({ claude: live }).claude.map(row => row.seat), ["personal", "red"]);
+  // A seatless live row is the default folder's, so it hides the default seat's old reading too.
+  const home = { kind: "none", windows: [], bySeat: [{ seat: null, observedAt: ago(1), windows: [{ name: "5 hour" }] }] };
+  assert.deepEqual(view({ claude: home }).claude.map(row => row.seat), ["work", "red"]);
+});
+
+test("an old reading shows once inside its own seat row and never draws a bar", () => {
+  const { ago } = staleFixture();
+  const limits = { claude: { kind: "actual", seat: null, windows: [weekly], bySeat: [
+    { seat: null, origin: "claude-app", observedAt: ago(1), windows: [weekly] },
+    { seat: "work", origin: "statusline", observedAt: ago(1), windows: [weekly] },
+  ] } };
+  const staleLimits = { claude: [
+    { seat: "personal", origin: "claude-cache", observedAt: ago(16), windows: ["5 hour"] },
+    { seat: "work", origin: "statusline", observedAt: ago(8), windows: ["5 hour", "weekly"] },
+    { seat: "red", origin: "statusline", observedAt: ago(8), windows: ["5 hour"] },
+  ] };
+  const { card, rows, textOf } = drawCard({ limits, accounts: ACCOUNTS, staleLimits });
+  assert.equal(rows.length, 2);
+  // The default folder's row has no seat, and its seat's old reading still lands in it.
+  assert.match(textOf(rows[0]), /5 hour limit has reset since the last reading 16 h ago\./);
+  assert.match(textOf(rows[1]), /5 hour and weekly limits have reset since the last reading 8 h ago\./);
+  assert.doesNotMatch(textOf(rows[1]), /Statusline.*Statusline/);
+  // red has no live row, so its line stays at the card bottom with the seat name.
+  const bottom = card.children.filter(node => node.className === "note").map(textOf);
+  assert.deepEqual(bottom.filter(text => /reset since/.test(text)), ["red · rtCamp RED Team · Team Standard: 5 hour limit has reset since the last reading 8 h ago."]);
+  assert.equal(textOf(card).match(/reset since/g).length, 3);
+  // Only the live weekly bars are drawn: an old 5 hour window never gets one.
+  const windows = node => [node, ...(node.children ?? []).filter(child => typeof child === "object").flatMap(windows)];
+  assert.ok(!windows(card).some(node => node.className === "window" && /5 hour/.test(textOf(node))));
+  assert.deepEqual(alertsToSend(limits, [80], {}, [["claude", "Claude"]]).send, []);
+});
+
+test("a seatless old reading lands in the default seat's row", () => {
+  const { ago } = staleFixture();
+  const limits = { claude: { kind: "actual", seat: "personal", windows: [weekly], bySeat: [
+    { seat: "personal", origin: "claude-cache", observedAt: ago(1), windows: [weekly] },
+    { seat: "work", origin: "statusline", observedAt: ago(1), windows: [weekly] },
+  ] } };
+  const staleLimits = { claude: [{ seat: null, origin: "claude-app", observedAt: ago(96), windows: ["5 hour"] }] };
+  const { card, rows, textOf } = drawCard({ limits, accounts: ACCOUNTS, staleLimits });
+  assert.match(textOf(rows[0]), /5 hour limit has reset since the last reading 4 days ago\./);
+  assert.doesNotMatch(textOf(rows[1]), /reset since/);
+  assert.equal(textOf(card).match(/reset since/g).length, 1);
 });
