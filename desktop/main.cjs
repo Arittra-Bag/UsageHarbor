@@ -1134,7 +1134,7 @@ function recentProviderStatus(readings, rows) {
 function state(range) {
   const days = RANGES.includes(range) ? range : 30;
   const now = new Date();
-  const report = ledger.report({ now, days, timeZone });
+  const report = ledger.report({ now, days, timeZone, windowDetails: true });
   const compareModelOptionsList = compareModelOptions();
   return {
     ...report,
