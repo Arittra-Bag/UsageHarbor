@@ -75,7 +75,7 @@ test("bridge consent exposes sanitized expired windows without changing the ledg
   assert.deepEqual(live.claude.windows.map(window => window.name), ["weekly"]);
   const vm = require("node:vm");
   const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
-  const code = main.slice(main.indexOf("function staleLimitView("), main.indexOf("\nfunction state(range)"));
+  const code = main.slice(main.indexOf("function staleLimitView("), main.indexOf("\nasync function state(range)"));
   const view = vm.runInNewContext(code + "\nstaleLimitView", { ledger, statusline, directory: dataDir,
     homes: [{ ...home, kind: "claude" }], homeSeats: new Map([[claudeDir, { seat: live.claude.seat }]]) });
   const result = view(new Date(now), live);
@@ -128,7 +128,7 @@ test("bridge metadata stays with its authorized folder, yields to newer limits a
     utimesSync(file, at, at);
   }
   const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
-  const code = main.slice(main.indexOf("function staleLimitView("), main.indexOf("\nfunction state(range)"));
+  const code = main.slice(main.indexOf("function staleLimitView("), main.indexOf("\nasync function state(range)"));
   const view = vm.runInNewContext(code + "\nstaleLimitView", { ledger, statusline, directory: dataDir, homes, homeSeats });
   const staleSeats = () => Array.from(view(new Date(now), ledger.limits(new Date(now))).claude, row => row.seat).sort();
   assert.deepEqual(staleSeats(), [...homeSeats.values()].map(row => row.seat).sort());
@@ -167,7 +167,7 @@ test("limit cards retain their status labels", () => {
 function staleFixture(t) {
   const vm = require("node:vm");
   const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8");
-  const code = main.slice(main.indexOf("function staleLimitView("), main.indexOf("\nfunction state(range)"));
+  const code = main.slice(main.indexOf("function staleLimitView("), main.indexOf("\nasync function state(range)"));
   const now = Date.now();
   const ago = hours => new Date(now - hours * 3600000).toISOString();
   const homes = [{ kind: "claude", dir: "/personal", isDefault: true }, { kind: "claude", dir: "/work" }, { kind: "claude", dir: "/red" }];
