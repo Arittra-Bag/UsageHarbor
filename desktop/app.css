@@ -105,6 +105,10 @@ body.ambient-paused .ambient-flow::after { animation-play-state: paused; }
   .shell > main { padding: 20px 16px 40px; }
   h1 { font-size: 24px; }
 }
+@media (min-width: 610px) and (max-width: 760px) {
+  .links a { padding-inline: 6px; font-size: 12px; }
+  .links svg { display: none; }
+}
 @media (max-width: 480px) {
   .links svg { display: none; }
   .links a { padding: 0 9px; }
@@ -128,6 +132,7 @@ body.ambient-paused .ambient-flow::after { animation-play-state: paused; }
   font-size: 13px; font-weight: 560; box-shadow: 0 8px 24px var(--shadow);
   pointer-events: none;
 }
+#status.toast:has(~ :is(#view-suggestions, #view-compare):not([hidden])) { top: auto; bottom: 18px; }
 #status.toast::before {
   content: ""; flex: none; width: 14px; height: 14px;
   background: var(--harbor); mask: url("check.svg") center / contain no-repeat;
@@ -258,12 +263,14 @@ input[type="number"]::-webkit-inner-spin-button, input[type="number"]::-webkit-o
 
 /* Plan limits */
 h3 { margin: 0 0 10px; font: 600 13px/1.4 var(--sans); color: var(--muted); }
+#limit-headline { overflow-wrap: anywhere; }
 .limit-list { display: flex; flex-direction: column; }
 .limit { display: flex; flex-direction: column; gap: 12px; padding: 16px 0; border-top: 1px solid var(--line); }
 .limit:first-child { border-top: 0; padding-top: 0; }
 .limit:last-child { padding-bottom: 0; }
 .limit-head { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 6px 16px; }
 .limit-head .tag { flex-wrap: wrap; }
+.server-limit-name { min-width: 0; overflow-wrap: anywhere; }
 .windows { display: grid; grid-template-columns: repeat(auto-fit, minmax(240px, 1fr)); gap: 16px 28px; }
 .window { display: flex; flex-direction: column; gap: 8px; min-width: 0; }
 .limit-row { display: flex; justify-content: space-between; gap: 12px; }
@@ -329,6 +336,8 @@ h3 { margin: 0 0 10px; font: 600 13px/1.4 var(--sans); color: var(--muted); }
 .rank .name { display: flex; align-items: baseline; gap: 8px; min-width: 0; }
 .rank .name > span:first-of-type:not(.swatch) { font-weight: 560; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
 .rank .sub { flex-shrink: 0; max-width: 50%; color: var(--muted); font-size: 12px; white-space: nowrap; overflow: hidden; text-overflow: ellipsis; }
+#window-sessions .name { flex-wrap: wrap; row-gap: 2px; }
+#window-sessions .sub { flex-shrink: 1; max-width: none; white-space: normal; }
 .rank .cost { font-weight: 650; font-variant-numeric: tabular-nums; }
 .rank .meter { grid-column: 1 / -1; display: flex; gap: 1px; height: 6px; border-radius: 99px; overflow: hidden; background: var(--track); }
 .rank .meter i { display: block; height: 100%; }
@@ -462,6 +471,12 @@ pre { margin: 0; padding: 12px 84px 12px 14px; border-radius: 10px; background: 
 .list .body p:first-child { font-weight: 600; display: flex; flex-wrap: wrap; align-items: center; gap: 6px 10px; }
 .list .body p + p { margin-top: 3px; color: var(--muted); font-size: 13px; overflow-wrap: anywhere; }
 .list .error { color: var(--clay); }
+/* Inline, so Turn off sits beside the form instead of on a row of its own. */
+#spend-warning-list form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 12px 0 0; }
+#spend-warning-list .body > .btn { margin-top: 8px; }
+#spend-warning-list .body > .btn + .btn { margin-left: 8px; }
+#spend-warning-list .body > .error { margin-top: 8px; }
+#spend-warning-list .body > p:first-child { overflow-wrap: anywhere; }
 .rows { display: flex; flex-direction: column; }
 .line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 52px; padding: 8px 0; border-top: 1px solid var(--line); cursor: default; }
 .line > :first-child { flex: 1 1 260px; min-width: 0; }

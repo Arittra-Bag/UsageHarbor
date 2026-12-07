@@ -279,3 +279,49 @@ test("each Claude folder keeps its own pending reading and prints only a line wr
   assert.equal(execFileSync("sh", [script], { input: five(50), encoding: "utf8" }), "Today $4.20 · Claude 5 hour 86%\n");
   assert.deepEqual(statusline.readLatest(f.dataDir).map(reading => reading.windows[0].usedPercent).sort(), [50, 87, 96]);
 });
+
+test("a refused settings write leaves no backup or install state of that attempt", t => {
+  const fs = require("node:fs");
+  for (const old of [null, "old backup"]) {
+    const f = folders(t);
+    const backup = f.settingsFile + ".usage-harbor-backup";
+    mkdirSync(f.claudeDir, { recursive: true });
+    writeFileSync(f.settingsFile, '{"env":{"KEY":"secret"}}');
+    if (old) writeFileSync(backup, old);
+    // A copy of the module whose renames edit the settings right after the backup is put in place.
+    const key = require.resolve("../desktop/statusline.cjs");
+    const cached = require.cache[key];
+    const rename = fs.renameSync;
+    let edited = false;
+    fs.renameSync = (from, to) => {
+      rename(from, to);
+      if (!edited && String(to).endsWith(".usage-harbor-backup")) { edited = true; writeFileSync(f.settingsFile, '{"env":{"KEY":"secret"},"model":"concurrent"}'); }
+    };
+    delete require.cache[key];
+    let fresh;
+    try { fresh = require(key); } finally { fs.renameSync = rename; require.cache[key] = cached; }
+    assert.throws(() => fresh.install({ ...f, platform: "darwin" }), /Settings changed/);
+    assert.equal(edited, true);
+    assert.equal(existsSync(backup) && readFileSync(backup, "utf8"), old ?? false);
+    assert.deepEqual(readdirSync(join(f.dataDir, "statusline")).filter(name => /^(state|previous)-/.test(name)), []);
+    assert.equal(readJson(f.settingsFile).model, "concurrent");
+  }
+});
+
+test("a FIFO in place of the settings, state or backup never blocks a read", { skip: process.platform === "win32" && "mkfifo" }, t => {
+  const { spawnSync } = require("node:child_process");
+  for (const target of ["settings", "state", "backup"]) {
+    const f = folders(t);
+    mkdirSync(f.claudeDir, { recursive: true });
+    writeFileSync(f.settingsFile, '{"model":"sample"}');
+    statusline.install({ ...f, platform: "darwin" });
+    const dir = join(f.dataDir, "statusline");
+    const file = { settings: f.settingsFile, state: join(dir, readdirSync(dir).find(name => name.startsWith("state-"))), backup: f.settingsFile + ".usage-harbor-backup" }[target];
+    rmSync(file);
+    assert.equal(spawnSync("mkfifo", [file]).status, 0);
+    const code = "const b = require(process.argv[1]); const o = JSON.parse(process.argv[2]); try { b.status(o); b.uninstall(o); } catch {}";
+    const run = spawnSync(process.execPath, ["-e", code, join(__dirname, "..", "desktop", "statusline.cjs"), JSON.stringify({ claudeDir: f.claudeDir, dataDir: f.dataDir })], { timeout: 1500 });
+    assert.equal(run.error, undefined, target);
+    assert.equal(run.status, 0, target);
+  }
+});

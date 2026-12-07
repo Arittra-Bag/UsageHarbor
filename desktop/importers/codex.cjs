@@ -3,6 +3,7 @@
 const fs = require('node:fs');
 const path = require('node:path');
 const { exists, collect, extraRoots, importFiles, iso, count, sessionProject, newSummary, limitTracker, seatHash } = require('./jsonl.cjs');
+const { serverLimitTracker } = require('./server-limits.cjs');
 
 const LINE_TYPE = /"type":"([a-z_]+)"/;
 const WANTED = new Set(['session_meta', 'turn_context', 'token_usage_record']);
@@ -136,6 +137,7 @@ async function importCodex({ home, env, state, commit, onProgress, only, extra, 
   // Codex compresses older rollouts to .jsonl.zst, which hold most of a long-time user's history.
   const accounts = collect(roots, ['.jsonl', '.jsonl.zst'], only);
   const own = limitTracker('codex');
+  const servers = serverLimitTracker();
   // An added folder's readings are kept per seat and stored as another account's, so each one ranks its own folder.
   const seats = new Map();
   const added = (account, ctx) => {
@@ -146,7 +148,7 @@ async function importCodex({ home, env, state, commit, onProgress, only, extra, 
   };
   const limits = {
     take() {
-      const all = [own, ...seats.values()].map((tracker) => tracker.take()?.codex).filter(Boolean);
+      const all = [...[own, ...seats.values()].map((tracker) => tracker.take()?.codex).filter(Boolean), ...servers.take()];
       return all.length ? { codex: all } : null;
     },
   };
@@ -172,7 +174,9 @@ async function importCodex({ home, env, state, commit, onProgress, only, extra, 
       if (copy) ctx.seat = null;
       const account = accounts.get(file);
       // The default folder's readings carry its account id too, so an added folder on the same account is one seat.
-      const tracker = account === null ? { offer: (value) => own.offer(ctx.seat ? { ...value, seat: ctx.seat } : value) } : added(account, ctx);
+      const server = accounts.servers?.get(file);
+      const tracker = server ? { offer: (value) => servers.offer(server, value) }
+        : account === null ? { offer: (value) => own.offer(ctx.seat ? { ...value, seat: ctx.seat } : value) } : added(account, ctx);
       const foreign = noted.some(([start, stop]) => end > start && end <= stop);
       onLine(line, ctx, emit, foreign ? { offer: () => {} } : tracker);
       if (copy) ctx.seat = null;

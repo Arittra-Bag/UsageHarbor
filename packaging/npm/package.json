@@ -1,6 +1,6 @@
 {
   "name": "usage-harbor",
-  "version": "2.3.0",
+  "version": "2.4.0",
   "description": "Local usage reports for Usage Harbor",
   "license": "MIT",
   "repository": "github:Arittra-Bag/UsageHarbor",
@@ -13,14 +13,18 @@
   "files": [
     "cli/usage-harbor.cjs",
     "cli/mcp.cjs",
+    "cli/report-output.cjs",
     "desktop/query.cjs",
+    "desktop/server-report.cjs",
     "desktop/export.cjs",
     "desktop/money.cjs",
     "desktop/ledger.cjs",
+    "desktop/plan-window-details.cjs",
     "desktop/sources.cjs",
     "desktop/provider-usage.cjs",
     "desktop/prices.json",
-    "LICENSE"
+    "LICENSE",
+    "THIRD_PARTY_NOTICES.md"
   ],
   "scripts": {
     "prepack": "node prepare.cjs"

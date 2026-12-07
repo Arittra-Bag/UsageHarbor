@@ -275,16 +275,16 @@ test("release notice gives add-on instructions and routes missing prerequisites 
   const nav = js.match(/function showSettings\(\) \{[\s\S]*?\n\}/)[0];
   const code = js.match(/function openNewPrerequisite\(\) \{[\s\S]*?\n\}/)[0];
   const calls = [];
-  const nodes = { "add-folder": { click: () => calls.push("choose folder") },
-    "account-list": { scrollIntoView() {}, focus: () => calls.push("choose account") } };
+  const nodes = { "account-list": { scrollIntoView() {}, focus: () => calls.push("choose account") } };
+  const openFolderSheet = source => calls.push(source);
   const location = {};
   const history = { pushState(_state, _title, url) { location.hash = url; } };
-  const context = { state: { statusline: { folders: [] } }, document: { getElementById: id => nodes[id] }, location, history, route() {} };
+  const context = { state: { statusline: { folders: [] } }, document: { getElementById: id => nodes[id] }, location, history, openFolderSheet, route() {} };
   vm.runInNewContext(nav + "\n" + code, context);
   context.openNewPrerequisite("account");
   context.state.accounts = [{ kind: "codex", found: true, added: false }];
   context.openNewPrerequisite("account");
-  assert.deepEqual(calls, ["choose folder", "choose account"]);
+  assert.deepEqual(calls, ["codex", "choose account"]);
   assert.equal(context.location.hash, "#settings");
 });
 
@@ -427,10 +427,10 @@ test("add-on guide includes source CLI installation and platform executable path
 });
 
 
-test("release card and release documents omit the deferred spend warning", () => {
+test("the 2.3.0 release notes and README stay free of the spend warning, which ships in the app from 2.4.0", () => {
   const release = readFileSync(join(__dirname, "..", "docs", "releases", "2.3.0.md"), "utf8");
   const readme = readFileSync(join(__dirname, "..", "README.md"), "utf8");
-  for (const content of [html, js, release, readme]) {
+  for (const content of [release, readme]) {
     assert.doesNotMatch(content, /session spend warning|spend.warning.list|new.spend|spend.guard/i);
   }
 });

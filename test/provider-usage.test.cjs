@@ -91,7 +91,7 @@ test("an unseen second seat cannot be hidden by a single limit card", () => {
   stub.window.app.render();
   const labels = stub.get("limit-list").children[0].children.map(node => String(node.textContent));
   assert.ok(labels.some(label => /Plan spend: account prices incomplete/.test(label)));
-  assert.ok(labels.some(label => /Some accounts have no limit reading/.test(label)));
+  assert.ok(labels.some(label => /Some accounts have no current limit reading/.test(label)));
 });
 
 

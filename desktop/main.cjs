@@ -7,6 +7,7 @@ const { mkdtemp, rm } = require("node:fs/promises");
 const { pathToFileURL } = require("node:url");
 const { app, BrowserWindow, Menu, Notification, nativeTheme, ipcMain, dialog, shell, powerMonitor } = require("electron");
 const { openLedger, RANGES } = require("./ledger.cjs");
+const { createLedgerSnapshots } = require("./ledger-snapshot.cjs");
 const { startRelay } = require("./relay.cjs");
 const { readOpenAIReport } = require("./report.cjs");
 const { openSecrets } = require("./secrets.cjs");
@@ -26,6 +27,9 @@ const planner = require("./planner.cjs");
 const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
+const { serverAlertRows } = require("./importers/server-limits.cjs");
+const { withLoginNameHelp } = require("./connection-help.cjs");
+const { autoSyncMinutes, createServerSyncSchedule, serverSyncPace, validServerSyncPace } = require("./server-sync-schedule.cjs");
 const exporter = require("./export.cjs");
 const sync = require("./sync.cjs");
 const { saveWeeklyDigest } = require("./weekly-digest.cjs");
@@ -59,6 +63,7 @@ const STATE_PREFIXES = Object.fromEntries(SOURCE_LIST.map(({ id, prefix }) => [i
 // The source whose extra folders are a second home of each kind of account.
 const HOME_SOURCES = { claude: "claude-code", codex: "codex", gemini: "gemini" };
 const LIMIT_LABELS = [["claude", "Claude"], ["codex", "Codex"], ["copilot", "Copilot"]];
+const spendWarning = require("./spend-guard.cjs");
 const index = join(__dirname, "index.html");
 const localPage = pathToFileURL(index).href;
 const timeZone = Intl.DateTimeFormat().resolvedOptions().timeZone;
@@ -69,7 +74,7 @@ const keepsRunning = process.platform !== "linux";
 const canWatch = process.platform !== "linux";
 // Only installed builds register a login item, so a development run never adds Electron itself.
 const loginItemSupported = (process.platform === "darwin" || process.platform === "win32") && app.isPackaged;
-const DEFAULTS = { codexCheckEvery: "auto",
+const DEFAULTS = { codexCheckEvery: "auto", serverSyncEvery: "auto",
   onboarded: false, openAtLogin: true, trayTitle: true, trayTitleMode: null, autoPrices: true, relayPaused: false,
   sources: Object.fromEntries(SOURCES.map(([id]) => [id, true])), pricesCheckedAt: 0, alertThresholds: [80, 95],
   alerted: {}, runOutWarning: "auto", runOutAlerted: {}, extraFolders: [], checkUpdates: true, updatesCheckedAt: 0, latestRelease: null, notifiedRelease: null, theme: "system",
@@ -92,6 +97,7 @@ let phoneView = null;
 let phoneChanging = false;
 let relayError = null;
 let ledger;
+let ledgerSnapshots;
 let secrets;
 let settings;
 let catalog;
@@ -116,8 +122,9 @@ let updateError = null;
 let summaryNotice;
 let statuslineSeen = null;
 let statuslineNote = null;
-let storedSources = { at: 0, rows: [] };
 let homes = [];
+// Why a Claude folder's warning could not be repaired at start, shown beside it until the person acts on it.
+const warningRepairErrors = new Map();
 let codexRun = null;
 const extraCodexRuns = new Map();
 const extraCodexStatus = new Map();
@@ -138,8 +145,7 @@ let pendingDigest = null;
 let statusReadings = {};
 const statusRunning = new Set();
 const capped = new Set();
-// Server id to its running sync.
-const syncing = new Map();
+let serverSync;
 const watchers = new Map();
 const changed = new Set();
 
@@ -404,19 +410,19 @@ function runImporter(only) {
     home: scanHome, env: process.env, platform: process.platform, state: ledger.getStates(), enabled: settings.sources,
     // A server's mirror is read like an added folder, under the host's name. Servers are kept apart from the added
     // folders, so a mirror is never an account home, a session switch target or a place to copy a session to.
-    extraRoots: [...settings.extraFolders, ...remote.extraRoots(remoteDir(), settings.servers)]
-      .filter(folder => settings.sources[folder.source] !== false).map(({ source, path, label }) => ({ source, path, label })),
+    extraRoots: [...settings.extraFolders, ...settings.servers.flatMap(server => remote.extraRoots(remoteDir(), [server])
+      .map(root => ({ ...root, ...(root.source === "codex" && { server: server.id }) })))]
+      .filter(folder => settings.sources[folder.source] !== false).map(({ source, path, label, server }) => ({ source, path, label, ...(server && { server }) })),
     copied: settings.copiedSessions,
     ...(only && { only }),
     onBatch: given => {
-      const batch = { ...given, limits: remote.localLimits(given.limits, settings.servers) };
-      ledger.commitImport(batch);
+      ledger.commitImport(given);
       // An added Codex folder's reading names its folder, so readAccounts can find that folder's seat after a restart.
       const defaultSeat = ledger.limits(new Date()).codex?.seat ?? homeSeats.get(homes.find(home => home.kind === "codex" && home.isDefault)?.dir)?.seat;
-      for (const reading of [batch.limits?.codex ?? []].flat()) if (reading.account) {
+      for (const reading of [given.limits?.codex ?? []].flat()) if (reading.account && reading.server === undefined) {
         ledger.upsertSeat({ seat: reading.seat, source: "codex", ...(reading.seat === defaultSeat ? {} : { account: reading.account }) });
       }
-      if (batch.rows.length) lastUpdate = new Date().toISOString();
+      if (given.rows.length) lastUpdate = new Date().toISOString();
       notify();
     },
     onProgress: progress => { if (full) { importProgress = progress; notify(); } },
@@ -450,7 +456,7 @@ function runImporter(only) {
     fullRunning = false;
     importProgress = null;
     // Counts taken during a read are stale once it ends.
-    storedSources.at = 0;
+    ledgerSnapshots.invalidateSources();
     checkAlerts();
     notify();
   });
@@ -469,32 +475,31 @@ function importNow() {
 
 const remoteDir = () => join(directory, "remote");
 
-// Copies one server's new logs into its mirror, then reads them. The outcome is kept on the server's entry, so its
-// row says in plain words what happened. A second ask while one runs gets the same run.
-function syncServer(id) {
-  const server = settings.servers.find(found => found.id === id);
-  if (!server) throw new Error("Unknown server.");
-  if (syncing.has(id)) return syncing.get(id);
+const serverForSync = id => settings.servers.find(server => server.id === id);
+
+// Copies one server's new logs into its mirror, then reads them. Its row uses the outcome saved here.
+async function copyServer(id) {
+  const server = serverForSync(id);
+  if (!server) return;
   const started = Date.now();
   const dir = join(remoteDir(), id);
   // A mirror that is gone is filled again from the start.
-  const run = remote.sync({ host: server.host, key: server.key, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal }).then(result => {
+  const change = await remote.sync({
+    host: server.host, key: server.key, dir, since: existsSync(dir) ? server.syncedAt : null, signal: quitting.signal,
+    publish: async install => {
+      // The worker must see either the previous database and its sidecars or their complete replacement.
+      while (importRun) await importRun;
+      install();
+    },
+  }).then(result => {
     // A server with no tool logs yet is connected, not broken. Its row says so in a neutral chip.
-    return { syncedAt: started, files: result.files, error: null, empty: !remote.extraRoots(remoteDir(), [server]).length };
-  }, error => ({ error: error.message })).then(change => {
-    syncing.delete(id);
-    // Removed while it ran: what the run wrote after the removal goes too.
-    if (!settings.servers.some(found => found.id === id)) return remote.removeMirror(remoteDir(), id);
-    saveSettings({ servers: settings.servers.map(found => (found.id === id ? { ...found, ...change, lastAt: new Date().toISOString() } : found)) });
-    if (change.files) void importNow();
-  }).catch(() => {}).finally(notify);
-  syncing.set(id, run);
-  notify();
-  return run;
-}
-
-function syncServers() {
-  for (const server of settings.servers) void syncServer(server.id);
+    return { ...(result.torn ? {} : { syncedAt: started }), files: result.files, error: null, note: remote.skipNote(result),
+      empty: !remote.extraRoots(remoteDir(), [server]).length };
+  }, error => ({ error: error.message }));
+  // Removed while it ran: what the run wrote after the removal goes too.
+  if (!serverForSync(id)) return remote.removeMirror(remoteDir(), id);
+  saveSettings({ servers: settings.servers.map(found => (found.id === id ? { ...found, ...change, lastAt: new Date().toISOString() } : found)) });
+  if (change.files) void importNow();
 }
 
 function importChanged() {
@@ -890,7 +895,9 @@ function statuslineView() {
   const folders = homes.filter(home => home.kind === "claude").map(({ id, label, dir, isDefault }) => {
     try {
       const current = statusline.status({ claudeDir: dir, dataDir: directory });
-      return { id, label, dir, isDefault, available: existsSync(dir), installed: current.installed, previous: current.previous ?? null, error: current.error ?? null };
+      const warning = spendWarning.status({ claudeDir: dir, dataDir: directory });
+      if (warningRepairErrors.has(dir)) warning.error = warningRepairErrors.get(dir);
+      return { id, label, dir, isDefault, available: existsSync(dir), installed: current.installed, previous: current.previous ?? null, error: current.error ?? null, warning };
     } catch (error) {
       return { id, label, dir, isDefault, available: false, installed: false, previous: null, error: error.message };
     }
@@ -902,11 +909,15 @@ function statuslineView() {
     lastSeenAt, limitsSeenAt: ledger.limitAt("claude", "statusline"), note: statuslineNote };
 }
 
+const serverLimitsView = now => ledger.serverLimits(settings.servers.map(server => ({ id: server.id, label: remote.labelOf(server) })), now);
+
 function checkAlerts() {
   const now = new Date();
-  const limits = ledger.limits(now);
-  const { send, alerted } = alertsToSend(limits, settings.alertThresholds, settings.alerted, LIMIT_LABELS);
-  const runOut = alertsToSend(limits, [], settings.runOutAlerted, LIMIT_LABELS, true, settings.runOutWarning, (source, seat, window) => ledger.hasLimitReadings(source, seat, window, now));
+  const servers = serverAlertRows(serverLimitsView(now), LIMIT_LABELS);
+  const limits = { ...ledger.limits(now), ...Object.fromEntries(servers.map(([source, , reading]) => [source, reading])) };
+  const labels = [...LIMIT_LABELS, ...servers];
+  const { send, alerted } = alertsToSend(limits, settings.alertThresholds, settings.alerted, labels);
+  const runOut = alertsToSend(limits, [], settings.runOutAlerted, labels, true, settings.runOutWarning, (source, seat, window) => ledger.hasLimitReadings(source, seat, window, now));
   const notices = [...send, ...runOut.send.filter(alert => !send.some(sent => sent.source === alert.source && sent.seat === alert.seat && sent.window === alert.window))
     .map(alert => ({ ...alert, runOutOnly: true }))];
   const seats = notices.length ? ledger.seats() : [];
@@ -1007,10 +1018,8 @@ function handler(name, fn) {
 }
 
 // Files, folders and errors come from the last full read. Call counts come from the ledger, which keeps every call.
-// Counting means a pass over every call, so the counts are reused for 10 seconds.
-function sourcesView() {
-  if (Date.now() - storedSources.at > 10000) storedSources = { at: Date.now(), rows: ledger.sources() };
-  const count = (id, account) => storedSources.rows.find(row => row.source === id && (row.account ?? null) === account);
+function sourcesView(rows) {
+  const count = (id, account) => rows.find(row => row.source === id && (row.account ?? null) === account);
   const found = new Map((importSummary?.sources ?? []).map(source => [source.id, source]));
   const defaults = SOURCES.map(([id, name]) => ({
     id, enabled: settings.sources[id] !== false, reading: !importSummary, ...found.get(id),
@@ -1036,9 +1045,9 @@ function serversView(since, until) {
   const totals = settings.servers.length ? ledger.accountTotals(since, until) : [];
   return settings.servers.map(server => {
     const total = totals.find(row => row.account === remote.labelOf(server));
-    return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null, empty: server.empty === true,
+    return { id: server.id, host: server.host, label: remote.labelOf(server), lastAt: server.lastAt ?? null, error: server.error ?? null, note: server.note ?? null, empty: server.empty === true,
       steps: server.error ? remote.steps(server.error, { host: server.host, key: server.key, row: true }) : null,
-      files: server.files ?? 0, syncing: syncing.has(server.id), cost: total?.cost ?? 0, calls: total?.calls ?? 0 };
+      files: server.files ?? 0, syncing: serverSync.has(server.id), autoSyncMinutes: autoSyncMinutes(server), cost: total?.cost ?? 0, calls: total?.calls ?? 0 };
   });
 }
 
@@ -1085,15 +1094,19 @@ function staleLimitView(now, limits) {
     stale.claude.push({ seat, origin: "statusline", observedAt: reading.observedAt, windows: reading.windows });
   }
   for (const [source, readings] of Object.entries(stale)) {
-    const seen = new Set();
+    // A reading without a seat is the default folder's, so it counts as that folder's seat.
+    const fallback = homeSeats.get(homes.find(home => home.kind === source && home.isDefault)?.dir)?.seat ?? null;
+    const own = seat => seat ?? fallback;
+    // Only the newest old reading per seat and window is shown, whatever its origin.
+    const newest = new Map();
+    for (const reading of readings) for (const name of reading.windows) {
+      const key = `${own(reading.seat)}|${name}`;
+      if (!(newest.get(key)?.observedAt >= reading.observedAt)) newest.set(key, reading);
+    }
     stale[source] = readings.flatMap(reading => {
-      const live = limits[source]?.bySeat?.find(row => row.seat === reading.seat);
-      const windows = reading.windows.filter(name => {
-        const key = `${reading.seat}|${reading.observedAt}|${name}`;
-        if (seen.has(key) || (live && live.observedAt >= reading.observedAt && live.windows.some(window => window.name === name))) return false;
-        seen.add(key);
-        return true;
-      });
+      const live = limits[source]?.bySeat?.find(row => own(row.seat) === own(reading.seat));
+      const windows = reading.windows.filter(name => newest.get(`${own(reading.seat)}|${name}`) === reading
+        && !(live && live.observedAt >= reading.observedAt && live.windows.some(window => window.name === name)));
       return windows.length ? [{ ...reading, windows }] : [];
     });
   }
@@ -1121,20 +1134,21 @@ function recentProviderStatus(readings, rows) {
   return Object.fromEntries(Object.entries(readings).filter(([key]) => rows.some(row => sources[key]?.includes(row.source))));
 }
 
-function state(range) {
+async function state(range) {
   const days = RANGES.includes(range) ? range : 30;
   const now = new Date();
-  const report = ledger.report({ now, days, timeZone });
+  const { report, sources } = await ledgerSnapshots.read({ now, days, timeZone });
   const compareModelOptionsList = compareModelOptions();
   return {
     ...report,
     staleLimits: staleLimitView(now, report.limits),
+    serverLimits: serverLimitsView(now),
     version,
     firstRun: !settings.onboarded,
     range: days,
     comparisonRanges: RANGES,
     updatedAt: lastUpdate,
-    sources: sourcesView(),
+    sources: sourcesView(sources),
     servers: serversView(report.rangeStart, now.toISOString()),
     folderSources: [...FOLDER_SOURCES],
     accounts: accountsView(),
@@ -1157,7 +1171,7 @@ function state(range) {
     whatsNew: !isNewer("2.3.0", version) && settings.onboarded && settings.whatsNewSeen !== "2.3.0",
     survey: settings.onboarded && !settings.surveyDismissed && Date.now() - settings.firstRunAt >= SURVEY_AFTER,
     settings: {
-      providerStatus: settings.providerStatus, codexCheckEvery: settings.codexCheckEvery,
+      providerStatus: settings.providerStatus, codexCheckEvery: settings.codexCheckEvery, serverSyncEvery: settings.serverSyncEvery,
       openAtLogin: settings.openAtLogin, trayTitle: settings.trayTitle,
       trayTitleMode: settings.trayTitleMode ?? (settings.trayTitle ? "cost" : "off"), autoPrices: settings.autoPrices,
       relayPaused: settings.relayPaused, sources: settings.sources, adminKeySaved: secrets.status(), loginItemSupported,
@@ -1187,6 +1201,12 @@ function setSetting(name, value) {
   if (name === "codexCheckEvery") {
     if (!["auto", "15min", "hour"].includes(value)) throw new Error("Unknown Codex check interval.");
     saveSettings({ codexCheckEvery: value });
+    return notify();
+  }
+  if (name === "serverSyncEvery") {
+    if (!validServerSyncPace(value)) throw new Error("Unknown server sync interval.");
+    saveSettings({ serverSyncEvery: value });
+    serverSync.setPace(value, settings.servers.map(server => server.id));
     return notify();
   }
   if (name === "compareModels") {
@@ -1255,13 +1275,21 @@ async function initialize() {
   mkdirSync(directory, { recursive: true, mode: 0o700 });
   if (process.platform !== "win32") chmodSync(directory, 0o700);
   settings = readSettings();
+  settings.serverSyncEvery = serverSyncPace(settings.serverSyncEvery);
+  serverSync = createServerSyncSchedule({
+    pace: settings.serverSyncEvery, copy: copyServer, getServer: serverForSync, onChange: notify,
+    onError: () => console.error("A server sync result could not be saved or read."),
+  });
   if (settings.digestAuto === true && typeof settings.digestFolder === "string" && settings.digestFolder) {
     pendingDigest = { folder: settings.digestFolder, now: new Date() };
   }
   // A quit during a sync of a removed server leaves its mirror behind, so mirrors no saved server owns are deleted.
   try {
     for (const name of readdirSync(remoteDir())) {
-      if (!settings.servers.some(server => server.id === name)) try { remote.removeMirror(remoteDir(), name); } catch { /* Kept, and never read. */ }
+      try {
+        if (settings.servers.some(server => server.id === name)) remote.recover(join(remoteDir(), name));
+        else remote.removeMirror(remoteDir(), name);
+      } catch { /* Kept, and never read until recovery succeeds. */ }
     }
   } catch { /* No server was ever added. */ }
   // Settings from 1.0.5 have no first-run time, so the week before the survey prompt starts at the upgrade.
@@ -1273,7 +1301,9 @@ async function initialize() {
   const glass = process.platform === "darwin" && !nativeTheme.prefersReducedTransparency;
   nativeTheme.on("updated", () => { if (!glass && window && !window.isDestroyed()) window.setBackgroundColor(background()); });
   secrets = openSecrets(join(directory, "secrets.json"));
-  ledger = openLedger(join(directory, "usage.sqlite"));
+  const ledgerPath = join(directory, "usage.sqlite");
+  ledger = openLedger(ledgerPath);
+  ledgerSnapshots = createLedgerSnapshots(ledgerPath);
   loadPrices();
   // An upgraded 1.0.3 ledger or an app version change reprices stored calls once, so new bundled prices apply.
   const fullReprice = ledger.needsReprice() || settings.pricedBy !== version;
@@ -1375,13 +1405,36 @@ async function initialize() {
     ledger.exportCsv(filePath);
     return filePath;
   });
+  handler("set-spend-warning", (on, id, amount) => {
+    if (typeof on !== "boolean") throw new Error("Unknown warning choice.");
+    const home = bridgeHome(id);
+    const options = { claudeDir: home.dir, dataDir: directory, amount, executable: spendWarning.executablePath(process.env, process.execPath), script: join(__dirname, "spend-guard.cjs") };
+    if (on && !statusline.status(options).installed) throw new Error("Turn on the limits line for this folder first.");
+    const result = on ? spendWarning.install(options) : spendWarning.uninstall(options);
+    warningRepairErrors.delete(home.dir);
+    notify();
+    return result;
+  });
+  handler("delete-spend-warning-readings", async id => {
+    const { dir } = bridgeHome(id);
+    const approvedFolder = spendWarning.folderKey(dir);
+    const { response } = await dialog.showMessageBox(window, {
+      type: "warning", buttons: ["Cancel", "Delete readings"], defaultId: 0, cancelId: 0,
+      message: "Delete session warning readings?",
+      detail: `This deletes saved readings and notice markers for ${dir}. An enabled warning can collect new readings.`,
+    });
+    if (response !== 1) return false;
+    spendWarning.deleteReadings({ claudeDir: bridgeHome(id).dir, dataDir: directory }, approvedFolder);
+    notify();
+    return true;
+  });
   handler("show-data-folder", () => shell.openPath(directory).then(() => undefined));
   // The person asked for this in the window: it changes Claude Code's own settings, with a backup and an undo.
   handler("set-statusline", (on, id) => {
     if (typeof on !== "boolean") throw new Error("Unknown statusline choice.");
     // Only that folder's settings.json changes.
     const options = { claudeDir: bridgeHome(id).dir, dataDir: directory, platform: process.platform };
-    const result = on ? statusline.install(options) : statusline.uninstall(options);
+    const result = on ? statusline.install(options) : spendWarning.uninstallBridge(options);
     refreshSummary();
     notify();
     // The module reports a refused change instead of throwing, so the window must not show it as done.
@@ -1482,7 +1535,7 @@ async function initialize() {
     const free = () => {
       if (settings.servers.some(server => server.host === host)) throw new Error("That server is already added.");
       // A run from before a removal would save its sync time onto the new entry, and later syncs would skip what it deleted.
-      if (syncing.has(remote.hostId(host))) throw new Error("That server is still finishing its last sync. Try again in a minute.");
+      if (serverSync.has(remote.hostId(host))) throw new Error("That server is still finishing its last sync. Try again in a minute.");
       if (settings.servers.length >= 20) throw new Error("Remove a server before you add another.");
       // The host is the name its calls are grouped under, as a folder's name is.
       if (settings.extraFolders.some(folder => folder.label.toLowerCase() === host.toLowerCase())) throw new Error("A folder already has that name. Use another ssh alias.");
@@ -1491,21 +1544,25 @@ async function initialize() {
     try {
       await remote.probe({ host, key, signal: quitting.signal });
     } catch (error) {
-      return { error: error.message, steps: remote.steps(error.message, { host, key }) };
+      return { error: error.message, steps: withLoginNameHelp(remote.steps(error.message, { host, key }), host) };
     }
     // Another test of the same host may have finished first.
     free();
     const server = { id: remote.hostId(host), host, ...(key ? { key } : {}), syncedAt: null, lastAt: null, error: null, files: 0 };
     saveSettings({ servers: [...settings.servers, server] });
-    void syncServer(server.id);
+    serverSync.runInBackground(server.id);
     return { id: server.id, host };
   });
-  handler("sync-server", id => syncServer(id));
+  handler("sync-server", id => {
+    if (!serverForSync(id)) throw new Error("Unknown server.");
+    return serverSync.request(id);
+  });
   // Deletes the copy of the server's logs. Calls already counted stay, as with a removed folder. A sync still running
   // finds the server gone when it ends and clears what it wrote.
   handler("remove-server", id => {
     if (!settings.servers.some(server => server.id === id)) throw new Error("Unknown server.");
     saveSettings({ servers: settings.servers.filter(server => server.id !== id) });
+    serverSync.remove(id);
     remote.removeMirror(remoteDir(), id);
     notify();
   });
@@ -1646,7 +1703,7 @@ async function initialize() {
     const db = require("./query.cjs").open(directory);
     try {
       const html = filePath.toLowerCase().endsWith(".html");
-      writeFileSync(filePath, exporter.finalizeWeeklyDigest(exporter.weeklyDigest(db, { html }), { html }), "utf8");
+      writeFileSync(filePath, exporter.finalizeWeeklyDigest(exporter.weeklyDigest(db, { html, accounts: require("./server-report.cjs").readReportAccounts(directory) }), { html }), "utf8");
     } finally { db.close(); }
     return filePath;
   });
@@ -1725,6 +1782,10 @@ async function initialize() {
     } catch { /* The app still works from its window without a tray icon. */ }
   }
   readAccounts();
+  for (const home of homes.filter(home => home.kind === "claude")) {
+    try { spendWarning.refresh({ claudeDir: home.dir, dataDir: directory, executable: spendWarning.executablePath(process.env, process.execPath), script: join(__dirname, "spend-guard.cjs") }); }
+    catch (error) { warningRepairErrors.set(home.dir, `Warning launcher repair failed: ${error.message}`); }
+  }
   // Statusline readings used to go to the default folder's seat whichever folder's session sent them. With more than
   // one Claude folder there is no telling whose the saved ones were, so they go once and the next session sends fresh ones.
   if (!settings.limitsByFolder) {
@@ -1736,14 +1797,13 @@ async function initialize() {
   refreshSummary();
   if (!settings.onboarded || !openedAtLogin()) showWindow();
   void importNow();
-  syncServers();
+  serverSync.start(settings.servers.map(server => server.id));
   void refreshProviderStatus();
   setInterval(() => void refreshProviderStatus(), 60000).unref();
   setInterval(readClaudeLimits, CLAUDE_LIMITS_EVERY).unref();
   scheduleCodexChecks();
   setInterval(importChanged, QUICK_EVERY).unref();
-  // Servers are asked for new logs on the same 10 minutes, and each sync that brought files starts a read itself.
-  setInterval(() => { void importNow(); syncServers(); }, FULL_EVERY).unref();
+  setInterval(() => void importNow(), FULL_EVERY).unref();
   // refreshPrices and checkForUpdate record their own failures, so these runs need no handler.
   void refreshPrices(false);
   setInterval(() => void refreshPrices(false), 3600000).unref();
@@ -1779,6 +1839,7 @@ else {
   // Closing destroys the window to free its renderer. The tray keeps the app running and showWindow builds a new one.
   app.on("window-all-closed", () => { if (!keepsRunning) app.quit(); });
   app.on("will-quit", () => {
+    serverSync?.close();
     quitting.abort();
     clearTimeout(codexTimer);
     clearTimeout(notice);
@@ -1789,6 +1850,7 @@ else {
     relay?.close();
     relay?.closeAllConnections();
     tray?.destroy();
+    void ledgerSnapshots?.close();
     // Closing the database flushes its write-ahead log and frees the file, which Windows needs before it can be removed.
     ledger?.close();
   });
