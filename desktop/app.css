@@ -464,6 +464,7 @@ pre { margin: 0; padding: 12px 84px 12px 14px; border-radius: 10px; background: 
 .list .error { color: var(--clay); }
 /* Inline, so Turn off sits beside the form instead of on a row of its own. */
 #spend-warning-list form { display: inline-flex; flex-wrap: wrap; align-items: center; gap: 8px 12px; margin: 8px 12px 0 0; }
+#spend-warning-list .body > .btn { margin-top: 8px; }
 .rows { display: flex; flex-direction: column; }
 .line { display: flex; flex-wrap: wrap; align-items: center; justify-content: space-between; gap: 8px 16px; min-height: 52px; padding: 8px 0; border-top: 1px solid var(--line); cursor: default; }
 .line > :first-child { flex: 1 1 260px; min-width: 0; }

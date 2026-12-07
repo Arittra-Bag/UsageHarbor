@@ -2496,7 +2496,9 @@ function renderServers() {
 }
 
 // The bridge control's name says which folder it changes, as several folders each have one.
-const bridgeFolder = folder => folder.isDefault ? "default" : folder.label;
+// Two default folders (a CLAUDE_CONFIG_DIR list) also get their path, so no two controls share a name.
+const bridgeFolder = folder => !folder.isDefault ? folder.label
+  : (state.statusline?.folders ?? []).filter(other => other.isDefault).length > 1 ? `default ${tilde(folder.dir)}` : "default";
 const bridgeName = folder => folder.installed ? `Undo the limits line in the ${bridgeFolder(folder)} Claude Code folder`
   : `Show real limits from the ${bridgeFolder(folder)} Claude Code folder`;
 
@@ -2581,7 +2583,8 @@ function renderSpendWarning() {
     save.disabled = !folder.installed;
     form.append(label, save);
     form.addEventListener("submit", event => { event.preventDefault(); void act(save, () => harbor.setSpendWarning(true, folder.id, Number(amount.value)), "Session warning saved."); });
-    body.append(form);
+    // A damaged config can only be turned off, so its row offers nothing else.
+    if (!(warning.installed && warning.error)) body.append(form);
     if (folder.warning?.installed || folder.warning?.cleanupPending) {
       const undo = el("button", "btn small", folder.warning?.cleanupPending ? "Retry cleanup" : "Turn off");
       undo.type = "button";
