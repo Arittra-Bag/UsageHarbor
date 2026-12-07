@@ -707,7 +707,7 @@ function renderLimits() {
     }
     // An old reading sits in its own seat's row. A seatless one is the default folder's, as in missingReading.
     const sameSeat = (a, b) => a === b || (!a || !b) && Boolean(seatHome(key, a ?? b)?.isDefault);
-    const staleNote = reading => `${reading.windows.map(name => windowName({ name }).toLowerCase()).join(" and ")} ${reading.windows.length > 1 ? "limits have" : "limit has"} reset since the last reading ${age(reading.observedAt)}.`;
+    const staleNote = reading => `${reading.windows.map(name => windowName({ name }).replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase())).join(" and ")} ${reading.windows.length > 1 ? "limits have" : "limit has"} reset since the last reading ${age(reading.observedAt)}.`;
     const sentence = text => text[0].toUpperCase() + text.slice(1);
     let stale = state.staleLimits?.[key] ?? [];
     if (perSeat) item.append(...seats.map(reading => {

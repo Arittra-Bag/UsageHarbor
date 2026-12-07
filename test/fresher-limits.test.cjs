@@ -32,11 +32,17 @@ test("the limit card labels an old reading even when no live limit remains", () 
   const stub = page();
   vm.runInNewContext(APP + `\n;globalThis.drawLimits = value => { state = { limitSources: LIMIT_SOURCES, ...value }; renderWindowUse = () => {}; renderSwitch = () => {}; renderLimits(); };`, Object.assign(stub.window, { LIMIT_SOURCES }));
   const observedAt = new Date(Date.now() - 6 * 3600000).toISOString();
-  stub.window.drawLimits({ limits: {}, accounts: [], staleLimits: { codex: [{ seat: null, origin: "log", observedAt, windows: ["5 hour"] }] } });
+  stub.window.drawLimits({ limits: {}, accounts: [], staleLimits: {
+    codex: [{ seat: null, origin: "log", observedAt, windows: ["5 hour"] }],
+    claude: [{ seat: null, origin: "claude-app", observedAt, windows: ["weekly"] }],
+    copilot: [{ seat: null, origin: "log", observedAt, windows: ["premium requests"] }],
+  } });
   const nodes = node => [node, ...node.children.flatMap(child => typeof child === "object" ? nodes(child) : [])];
   const text = nodes(stub.get("limit-list")).map(node => node.textContent).join(" ");
   assert.match(text, /Stale/);
   assert.match(text, /This computer: 5 hour limit has reset since the last reading 6 h ago\./);
+  assert.match(text, /This computer: weekly limit has reset since the last reading 6 h ago\./);
+  assert.match(text, /This computer: AI credits limit has reset since the last reading 6 h ago\./);
 });
 
 
