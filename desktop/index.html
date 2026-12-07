@@ -6,6 +6,7 @@
   <meta http-equiv="Content-Security-Policy" content="default-src 'none'; script-src 'self'; img-src 'self'; style-src 'self'; connect-src 'none'; base-uri 'none'; form-action 'none'">
   <title>Usage Harbor</title>
   <script src="limit-pace.js" defer></script>
+  <script src="limit-headline.js" defer></script>
   <link rel="stylesheet" href="app.css">
   <link rel="stylesheet" href="connection-help.css">
   <script src="phone-qr.js" defer></script>
@@ -107,6 +108,7 @@
 
           <section class="card" id="limits" aria-labelledby="limits-title">
             <div class="card-head"><h2 id="limits-title">Plan limits</h2><span class="note">Live readings where shared, estimates elsewhere</span></div>
+            <p class="note" id="limit-headline" hidden></p>
             <div class="limit-list" id="limit-list"></div>
           </section>
 

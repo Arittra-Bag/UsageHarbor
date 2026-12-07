@@ -621,7 +621,30 @@ function seatRow(kind, reading, toolName, prefix = "", notes = null, name = seat
 function renderLimits() {
   const limits = state.limits ?? {};
   const present = limitTools().filter(([key]) => limits[key] || state.staleLimits?.[key]?.length);
-  get("limits").hidden = !present.length;
+  const { closest, closestRunOut, earliest, current, total } = limitHeadline.summarize(state);
+  get("limits").hidden = !present.length && !total;
+  get("limit-headline").hidden = !total;
+  const coverage = total === 1 ? `${count(current)} of 1 account has a current limit reading`
+    : `${count(current)} of ${count(total)} accounts have a current limit reading`;
+  let headline = coverage;
+  if (closest) {
+    const label = ({ kind, reading }) => {
+      const source = state.limitSources[kind], name = TOOL_NAMES[source] ?? source;
+      return reading.server != null ? `${name} on ${reading.serverLabel ?? reading.server}` : `${name} (${seatName(kind, reading.seat, true)})`;
+    };
+    const { window, snapshot, resetsAt } = closest;
+    const limitName = w => windowName(w).replace(/^[A-Z](?=[a-z])/, letter => letter.toLowerCase());
+    const last = snapshot ? " at last reading" : "";
+    const reset = resetsAt ? `with a reset ${when(resetsAt)}` : "with reset time unavailable";
+    let forecast = "and no reliable run-out estimate";
+    if (window.projectedRunOutPassed) forecast = "and is likely at the limit";
+    else if (!snapshot && window.usedPercent >= 100) forecast = "and is at the limit";
+    else if (closestRunOut) forecast = `and is projected to hit its ${limitName(closestRunOut.window)} ${when(closestRunOut.runOutAt)}`;
+    else if (!snapshot && window.usedPercent === 0) forecast = "and no usage recorded yet";
+    const first = earliest ? `, while the earliest projected run-out is for ${label(earliest)} ${when(earliest.runOutAt)}` : "";
+    headline = `Closest known is ${label(closest)} at ${Math.round(window.usedPercent)}% of its ${limitName(window)} used${last}, ${reset} ${forecast}${first} (${coverage})`;
+  }
+  text("limit-headline", total ? `${headline}.` : "");
   get("limit-list").replaceChildren(...present.map(([key, sourceId, toolName]) => {
     const limit = limits[key] ?? { kind: "none", windows: [] };
     const seats = limit.bySeat ?? [];
