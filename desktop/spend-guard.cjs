@@ -160,7 +160,9 @@ function install(options) {
     fs.mkdirSync(p.dir, { recursive: true });
     fs.mkdirSync(path.join(p.dir, `samples-${p.id}-${state.generation}`), { recursive: true, mode: 0o700 });
     const data = bridge.settingsText(settings, text);
-    if (!resuming) state.wrote = hash(data);
+    // An update of an untouched install moves the digest along, so undo still restores the original bytes.
+    // After an outside edit it stays behind, and undo removes only the hooks.
+    if (!resuming || state.wrote === hash(text)) state.wrote = hash(data);
     atomic(p.config, JSON.stringify({ ...state, amount, executable, script, folder: p.id, dataDir: p.dir, settingsFile: p.settings }), 0o600);
     if (text === null) fs.mkdirSync(options.claudeDir, { recursive: true });
     bridge.saveSettings(p.settings, settings, text, data, identity);

@@ -644,3 +644,29 @@ test("turning the warning off from a linked folder removes the backup the first 
   assert.equal(guard.status(linked).cleanupPending, false);
   assert.deepEqual(JSON.parse(fs.readFileSync(file)), JSON.parse(original));
 });
+
+test("updating an untouched warning keeps undo restoring the original bytes", t => {
+  const f = fixture(t);
+  const file = path.join(f.claudeDir, "settings.json");
+  const original = '{ "model": "sample", "number": 1.0 }';
+  fs.writeFileSync(file, original);
+  guard.install(f);
+  guard.install({ ...f, executable: path.join(f.root, "moved app") });
+  assert.ok(fs.readFileSync(file, "utf8").includes("moved app"));
+  guard.uninstall(f);
+  assert.equal(fs.readFileSync(file, "utf8"), original);
+});
+
+
+test("updating after an outside edit still undoes only the hooks", t => {
+  const f = fixture(t);
+  const file = path.join(f.claudeDir, "settings.json");
+  fs.writeFileSync(file, '{ "model": "sample" }');
+  guard.install(f);
+  const edited = JSON.parse(fs.readFileSync(file));
+  edited.theme = "dark";
+  fs.writeFileSync(file, JSON.stringify(edited));
+  guard.install({ ...f, executable: path.join(f.root, "moved app") });
+  guard.uninstall(f);
+  assert.deepEqual(JSON.parse(fs.readFileSync(file)), { model: "sample", theme: "dark" });
+});
