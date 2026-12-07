@@ -169,16 +169,32 @@ test("disable prevents an in-flight sample from recreating its active generation
   assert.equal(fs.existsSync(configPath), false);
 });
 
-test("settings changed before the atomic replacement are preserved", t => {
+test("settings changed after the temporary file is written are preserved by saveSettings", t => {
   const f = fixture(t);
-  const bridge = require("../desktop/statusline.cjs");
   const file = path.join(f.claudeDir, "settings.json");
   fs.writeFileSync(file, '{"model":"before"}');
-  assert.throws(() => bridge.writeAtomic(file, '{"model":"updated"}', undefined, () => {
-    fs.writeFileSync(file, '{"model":"concurrent"}');
-    if (fs.readFileSync(file, "utf8") !== '{"model":"before"}') throw new Error("Settings changed while saving. Try again.");
-  }), /Settings changed/);
+  // A copy of the module that edits the file right after its temporary file closes, before the final check.
+  const key = require.resolve("../desktop/statusline.cjs");
+  const cached = require.cache[key];
+  const { openSync, closeSync } = fs;
+  const temporary = new Set();
+  fs.openSync = (target, ...args) => {
+    const fd = openSync(target, ...args);
+    if (/^settings\.json\..+\.tmp$/.test(path.basename(String(target)))) temporary.add(fd);
+    return fd;
+  };
+  fs.closeSync = fd => {
+    closeSync(fd);
+    if (temporary.delete(fd)) fs.writeFileSync(file, '{"model":"concurrent"}');
+  };
+  delete require.cache[key];
+  let helpers;
+  try { helpers = require(key).status.helpers; }
+  finally { fs.openSync = openSync; fs.closeSync = closeSync; require.cache[key] = cached; }
+  const { settings, text, identity } = helpers.readSettings(file);
+  assert.throws(() => helpers.saveSettings(file, { ...settings, model: "updated" }, text, undefined, identity), /Settings changed/);
   assert.equal(fs.readFileSync(file, "utf8"), '{"model":"concurrent"}');
+  assert.deepEqual(fs.readdirSync(f.claudeDir), ["settings.json"]);
 });
 
 test("enabling a warning refreshes a bridge installed by an older version", t => {
@@ -332,19 +348,20 @@ test("restore metadata exists before saving settings and no later settings read 
   const bridge = require("../desktop/statusline.cjs");
   const file = path.join(f.claudeDir, "settings.json");
   const config = path.join(f.dataDir, "spend-warning", guard.folderKey(f.claudeDir) + ".json");
-  const save = bridge.saveSettings;
-  const readFile = fs.readFileSync;
+  const { saveSettings: save, readSettings, status } = bridge;
+  const later = [];
+  let committed = false;
+  bridge.readSettings = (...args) => { if (committed) later.push("readSettings"); return readSettings(...args); };
+  bridge.status = Object.assign((...args) => { if (committed) later.push("status"); return status(...args); }, status);
   bridge.saveSettings = (...args) => {
-    assert.match(JSON.parse(readFile(config, "utf8")).wrote, /^[a-f0-9]{64}$/);
+    assert.match(JSON.parse(fs.readFileSync(config, "utf8")).wrote, /^[a-f0-9]{64}$/);
     const result = save(...args);
-    fs.readFileSync = (target, ...options) => {
-      if (target === file) throw Object.assign(new Error("synthetic read failure"), { code: "EIO" });
-      return readFile(target, ...options);
-    };
+    committed = true;
     return result;
   };
   try { assert.equal(guard.install(f).installed, true); }
-  finally { bridge.saveSettings = save; fs.readFileSync = readFile; }
+  finally { Object.assign(bridge, { saveSettings: save, readSettings, status }); }
+  assert.deepEqual(later, []);
   assert.equal(guard.uninstall(f).installed, false);
   assert.equal(fs.existsSync(file), false);
 });
