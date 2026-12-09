@@ -232,6 +232,70 @@ test("latestSession picks the newest session file of the folder by its own root,
   assert.throws(() => latestSession({ tool: "toString", dir: from }), /Unknown tool/);
 });
 
+// Claude Code 2.1.339 moves a session to the background by starting a new session file that holds only a title and a
+// name, and by adding a continued-in line to the old file, which keeps every message.
+const CHILD = "7a1d0c2e-3b4f-4a5b-8c6d-9e0f1a2b3c4d";
+const stubLines = (id = CHILD) => `{"type":"ai-title","aiTitle":"fixture","sessionId":"${id}"}\n{"type":"agent-name","agentName":"fixture","sessionId":"${id}"}\n`;
+const parentLines = (child = CHILD) => claudeLines() + `{"type":"assistant","sessionId":"${ID}","message":{"content":"hello"}}\n{"type":"continued-in","timestamp":"2026-12-09T10:00:00.000Z","sessionId":"${ID}","continuedInSessionId":"${child}"}\n`;
+
+test("latestSession passes over a Claude Code file with no message for the newest one that has one", t => {
+  const { from } = homes(t);
+  const aged = (file, text, seconds) => { put(file, text); utimesSync(file, seconds, seconds); };
+  aged(join(from, PROJECT, `${ID}.jsonl`), claudeLines(), 1000);
+  aged(join(from, PROJECT, "older.jsonl"), claudeLines("older"), 500);
+  // Newer, but a file of titles and snapshots, an empty file and one of broken lines hold no conversation.
+  aged(join(from, PROJECT, `${CHILD}.jsonl`), stubLines(), 3000);
+  aged(join(from, PROJECT, "empty.jsonl"), "", 2900);
+  aged(join(from, PROJECT, "broken.jsonl"), "{\n{\"type\":\"summary\"}\nnot json\n", 2800);
+  assert.deepEqual(latestSession({ tool: "claude", dir: from }), { id: ID, at: new Date(1000000).toISOString() });
+  // A message after other lines counts, and so does an assistant line before any user line.
+  aged(join(from, PROJECT, "snapshots-first.jsonl"), `{"type":"file-history-snapshot"}\n{"type":"summary"}\n{"type":"assistant","sessionId":"x"}\n`, 2000);
+  assert.equal(latestSession({ tool: "claude", dir: from }).id, "snapshots-first");
+});
+
+test("latestSession gives the parent of a Claude Code session moved to the background, and resume and copy follow it", t => {
+  const { from, to } = homes(t);
+  const aged = (file, text, seconds) => { put(file, text); utimesSync(file, seconds, seconds); };
+  aged(join(from, PROJECT, `${ID}.jsonl`), parentLines(), 1000);
+  aged(join(from, PROJECT, `${CHILD}.jsonl`), stubLines(), 1005);
+  aged(join(from, "projects", "-Users-me-other", "unrelated.jsonl"), claudeLines("unrelated"), 400);
+  const session = latestSession({ tool: "claude", dir: from });
+  assert.deepEqual(session, { id: ID, at: new Date(1000000).toISOString() });
+  // The command and the copy both name the parent, never the stub.
+  assert.match(resumeCommand({ tool: "claude", targetDir: to, sessionId: session.id, shell: "posix" }), new RegExp(`claude --resume ${ID}$`));
+  const result = copySession({ tool: "claude", fromDir: from, toDir: to, sessionId: session.id });
+  assert.equal(result.copied, join(realpathSync(to), PROJECT, `${ID}.jsonl`));
+  assert.equal(readFileSync(result.copied, "utf8"), parentLines());
+  assert.deepEqual(files(to), [join(PROJECT, `${ID}.jsonl`)]);
+  // A chain of stubs, one continuing another, still ends at the file with the conversation.
+  aged(join(from, PROJECT, "11111111-2222-4333-8444-555555555555.jsonl"), stubLines("11111111-2222-4333-8444-555555555555"), 1010);
+  assert.equal(latestSession({ tool: "claude", dir: from }).id, ID);
+});
+
+test("latestSession finds no Claude Code session in a folder that holds only stubs, and does not read a large file", posix, t => {
+  const { from } = homes(t);
+  assert.equal(latestSession({ tool: "claude", dir: from }), null);
+  put(join(from, PROJECT, `${CHILD}.jsonl`), stubLines());
+  put(join(from, PROJECT, "empty.jsonl"), "");
+  assert.equal(latestSession({ tool: "claude", dir: from }), null);
+  // A file past 1 MiB is no stub, so it is taken without being read, however large it is.
+  const big = join(from, PROJECT, `${ID}.jsonl`);
+  put(big, claudeLines());
+  truncateSync(big, 600 * 1024 * 1024);
+  utimesSync(big, 1000, 1000);
+  const started = Date.now();
+  assert.equal(latestSession({ tool: "claude", dir: from }).id, ID);
+  assert.ok(Date.now() - started < 2000);
+});
+
+test("latestSession leaves Codex and Gemini CLI as they were: a file with no message is still a session", t => {
+  const { from, to } = homes(t);
+  put(join(from, ROLLOUT), `{"type":"session_meta","payload":{"id":"${ID}"}}\n`);
+  assert.equal(latestSession({ tool: "codex", dir: from }).id, ID);
+  put(join(to, APP, "chats", CHAT), `{"sessionId":"${ID}","kind":"main"}\n`);
+  assert.equal(latestSession({ tool: "gemini", dir: to }).id, ID);
+});
+
 test("copySession puts a Gemini CLI chat in the target's folder for the same project, found by its marker", t => {
   const { from, to } = homes(t);
   put(join(from, APP, ".project_root"), "/Users/me/app");
