@@ -803,7 +803,9 @@ function homeUse(kind, home) {
 // One offer per tool with two or more found folders, busiest first, so switching is always within reach. Each starts
 // from its seat with the highest usage, or from the folder the person picked when the tool has three or more, and is
 // urgent once that seat is at or above the first alert mark. Targets come with their own use, the most room first:
-// below the mark from the lowest, then no reading, then at or above the mark.
+// below the mark from the lowest, then no reading, then at or above the mark. A folder signed in to the same login as
+// the one being left is no target, as its limits are the same. A tool with no other target is left out unless every
+// tool is in that case, so the card can still say why.
 function switchOffers() {
   const first = Math.min(...thresholdsOf());
   const offers = [];
@@ -819,11 +821,12 @@ function switchOffers() {
     const from = (homes.length > 2 ? homes.find(home => home.id === switchFrom) : null)
       ?? seatHome(kind, reading.seat) ?? (top ? undefined : homes[0]);
     const rank = home => home.used === null ? 1 : home.used < first ? 0 : 2;
-    const targets = homes.filter(home => home.id !== from?.id).sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
+    const targets = homes.filter(home => home.id !== from?.id && !(from?.login && home.login === from.login)).sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
     offers.push({ kind, toolName, reading, used, from, homes, targets, urgent: used !== null && used >= first, full: targets.every(home => rank(home) === 2), first,
       limited: Object.hasOwn(state.limitSources ?? {}, kind) });
   }
-  return offers.sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
+  const usable = offers.filter(offer => offer.targets.length);
+  return (usable.length ? usable : offers).sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
 }
 
 // The home folder is the one that holds the default Claude or Codex folder. A folder named by an environment variable
@@ -863,6 +866,13 @@ function renderSwitch() {
   const { kind, toolName, reading, used, from, targets } = offer;
   // Until the person picks one, the folder with the most room is picked.
   const to = targets.find(home => home.id === switchTo) ?? targets[0];
+  // Every other folder has the same login as the one being left, so a switch would not give more room.
+  if (!to) {
+    for (const id of ["switch-open", "switch-leave", "switch-pick", "switch-more"]) get(id).hidden = true;
+    text("switch-title", "Continue in another folder");
+    text("switch-why", `The other ${toolName} ${offer.homes.length > 2 ? "folders use" : "folder uses"} the same account, so switching will not give more room.`);
+    return;
+  }
   const urgent = offers[0].urgent;
   // The steps never fold away under the person's focus, as when a limit resets while they read the command.
   if (!urgent && [get("switch-leave"), get("switch-pick"), get("switch-more")].some(node => node.contains(document.activeElement))) switchOpen = true;

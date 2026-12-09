@@ -321,6 +321,12 @@ test("the main process wiring", async t => {
     assert.deepEqual(seat, { seat: hash("org-work"), source: "claude", account: "work", label: "work", orgName: "Acme", orgType: "claude_team",
       seatTier: "max", role: "member", email: "acme@example.com" });
     assert.ok(state.folderSources.includes("claude-code") && state.folderSources.includes("codex"));
+    // The default and alt folders hold one organization and email, so they carry one login. It is a hash, never either value.
+    const logins = ["default", "alt", "work"].map(label => account(state, "claude", label).login);
+    assert.ok(logins.every(value => /^[0-9a-f]{16}$/.test(value)));
+    assert.deepEqual([logins[0] === logins[1], logins[0] === logins[2]], [true, false]);
+    assert.equal(account(state, "codex", "default").login, null);
+    for (const secret of ["personal@example.com", "acme@example.com"]) assert.ok(!JSON.stringify(state.accounts.map(({ seats, ...home }) => home)).includes(secret), secret);
     // The work folder was only offered: nothing added it to the folders that are read.
     assert.deepEqual(state.settings.extraFolders.map(folder => folder.label), ["side", "gwork"]);
   });
@@ -710,8 +716,13 @@ test("the main process wiring", async t => {
     const named = join(root, "named");
     put(join(named, ".claude.json"), { oauthAccount: login("org-named", "Beta", "claude_team"), cachedUsageUtilization: usage(40) });
     put(join(home, ".claude-beta", ".claude.json"), { oauthAccount: login("org-named", "Beta", "claude_team"), cachedUsageUtilization: usage(41, now - 30000) });
+    // A folder whose login names no email has no login to compare, so it is never taken for another folder's.
+    const { emailAddress, ...noEmail } = login("org-named", "Beta", "claude_team");
+    put(join(home, ".claude-bare", ".claude.json"), { oauthAccount: noEmail });
     process.env.CLAUDE_CONFIG_DIR = named;
     await relaunch("seats", { onboarded: true, autoPrices: false, checkUpdates: false });
+    const logins = Object.fromEntries((await call("state", 30)).accounts.filter(found => found.kind === "claude").map(found => [found.dir === named ? "named" : found.label, found.login]));
+    assert.deepEqual([logins.named === logins.beta, logins.bare, typeof logins.beta], [true, null, "string"]);
     delete process.env.CLAUDE_CONFIG_DIR;
     const db = new DatabaseSync(join(root, "seats", "usage.sqlite"), { readOnly: true });
     const rows = db.prepare("SELECT is_default AS isDefault, value FROM seat_limits WHERE source = 'claude' AND seat = ?").all(hash("org-named"));

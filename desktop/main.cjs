@@ -602,7 +602,9 @@ function readAccounts() {
     if (!account?.orgId) { homeSeats.delete(home.dir); continue; }
     const seat = ledger.upsertSeat({ seat: account.orgId, source: "claude", account: home.isDefault ? null : home.label, label: home.label,
       orgName: account.orgName, orgType: account.orgType, seatTier: account.seatTier, role: account.role, email: account.email });
-    homeSeats.set(home.dir, { id: account.orgId, seat });
+    // One organization and one email is one login, however many folders hold it. Only a hash of the two goes to the window.
+    const login = account.email ? createHash("sha256").update(`${account.orgId}\n${account.email.toLowerCase()}`).digest("hex").slice(0, 16) : null;
+    homeSeats.set(home.dir, { id: account.orgId, seat, login });
   }
 }
 
@@ -1076,7 +1078,7 @@ function accountsView() {
     const folderSeat = kind === "codex" && !isDefault ? createHash("sha256").update(`codex-folder:${label}`).digest("hex").slice(0, 16) : null;
     const folder = kind === "codex" && !isDefault && added
       ? settings.extraFolders.find(item => item.source === "codex" && resolve(item.path) === dir) : null;
-    return { id, label, kind, dir, isDefault, added, found,
+    return { id, label, kind, dir, isDefault, added, found, login: homeSeats.get(dir)?.login ?? null,
       ...(folder ? { codexCheck: folder.codexCheck === true, codexCheckStatus: folder.codexCheckBlocked === true
         ? { error: folder.codexCheckError ?? "codex-account-changed" } : extraCodexStatus.get(folder.id) ?? null } : {}),
       seats: seats.filter(seat => seat.seat === primary || seat.seat === folderSeat)
