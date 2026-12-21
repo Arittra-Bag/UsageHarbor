@@ -81,8 +81,14 @@ function workloadStage(values) {
   select.append(model);
   modelField.append(select);
   fillPlannerModels(model, values.model);
-  const named = el("div", "row-form");
-  named.append(field("Name", name, "name"), modelField);
+  // A name that ends in the model keeps up with a new choice, so the table never names a model that is not used.
+  let named = values.model;
+  model.addEventListener("change", () => {
+    if (named && name.value.endsWith(`, ${named}`)) name.value = name.value.slice(0, -named.length) + model.value;
+    named = model.value;
+  });
+  const first = el("div", "row-form");
+  first.append(field("Name", name, "name"), modelField);
   const numbers = el("div", "row-form");
   for (const [key, label, min] of WORKLOAD_FIELDS) {
     const input = el("input");
@@ -92,7 +98,7 @@ function workloadStage(values) {
     input.value = value == null ? "" : String(WORKLOAD_SHARES.includes(key) ? Math.round(value * 1e5) / 1e3 : value);
     numbers.append(field(label, input, key));
   }
-  box.append(head, named, numbers);
+  box.append(head, first, numbers);
   const stage = { id, box, title, remove, name, model };
   remove.addEventListener("click", () => {
     const at = workloadStages.indexOf(stage);

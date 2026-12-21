@@ -258,6 +258,16 @@ test("opening the page again after an edit follows new prices", async () => {
   assert.deepEqual([sent.length, lines()[0]], [before, OLD]);
 });
 
+test("a stage named after its model follows a new choice, and a name the person typed stays", async () => {
+  const { open, field } = setup({ stages: [{ ...MAIN, name: "Main agent, claude-x" }, { ...SUB, name: "My helpers" }] });
+  await open();
+  for (const at of [0, 1]) {
+    field(at, "model").value = "gpt-x";
+    field(at, "model").listeners.change[0]();
+  }
+  assert.deepEqual([field(0, "name").value, field(1, "name").value], ["Main agent, gpt-x", "My helpers"]);
+});
+
 test("losing the usual session, or an error, takes the old figure away", async () => {
   for (const next of [null, new Error("The ledger is busy.")]) {
     const { get, open, lines, begin } = setup();
