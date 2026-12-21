@@ -100,7 +100,7 @@ test("a model with no cache price pays the input price for cached tokens and say
   // A typed price without a cache price replaces the listed one, and one with a cache price supplies it.
   const typed = await run(rows, { cacheShare: 0.9 }, [{ model: "target", input: 5, output: 5, cached: null }]);
   near(typed.changed, 5);
-  assert.equal(typed.noCachePrice, true);
+  assert.deepEqual([typed.noCachePrice, typed.custom, result.custom], [true, true, false]);
   const supplied = await run(rows, { model: "uncached", cacheShare: 0.9 }, [{ model: "uncached", input: 5, output: 5, cached: 1 }]);
   near(supplied.changed, 0.5 + 0.9);
   assert.equal(supplied.noCachePrice, false);
@@ -127,7 +127,7 @@ test("calls without full cache counts and with zero input count the same in both
   const seen = [];
   for (const options of [{}, { cacheShare: 0.5 }, { maxInput: 1000 }, { cacheShare: 1, maxInput: 1 }]) {
     const result = await run([...left, ...counted], options);
-    assert.equal(result.calls, 3);
+    assert.deepEqual([result.calls, result.snapshots, result.incomplete], [3, 1, 11]);
     near(result.baseline, 10 + 2 + 2);
     seen.push(result.changed);
     // The excluded rows add nothing after the change either.
@@ -139,9 +139,29 @@ test("calls without full cache counts and with zero input count the same in both
 test("no calls in the range gives a reason and no figure", async () => {
   for (const rows of [[], [call({ cached: null })]]) {
     const result = await run(rows, { cacheShare: 0.5 });
-    assert.deepEqual(result, { model: "target", calls: 0, baseline: null, changed: null, difference: null, percent: null,
-      fetchedAt: "2026-01-01", noCachePrice: false, reason: "No calls with full token counts in this range." });
+    assert.deepEqual(result, { days: 7, model: "target", calls: 0, snapshots: 0, incomplete: rows.length, cacheShareNow: null, baseline: null, changed: null,
+      difference: null, percent: null, fetchedAt: "2026-01-01", custom: false, noCachePrice: false, reason: "No calls with full token counts in this range." });
   }
+});
+
+test("with no model given the one with the most counted calls is used, with the real cache share", async () => {
+  const rows = [
+    call({ model: "uncached" }), call({ cached: 500000 }), call({ input: 500000, cached: 100000 }),
+    // Neither of these counts, so they do not make this model the most used.
+    ...Array.from({ length: 5 }, () => call({ model: "tiered", cached: null })), call({ model: "tiered", granularity: "session", cached: 1000000 }),
+  ];
+  const result = await run(rows, { model: null });
+  assert.equal(result.model, "target");
+  // 600k of 2.5M input tokens.
+  assert.equal(result.cacheShareNow, 0.24);
+  assert.equal(result.baseline, (await run(rows, {})).baseline);
+  assert.equal(result.changed, result.baseline);
+  // The share is the real one, whatever is tried.
+  assert.equal((await run(rows, { cacheShare: 0.9 })).cacheShareNow, 0.24);
+  const none = await run([], { model: null });
+  assert.deepEqual([none.model, none.reason], [null, "No calls with full token counts in this range."]);
+  const unnamed = await run([call({ model: null })], { model: null });
+  assert.deepEqual([unnamed.model, unnamed.baseline, unnamed.reason], [null, null, "These calls do not name a model. Choose one."]);
 });
 
 test("calls that cost nothing have no percent", async () => {
@@ -152,11 +172,10 @@ test("calls that cost nothing have no percent", async () => {
 test("bad input is refused before the ledger is read", async () => {
   const ledger = stub([call()]);
   const refuse = (options, message, days = 7) => assert.rejects(whatIf(days, ledger, catalog, options, NOW), message);
-  for (const model of [undefined, null, "", 5]) await refuse({ model }, /Choose a model/);
-  for (const cacheShare of [-0.1, 1.1, NaN, "0.5"]) await refuse({ model: "target", cacheShare }, /cache share/);
-  for (const maxInput of [0, -1, 1.5, Infinity, "10"]) await refuse({ model: "target", maxInput }, /largest input/);
+  for (const model of ["", 5]) await refuse({ model }, /Choose a model/);
+  for (const cacheShare of [-0.1, 1.1, NaN, "0.5"]) await refuse({ model: "target", cacheShare }, /from 0% to 100%/);
+  for (const maxInput of [0, -1, 1.5, Infinity, "10"]) await refuse({ model: "target", maxInput }, /most input per call/);
   await refuse({ model: "target" }, /Invalid comparison range/, 8);
-  await assert.rejects(whatIf(7, ledger, catalog, undefined, NOW), /Choose a model/);
   assert.equal(ledger.reads, 0);
 });
 

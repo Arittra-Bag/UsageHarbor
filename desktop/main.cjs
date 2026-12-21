@@ -1688,6 +1688,7 @@ async function initialize() {
     return { days: PLAN_DAYS, tool: usual?.tool ?? null, start: usual?.start ?? null };
   });
   handler("estimate-run", request => estimate(request, plannerPrices()));
+  handler("what-if", (days, change) => require("./what-if.cjs").whatIf(days, ledger, catalog, change));
   // Only the fixed documentation addresses open, whatever the window passes.
   handler("open-source", url => {
     if (!ROLE_PAGES.has(url) && url !== `${homepage}#editor-add-ons`) throw new Error("Unknown page.");

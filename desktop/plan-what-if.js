@@ -1,0 +1,102 @@
+"use strict";
+
+// What if: the same past calls, with more or less read from the cache or with smaller inputs. Part of the Resource Planner.
+const WHAT_IF_FIELDS = ["what-if-share", "what-if-input"];
+let whatIfEdited = false;
+let whatIfRuns = 0;
+
+// Marks the ready choice that matches what each field holds.
+function markWhatIfChoices() {
+  for (const id of WHAT_IF_FIELDS) {
+    for (const choice of get(id + "-choices").querySelectorAll("button")) {
+      choice.setAttribute("aria-pressed", String(!get(id).validity.badInput && choice.dataset.value === get(id).value));
+    }
+  }
+}
+
+// Starts on the person's most used model each time the page opens, until they change something.
+async function openWhatIf() {
+  try {
+    if (!state) await refresh();
+    markWhatIfChoices();
+    if (whatIfEdited) return;
+    fillPlannerModels(get("what-if-model"));
+    await runWhatIf();
+  } catch (error) {
+    text("what-if-share-now", errorText(error));
+  }
+}
+plannerCards.push(openWhatIf);
+
+const whatIfRange = days => days === 1 ? "the last 24 hours" : `the last ${days} days`;
+
+async function runWhatIf() {
+  const run = ++whatIfRuns;
+  const result = get("what-if-result");
+  const picker = get("what-if-model");
+  const share = plannerNumber("what-if-share");
+  const maxInput = plannerNumber("what-if-input") ?? null;
+  try {
+    const found = await harbor.whatIf(Number(get("what-if-range").value), { model: picker.value || null, cacheShare: share === undefined ? null : share / 100, maxInput });
+    if (run !== whatIfRuns) return;
+    // An empty choice means the most used model, which main names.
+    if (!picker.value && found.model) fillPlannerModels(picker, found.model);
+    const range = whatIfRange(found.days);
+    text("what-if-share-now", found.cacheShareNow == null ? `There is no share to show for ${range}.` : `Your real share in ${range} is ${percent(found.cacheShareNow)}.`);
+    const left = [];
+    if (found.snapshots) left.push(plural(found.snapshots, "session total", "session totals"));
+    if (found.incomplete) left.push(plural(found.incomplete, "call without full token counts", "calls without full token counts"));
+    const leftOut = left.length ? `Left out: ${left.join(" and ")}.` : null;
+    if (found.reason) {
+      return result.replaceChildren(el("p", null, found.reason), ...(leftOut ? [el("p", "note", leftOut)] : []),
+        ...(found.calls && found.model ? [el("p", "note", "You can add a price in Sources and settings.")] : []));
+    }
+    const changes = [];
+    if (share !== undefined) changes.push(`${number.format(share)}% of each call's input read from the cache`);
+    if (maxInput !== null) changes.push(`at most ${plural(maxInput, "input token", "input tokens")} per call`);
+    // Two sums of the same prices can differ in the last digits, and that is no difference.
+    const same = Math.abs(found.difference) <= found.baseline * 1e-9;
+    const [way, direction] = found.difference < 0 ? ["less", "down"] : ["more", "up"];
+    const lead = !changes.length ? "Nothing is changed yet. Pick a value above to see the difference."
+      : same ? "That would have cost the same."
+      : `That would have cost ${money(Math.abs(found.difference))} ${way}, ${percent(Math.abs(found.percent) / 100)} ${direction}.`;
+    const figures = el("div", "cards");
+    for (const [name, cost] of [["Without the change", found.baseline], ...(changes.length ? [["With the change", found.changed]] : [])]) {
+      const figure = el("div", "well");
+      figure.append(el("p", "note", name), el("p", "mid", money(cost)));
+      figures.append(figure);
+    }
+    const listed = `LiteLLM price list${found.fetchedAt ? ` of ${fullDay.format(localDay(found.fetchedAt))}` : ""}`;
+    const notes = el("ul", "notes");
+    notes.append(...[
+      changes.length ? `The change: ${changes.join(" and ")}.` : null,
+      `All ${plural(found.calls, "call", "calls")} in ${range} are priced at ${found.model}, whichever model they used.`,
+      found.custom ? `Uses the price you typed for this model. The rest comes from the ${listed}.` : `API prices from the ${listed}.`,
+      found.noCachePrice ? "No lower price for cached tokens is known, so they pay the full input price." : null,
+      leftOut,
+      "Some tools record a missing cache count as zero, so these totals are estimates.",
+    ].filter(Boolean).map(line => el("li", null, line)));
+    result.replaceChildren(el("p", "mid", lead), figures, notes);
+  } catch (error) {
+    if (run === whatIfRuns) result.replaceChildren(el("p", null, errorText(error)));
+  }
+}
+
+document.getElementById("what-if-form").addEventListener("input", () => {
+  whatIfEdited = true;
+  markWhatIfChoices();
+});
+document.getElementById("what-if-form").addEventListener("submit", event => {
+  event.preventDefault();
+  void runWhatIf();
+});
+for (const id of WHAT_IF_FIELDS) {
+  document.getElementById(id + "-choices").addEventListener("click", event => {
+    const choice = event.target.closest("button");
+    if (!choice) return;
+    get(id).value = choice.dataset.value;
+    whatIfEdited = true;
+    markWhatIfChoices();
+    void runWhatIf();
+  });
+}

@@ -14,6 +14,7 @@
   <script src="compare-catalog.js" defer></script>
   <script src="settings-polish.js" defer></script>
   <script src="plan-estimate.js" defer></script>
+  <script src="plan-what-if.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -352,6 +353,37 @@
             </form>
             <div id="estimate-result" class="plan-result" aria-live="polite"></div>
             <p class="note">An estimate is never added to your spend or to a subscription fee.</p>
+          </section>
+
+          <section class="card" aria-labelledby="what-if-title">
+            <div class="prose">
+              <h2 id="what-if-title">What if</h2>
+              <p class="note">See what your past calls would have cost with more input read from the cache, or with less input per call.</p>
+            </div>
+            <form id="what-if-form" class="plan-form" autocomplete="off" novalidate>
+              <div class="row-form">
+                <label class="field">Past range<span class="select"><select id="what-if-range">
+                  <option value="1">24 hours</option><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option>
+                </select></span></label>
+                <label class="field">Model<span class="select"><select id="what-if-model"></select></span></label>
+              </div>
+              <div class="row-form">
+                <label class="field">Share of input read from the cache, %<input type="number" id="what-if-share" min="0" max="100" step="any" placeholder="No change" aria-describedby="what-if-share-now"></label>
+                <div class="chips" id="what-if-share-choices" role="group" aria-label="Ready choices for the share read from the cache">
+                  <button type="button" data-value="">No change</button><button type="button" data-value="50">50%</button><button type="button" data-value="75">75%</button><button type="button" data-value="90">90%</button>
+                </div>
+              </div>
+              <p class="note" id="what-if-share-now">Your real share shows here once your past calls are read.</p>
+              <div class="row-form">
+                <label class="field">Most input per call, tokens<input type="number" id="what-if-input" min="1" step="1" placeholder="No change"></label>
+                <div class="chips" id="what-if-input-choices" role="group" aria-label="Ready choices for the most input per call">
+                  <button type="button" data-value="">No change</button><button type="button" data-value="200000">200,000</button><button type="button" data-value="100000">100,000</button><button type="button" data-value="50000">50,000</button>
+                </div>
+              </div>
+              <div class="actions"><button type="submit" class="btn">See the difference</button></div>
+            </form>
+            <div id="what-if-result" class="plan-result" aria-live="polite"></div>
+            <p class="note">This only changes token counts and prices. It does not say whether the answers would be as good, or whether the model would have written the same amount.</p>
           </section>
         </section>
 
