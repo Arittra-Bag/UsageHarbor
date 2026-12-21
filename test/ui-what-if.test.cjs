@@ -155,6 +155,10 @@ test("a dearer change, no difference, calls left out, a typed price and no cache
   found = { ...found, custom: false };
   await submit();
   assert.equal(notes()[2], "This model has left the price list, so its last published price is used.");
+  // Nothing can be a share of $0.
+  found = { ...NOW, baseline: 0, changed: 1.35, difference: 1.35, percent: null };
+  await submit();
+  assert.equal(lead(), "That would have cost $1.35 more.");
   // The last digits of two sums are not a difference.
   found = { ...NOW, changed: 68.5 + 1e-13, difference: 1e-13, percent: 1e-13 };
   await submit();

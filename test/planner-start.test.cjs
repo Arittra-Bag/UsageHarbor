@@ -35,8 +35,8 @@ function open(t, calls) {
   // What each card got before anything was kept.
   world.fresh = () => {
     const usual = usualTool(ledger.plannerRows(new Date(world.now - 30 * DAY).toISOString(), true).calls, prices().price);
-    return { estimate: { days: 30, tool: usual?.tool ?? null, start: usual?.start ?? null },
-      workload: { days: 30, tool: usual?.tool ?? null, start: usual && startingStages(usual.rows, prices()) } };
+    return { estimate: { days: 30, tool: usual?.tool ?? null, accounts: usual?.accounts ?? 0, start: usual?.start ?? null },
+      workload: { days: 30, tool: usual?.tool ?? null, accounts: usual?.accounts ?? 0, start: usual && startingStages(usual.rows, prices()) } };
   };
   world.check = async reads => {
     const [estimate, workload] = await Promise.all([start().estimate, start().workload]);
@@ -132,7 +132,7 @@ test("with calls leaving all the time the answer is kept for 5 minutes, and neve
 
 test("no usual session is kept too, and a failed read is not", async t => {
   const world = open(t, []);
-  assert.deepEqual((await world.check(1)).workload, { days: 30, tool: null, start: null });
+  assert.deepEqual((await world.check(1)).workload, { days: 30, tool: null, accounts: 0, start: null });
   await world.check(1);
   const read = world.ledger.plannerCalls;
   world.ledger.insert(sessions(["a", "b", "c"], NOW));
@@ -166,4 +166,10 @@ test("a long ledger is read in parts with the same rows, also when it changes wh
   const rows = await world.ledger.plannerCalls(since);
   done = true;
   same(rows);
+});
+
+test("both cards learn how many accounts the usual session was picked from", async t => {
+  const world = open(t, [...sessions(["a", "b", "c"], NOW), ...sessions(["d", "e", "f"], NOW - DAY, { account: "work" })]);
+  const { estimate, workload } = await world.check(1);
+  assert.deepEqual([estimate.accounts, workload.accounts], [2, 2]);
 });

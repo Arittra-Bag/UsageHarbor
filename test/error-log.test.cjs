@@ -241,6 +241,23 @@ test("a repeat is skipped for its area only, and the size cap keeps one older fi
   assert.match(read("error.log"), /one more/);
 });
 
+test("the app is told once when the log comes into being, and what it does then cannot start a loop", t => {
+  let told = 0;
+  const { dir, log, read } = open(t, { onCreate: () => { told++; log.write("update", "an error of its own"); throw new Error("no window"); } });
+  log.write("prices", "fetch failed");
+  assert.deepEqual([told, lines(read("error.log")).length], [1, 2]);
+  log.write("prices", "failed again");
+  assert.equal(told, 1);
+  log.remove();
+  log.crash("uncaught error", new TypeError("x"));
+  assert.equal(told, 2);
+  // Nothing written, nothing to tell.
+  log.remove();
+  mkdirSync(join(dir, "error.log"));
+  log.write("prices", "fetch failed");
+  assert.equal(told, 2);
+});
+
 test("a line cut off by a full disk does not swallow the next one", t => {
   const { dir, log, read } = open(t);
   writeFileSync(join(dir, "error.log"), "2026-01-01 cut o");

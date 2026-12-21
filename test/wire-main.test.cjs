@@ -899,6 +899,31 @@ test("the main process wiring", async t => {
     assert.deepEqual(next, first);
   });
 
+  await t.test("the first error in the log reaches the open window, and the next ones do not refresh it", async () => {
+    const realFetch = globalThis.fetch;
+    const send = webContents.send;
+    const sent = [];
+    const waited = async () => { sent.length = 0; await new Promise(done => setTimeout(done, 1200)); return sent.length; };
+    webContents.send = name => sent.push(name);
+    try {
+      assert.equal((await call("state", 30)).errorLog, false);
+      // What earlier steps announced goes out first.
+      await waited();
+      assert.equal(await waited(), 0);
+      // A failed update check tells the window nothing by itself.
+      globalThis.fetch = async () => { throw new Error("fetch failed"); };
+      await call("check-updates-now");
+      assert.equal(await waited(), 1);
+      assert.equal((await call("state", 30)).errorLog, true);
+      globalThis.fetch = async () => { throw new Error("socket closed"); };
+      await call("check-updates-now");
+      assert.equal(await waited(), 0);
+    } finally {
+      globalThis.fetch = realFetch;
+      webContents.send = send;
+    }
+  });
+
   await t.test("usage the ledger cannot save is written to the error log", async () => {
     const db = new DatabaseSync(join(root, "v23", "usage.sqlite"));
     try {

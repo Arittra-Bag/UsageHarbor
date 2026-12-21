@@ -127,16 +127,28 @@ function starting(rows, price) {
     output: { low: Math.min(percentile(0.25), middle), middle, high: Math.max(percentile(0.9), middle) }, models, recorded, subagents, ...(price && { gap }) };
 }
 
-// The tool with the most calls that has enough sessions, with its rows and what starting makes of them, or null.
+// A folder can hold several accounts, and several folders one. Calls that name no account belong to their folder's own.
+function accountsOf(rows) {
+  const folders = new Map();
+  for (const { row } of rows) {
+    const folder = row.account ?? "";
+    const seats = folders.get(folder) ?? folders.set(folder, new Set()).get(folder);
+    if (row.seat) seats.add(row.seat);
+  }
+  return new Set([...folders].flatMap(([folder, seats]) => seats.size ? [...seats] : [`folder:${folder}`])).size;
+}
+
+// The tool with the most calls that count and enough sessions, with its rows, how many accounts they came from and what
+// starting makes of them, or null.
 function usualTool(calls, price) {
   const tools = new Map();
   for (const row of calls) {
     const t = Date.parse(row.at);
-    if (Number.isFinite(t)) (tools.get(row.source) ?? tools.set(row.source, []).get(row.source)).push({ t, row });
+    if (Number.isFinite(t) && counted({ row })) (tools.get(row.source) ?? tools.set(row.source, []).get(row.source)).push({ t, row });
   }
   for (const [tool, rows] of [...tools].sort((a, b) => b[1].length - a[1].length)) {
     const start = starting(rows, price);
-    if (start) return { tool, rows, start };
+    if (start) return { tool, rows, accounts: accountsOf(rows), start };
   }
   return null;
 }

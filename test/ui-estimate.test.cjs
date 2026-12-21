@@ -304,3 +304,14 @@ test("numbers typed back to the usual session's are the usual session's again", 
   await open();
   assert.equal(starts(), 2, "so the page reads the usual session again");
 });
+
+test("the card says when the usual session was picked across accounts", async () => {
+  const line = async accounts => {
+    const { get, open, harbor } = setup();
+    harbor.estimateStart = async () => ({ days: 30, tool: "claude-code", accounts, start: START });
+    await open();
+    return get("estimate-from").textContent;
+  };
+  assert.equal(await line(2), "Filled in from your usual Claude Code session across all your accounts in the last 30 days. Token counts are its averages per call.");
+  assert.equal(await line(1), "Filled in from your usual Claude Code session in the last 30 days. Token counts are its averages per call.");
+});

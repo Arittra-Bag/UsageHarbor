@@ -33,6 +33,7 @@ test("extra account checks require independent consent and discard revoked answe
   const homes = [{ id: "default", kind: "codex", isDefault: true, dir: join(dir, "default") },
     ...folders.map(folder => ({ id: `home-${folder.label}`, kind: "codex", isDefault: false, added: true, dir: folder.path }))];
   const pending = [];
+  const logged = [];
   const handlers = {};
   const main = readFileSync(join(__dirname, "..", "desktop", "main.cjs"), "utf8").replace(/\r\n/g, "\n");
   const runner = between(main, "function codexFolderIdentity(", "\n// A symlinked folder");
@@ -45,7 +46,7 @@ test("extra account checks require independent consent and discard revoked answe
     homeSeats: new Map([[homes[0].dir, { seat: hash("fixture-default") }]]),
     codexPath: () => "/fixture/codex", checkCodex: input => new Promise(done => pending.push({ input, done })),
     codexLatestStart: require("../desktop/codex-check-schedule.cjs").codexLatestStart, codexCheckDelay: require("../desktop/codex-check-schedule.cjs").codexCheckDelay, codexCheckInterval: require("../desktop/codex-check-schedule.cjs").codexCheckInterval,
-    powerMonitor: { isOnBatteryPower: () => false }, notify() {}, errorLog: { write() {} }, checkAlerts() {}, readAccounts() {}, handler: (name, fn) => { handlers[name] = fn; } };
+    powerMonitor: { isOnBatteryPower: () => false }, notify() {}, errorLog: { write: (...given) => logged.push(given) }, checkAlerts() {}, readAccounts() {}, handler: (name, fn) => { handlers[name] = fn; } };
   Object.assign(context, { directory: dir, readFileSync, writeFileSync, renameSync,
     DEFAULTS: { sources: {}, extraFolders: [] }, remote: {} });
   const settingsCode = between(main, "function readSettings()", "\nfunction applyLoginItem()");
@@ -134,6 +135,18 @@ test("extra account checks require independent consent and discard revoked answe
   context.extraCodexStatus.delete("id-first");
   context.runExtraCodexChecks();
   assert.equal(pending.length, 7);
+  // A Codex that stops early is logged once, by its reason alone, and an error of the app's own once with its message.
+  const broken = new Error("database is locked");
+  for (const [stopped, written] of [[async () => ({ error: "codex-error", message: "Codex's own words" }), "codex-error"], [async () => { throw broken; }, broken]]) {
+    context.checkCodex = stopped;
+    set(false, "home-first");
+    clockNow += 300000;
+    logged.length = 0;
+    set(true, "home-first");
+    await tick();
+    assert.equal(context.extraCodexStatus.get("id-first").error, "codex-error");
+    assert.deepEqual(logged, [["Codex check (added folder)", written]]);
+  }
 });
 
 test("account controls name the chosen folder and leave other folders off", async () => {
