@@ -762,4 +762,4 @@ function suggestions(opts) {
   return { summary: headroom ? headroom.lines[0] : NEEDS, tools, ...(otherTools.length ? { otherTools } : {}), until };
 }
 
-module.exports = { PLAN_DAYS, costLink, planHeadroom, autoPick, runway, modelMix, handoff, cacheWaste, suggestions };
+module.exports = { PLAN_DAYS, costLink, planHeadroom, autoPick, runway, modelMix, handoff, cacheWaste, usualSession, suggestions };

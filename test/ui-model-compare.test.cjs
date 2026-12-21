@@ -168,7 +168,7 @@ function pins(models, options = ["one", "two", "three"], providers, redraw = fal
 test("Price comparison has its own nav link below Suggestions and holds the whole card", () => {
   const html = readFileSync(join(__dirname, "../desktop/index.html"), "utf8");
   const view = name => html.slice(html.indexOf(`<section id="view-${name}"`), html.indexOf("<!--", html.indexOf(`<section id="view-${name}"`)));
-  assert.deepEqual([...html.matchAll(/data-view="(\w+)"/g)].map(match => match[1]), ["overview", "activity", "suggestions", "compare", "budgets", "settings"]);
+  assert.deepEqual([...html.matchAll(/data-view="(\w+)"/g)].map(match => match[1]), ["overview", "activity", "suggestions", "compare", "planner", "budgets", "settings"]);
   assert.match(html, /<li><a href="#compare" data-view="compare"><svg width="18" height="18" [^>]*aria-hidden="true">.*<\/svg>Price comparison<\/a><\/li>/);
   assert.match(APP, /const VIEWS = \[[^\]]*"suggestions", "compare"/);
   assert.doesNotMatch(html, /compare-settings-title|compare-model-default/);
