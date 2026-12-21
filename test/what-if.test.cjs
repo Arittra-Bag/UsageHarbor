@@ -1,0 +1,177 @@
+"use strict";
+const { test } = require("node:test");
+const assert = require("node:assert/strict");
+const { mkdtempSync, rmSync } = require("node:fs");
+const { tmpdir } = require("node:os");
+const { join } = require("node:path");
+const { openLedger } = require("../desktop/ledger.cjs");
+const { comparisonForUi } = require("../desktop/model-compare.cjs");
+const { whatIf } = require("../desktop/what-if.cjs");
+
+const NOW = Date.parse("2026-01-03T00:00:00Z");
+// USD per 1M tokens.
+const catalog = { fetchedAt: "2026-01-01", models: {
+  target: { provider: "test", mode: "chat", input: 10, output: 20, cacheRead: 1, cacheWrite: 12, cacheWrite1h: 16 },
+  tiered: { provider: "test", mode: "chat", input: 1, output: 2, cacheRead: 0.1, tiers: [{ above: 200000, input: 2, output: 4, cacheRead: 0.2 }] },
+  uncached: { provider: "test", mode: "chat", input: 10, output: 20 },
+} };
+const call = values => ({ model: "target", input: 1000000, output: 0, cached: 0, cacheWrite: 0, cacheWrite1h: 0, ...values });
+
+// Frozen rows, so writing to one throws. Each read is counted.
+function stub(rows, prices = []) {
+  const ledger = { reads: 0, prices: () => prices, comparisonRows: async () => { ledger.reads++; return Object.freeze(rows.map(Object.freeze)); } };
+  return ledger;
+}
+const run = (rows, options, prices) => whatIf(7, stub(rows, prices), catalog, { model: "target", ...options }, NOW);
+const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
+
+test("nothing changed equals the price comparison exactly, from a real ledger", async t => {
+  const folder = mkdtempSync(join(tmpdir(), "what-if-"));
+  const ledger = openLedger(join(folder, "ledger.sqlite"));
+  t.after(() => { ledger.close(); rmSync(folder, { recursive: true, force: true }); });
+  const base = { source: "claude-code", at: "2026-01-02T00:00:00.000Z", model: "target" };
+  ledger.insert([
+    { ...base, extId: "a", input: 123457, cached: 100003, cacheWrite: 7919, cacheWrite1h: 1013, output: 331 },
+    { ...base, extId: "b", input: 250007, cached: 77, cacheWrite: 0, output: 1709 },
+    { ...base, extId: "c", input: 0, output: 13 },
+    { ...base, extId: "d", input: 9001, output: 17 },
+  ]);
+  for (const model of ["target", "tiered", "uncached"]) {
+    const comparison = await comparisonForUi(7, ledger, catalog, NOW, [model]);
+    const result = await whatIf(7, ledger, catalog, { model, cacheShare: null, maxInput: null }, NOW);
+    assert.equal(result.baseline, comparison.models.find(item => item.model === model).cost);
+    assert.ok(result.baseline > 0);
+    assert.equal(result.changed, result.baseline);
+    assert.equal(result.difference, 0);
+    assert.equal(result.percent, 0);
+    assert.equal(result.calls, comparison.calls);
+  }
+});
+
+test("a higher and a lower cache share", async () => {
+  // Now: 600k at $10, 400k at $1, 100k out at $20 = 6 + 0.4 + 2 = 8.4.
+  const rows = [call({ cached: 400000, output: 100000 })];
+  // 200k at $10, 800k at $1 = 2 + 0.8 + 2 = 4.8.
+  const higher = await run(rows, { cacheShare: 0.8 });
+  near(higher.baseline, 8.4);
+  near(higher.changed, 4.8);
+  near(higher.difference, -3.6);
+  near(higher.percent, -3.6 / 8.4 * 100);
+  assert.deepEqual([higher.model, higher.calls, higher.fetchedAt, higher.noCachePrice, higher.reason], ["target", 1, "2026-01-01", false, null]);
+  // 900k at $10, 100k at $1 = 9 + 0.1 + 2 = 11.1.
+  near((await run(rows, { cacheShare: 0.1 })).changed, 11.1);
+  near((await run(rows, { cacheShare: 0 })).changed, 12);
+  near((await run(rows, { cacheShare: 1 })).changed, 3);
+});
+
+test("a higher cache share trims cache writes to fit and keeps their split", async () => {
+  const rows = [call({ cached: 200000, cacheWrite: 400000, cacheWrite1h: 100000 })];
+  // 400k plain, 200k read, 300k written at $12, 100k at $16 = 4 + 0.2 + 3.6 + 1.6.
+  // At 80%: 800k read, 150k at $12, 50k at $16 = 0.8 + 1.8 + 0.8.
+  const result = await run(rows, { cacheShare: 0.8 });
+  near(result.baseline, 9.4);
+  near(result.changed, 3.4);
+});
+
+test("an input cap scales the cache counts and can bring a call under a price tier", async () => {
+  const rows = [call({ input: 400000, cached: 200000, output: 100000 }), call({ input: 100000 })];
+  // Over 200k: 200k at $2, 200k at $0.20, 100k out at $4 = 0.84. The small call is 100k at $1 = 0.1.
+  // Capped at 200k: 100k at $1, 100k at $0.10, 100k out at $2 = 0.31. The small call is unchanged.
+  const result = await run(rows, { model: "tiered", maxInput: 200000 });
+  near(result.baseline, 0.94);
+  near(result.changed, 0.41);
+  // Writes scale too: 250k plain, 100k read, 100k at $12, 50k at $16.
+  near((await run([call({ cached: 200000, cacheWrite: 300000, cacheWrite1h: 100000 })], { maxInput: 500000 })).changed, 2.5 + 0.1 + 1.2 + 0.8);
+});
+
+test("both changes together cap the input first", async () => {
+  // Capped at 500k, then 80% of that is read: 100k at $10, 400k at $1.
+  const result = await run([call({ cached: 100000 })], { cacheShare: 0.8, maxInput: 500000 });
+  near(result.baseline, 9.1);
+  near(result.changed, 1.4);
+});
+
+test("a model with no cache price pays the input price for cached tokens and says so", async () => {
+  const rows = [call({ cached: 400000 })];
+  const result = await run(rows, { model: "uncached", cacheShare: 0.9 });
+  near(result.baseline, 10);
+  near(result.changed, 10);
+  assert.equal(result.noCachePrice, true);
+  // A typed price without a cache price replaces the listed one, and one with a cache price supplies it.
+  const typed = await run(rows, { cacheShare: 0.9 }, [{ model: "target", input: 5, output: 5, cached: null }]);
+  near(typed.changed, 5);
+  assert.equal(typed.noCachePrice, true);
+  const supplied = await run(rows, { model: "uncached", cacheShare: 0.9 }, [{ model: "uncached", input: 5, output: 5, cached: 1 }]);
+  near(supplied.changed, 0.5 + 0.9);
+  assert.equal(supplied.noCachePrice, false);
+});
+
+test("a model with no price is unavailable, never 0", async () => {
+  for (const rows of [[call()], [call({ model: "mystery" })]]) {
+    const result = await run(rows, { model: "mystery", cacheShare: 0.5 });
+    assert.deepEqual([result.baseline, result.changed, result.difference, result.percent], [null, null, null, null]);
+    assert.match(result.reason, /mystery/);
+  }
+});
+
+test("calls without full cache counts and with zero input count the same in both runs", async () => {
+  const left = [
+    call({ cached: null }), call({ cacheWrite: null }), call({ cacheWrite: 1000, cacheWrite1h: null }),
+    call({ cached: 900000, cacheWrite: 200000 }), call({ cacheWrite: 10, cacheWrite1h: 20 }), call({ cached: -1 }), call({ cached: 1.5 }),
+    call({ cacheWrite1h: -1 }), call({ input: 0, cached: 1 }), call({ input: null }), call({ output: null }), call({ granularity: "session" }),
+  ];
+  const counted = [
+    call({ cacheWrite1h: null }), call({ input: 0, output: 100000 }),
+    call({ input: 0, output: 100000, cached: null, cacheWrite: null, cacheWrite1h: null }),
+  ];
+  const seen = [];
+  for (const options of [{}, { cacheShare: 0.5 }, { maxInput: 1000 }, { cacheShare: 1, maxInput: 1 }]) {
+    const result = await run([...left, ...counted], options);
+    assert.equal(result.calls, 3);
+    near(result.baseline, 10 + 2 + 2);
+    seen.push(result.changed);
+    // The excluded rows add nothing after the change either.
+    assert.equal(result.changed, (await run(counted, options)).changed);
+  }
+  near(seen[1], 5.5 + 4);
+});
+
+test("no calls in the range gives a reason and no figure", async () => {
+  for (const rows of [[], [call({ cached: null })]]) {
+    const result = await run(rows, { cacheShare: 0.5 });
+    assert.deepEqual(result, { model: "target", calls: 0, baseline: null, changed: null, difference: null, percent: null,
+      fetchedAt: "2026-01-01", noCachePrice: false, reason: "No calls with full token counts in this range." });
+  }
+});
+
+test("calls that cost nothing have no percent", async () => {
+  const result = await run([call({ input: 0 })], { cacheShare: 0.5 });
+  assert.deepEqual([result.baseline, result.changed, result.percent], [0, 0, null]);
+});
+
+test("bad input is refused before the ledger is read", async () => {
+  const ledger = stub([call()]);
+  const refuse = (options, message, days = 7) => assert.rejects(whatIf(days, ledger, catalog, options, NOW), message);
+  for (const model of [undefined, null, "", 5]) await refuse({ model }, /Choose a model/);
+  for (const cacheShare of [-0.1, 1.1, NaN, "0.5"]) await refuse({ model: "target", cacheShare }, /cache share/);
+  for (const maxInput of [0, -1, 1.5, Infinity, "10"]) await refuse({ model: "target", maxInput }, /largest input/);
+  await refuse({ model: "target" }, /Invalid comparison range/, 8);
+  await assert.rejects(whatIf(7, ledger, catalog, undefined, NOW), /Choose a model/);
+  assert.equal(ledger.reads, 0);
+});
+
+test("the rows are read once, never changed, and a long list yields", async () => {
+  const rows = Array.from({ length: 20000 }, () => call({ cached: 400000 }));
+  const before = structuredClone(rows);
+  const ledger = stub(rows);
+  let turns = 0;
+  let done = false;
+  const tick = () => { if (!done) { turns++; setImmediate(tick); } };
+  setImmediate(tick);
+  await whatIf(7, ledger, catalog, { model: "target", cacheShare: 0.8, maxInput: 500000 }, NOW);
+  done = true;
+  assert.equal(ledger.reads, 1);
+  assert.deepEqual(rows, before);
+  // Three passes over 20,000 rows, each giving way every 4096.
+  assert.ok(turns >= 12, `${turns} turns`);
+});
