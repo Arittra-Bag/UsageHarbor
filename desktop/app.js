@@ -2301,6 +2301,7 @@ function renderGeneral(settings) {
   const login = get("open-at-login");
   // Where the system cannot open apps at login the switch reads off, as nothing will open.
   login.checked = !!settings.openAtLogin && settings.loginItemSupported !== false;
+  get("show-error-log").hidden = get("delete-error-log").hidden = !state.errorLog;
   login.disabled = settings.loginItemSupported === false;
   get("login-note").hidden = settings.loginItemSupported !== false;
   get("tray-title").checked = !!settings.trayTitle;
@@ -3262,6 +3263,10 @@ get("export-csv").addEventListener("click", event => void act(event.currentTarge
   say(file ? `Saved your usage to ${tilde(file)}.` : "");
 }));
 get("show-folder").addEventListener("click", event => void act(event.currentTarget, () => harbor.showDataFolder(), "Opened the data folder."));
+get("show-error-log").addEventListener("click", event => void act(event.currentTarget, () => harbor.showErrorLog(), "Showed the error log in its folder."));
+// Both buttons hide once the log is gone, so focus goes to the button before them.
+get("delete-error-log").addEventListener("click", event => void act(event.currentTarget, () => harbor.deleteErrorLog(), "Deleted the error log and its older copy.")
+  .then(() => refocus(null, "show-folder")));
 
 get("ob-login").addEventListener("change", event => void act(null, () => harbor.setSetting("openAtLogin", event.target.checked)));
 get("ob-tray").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked)));
