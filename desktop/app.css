@@ -463,6 +463,8 @@ pre { margin: 0; padding: 12px 84px 12px 14px; border-radius: 10px; background: 
 .plan-form select { width: 320px; max-width: 100%; }
 .plan-form input[type="number"] { width: 150px; }
 .plan-result p { overflow-wrap: anywhere; }
+/* What if: both rows of ready choices start at the same place, whatever the label before them says. */
+#what-if-form .field:has(+ .chips) { min-width: 250px; }
 
 /* Settings */
 .folders { list-style: none; margin: 8px 0 0; padding: 0; display: flex; flex-direction: column; gap: 6px; }
