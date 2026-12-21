@@ -25,10 +25,19 @@ function fillPlannerModels(picker, selected) {
   picker.value = selected ?? "";
 }
 
-// An empty field is undefined, so main can tell it from a 0 or from text that is not a number.
+// An empty field is undefined, so main can tell it from a 0 or from text that is not a number. A decimal point in a whole
+// number field is not one either, as 1.000 can mean a thousand.
 function plannerNumber(id) {
   const field = get(id);
-  return field.validity.badInput ? NaN : field.value === "" ? undefined : Number(field.value);
+  return field.validity.badInput || (field.step === "1" && field.value.includes(".")) ? NaN : field.value === "" ? undefined : Number(field.value);
+}
+
+// Marks a result as out of date after a change. A figure stays in place but says so, as taking it away would move the
+// field under the person's hands. figure finds it, and button and what name what to press and what it updates.
+function plannerOutOfDate(result, figure, button, what) {
+  if (!result.querySelector(figure)) return result.replaceChildren(el("p", "note", `Press ${button} to see the cost.`));
+  result.children[0].textContent = `Out of date. Press ${button} to update ${what}.`;
+  result.classList.add("muted");
 }
 
 // Cost estimate
@@ -37,6 +46,15 @@ let estimateEdited = false;
 // What main made of the usual session, or null.
 let estimateUsual = null;
 let estimateRuns = 0;
+// Whether something changed since the result was worked out.
+let estimateStale = false;
+
+function drawEstimate(...lines) {
+  estimateStale = false;
+  const result = get("estimate-result");
+  result.classList.remove("muted");
+  result.replaceChildren(...lines);
+}
 
 function showEstimateTokens(open) {
   const toggle = get("estimate-tokens-toggle");
@@ -48,7 +66,7 @@ function showEstimateTokens(open) {
 // What the filled in numbers do not show: main agent calls that one price does not fit, what they were recorded to cost
 // when the middle figure is not close to it, and the subagents of that session. Every call is priced at the average size,
 // so a history that grew across a price tier is one way to be far off. middle is null until there is a figure.
-function estimateScope({ model, calls: made, models, recorded: { cost: spent, other, unnamed, unpriced: missing }, subagents }, middle) {
+function estimateScope({ model, calls: made, models, recorded: { cost: spent, other, unnamed, unpriced: missing }, subagents, gap }, middle) {
   const lines = [];
   const far = middle !== null && spent !== null && !missing && Math.abs(middle - spent) > spent * 0.05;
   if (other || unnamed || missing || far) {
@@ -60,7 +78,9 @@ function estimateScope({ model, calls: made, models, recorded: { cost: spent, ot
     // Part of a cost, or a cost with no figure beside it, cannot be compared, so it is always named.
     if (spent !== null && (missing || !model)) lines.push(`${missing ? "The rest" : `All ${count(made)}`} were recorded at ${money(spent)}${model ? `, and this estimate uses ${model} for all ${count(made)}` : ""}.`);
     else if (model && (other || unnamed)) lines.push(`This estimate uses ${model} for all ${count(made)}.`);
-    if (far) lines.push(`Those calls were recorded at ${money(spent)}, which is more than 5% away from the middle figure. The workload forecast follows growing history and each model, so it can be closer.`);
+    if (far) lines.push(`Those calls were recorded at ${money(spent)}, which is more than 5% away from the middle figure.`);
+    if (far && gap.extras.length) lines.push(`They also paid for ${gap.extras.join(" and ")}, which neither this estimate nor the workload forecast counts.`);
+    if (far && gap.followed) lines.push("The workload forecast follows growing history and each model, so it can be closer.");
     if (!model) lines.push("Choose the model to price them on.");
   }
   if (subagents) {
@@ -99,7 +119,7 @@ async function openEstimate() {
     if (!start) {
       estimateRuns++;
       void checkRun(null);
-      result.replaceChildren();
+      drawEstimate();
       text("estimate-from", `These fields start empty. No tool here has 3 sessions with 3 or more calls in the last ${days} days, so there is no usual session to fill them from.`);
       return showEstimateTokens(true);
     }
@@ -113,19 +133,17 @@ plannerCards.push(openEstimate);
 
 async function runEstimate() {
   const run = ++estimateRuns;
-  const result = get("estimate-result");
   // An empty field goes as NaN, so main names it instead of reading it as 0.
   const typed = id => plannerNumber("estimate-" + id) ?? NaN;
   const request = { model: get("estimate-model").value, calls: typed("calls"), input: typed("input"), cached: typed("cached"), cacheWrite: typed("cache-write"),
     cacheWrite1h: typed("cache-write-1h"), output: { low: typed("low"), middle: typed("middle"), high: typed("high") } };
-  const edits = checkEdits;
   try {
     const found = await harbor.estimateRun(request);
     if (run !== estimateRuns) return;
     showEstimateScope(found.middle);
-    void checkRun(edits === checkEdits ? request : null);
+    void checkRun(request);
     if (found.status !== "estimated") {
-      return result.replaceChildren(el("p", null, found.reason), el("p", "note", "You can add a price in Sources and settings."));
+      return drawEstimate(el("p", null, found.reason), el("p", "note", "You can add a price in Sources and settings."));
     }
     const figures = el("div", "cards");
     for (const [name, key] of [["Low", "low"], ["Middle", "middle"], ["High", "high"]]) {
@@ -138,7 +156,7 @@ async function runEstimate() {
     notes.append(...found.assumptions.map(line => el("li", null, line)));
     // A model the list does not have takes nothing from it, and the notes say where its price is from.
     const prices = found.custom ? `Uses the price you typed for this model.${found.listed ? ` The rest comes from the ${listed}.` : ""}` : found.listed ? `API prices from the ${listed}.` : null;
-    result.replaceChildren(
+    drawEstimate(
       el("p", null, `Estimate for ${plural(found.calls, "call", "calls")} to ${found.model}, ${plural(found.inputTokens, "input token", "input tokens")} in all.`),
       figures, ...(prices ? [el("p", "note", prices)] : []), notes);
   } catch (error) {
@@ -146,7 +164,7 @@ async function runEstimate() {
     void checkRun(null);
     // The field at fault may be folded away.
     showEstimateTokens(true);
-    result.replaceChildren(el("p", null, errorText(error)));
+    drawEstimate(el("p", null, errorText(error)));
   }
 }
 
@@ -154,6 +172,11 @@ document.getElementById("estimate-form").addEventListener("input", () => {
   estimateEdited = true;
   text("estimate-from", "These are your own numbers, not your usual session's.");
   get("estimate-agents").hidden = true;
+  // A reply still on its way is about the old numbers.
+  estimateRuns++;
+  if (estimateStale) return;
+  estimateStale = true;
+  plannerOutOfDate(get("estimate-result"), ".cards", "Estimate cost", "these figures");
 });
 document.getElementById("estimate-form").addEventListener("submit", event => {
   event.preventDefault();

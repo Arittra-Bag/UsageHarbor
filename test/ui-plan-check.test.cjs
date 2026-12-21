@@ -19,6 +19,9 @@ function setup({ start = START, run = async () => FOUND, check }) {
   stub.harbor.estimateStart = async () => ({ days: 30, tool: start && "claude-code", start: start && { ...start, models: [start.model], recorded: { cost: 2, other: 0, unnamed: 0, unpriced: 0 }, subagents: null } });
   stub.harbor.estimateRun = request => run(request);
   stub.harbor.runCheck = (request, target) => { sent.push([JSON.parse(JSON.stringify(request)), target]); return check(request, target); };
+  // refresh is what a change in main starts. render has little to draw here, and the check does not wait for it.
+  let changed;
+  stub.harbor.onChange = fn => { changed = fn; };
   vm.runInNewContext(APP + "\n;globalThis.app.route = route;", stub.window, { filename: "app.js" });
   stub.window.app.state = { accounts: [], settings: { compareModelOptions: ["claude-x"], compareModelProviders: {} } };
   const open = async () => { stub.window.location.hash = "#planner"; stub.window.app.route(false); await settle(); };
@@ -26,7 +29,8 @@ function setup({ start = START, run = async () => FOUND, check }) {
   const pick = async id => { stub.get("check-target").value = id; stub.get("check-target").listeners.change[0](); await settle(); };
   const edit = () => { for (const listener of stub.get("estimate-form").listeners.input) listener(); };
   const lines = () => stub.get("check-result").children.map(line => line.textContent);
-  return { ...stub, sent, open, submit, pick, edit, lines };
+  const change = async () => { stub.harbor.state = async () => stub.window.app.state; await changed(); await settle(); };
+  return { ...stub, sent, open, submit, pick, edit, change, lines };
 }
 const fits = async () => ({ targets: [RELAY], target: RELAY, answer: "fits", reasons: ["Within it."] });
 
@@ -189,4 +193,46 @@ test("the check and the estimate card agree on whether the numbers are still the
   await submit();
   assert.equal(get("estimate-from").textContent, "These are your own numbers, not your usual session's.");
   assert.deepEqual(edited, [false, true]);
+});
+
+test("new data checks the same run again, only while the page and an answer show", async () => {
+  let reply = fits;
+  let estimates = 0;
+  const { get, window, open, edit, change, sent, lines } = setup({ check: (...args) => reply(...args), run: async () => { estimates++; return FOUND; } });
+  await change();
+  assert.equal(sent.length, 0, "nothing is checked before the page opens");
+  await open();
+  const before = [...get("check-result").children];
+  const options = [...get("check-target").children];
+  await change();
+  assert.deepEqual([sent.length, estimates], [2, 1], "the check runs again and the estimate does not");
+  before.forEach((line, i) => assert.equal(get("check-result").children[i], line, "an unchanged answer is not drawn again"));
+  options.forEach((option, i) => assert.equal(get("check-target").children[i], option, "nor is the list"));
+  reply = async () => ({ targets: [RELAY], target: RELAY, answer: "may not fit", reasons: ["More than it."] });
+  await change();
+  assert.deepEqual(lines(), ["May not fit", "script through the relay.", "More than it."]);
+  assert.equal(get("check-result").children[1], before[1], "a line that stayed the same is left alone");
+  window.location.hash = "#overview";
+  window.app.route(false);
+  await change();
+  assert.equal(sent.length, 3);
+  await open();
+  edit();
+  const checks = sent.length;
+  await change();
+  assert.equal(sent.length, checks, "an edited form has no answer to check again");
+});
+
+test("a second look that ends after an edit or a new pick is dropped", async () => {
+  const waiting = [];
+  let slow = false;
+  const { open, edit, change, lines } = setup({ check: () => slow ? new Promise(done => waiting.push(done)) : fits() });
+  await open();
+  slow = true;
+  await change();
+  assert.equal(lines()[0], "Fits", "the answer stays while the second look runs");
+  edit();
+  waiting[0](await fits());
+  await settle();
+  assert.deepEqual(lines(), ["Estimate the cost above to check this run."]);
 });

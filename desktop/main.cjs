@@ -1707,9 +1707,10 @@ async function initialize() {
   });
   handler("model-comparison", days => require("./model-compare.cjs").comparisonForUi(days, ledger, catalog, Date.now(),
     validCompareModels(settings.compareModels) ? settings.compareModels : []));
-  // The Resource Planner's cards ask when the page opens or a button is pressed, never on the refresh path.
+  // The Resource Planner's cards ask when the page opens or a button is pressed, never on the refresh path. Only run-check
+  // is asked again there, while its answer shows, as spend and limits change under it.
   const plannerPrices = () => ({ price: pricing.createPricer({ catalog, overrides: ledger.prices() }), catalog });
-  const plannerUsual = () => usualTool(ledger.plannerRows(new Date(Date.now() - PLAN_DAYS * 86400000).toISOString(), true).calls);
+  const plannerUsual = () => usualTool(ledger.plannerRows(new Date(Date.now() - PLAN_DAYS * 86400000).toISOString(), true).calls, plannerPrices().price);
   // The usual session as the window has it. New calls can change it while the page stays open.
   let givenStart = null;
   handler("estimate-start", () => {
