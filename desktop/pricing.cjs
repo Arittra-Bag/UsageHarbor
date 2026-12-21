@@ -149,7 +149,7 @@ function createPricer({ catalog = loadCatalog(), overrides = [] } = {}) {
     const { tiers, ...rest } = base || {};
     return { ...rest, input: override.input, output: override.output, cacheRead: Number.isFinite(override.cached) ? override.cached : undefined };
   }
-  return function price(row) {
+  function price(row) {
     const known = Number.isFinite(row.knownCost) ? row.knownCost : null;
     const entry = entryFor(row.model);
     // Providers name their no-cost variants explicitly (openrouter/free, deepseek-v4-flash-free, ...:free).
@@ -159,7 +159,10 @@ function createPricer({ catalog = loadCatalog(), overrides = [] } = {}) {
     }
     const result = costOf(entry, row);
     return known === null ? result : { cost: known, saved: result.saved };
-  };
+  }
+  // Whether a price the owner typed sets this model's cost.
+  price.custom = model => Boolean(lookup(custom, model, {}));
+  return price;
 }
 
 async function readCapped(response) {

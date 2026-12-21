@@ -36,6 +36,8 @@ contextBridge.exposeInMainWorld("harbor", {
   copySession: input => ipcRenderer.invoke("harbor:copy-session", input),
   projectPlan: project => ipcRenderer.invoke("harbor:project-plan", project),
   modelComparison: days => ipcRenderer.invoke("harbor:model-comparison", days),
+  estimateStart: () => ipcRenderer.invoke("harbor:estimate-start"),
+  estimateRun: request => ipcRenderer.invoke("harbor:estimate-run", request),
   suggestions: () => ipcRenderer.invoke("harbor:suggestions"),
   openSource: url => ipcRenderer.invoke("harbor:open-source", url),
   checkUpdatesNow: () => ipcRenderer.invoke("harbor:check-updates-now"),

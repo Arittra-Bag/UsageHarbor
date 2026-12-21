@@ -806,6 +806,26 @@ test("the main process wiring", async t => {
     const bad = { sender: {}, senderFrame: { url: page, parent: null } };
     await assert.rejects(handlers.get("harbor:model-comparison")(bad, 7), /Invalid desktop caller/);
   });
+
+  await t.test("the cost estimate starts from the ledger's usual session and prices it with typed prices", async () => {
+    const db = new DatabaseSync(join(root, "v23", "usage.sqlite"));
+    try {
+      const insert = db.prepare(`INSERT INTO calls (source, ext_id, at, model, endpoint, status, input, output, cached, cache_write, cache_write_1h, session, cost)
+        VALUES ('codex', ?, ?, 'estimate-fixture', 'codex', 200, 1000, 100, 0, 0, 0, ?, 1)`);
+      for (let i = 0; i < 300; i++) insert.run(`estimate-${i}`, new Date(Date.now() - 3600000 + i * 1000).toISOString(), `estimate-session-${i % 3}`);
+    } finally {
+      db.close();
+    }
+    const { days, tool, start } = await call("estimate-start");
+    assert.deepEqual([days, tool, start.model, start.calls, start.input], [30, "codex", "estimate-fixture", 100, 1000]);
+    assert.equal((await call("estimate-run", start)).status, "unavailable");
+    await call("save-price", "estimate-fixture", 1, null, 10);
+    const found = await call("estimate-run", start);
+    assert.deepEqual([found.status, found.custom], ["estimated", true]);
+    assert.ok(Math.abs(found.middle - 0.2) < 1e-9);
+    await call("save-price", "estimate-fixture", null, null, null);
+    await assert.rejects(call("estimate-run", { ...start, calls: 0 }), /number of calls/);
+  });
 });
 
 // main.cjs again, with the real remote.cjs except ssh: each sync waits until the test ends it, and so does each read.
