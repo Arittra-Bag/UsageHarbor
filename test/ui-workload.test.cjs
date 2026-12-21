@@ -266,6 +266,20 @@ test("a stage named after its model follows a new choice, and a name the person 
     field(at, "model").listeners.change[0]();
   }
   assert.deepEqual([field(0, "name").value, field(1, "name").value], ["Main agent, gpt-x", "My helpers"]);
+  // Through no model and back.
+  for (const [model, name] of [["", "Main agent, model unknown"], ["claude-x", "Main agent, claude-x"]]) {
+    field(0, "model").value = model;
+    field(0, "model").listeners.change[0]();
+    assert.equal(field(0, "name").value, name);
+  }
+});
+
+test("a stage that starts without a model is named after the one chosen", async () => {
+  const { open, field } = setup({ stages: [MAIN, { ...SUB, name: "Subagents, model unknown", model: "" }] });
+  await open();
+  field(1, "model").value = "gpt-x";
+  field(1, "model").listeners.change[0]();
+  assert.equal(field(1, "name").value, "Subagents, gpt-x");
 });
 
 test("losing the usual session, or an error, takes the old figure away", async () => {
@@ -285,6 +299,23 @@ test("adding a stage works when the usual session never loaded", async () => {
   await open();
   await fire("workload-add", "click");
   assert.deepEqual([boxes().length, field(0, "name").value, field(0, "repeats").value], [1, "Stage 1", "1"]);
+});
+
+test("a stage added before the usual session is read keeps the card, whether the reading works or not", async () => {
+  for (const fail of [false, true]) {
+    const { get, harbor, open, fire, boxes, field, submit, lines } = setup();
+    let reply;
+    harbor.workloadStart = () => new Promise((done, failed) => { reply = () => fail ? failed(new Error("The ledger is busy.")) : done({ days: 30, tool: "claude-code", start: { stages: [MAIN], left: null, extras: [], session: null } }); });
+    await open();
+    await fire("workload-add", "click");
+    const own = "These are your own numbers, not your usual session's.";
+    assert.equal(get("workload-from").textContent, own);
+    await submit();
+    reply();
+    await settle();
+    assert.equal(get("workload-from").textContent, own);
+    assert.deepEqual([boxes().length, field(0, "name").value, lines()[0]], [1, "Stage 1", "A run like this costs about"]);
+  }
 });
 
 test("stages that cost the same are said to, and free ones are not", async () => {

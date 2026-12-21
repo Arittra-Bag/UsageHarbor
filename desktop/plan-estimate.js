@@ -34,6 +34,8 @@ function plannerNumber(id) {
 // Cost estimate
 
 let estimateEdited = false;
+// What main made of the usual session, or null.
+let estimateUsual = null;
 let estimateRuns = 0;
 
 function showEstimateTokens(open) {
@@ -43,17 +45,22 @@ function showEstimateTokens(open) {
   get("estimate-tokens").hidden = !open;
 }
 
-// What the filled in numbers do not show: main agent calls that one price does not fit, with what they were recorded to
-// cost, and the subagents of that session.
-function estimateScope({ model, calls: made, models, recorded: { cost: spent, other, unnamed, unpriced: missing }, subagents }) {
+// What the filled in numbers do not show: main agent calls that one price does not fit, what they were recorded to cost
+// when the middle figure is not close to it, and the subagents of that session. Every call is priced at the average size,
+// so a history that grew across a price tier is one way to be far off. middle is null until there is a figure.
+function estimateScope({ model, calls: made, models, recorded: { cost: spent, other, unnamed, unpriced: missing }, subagents }, middle) {
   const lines = [];
-  if (other || unnamed || missing) {
+  const far = middle !== null && spent !== null && !missing && Math.abs(middle - spent) > spent * 0.05;
+  if (other || unnamed || missing || far) {
     const others = models.slice(1);
     lines.push(`The main agent made ${plural(made, "call", "calls")} in that session.`);
     if (other) lines.push(`${count(other)} ran on ${others.length > 1 ? `${others.slice(0, -1).join(", ")} and ` : ""}${others.at(-1)}.`);
     if (unnamed) lines.push(`${plural(unnamed, "names", "name")} no model.`);
     if (missing) lines.push(`${plural(missing, "has", "have")} no known price.`);
-    if (spent !== null) lines.push(`${missing ? "The rest" : `All ${count(made)}`} were recorded at ${money(spent)}${model ? `, and this estimate uses ${model} for all ${count(made)}` : ""}.`);
+    // Part of a cost, or a cost with no figure beside it, cannot be compared, so it is always named.
+    if (spent !== null && (missing || !model)) lines.push(`${missing ? "The rest" : `All ${count(made)}`} were recorded at ${money(spent)}${model ? `, and this estimate uses ${model} for all ${count(made)}` : ""}.`);
+    else if (model && (other || unnamed)) lines.push(`This estimate uses ${model} for all ${count(made)}.`);
+    if (far) lines.push(`Those calls were recorded at ${money(spent)}, which is more than 5% away from the middle figure. The workload forecast follows growing history and each model, so it can be closer.`);
     if (!model) lines.push("Choose the model to price them on.");
   }
   if (subagents) {
@@ -62,6 +69,12 @@ function estimateScope({ model, calls: made, models, recorded: { cost: spent, ot
       : `which added ${money(cost)}${unpriced ? ` without the ${count(unpriced)} that ${unpriced === 1 ? "has" : "have"} no price` : ""}`}. The workload forecast includes them.`);
   }
   return lines.join(" ");
+}
+
+function showEstimateScope(middle) {
+  const scope = estimateUsual && !estimateEdited ? estimateScope(estimateUsual, middle) : "";
+  text("estimate-agents", scope);
+  get("estimate-agents").hidden = !scope;
 }
 
 // Fills the card from the usual session each time the page opens, until the person changes a field. The model list
@@ -79,9 +92,8 @@ async function openEstimate() {
     const { days, tool, start } = await harbor.estimateStart();
     if (estimateEdited) return;
     fillPlannerModels(picker, start?.model);
-    const scope = start ? estimateScope(start) : "";
-    text("estimate-agents", scope);
-    get("estimate-agents").hidden = !scope;
+    estimateUsual = start;
+    showEstimateScope(null);
     for (const [id, value] of [["calls", start?.calls], ["input", start?.input], ["cached", start?.cached], ["cache-write", start?.cacheWrite], ["cache-write-1h", start?.cacheWrite1h],
       ["low", start?.output.low], ["middle", start?.output.middle], ["high", start?.output.high]]) get("estimate-" + id).value = String(value ?? "");
     if (!start) {
@@ -108,6 +120,7 @@ async function runEstimate() {
   try {
     const found = await harbor.estimateRun(request);
     if (run !== estimateRuns) return;
+    showEstimateScope(found.middle);
     if (found.status !== "estimated") {
       return result.replaceChildren(el("p", null, found.reason), el("p", "note", "You can add a price in Sources and settings."));
     }

@@ -82,10 +82,12 @@ function workloadStage(values) {
   modelField.append(select);
   fillPlannerModels(model, values.model);
   // A name that ends in the model keeps up with a new choice, so the table never names a model that is not used.
-  let named = values.model;
+  // Main names a stage without one "model unknown".
+  let named = values.model || "model unknown";
   model.addEventListener("change", () => {
-    if (named && name.value.endsWith(`, ${named}`)) name.value = name.value.slice(0, -named.length) + model.value;
-    named = model.value;
+    const next = model.value || "model unknown";
+    if (name.value.endsWith(`, ${named}`)) name.value = name.value.slice(0, -named.length) + next;
+    named = next;
   });
   const first = el("div", "row-form");
   first.append(field("Name", name, "name"), modelField);
@@ -154,6 +156,8 @@ async function openWorkload() {
     drawWorkload();
     showWorkloadDetails(true);
   } catch (error) {
+    // The person's own stages do not need the usual session.
+    if (workloadEdited) return;
     workloadRuns++;
     drawWorkload();
     text("workload-from", errorText(error));
@@ -248,8 +252,9 @@ document.getElementById("workload-retry").addEventListener("change", () => {
   if (guess) [get("workload-chance").value, get("workload-limit").value] = guess.map(String);
 });
 document.getElementById("workload-add").addEventListener("click", () => {
-  // A copy of the last stage, so a new one needs no typing to give an answer. There is none when the usual session failed to load.
+  // A copy of the last stage, so a new one needs no typing to give an answer. There is none until the usual session is read.
   const last = workloadStages.at(-1);
+  if (!last) text("workload-from", "These are your own numbers, not your usual session's.");
   const stage = workloadStage({ ...(last ? readWorkloadStage(last) : { repeats: 1 }), name: `Stage ${workloadStages.length + 1}` });
   workloadStages.push(stage);
   workloadEdited = true;
