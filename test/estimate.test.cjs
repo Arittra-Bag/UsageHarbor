@@ -7,6 +7,10 @@ const { callCost, checkCounts, estimate, starting, typedPrice, usualTool } = req
 
 const catalog = { fetchedAt: "2026-12-02", models: {
   plain: { provider: "openai", mode: "chat", input: 3, output: 15 },
+  readonly: { provider: "openai", mode: "chat", input: 3, output: 15, cacheRead: 0.3 },
+  short: { provider: "anthropic", mode: "chat", input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75 },
+  opus: { provider: "anthropic", mode: "chat", input: 5, output: 25, cacheRead: 0.5, cacheWrite: 6.25, cacheWrite1h: 10 },
+  haiku: { provider: "anthropic", mode: "chat", input: 1, output: 5, cacheRead: 0.1, cacheWrite: 1.25, cacheWrite1h: 2 },
   cache: { provider: "anthropic", mode: "chat", input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWrite1h: 6 },
   tiered: { provider: "anthropic", mode: "chat", input: 3, output: 15, tiers: [{ above: 200000, input: 6, output: 22.5 }] },
 } };
@@ -22,7 +26,7 @@ test("4,000 input and 1,000 output tokens at $3 and $15 per million cost $0.027"
   near(found.middle, 0.27);
   near(found.high, 0.42);
   const { low, middle, high, assumptions, ...rest } = found;
-  assert.deepEqual(rest, { status: "estimated", model: "plain", calls: 10, inputTokens: 40000, source: "LiteLLM", fetchedAt: "2026-12-02", custom: false, reason: null });
+  assert.deepEqual(rest, { status: "estimated", model: "plain", calls: 10, inputTokens: 40000, source: "LiteLLM", fetchedAt: "2026-12-02", custom: false, listed: true, reason: null });
   assert.match(assumptions.join("\n"), /4,000 input tokens.*\n.*0, 1,000 and 2,000 output tokens per call/);
 });
 
@@ -52,7 +56,23 @@ test("cache reads, 5 minute writes and 1 hour writes each pay their own price", 
   // A model with no cache prices charges the input price for them, and the result says so.
   const plain = estimate({ ...call, model: "plain", calls: 1, output: flat(0) }, prices());
   near(plain.middle, 0.3);
-  assert.match(plain.assumptions.join(), /No lower price for cached tokens.*No price for 1 hour cache writes/);
+  assert.match(plain.assumptions.join(), /No lower price for cached tokens.*No cache write price is known, so tokens written to the cache pay the normal input price/);
+});
+
+test("the note on cache writes names the price they really pay", () => {
+  const note = (model, cacheWrite1h, typed) => {
+    const found = estimate({ model, calls: 1, input: 100000, cacheWrite: 100000, cacheWrite1h, output: flat(0) }, prices(typed));
+    return [Number(found.middle.toFixed(6)), found.assumptions.slice(2, -1)];
+  };
+  const normal = ["No cache write price is known, so tokens written to the cache pay the normal input price."];
+  assert.deepEqual(note("readonly", 100000), [0.3, normal]);
+  assert.deepEqual(note("readonly", 0), [0.3, normal]);
+  assert.deepEqual(note("short", 100000), [0.375, ["No price for 1 hour cache writes is known, so they pay the standard write price."]]);
+  assert.deepEqual(note("short", 0), [0.375, []]);
+  assert.deepEqual(note("cache", 100000), [0.6, []]);
+  // A typed price keeps the list's write prices. With none in the list, writes pay the typed input price.
+  assert.deepEqual(note("cache", 100000, [{ model: "cache", input: 1, output: 1 }]), [0.6, []]);
+  assert.deepEqual(note("mine", 0, [{ model: "mine", input: 1, output: 1 }]), [0.1, normal]);
 });
 
 test("a model with no known price is unavailable, never 0", () => {
@@ -87,7 +107,9 @@ test("bad counts are refused in words fit for the window", () => {
   for (const [change, message] of [[{ calls: 0 }, /number of calls/], [{ calls: 1.5 }, /number of calls/], [{ calls: NaN }, /number of calls/],
     [{ input: undefined }, /input tokens as a whole number/], [{ input: -1 }, /input tokens/], [{ cached: 51 }, /cannot add up to more/],
     [{ cacheWrite1h: 51 }, /1 hour cannot be more/], [{ cached: "50" }, /read from the cache as/], [{ output: { low: 2, middle: 1, high: 3 } }, /low to middle to high/],
-    [{ output: { low: 1, middle: 3, high: 2 } }, /low to middle to high/], [{ output: { low: 1, middle: NaN, high: 2 } }, /output tokens as/], [{ model: "" }, /Choose a model/],
+    [{ output: { low: 1, middle: 3, high: 2 } }, /low to middle to high/], [{ output: { low: 1, middle: NaN, high: 2 } }, /middle output tokens as/], [{ output: { middle: 1, high: 1 } }, /low output tokens as a whole number/],
+    [{ output: { low: 1, high: 1 } }, /middle output tokens as/], [{ output: { low: 1, middle: 1 } }, /high output tokens as/], [{ output: undefined }, /low output tokens as/],
+    [{ calls: undefined }, /number of calls as/], [{ model: "" }, /Choose a model/],
     [{ calls: Number.MAX_SAFE_INTEGER }, /too large/]]) assert.throws(() => estimate({ ...good, ...change }, prices()), message);
   assert.throws(() => callCost({ model: "mystery", input: -1 }, prices().price), /input tokens/);
   assert.doesNotThrow(() => checkCounts({ input: 0 }));
@@ -102,7 +124,8 @@ const timed = calls => calls.map(row => ({ t: Date.parse(row.at), row }));
 test("starting takes the usual session's averages and the spread of output across sessions", () => {
   const calls = [...session("a", 3, { output: 10, cost: 1 }), ...session("b", 4, { output: 200, cost: 2, input: 5000, cached: 3000, cacheWrite: 1000, cacheWrite1h: 600 }),
     ...session("c", 5, { output: 700, cost: 3 }), ...session("short", 2, { output: 9000 })];
-  assert.deepEqual(starting(timed(calls)), { model: "cache", calls: 4, input: 5000, cached: 3000, cacheWrite: 1000, cacheWrite1h: 600, output: { low: 10, middle: 200, high: 700 } });
+  assert.deepEqual(starting(timed(calls)), { model: "cache", calls: 4, input: 5000, cached: 3000, cacheWrite: 1000, cacheWrite1h: 600, output: { low: 10, middle: 200, high: 700 },
+    models: ["cache"], subagents: null });
   // The usual session can itself be the shortest or longest on output, and the range then ends at it.
   const long = calls.map(row => row.session === "b" ? { ...row, output: 800 } : row);
   assert.deepEqual(starting(timed(long)).output, { low: 10, middle: 800, high: 800 });
@@ -141,6 +164,39 @@ test("an estimate from the usual session comes to what that session was recorded
   // Each average is off by at most half a token per call, and no token here costs more than $15 per million.
   assert.ok(Math.abs(found.middle - recorded) <= start.calls * 5 * 0.5 * 15 / 1e6, `${found.middle} against ${recorded}`);
   assert.ok(recorded > 0.1);
+});
+
+test("cheap subagents never outvote the main agent, and what they added is stated", () => {
+  // Main: 5,000 plain, 90,000 read and 5,000 written for 1 hour, $0.1575 a call. Subagent: 2,000 plain, 15,000 read and
+  // 3,000 written, $0.00875 a call. Ten and fifteen of them come to $1.575 and $0.13125, $1.70625 in all.
+  const { price } = prices();
+  const priced = rows => rows.map(row => ({ ...row, cost: price(row).cost }));
+  const calls = ["a", "b", "c"].flatMap(id => priced([
+    ...session(id, 10, { agent: "main", model: "opus", input: 100000, cached: 90000, cacheWrite: 5000, cacheWrite1h: 5000, output: 1500 }),
+    ...session(id, 15, { agent: "subagent", model: "haiku", input: 20000, cached: 15000, cacheWrite: 3000, output: 300 })]));
+  const recorded = usualSession(timed(calls)).rows.reduce((total, row) => total + row.cost, 0);
+  near(recorded, 1.70625);
+  const { subagents, ...start } = starting(timed(calls));
+  assert.deepEqual(start, { model: "opus", calls: 10, input: 100000, cached: 90000, cacheWrite: 5000, cacheWrite1h: 5000, output: flat(1500), models: ["opus"] });
+  assert.deepEqual([subagents.calls, subagents.unpriced], [15, 0]);
+  near(subagents.cost, 0.13125);
+  near(estimate(start, prices()).middle + subagents.cost, recorded);
+});
+
+test("a main agent on several models starts from the one that cost the most and names them all", () => {
+  const rows = id => [...session(id, 4, { agent: "main", model: "haiku", cost: 0.1 }), ...session(id, 2, { agent: "main", model: "opus", cost: 5 }),
+    ...session(id, 1, { agent: "subagent", model: "mystery", cost: null })];
+  const start = starting(timed([...rows("a"), ...rows("b"), ...rows("c")]));
+  assert.deepEqual([start.model, start.models, start.calls], ["opus", ["opus", "haiku"], 6]);
+  // A subagent call with no price is counted as such, never as $0.
+  assert.deepEqual(start.subagents, { calls: 1, cost: null, unpriced: 1 });
+});
+
+test("a session with no main agent call is never the start, and few main calls leave the range at the middle", () => {
+  const only = ["a", "b", "c"].flatMap(id => session(id, 4, { agent: "subagent" }));
+  assert.equal(starting(timed(only)), null);
+  const thin = ["a", "b", "c"].flatMap(id => [...session(id, 1, { agent: "main", output: 50 }), ...session(id, 3, { agent: "subagent" })]);
+  assert.deepEqual(starting(timed(thin)).output, flat(50));
 });
 
 test("usualTool picks the most used tool that has enough sessions", () => {

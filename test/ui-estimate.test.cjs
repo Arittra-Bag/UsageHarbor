@@ -6,9 +6,9 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { page, APP } = require("./page.cjs");
 
-const START = { model: "claude-x", calls: 12, input: 5000, cached: 3000, cacheWrite: 1000, cacheWrite1h: 600, output: { low: 10, middle: 200, high: 700 } };
+const START = { model: "claude-x", calls: 12, input: 5000, cached: 3000, cacheWrite: 1000, cacheWrite1h: 600, output: { low: 10, middle: 200, high: 700 }, models: ["claude-x"], subagents: null };
 const FOUND = { status: "estimated", model: "claude-x", calls: 12, inputTokens: 60000, low: 0.5, middle: 1.25, high: 3, source: "LiteLLM", fetchedAt: "2026-12-02",
-  custom: false, assumptions: ["First.", "Second."], reason: null };
+  custom: false, listed: true, assumptions: ["First.", "Second."], reason: null };
 const FIELDS = ["calls", "input", "cached", "cache-write", "cache-write-1h", "low", "middle", "high"];
 const settle = () => new Promise(resolve => setImmediate(resolve));
 
@@ -57,7 +57,9 @@ test("the card opens filled in from the usual session, with three figures, the p
   assert.equal(get("estimate-model").value, "claude-x");
   assert.deepEqual(get("estimate-model").children.slice(1).map(group => [group.label, group.children.map(option => option.value)]),
     [["Your own prices", ["mine"]], ["Anthropic", ["claude-x"]], ["OpenAI", ["gpt-x"]]]);
-  assert.deepEqual(sent, [START]);
+  const { models, subagents, ...request } = START;
+  assert.deepEqual(sent, [request]);
+  assert.equal(get("estimate-agents").hidden, true);
   assert.equal(get("estimate-tokens").hidden, true, "the token counts stay folded");
   const [title, figures, price, notes] = get("estimate-result").children;
   assert.equal(title.textContent, "Estimate for 12 calls to claude-x, 60,000 input tokens in all.");
@@ -87,7 +89,72 @@ test("a model with no price says so and shows no figure", async () => {
 test("a typed price is named as the owner's own", async () => {
   const { get, open } = setup({ run: async () => ({ ...FOUND, custom: true }) });
   await open();
-  assert.match(get("estimate-result").children[2].textContent, /^Uses the price you typed for this model\./);
+  assert.match(get("estimate-result").children[2].textContent, /^Uses the price you typed for this model\. The rest comes from the LiteLLM price list of /);
+  // The list does not have this model, so nothing comes from it.
+  const own = setup({ run: async () => ({ ...FOUND, custom: true, listed: false }) });
+  await own.open();
+  assert.equal(own.get("estimate-result").children[2].textContent, "Uses the price you typed for this model.");
+  const retired = setup({ run: async () => ({ ...FOUND, listed: false }) });
+  await retired.open();
+  assert.doesNotMatch(retired.get("estimate-result").children.map(line => line.textContent).join(), /LiteLLM/);
+});
+
+test("the card says it covers the main agent, what subagents added and which models it mixed", async () => {
+  const line = async over => {
+    const { get, open } = setup({ start: { ...START, ...over } });
+    await open();
+    return get("estimate-agents").hidden ? null : get("estimate-agents").textContent;
+  };
+  assert.equal(await line({ subagents: { calls: 15, cost: 0.13125, unpriced: 0 } }),
+    "This covers the main agent only. Its subagents made 15 calls in that session, which added $0.13. The workload forecast includes them.");
+  assert.equal(await line({ subagents: { calls: 1, cost: null, unpriced: 1 } }),
+    "This covers the main agent only. Its subagents made 1 call in that session, with no known price. The workload forecast includes them.");
+  assert.equal(await line({ subagents: { calls: 3, cost: 1, unpriced: 1 } }),
+    "This covers the main agent only. Its subagents made 3 calls in that session, which added $1.00 without the 1 that has no price. The workload forecast includes them.");
+  assert.equal(await line({ models: ["claude-x", "gpt-x"] }), "The main agent used claude-x and gpt-x in that session. All its calls are priced on claude-x here.");
+});
+
+test("typing before main answers still fills the model list and is kept", async () => {
+  const stub = setup();
+  let answer;
+  stub.harbor.estimateStart = () => new Promise(done => { answer = done; });
+  await stub.open();
+  assert.equal(stub.get("estimate-model").children.length, 4, "the list is there while main works");
+  stub.get("estimate-calls").value = "7";
+  stub.get("estimate-form").listeners.input[0]();
+  answer({ days: 30, tool: "claude-code", start: START });
+  await settle();
+  assert.equal(stub.get("estimate-calls").value, "7");
+  assert.equal(stub.get("estimate-input").value, "");
+  assert.equal(stub.get("estimate-model").children.length, 4);
+  assert.equal(stub.get("estimate-from").textContent, "These are your own numbers, not your usual session's.");
+  assert.equal(stub.sent.length, 0);
+});
+
+test("opening the page again after an edit refills the list, keeps the choice and reruns the old result", async () => {
+  let priced = false;
+  const stub = setup({ run: async () => priced ? FOUND : { ...FOUND, status: "unavailable", low: null, middle: null, high: null, reason: "No price for this model." } });
+  await stub.open();
+  stub.get("estimate-model").value = "mystery";
+  stub.get("estimate-form").listeners.input[0]();
+  await stub.submit();
+  assert.equal(stub.get("estimate-result").children[0].textContent, "No price for this model.");
+  priced = true;
+  stub.window.app.state = { settings: { compareModelOptions: ["mystery", "claude-x"], compareModelProviders: { "claude-x": "anthropic" } } };
+  await stub.open();
+  assert.equal(stub.get("estimate-model").value, "mystery");
+  assert.deepEqual(stub.get("estimate-model").children.slice(1).flatMap(group => group.children).map(option => option.value), ["mystery", "claude-x"]);
+  assert.match(stub.get("estimate-result").children[0].textContent, /^Estimate for/);
+  assert.equal(stub.starts(), 1, "an edited card does not read the usual session again");
+});
+
+test("a card that loses its usual session empties its fields and its result", async () => {
+  const stub = setup();
+  await stub.open();
+  stub.harbor.estimateStart = async () => ({ days: 30, tool: null, start: null });
+  await stub.open();
+  assert.equal(stub.get("estimate-calls").value, "");
+  assert.equal(stub.get("estimate-result").children.length, 0);
 });
 
 test("edited fields are sent as typed, survive opening the page again, and an error opens the token counts", async () => {
@@ -99,7 +166,7 @@ test("edited fields are sent as typed, survive opening the page again, and an er
   get("estimate-form").listeners.input[0]();
   await submit();
   assert.equal(sent[1].calls, 3);
-  assert.equal("cached" in sent[1], false, "an empty field is left out");
+  assert.equal(sent[1].cached, null, "an empty field is not a number, which main refuses by name");
   await open();
   assert.equal(get("estimate-calls").value, "3");
   fail = true;
