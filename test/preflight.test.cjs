@@ -107,25 +107,53 @@ test("only relay calls that may have cost money count as missing their token cou
   const ledger = openTest(t);
   ledger.setCap("app", 10);
   const missing = () => ledger.relayApps(NOW)[0].uncounted;
-  ledger.insert([call({ status: 429 }), call({ status: 400 }), call({ status: 502 }), call({ endpoint: "/v1/models" }), call({ endpoint: "/anthropic/v1/models/x" }),
+  ledger.insert([call({ status: 429 }), call({ status: 400 }), call({ status: 500 }), call({ endpoint: "/v1/models" }), call({ endpoint: "/anthropic/v1/models/x" }),
     call({ endpoint: "/anthropic/v1/messages/count_tokens" }), call({ at: "2026-12-20T11:00:00.000Z" }), call({ client: "other" }), call({ input: 5, output: 1 })]);
   assert.equal(missing(), 0);
-  ledger.insert([call(), call({ status: 499 }), call({ status: 504 }), call({ endpoint: "/v1/images/generations" })]);
-  assert.equal(missing(), 4);
+  ledger.insert([call(), call({ status: 499 }), call({ status: 502 }), call({ status: 504 }), call({ endpoint: "/v1/images/generations" })]);
+  assert.equal(missing(), 5);
   assert.equal(ledger.budget("app", NOW).unpriced, 1, "budget still counts only calls with token counts");
 });
 
 test("a single target is picked, several wait for a pick, and none leaves nothing to check", t => {
   const ledger = openTest(t);
-  assert.deepEqual(runCheck(estimate(1), null, ledger, NOW), { targets: [], target: null });
+  assert.deepEqual(runCheck(estimate(1), null, ledger, { now: NOW }), { targets: [], target: null, gone: false });
   ledger.setCap("app", 10);
-  const one = runCheck(estimate(1), null, ledger, NOW);
+  const one = runCheck(estimate(1), null, ledger, { now: NOW });
   assert.deepEqual([one.target.client, one.answer], ["app", "fits"]);
   ledger.insert([call({ client: "free", status: 429 })]);
-  const two = runCheck(estimate(1), null, ledger, NOW);
+  const two = runCheck(estimate(1), null, ledger, { now: NOW });
   assert.deepEqual([two.targets.length, two.target, two.answer], [2, null, undefined]);
-  assert.deepEqual(runCheck(estimate(1), "relay:free", ledger, NOW).reasons, ["free has no daily limit set."]);
-  assert.equal(runCheck(estimate(1), "relay:gone", ledger, NOW).target, null);
+  assert.deepEqual(runCheck(estimate(1), "relay:free", ledger, { now: NOW }).reasons, ["free has no daily limit set."]);
+});
+
+test("a pick that is gone is said to be gone, and a lone target never stands in for it", t => {
+  const ledger = openTest(t);
+  ledger.setCap("app", 10);
+  const result = runCheck(estimate(1), "plan:codex::5 hour", ledger, { now: NOW });
+  assert.deepEqual([result.target, result.gone, result.answer, result.targets.length], [null, true, undefined, 1]);
+  assert.equal(runCheck(estimate(1), "relay:app", ledger, { now: NOW }).gone, false);
+});
+
+test("a relay that is paused or not running makes relay targets unknown with that reason, and leaves plans alone", t => {
+  const ledger = openTest(t);
+  ledger.setCap("app", 10);
+  ledger.commitImport({ limits: { codex: { at: NOW.toISOString(), primary: { used_percent: 100, window_minutes: 300, resets_at: (NOW.getTime() + 3600000) / 1000 } } } });
+  for (const high of [1, 20]) {
+    const result = runCheck(estimate(high), "relay:app", ledger, { now: NOW, relayOff: "The relay is paused." });
+    assert.deepEqual([result.answer, result.reasons], ["unknown", ["The relay is paused."]]);
+  }
+  const plan = runCheck(estimate(1), null, ledger, { now: NOW, relayOff: "The relay is paused." }).targets.find(item => item.kind === "plan");
+  assert.equal(runCheck(estimate(1), plan.id, ledger, { now: NOW, relayOff: "The relay is paused." }).answer, "may not fit");
+});
+
+test("amounts that round alike show enough decimals to tell them apart", () => {
+  for (const [high, spent, words] of [[6.004, 4, "$6.004 is more than the $6.00 left"], [6.00004, 4, "$6.00004 is more than the $6.00 left"],
+    [0.00002, 9.99999, "$0.00002 is more than the $0.00001 left"], [7, 4, "$7.00 is more than the $6.00 left"]]) {
+    const result = preflight(estimate(high), relay({ spent }));
+    assert.equal(result.answer, "may not fit");
+    assert.ok(result.reasons[0].includes(words), result.reasons[0]);
+  }
 });
 
 test("each live plan window is a target, and more use after its reading makes it old", t => {
@@ -133,11 +161,11 @@ test("each live plan window is a target, and more use after its reading makes it
   const read = NOW.getTime() - 3600000;
   const window = (used, minutes, hours) => ({ used_percent: used, window_minutes: minutes, resets_at: (NOW.getTime() + hours * 3600000) / 1000 });
   ledger.commitImport({ limits: { codex: { at: new Date(read).toISOString(), primary: window(100, 300, 2), secondary: window(30, 10080, 90) } } });
-  const { targets } = runCheck(estimate(1), null, ledger, NOW);
+  const { targets } = runCheck(estimate(1), null, ledger, { now: NOW });
   assert.deepEqual(targets.map(item => [item.kind, item.source, item.percent, item.fresh]), [["plan", "codex", 100, true], ["plan", "codex", 30, true]]);
   assert.equal(targets[0].resetsAt, "2026-12-21T14:00:00.000Z");
-  assert.equal(runCheck(estimate(1), targets[0].id, ledger, NOW).answer, "may not fit");
+  assert.equal(runCheck(estimate(1), targets[0].id, ledger, { now: NOW }).answer, "may not fit");
   ledger.insert([call({ source: "codex", client: null, endpoint: "codex", at: new Date(read + 1800000).toISOString(), input: 5, output: 1 })]);
-  const later = runCheck(estimate(1), targets[0].id, ledger, NOW);
+  const later = runCheck(estimate(1), targets[0].id, ledger, { now: NOW });
   assert.deepEqual([later.target.fresh, later.answer], [false, "unknown"]);
 });

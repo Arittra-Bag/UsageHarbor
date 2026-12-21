@@ -16,7 +16,7 @@ function setup({ start = START, run = async () => FOUND, check }) {
   const stub = page();
   const sent = [];
   for (const id of ["calls", "input", "cached", "cache-write", "cache-write-1h", "low", "middle", "high"]) stub.get("estimate-" + id).validity = {};
-  stub.harbor.estimateStart = async () => ({ days: 30, tool: start && "claude-code", start });
+  stub.harbor.estimateStart = async () => ({ days: 30, tool: start && "claude-code", start: start && { ...start, models: [start.model], subagents: null } });
   stub.harbor.estimateRun = request => run(request);
   stub.harbor.runCheck = (request, target) => { sent.push([JSON.parse(JSON.stringify(request)), target]); return check(request, target); };
   vm.runInNewContext(APP + "\n;globalThis.app.route = route;", stub.window, { filename: "app.js" });
@@ -24,8 +24,9 @@ function setup({ start = START, run = async () => FOUND, check }) {
   const open = async () => { stub.window.location.hash = "#planner"; stub.window.app.route(false); await settle(); };
   const submit = async () => { stub.get("estimate-form").listeners.submit[0]({ preventDefault() {} }); await settle(); };
   const pick = async id => { stub.get("check-target").value = id; stub.get("check-target").listeners.change[0](); await settle(); };
+  const edit = () => { for (const listener of stub.get("estimate-form").listeners.input) listener(); };
   const lines = () => stub.get("check-result").children.map(line => line.textContent);
-  return { ...stub, sent, open, submit, pick, lines };
+  return { ...stub, sent, open, submit, pick, edit, lines };
 }
 const fits = async () => ({ targets: [RELAY], target: RELAY, answer: "fits", reasons: ["Within it."] });
 
@@ -71,7 +72,7 @@ test("without an estimate there is no check", async () => {
   const { open, sent, lines } = setup({ start: null, check: fits });
   await open();
   assert.equal(sent.length, 0);
-  assert.deepEqual(lines(), ["Estimate the cost of a run above first."]);
+  assert.deepEqual(lines(), ["Estimate the cost above to check this run."]);
 });
 
 test("an old answer never sits under a new estimate", async () => {
@@ -93,7 +94,60 @@ test("an old answer never sits under a new estimate", async () => {
   assert.equal(lines()[0], "May not fit");
   fail = true;
   await submit();
-  assert.deepEqual(lines(), ["Estimate the cost of a run above first."]);
+  assert.deepEqual(lines(), ["Estimate the cost above to check this run."]);
+});
+
+test("an edited form clears the check until the cost is estimated again", async () => {
+  const waiting = [];
+  let slow = false;
+  const { get, open, submit, edit, lines, sent } = setup({ check: fits, run: () => slow ? new Promise(done => waiting.push(done)) : Promise.resolve(FOUND) });
+  await open();
+  assert.equal(lines()[0], "Fits");
+  edit();
+  assert.deepEqual(lines(), ["Estimate the cost above to check this run."]);
+  assert.equal(get("check-form").hidden, true);
+  await submit();
+  assert.equal(lines()[0], "Fits");
+  // Edited while the estimate was worked out, so that estimate is already about older numbers.
+  slow = true;
+  await submit();
+  const checks = sent.length;
+  edit();
+  waiting[0](FOUND);
+  await settle();
+  assert.equal(sent.length, checks);
+  assert.deepEqual(lines(), ["Estimate the cost above to check this run."]);
+});
+
+test("opening the page again checks only the numbers in the form", async () => {
+  const { get, open, edit, sent } = setup({ check: fits });
+  await open();
+  get("estimate-calls").value = "900";
+  edit();
+  await open();
+  assert.deepEqual(sent.map(([request]) => request.calls), [12, 900]);
+});
+
+test("a pick that is gone is named as gone and asks again, even with one target left", async () => {
+  let left = [RELAY, PLAN];
+  const check = async (_request, id) => { const target = left.find(item => item.id === id) ?? null; return { targets: left, target, gone: Boolean(id && !target), ...(target && { answer: "unknown", reasons: [] }) }; };
+  const { get, open, submit, pick, lines } = setup({ check });
+  await open();
+  await pick(PLAN.id);
+  for (left of [[RELAY], []]) {
+    await submit();
+    assert.equal(lines()[0], "What you picked is no longer there.");
+    assert.equal(get("check-form").hidden, !left.length);
+    assert.equal(get("check-target").value, "");
+  }
+  left = [RELAY];
+  await submit();
+  await pick(RELAY.id);
+  assert.equal(lines()[0], "Unknown");
+});
+
+test("the card says which calls may be missing from the count", () => {
+  assert.match(readFileSync(join(__dirname, "../desktop/index.html"), "utf8"), /Calls that were cut off, and calls still running, may not be fully counted\./);
 });
 
 test("a check that fails says so in words", async () => {

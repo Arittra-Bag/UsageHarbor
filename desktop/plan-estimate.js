@@ -100,10 +100,11 @@ async function runEstimate() {
   const typed = id => plannerNumber("estimate-" + id) ?? NaN;
   const request = { model: get("estimate-model").value, calls: typed("calls"), input: typed("input"), cached: typed("cached"), cacheWrite: typed("cache-write"),
     cacheWrite1h: typed("cache-write-1h"), output: { low: typed("low"), middle: typed("middle"), high: typed("high") } };
+  const edits = checkEdits;
   try {
     const found = await harbor.estimateRun(request);
     if (run !== estimateRuns) return;
-    void checkRun(request);
+    void checkRun(edits === checkEdits ? request : null);
     if (found.status !== "estimated") {
       return result.replaceChildren(el("p", null, found.reason), el("p", "note", "You can add a price in Sources and settings."));
     }

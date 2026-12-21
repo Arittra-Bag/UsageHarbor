@@ -1690,7 +1690,8 @@ async function initialize() {
   });
   handler("estimate-run", request => estimate(request, plannerPrices()));
   // The estimate is worked out again here, so the window never sends a dollar figure or a cap.
-  handler("run-check", (request, target) => runCheck(estimate(request, plannerPrices()), target, ledger));
+  handler("run-check", (request, target) => runCheck(estimate(request, plannerPrices()), target, ledger,
+    { relayOff: settings.relayPaused ? "The relay is paused, so it refuses calls. Turn it back on in Budgets." : relayError }));
   // Only the fixed documentation addresses open, whatever the window passes.
   handler("open-source", url => {
     if (!ROLE_PAGES.has(url) && url !== `${homepage}#editor-add-ons`) throw new Error("Unknown page.");

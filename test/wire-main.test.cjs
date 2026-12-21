@@ -830,6 +830,11 @@ test("the main process wiring", async t => {
     const checked = await call("run-check", { ...start, status: "estimated", high: 0, cap: 100 }, "relay:check-fixture");
     assert.equal(checked.answer, "may not fit");
     assert.match(checked.reasons[0], /\$0\.20 is more than the \$0\.10 left/);
+    await call("set-setting", "relayPaused", true);
+    const paused = await call("run-check", start, "relay:check-fixture");
+    assert.equal(paused.answer, "unknown");
+    assert.match(paused.reasons[0], /relay is paused/);
+    await call("set-setting", "relayPaused", false);
     await call("set-cap", "check-fixture", null);
     await call("save-price", "estimate-fixture", null, null, null);
     await assert.rejects(call("estimate-run", { ...start, calls: 0 }), /number of calls/);
