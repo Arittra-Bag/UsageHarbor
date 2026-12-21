@@ -1695,6 +1695,7 @@ async function initialize() {
   // The estimate and the subagents' share are worked out here, so the window never sends a dollar figure or a cap.
   handler("run-check", (request, target) => runCheck(estimate(request, plannerPrices()), target, ledger,
     { request, start: givenStart, relayOff: settings.relayPaused ? "The relay is paused, so it refuses calls. Turn it back on in Budgets." : relayError }));
+  handler("what-if", (days, change) => require("./what-if.cjs").whatIf(days, ledger, catalog, change));
   // Only the fixed documentation addresses open, whatever the window passes.
   handler("open-source", url => {
     if (!ROLE_PAGES.has(url) && url !== `${homepage}#editor-add-ons`) throw new Error("Unknown page.");
