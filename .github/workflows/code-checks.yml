@@ -1,0 +1,39 @@
+name: Code checks
+
+# Lint, test coverage and the package audit, once on Linux. It is separate from Installer builds, whose exact job names
+# release.yml checks.
+on:
+  push:
+    branches: [main]
+  pull_request:
+  workflow_dispatch:
+
+permissions:
+  contents: read
+concurrency:
+  group: code-checks-${{ github.event_name }}-${{ github.ref }}
+  cancel-in-progress: ${{ github.ref != 'refs/heads/main' }}
+
+jobs:
+  checks:
+    name: lint, coverage and audit
+    runs-on: ubuntu-22.04
+    timeout-minutes: 15
+    steps:
+      - uses: actions/checkout@v4
+        with:
+          persist-credentials: false
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+          cache: npm
+      # No dependency needs an install script here: Electron fetches its binary the first time it is used.
+      - run: npm ci --ignore-scripts
+      # The upgrade test reads the last 1.x ledger from its tag, which the shallow checkout leaves out.
+      - run: git fetch --no-tags --depth=1 origin refs/tags/v1.0.5:refs/tags/v1.0.5
+      - run: npm run lint
+      # Prints the summary only. No minimum is set.
+      - run: npm run coverage
+        if: ${{ !cancelled() }}
+      - run: npm audit --audit-level=high
+        if: ${{ !cancelled() }}
