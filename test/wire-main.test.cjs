@@ -827,9 +827,13 @@ test("the main process wiring", async t => {
     const { targets } = await call("run-check", start, null);
     assert.ok(targets.some(item => item.id === "relay:check-fixture"));
     // The estimate is worked out again in main, so a figure or a cap from the window changes nothing.
-    const checked = await call("run-check", { ...start, status: "estimated", high: 0, cap: 100 }, "relay:check-fixture");
+    const checked = await call("run-check", { ...start, calls: 99, status: "estimated", high: 0, cap: 100 }, "relay:check-fixture");
     assert.equal(checked.answer, "may not fit");
-    assert.match(checked.reasons[0], /\$0\.20 is more than the \$0\.10 left/);
+    assert.match(checked.reasons[0], /^The high estimate of \$0\.20 is more than the \$0\.10 left/);
+    // The unedited numbers count what the session was recorded at, 100 calls of $1, as that is more than the estimate.
+    const real = await call("run-check", start, "relay:check-fixture");
+    assert.equal(real.answer, "may not fit");
+    assert.match(real.reasons[0], /^The \$100\.00 recorded for the main agent in your usual session is more than the \$0\.10 left/);
     // One more session holds a subagent, so main adds what it cost to the unedited numbers and to no others.
     const more = new DatabaseSync(join(root, "v23", "usage.sqlite"));
     try {
@@ -845,8 +849,9 @@ test("the main process wiring", async t => {
     const whole = await call("run-check", { ...again, subagents: null }, "relay:check-fixture");
     assert.equal(whole.answer, "may not fit");
     assert.match(whole.reasons[0], /plus \$2\.00 for the subagents in your usual session/);
-    const typedBack = await call("run-check", again, "relay:check-fixture", true);
-    assert.equal(typedBack.reasons.at(-1), "These are your own numbers, so subagents are not included.");
+    // The card learns from main, by the same comparison, whether these are the usual session's numbers.
+    assert.equal((await call("estimate-run", again)).usual, true);
+    assert.equal((await call("estimate-run", { ...again, calls: again.calls + 1 })).usual, false);
     const own = await call("run-check", { ...again, calls: again.calls + 1 }, "relay:check-fixture");
     assert.equal(own.answer, "fits");
     assert.match(own.reasons.at(-1), /subagents are not included/);

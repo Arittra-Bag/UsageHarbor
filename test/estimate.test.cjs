@@ -241,3 +241,18 @@ test("usualTool picks the most used tool that has enough sessions", () => {
   assert.deepEqual([found.tool, found.rows.length, found.start.calls], ["claude-code", 12, 4]);
   assert.equal(usualTool(busy), null);
 });
+
+test("the gap to the recorded cost is put down to what a forecast follows, or to what it does not", () => {
+  const models = { tiered: { input: 1, output: 0, tiers: [{ above: 50000, input: 2 }] }, quick: { input: 1, output: 0, fast: 2 }, dear: { input: 10, output: 0 } };
+  const price = createPricer({ catalog: { fetchedAt: "2026-12-02", models }, overrides: [] });
+  const gap = calls => {
+    const rows = ["a", "b", "c"].flatMap(id => session(id, calls.length, { agent: "main", output: 0 }).map((row, i) => ({ ...row, ...calls[i] })));
+    return starting(timed(rows.map(row => ({ ...row, cost: price(row).cost }))), price).gap;
+  };
+  const inputs = [10000, 30000, 60000, 90000];
+  assert.deepEqual(gap(inputs.map(input => ({ model: "tiered", input }))), { extras: [], followed: true }, "a history that grows across a tier");
+  assert.deepEqual(gap([...inputs].reverse().map(input => ({ model: "tiered", input }))), { extras: [], followed: false }, "one that shrinks is not followed");
+  assert.deepEqual(gap([{ model: "dear", input: 40000 }, { model: "quick", input: 9000 }, { model: "quick", input: 8000 }]), { extras: [], followed: true }, "several models");
+  assert.deepEqual(gap(inputs.map(input => ({ model: "quick", input, speed: "fast" }))), { extras: ["fast mode"], followed: false });
+  assert.deepEqual(gap(inputs.map(input => ({ model: "dear", input, speed: "fast" }))).extras, [], "a model with no fast price pays nothing for it");
+});
