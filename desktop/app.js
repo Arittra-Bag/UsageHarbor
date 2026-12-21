@@ -306,11 +306,12 @@ function render() {
 
 // Navigation
 
-const VIEWS = ["overview", "activity", "suggestions", "compare", "budgets", "settings"];
+const VIEWS = ["overview", "activity", "suggestions", "compare", "planner", "budgets", "settings"];
 function route(moveFocus) {
   const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
   for (const name of VIEWS) get("view-" + name).hidden = name !== view;
   void loadSuggestions();
+  if (view === "planner") for (const open of plannerCards) void open();
   for (const link of document.querySelectorAll(".links a")) {
     if (link.dataset.view === view) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
