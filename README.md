@@ -442,7 +442,7 @@ Only if you turn on <b>Check provider status</b>. It then requests public status
 
 ## Build and test
 
-Development requires Node 22.13 or later in the 22.x series, or Node 23.4 or later. Users of packaged installers do not need a development runtime.
+Development requires Node 22.18 or later in the 22.x series, or Node 24 or later. Users of packaged installers do not need a development runtime.
 
 <details>
 <summary><b>Commands and CI</b></summary>

@@ -164,8 +164,9 @@ const HEADER = new RegExp(`^(${NAMES})(?: \\[(\\w{1,60})\\])?(?:: |$)`);
 const isSystem = code => typeof code === "string" && (Object.hasOwn(errno, code) || ["ENOTFOUND", "EAI_AGAIN"].includes(code));
 const isCode = code => isSystem(code) || (typeof code === "string" && /^ERR_[A-Z_0-9]{1,56}$/.test(code));
 
-// directory and servers are read at each write, because both are known only after the app starts.
-function createErrorLog({ directory, version, servers = () => [], home, maxBytes = MAX_BYTES }) {
+// directory and servers are read at each write, because both are known only after the app starts. onCreate runs when the
+// first error makes the file. An error it causes finds the file there, so it cannot start a loop.
+function createErrorLog({ directory, version, servers = () => [], home, maxBytes = MAX_BYTES, onCreate = () => {} }) {
   const scrub = createScrub(home);
   const last = new Map();
   const current = () => join(directory(), "error.log");
@@ -190,6 +191,7 @@ function createErrorLog({ directory, version, servers = () => [], home, maxBytes
       writeFileSync(fd, size && end[0] !== 10 ? `\n${line}` : line);
     } finally { closeSync(fd); }
     last.set(area, key);
+    if (!stat) onCreate();
   }
 
   return {
