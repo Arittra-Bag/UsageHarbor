@@ -35,15 +35,19 @@ for (const tablist of document.querySelectorAll('[role="tablist"]')) {
 // Showcase views synced to site appearance.
 const SHOTS = {
   overview: {
-    alt: "Usage Harbor overview screen with 30-day API price cost, Active now sessions, and Live or Estimated plan limits",
-    caption: "Overview: live KPI cards, active sessions, and plan limits running on sample logs.",
+    alt: "Usage Harbor overview screen with 30-day API price cost, plan value, a 7-day forecast, and Live plan limits for three Claude Code accounts",
+    caption: "Overview: 30-day cost, plan value, a 7-day forecast, and plan limits per account, running on sample logs.",
   },
   limits: {
-    alt: "Plan limits across multiple Claude Code folders, Codex, and Copilot CLI with reset times and pace forecast",
+    alt: "Plan limits across three Claude Code accounts and Codex with reset times, even pace, and a run-out time",
     caption: "Plan limits: multi-account Claude Code folders, Codex, and Copilot CLI with reset times and run-out warnings.",
   },
+  planner: {
+    alt: "Resource Planner with a low, middle, and high cost for a run, and a check that it fits an app's daily limit",
+    caption: "Resource Planner: what a run will cost before you start it, and whether it fits what is left of a daily limit.",
+  },
   suggestions: {
-    alt: "Suggestions view recommending models per kind of work with list prices and local copy commands",
+    alt: "Suggestions view picking the account with the most room, a main model, and subagents, with the room left per account",
     caption: "Suggestions: role-matched models, subagent tradeoff checks, and ready terminal commands with zero tokens spent.",
   },
 };
