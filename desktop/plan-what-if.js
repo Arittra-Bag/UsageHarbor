@@ -14,13 +14,20 @@ function markWhatIfChoices() {
   }
 }
 
-// Starts on the person's most used model each time the page opens, until they change something.
+// Drops the last answer and any run in flight, so an answer never stands beside fields it was not worked out from.
+function clearWhatIf() {
+  whatIfRuns++;
+  get("what-if-result").replaceChildren();
+}
+
+// Works it out each time the page opens, as prices and calls may have changed. It starts on the person's most used model
+// until they change something, and then keeps what they set.
 async function openWhatIf() {
   try {
     if (!state) await refresh();
     markWhatIfChoices();
-    if (whatIfEdited) return;
-    fillPlannerModels(get("what-if-model"));
+    const picker = get("what-if-model");
+    fillPlannerModels(picker, whatIfEdited ? picker.value : undefined);
     await runWhatIf();
   } catch (error) {
     text("what-if-share-now", errorText(error));
@@ -48,11 +55,10 @@ async function runWhatIf() {
     if (found.incomplete) left.push(plural(found.incomplete, "call without full token counts", "calls without full token counts"));
     const leftOut = left.length ? `Left out: ${left.join(" and ")}.` : null;
     if (found.reason) {
-      return result.replaceChildren(el("p", null, found.reason), ...(leftOut ? [el("p", "note", leftOut)] : []),
-        ...(found.calls && found.model ? [el("p", "note", "You can add a price in Sources and settings.")] : []));
+      return result.replaceChildren(el("p", null, found.reason), ...(leftOut ? [el("p", "note", leftOut)] : []));
     }
     const changes = [];
-    if (share !== undefined) changes.push(`${number.format(share)}% of each call's input read from the cache`);
+    if (share !== undefined) changes.push(`${number.format(share)}% of all input read from the cache`);
     if (maxInput !== null) changes.push(`at most ${plural(maxInput, "input token", "input tokens")} per call`);
     // Two sums of the same prices can differ in the last digits, and that is no difference.
     const same = Math.abs(found.difference) <= found.baseline * 1e-9;
@@ -73,6 +79,7 @@ async function runWhatIf() {
       `All ${plural(found.calls, "call", "calls")} in ${range} are priced at ${found.model}, whichever model they used.`,
       found.custom ? `Uses the price you typed for this model. The rest comes from the ${listed}.` : `API prices from the ${listed}.`,
       found.noCachePrice ? "No lower price for cached tokens is known, so they pay the full input price." : null,
+      found.cacheLowered ? "This share is below your real one, so the tokens no longer read from the cache pay the full input price." : null,
       leftOut,
       "Some tools record a missing cache count as zero, so these totals are estimates.",
     ].filter(Boolean).map(line => el("li", null, line)));
@@ -85,18 +92,24 @@ async function runWhatIf() {
 document.getElementById("what-if-form").addEventListener("input", () => {
   whatIfEdited = true;
   markWhatIfChoices();
+  clearWhatIf();
 });
 document.getElementById("what-if-form").addEventListener("submit", event => {
   event.preventDefault();
   void runWhatIf();
 });
 for (const id of WHAT_IF_FIELDS) {
-  document.getElementById(id + "-choices").addEventListener("click", event => {
+  document.getElementById(id + "-choices").addEventListener("click", async event => {
     const choice = event.target.closest("button");
     if (!choice) return;
     get(id).value = choice.dataset.value;
     whatIfEdited = true;
     markWhatIfChoices();
-    void runWhatIf();
+    // The card keeps its height while it works, so the page does not jump under the pointer.
+    const result = get("what-if-result");
+    result.style.minHeight = `${result.offsetHeight}px`;
+    clearWhatIf();
+    await runWhatIf();
+    result.style.minHeight = "";
   });
 }

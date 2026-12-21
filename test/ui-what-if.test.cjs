@@ -7,7 +7,7 @@ const { join } = require("node:path");
 const { page, APP } = require("./page.cjs");
 
 const NOW = { days: 30, model: "claude-x", calls: 1234, snapshots: 0, incomplete: 0, cacheShareNow: 0.62, baseline: 68.5, changed: 68.5, difference: 0, percent: 0,
-  fetchedAt: "2026-12-02", custom: false, noCachePrice: false, reason: null };
+  fetchedAt: "2026-12-02", custom: false, noCachePrice: false, cacheLowered: false, reason: null };
 const LESS = { ...NOW, changed: 56.2, difference: -12.3, percent: -17.956 };
 const UNKNOWN = { baseline: null, changed: null, difference: null, percent: null };
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -67,20 +67,48 @@ test("a ready choice fills its field and leads with the difference, then both to
   assert.deepEqual(sent[1], { days: 30, model: "claude-x", cacheShare: 0.9, maxInput: null });
   assert.equal(lead(), "That would have cost $12.30 less, 18% down.");
   assert.deepEqual(figures(), [["Without the change", "$68.50"], ["With the change", "$56.20"]]);
-  assert.equal(notes()[0], "The change: 90% of each call's input read from the cache.");
+  assert.equal(notes()[0], "The change: 90% of all input read from the cache.");
   assert.equal(notes()[1], "All 1,234 calls in the last 30 days are priced at claude-x, whichever model they used.");
   assert.match(notes()[2], /^API prices from the LiteLLM price list of .*2026.*\.$/);
   await choose("what-if-input", "100000");
   assert.deepEqual(sent[2], { days: 30, model: "claude-x", cacheShare: 0.9, maxInput: 100000 });
-  assert.equal(notes()[0], "The change: 90% of each call's input read from the cache and at most 100,000 input tokens per call.");
-  // Opening the page again keeps what was set.
+  assert.equal(notes()[0], "The change: 90% of all input read from the cache and at most 100,000 input tokens per call.");
+  // Opening the page again keeps what was set and works it out again, as a price may have changed since.
   await open();
-  assert.equal(sent.length, 3);
+  assert.deepEqual(sent[3], sent[2]);
   assert.equal(get("what-if-share").value, "90");
+  assert.equal(get("what-if-model").value, "claude-x");
+});
+
+test("a changed field clears the old result, and a run in flight cannot bring one back", async () => {
+  const pending = [];
+  const { get, open, submit, type, choose } = setup(() => new Promise(done => pending.push(done)));
+  const drawn = () => get("what-if-result").children.length;
+  await open();
+  pending[0](NOW);
+  await settle();
+  assert.ok(drawn());
+  type("what-if-share", "80");
+  assert.equal(drawn(), 0);
+  await submit();
+  type("what-if-share", "85");
+  pending[1](LESS);
+  await settle();
+  assert.equal(drawn(), 0);
+  // A ready choice clears it too, until its own answer comes.
+  await submit();
+  pending[2](LESS);
+  await settle();
+  assert.ok(drawn());
+  await choose("what-if-share", "50");
+  assert.equal(drawn(), 0);
+  pending[3](LESS);
+  await settle();
+  assert.ok(drawn());
 });
 
 test("a dearer change, no difference, calls left out, a typed price and no cache price are each said", async () => {
-  let found = { ...NOW, days: 1, changed: 70.555, difference: 2.055, percent: 3, snapshots: 1, incomplete: 12, custom: true, noCachePrice: true };
+  let found = { ...NOW, days: 1, changed: 70.555, difference: 2.055, percent: 3, snapshots: 1, incomplete: 12, custom: true, noCachePrice: true, cacheLowered: true };
   const { open, submit, type, lead, notes } = setup(async () => found);
   await open();
   type("what-if-share", "10");
@@ -89,7 +117,8 @@ test("a dearer change, no difference, calls left out, a typed price and no cache
   assert.match(notes()[1], /in the last 24 hours are priced/);
   assert.match(notes()[2], /^Uses the price you typed for this model\./);
   assert.equal(notes()[3], "No lower price for cached tokens is known, so they pay the full input price.");
-  assert.equal(notes()[4], "Left out: 1 session total and 12 calls without full token counts.");
+  assert.equal(notes()[4], "This share is below your real one, so the tokens no longer read from the cache pay the full input price.");
+  assert.equal(notes()[5], "Left out: 1 session total and 12 calls without full token counts.");
   // The last digits of two sums are not a difference.
   found = { ...NOW, changed: 68.5 + 1e-13, difference: 1e-13, percent: 1e-13 };
   await submit();
@@ -104,10 +133,10 @@ test("no calls and no price each give a reason and no figure", async () => {
   assert.deepEqual(lines(), ["No calls with full token counts in this range.", "Left out: 2 calls without full token counts."]);
   assert.equal(get("what-if-share-now").textContent, "There is no share to show for the last 30 days.");
   assert.equal(get("what-if-model").value, "");
-  found = { ...NOW, ...UNKNOWN, model: "mystery", reason: "There is no known price for mystery." };
+  found = { ...NOW, ...UNKNOWN, model: "mystery", reason: "There is no known price for mystery. You can add one in Sources and settings." };
   await submit();
   assert.equal(get("what-if-model").value, "mystery");
-  assert.deepEqual(lines(), ["There is no known price for mystery.", "You can add a price in Sources and settings."]);
+  assert.deepEqual(lines(), ["There is no known price for mystery. You can add one in Sources and settings."]);
 });
 
 test("text that is not a number reaches main as one, and its error shows in the card", async () => {

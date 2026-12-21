@@ -64,13 +64,68 @@ test("a higher and a lower cache share", async () => {
   near((await run(rows, { cacheShare: 1 })).changed, 3);
 });
 
-test("a higher cache share trims cache writes to fit and keeps their split", async () => {
+// A session whose input grows, with only what is new written to the cache for 1 hour.
+const growing = Array.from({ length: 8 }, (_, i) => call({ input: 20001 + 3001 * i, cached: i ? 16777 + 3001 * (i - 1) : 0,
+  cacheWrite: i ? 3001 : 20001, cacheWrite1h: i ? 3001 : 20001, output: 500 }));
+const total = (rows, name) => rows.reduce((sum, row) => sum + row[name], 0);
+
+test("the real share gives back the baseline, with and without an input cap", async () => {
+  const mixed = [...growing, call({ input: 77777, cached: 1234, cacheWrite: 5555, cacheWrite1h: 1111 }), call({ input: 9 }), call({ input: 0, cached: null })];
+  for (const rows of [growing, mixed, [call()], [call({ cached: 1000000 })]]) {
+    const real = (await run(rows, {})).cacheShareNow;
+    const result = await run(rows, { cacheShare: real });
+    assert.equal(result.changed, result.baseline);
+    assert.equal(result.cacheLowered, false);
+  }
+  // A cap that reaches no call leaves the share where it is.
+  const real = (await run(growing, {})).cacheShareNow;
+  assert.equal((await run(growing, { cacheShare: real, maxInput: 1000000 })).difference, 0);
+});
+
+test("the share asked for is the share of all input after the change, and writes shrink with the rest", async () => {
+  // A catalog where only cached tokens cost anything, so the changed total counts them. The other counts one kind each.
+  const only = async (field, rows, options) => {
+    const rates = { input: 0, output: 0, cacheRead: 0, cacheWrite: 0, cacheWrite1h: 0, [field]: 1 };
+    const result = await whatIf(7, stub(rows), { models: { target: { mode: "chat", ...rates } } }, { model: "target", ...options }, NOW);
+    return [result.baseline * 1e6, result.changed * 1e6];
+  };
+  const rows = [...growing, call({ input: 400000, cached: 100000, cacheWrite: 90000, cacheWrite1h: 30000 })];
+  for (const maxInput of [null, 30000]) {
+    const input = total(rows.map(row => ({ input: Math.min(row.input, maxInput ?? row.input) })), "input");
+    for (const cacheShare of [0, 0.1, 0.333, 0.5, 0.832, 0.95, 1]) {
+      const [, cached] = await only("cacheRead", rows, { cacheShare, maxInput });
+      assert.ok(Math.abs(cached - cacheShare * input) <= rows.length, `${cached} of ${input} at ${cacheShare}`);
+      const kinds = [cached];
+      for (const field of ["input", "cacheWrite", "cacheWrite1h"]) kinds.push((await only(field, rows, { cacheShare, maxInput }))[1]);
+      assert.ok(Math.abs(kinds.reduce((sum, n) => sum + n, 0) - input) < 1e-3, "every token is still counted once");
+    }
+  }
+  // Halving what is not cached halves the 5 minute and the 1 hour writes.
+  const one = [call({ cached: 200000, cacheWrite: 400000, cacheWrite1h: 100000 })];
+  for (const [field, before, after] of [["input", 400000, 200000], ["cacheWrite", 300000, 150000], ["cacheWrite1h", 100000, 50000]]) {
+    const [was, is] = await only(field, one, { cacheShare: 0.6 });
+    near(was, before);
+    near(is, after);
+  }
+  // At 1 nothing but cached input is left. At 0 the writes stay and the cached tokens become plain input.
+  assert.deepEqual((await only("cacheWrite", one, { cacheShare: 1 }))[1], 0);
+  near((await only("cacheWrite", one, { cacheShare: 0 }))[1], 300000);
+  near((await only("input", one, { cacheShare: 0 }))[1], 600000);
+});
+
+test("a share under the real one is flagged", async () => {
+  assert.equal((await run(growing, { cacheShare: 0.2 })).cacheLowered, true);
+  assert.equal((await run(growing, { cacheShare: 0.99 })).cacheLowered, false);
+  assert.equal((await run(growing, { maxInput: 20000 })).cacheLowered, false);
+});
+
+test("a higher cache share shrinks cache writes and keeps their split", async () => {
   const rows = [call({ cached: 200000, cacheWrite: 400000, cacheWrite1h: 100000 })];
   // 400k plain, 200k read, 300k written at $12, 100k at $16 = 4 + 0.2 + 3.6 + 1.6.
-  // At 80%: 800k read, 150k at $12, 50k at $16 = 0.8 + 1.8 + 0.8.
+  // At 80% a quarter of the rest is left: 800k read, 100k plain, 75k at $12, 25k at $16 = 0.8 + 1 + 0.9 + 0.4.
   const result = await run(rows, { cacheShare: 0.8 });
   near(result.baseline, 9.4);
-  near(result.changed, 3.4);
+  near(result.changed, 3.1);
 });
 
 test("an input cap scales the cache counts and can bring a call under a price tier", async () => {
@@ -114,6 +169,24 @@ test("a model with no price is unavailable, never 0", async () => {
   }
 });
 
+test("a free model is called free, and only an unknown price is called unknown", async () => {
+  const models = { ...catalog.models, free: { provider: "test", mode: "chat", input: 0, output: 0 }, vectors: { provider: "test", mode: "embedding", input: 1, output: 0 } };
+  const typed = model => [{ model, input: 0, output: 0, cached: 0 }];
+  for (const [model, prices] of [["free", []], ["uncached", typed("uncached")], ["mystery", typed("mystery")], ["mystery:free", []]]) {
+    for (const rows of [[call()], [call({ model })]]) {
+      const result = await whatIf(7, stub(rows, prices), { ...catalog, models }, { model, cacheShare: 0.5 }, NOW);
+      assert.deepEqual([result.baseline, result.changed, result.difference, result.percent], [0, 0, 0, null]);
+      assert.equal(result.reason, `${model} is free, so these calls would cost nothing with or without a change.`);
+      assert.equal(result.custom, prices.length > 0);
+    }
+  }
+  // An embedding model has a price, and the comparison leaves it out.
+  const vectors = await whatIf(7, stub([call({ model: "vectors" })]), { ...catalog, models }, { model: "vectors" }, NOW);
+  assert.deepEqual([vectors.baseline, vectors.reason], [null, "vectors does not write answers, so its price cannot be compared."]);
+  const mystery = await run([call()], { model: "mystery" });
+  assert.equal(mystery.reason, "There is no known price for mystery. You can add one in Sources and settings.");
+});
+
 test("calls without full cache counts and with zero input count the same in both runs", async () => {
   const left = [
     call({ cached: null }), call({ cacheWrite: null }), call({ cacheWrite: 1000, cacheWrite1h: null }),
@@ -140,7 +213,7 @@ test("no calls in the range gives a reason and no figure", async () => {
   for (const rows of [[], [call({ cached: null })]]) {
     const result = await run(rows, { cacheShare: 0.5 });
     assert.deepEqual(result, { days: 7, model: "target", calls: 0, snapshots: 0, incomplete: rows.length, cacheShareNow: null, baseline: null, changed: null,
-      difference: null, percent: null, fetchedAt: "2026-01-01", custom: false, noCachePrice: false, reason: "No calls with full token counts in this range." });
+      difference: null, percent: null, fetchedAt: "2026-01-01", custom: false, noCachePrice: false, cacheLowered: false, reason: "No calls with full token counts in this range." });
   }
 });
 
