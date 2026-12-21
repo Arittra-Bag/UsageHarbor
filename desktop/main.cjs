@@ -1862,10 +1862,13 @@ else {
   app.on("activate", showWindow);
   // The monitor only watches, so Electron still shows its own dialog. Electron prints a warning for a promise nobody
   // caught and carries on. A listener for the rejection itself would silence that warning, so the warning is read instead.
-  process.on("uncaughtExceptionMonitor", error => errorLog.write("uncaught error", error));
-  process.on("warning", warning => {
-    if (warning.name === "UnhandledPromiseRejectionWarning" && !warning.message.startsWith("Unhandled promise rejection. ")) errorLog.write("uncaught promise", warning.message);
-  });
+  // Tests load this file many times in one process, and one pair of listeners is enough.
+  if (!process.listenerCount("uncaughtExceptionMonitor")) {
+    process.on("uncaughtExceptionMonitor", error => errorLog.crash("uncaught error", error));
+    process.on("warning", warning => {
+      if (warning.name === "UnhandledPromiseRejectionWarning" && !warning.message.startsWith("Unhandled promise rejection. ")) errorLog.crash("uncaught promise", warning.message);
+    });
+  }
   app.whenReady().then(initialize).catch(error => {
     errorLog.write("start", error);
     dialog.showErrorBox("Usage Harbor could not start", "Check access to the app data folder and reopen Usage Harbor.");
