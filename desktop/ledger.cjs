@@ -973,7 +973,8 @@ function openLedger(filename, { database = null } = {}) {
       }
     }
 
-    const thirty = [iso(nowMs - 30 * DAY), nowISO];
+    // Plan value always covers 30 local calendar days, the same ones the Overview shows for 30 days.
+    const thirty = [iso(midnight(addDays(today, 1 - 30))), nowISO];
     const planRows = new Map(db.prepare("SELECT provider, monthly FROM plans").all().map(row => [row.provider, row.monthly]));
     const plans = Object.fromEntries(Object.entries(SUBSCRIPTION).map(([provider, source]) => [provider, {
       monthly: planRows.get(provider) ?? null,
