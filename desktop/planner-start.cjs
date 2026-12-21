@@ -24,10 +24,10 @@ function plannerStart({ days, ledger, prices, now = Date.now }) {
       return usualTool(calls, price);
     });
     // Only the answers are kept, never the calls they came from.
-    mine.estimate = usual.then(found => ({ days, tool: found?.tool ?? null, start: found?.start ?? null }));
+    mine.estimate = usual.then(found => ({ days, tool: found?.tool ?? null, accounts: found?.accounts ?? 0, start: found?.start ?? null }));
     mine.workload = usual.then(async found => {
       await new Promise(resolve => setImmediate(resolve));
-      return { days, tool: found?.tool ?? null, start: found && startingStages(found.rows, { price, catalog }) };
+      return { days, tool: found?.tool ?? null, accounts: found?.accounts ?? 0, start: found && startingStages(found.rows, { price, catalog }) };
     });
     // The card that asked shows the error. A read that failed is tried again on the next visit.
     mine.estimate.catch(() => { if (kept === mine) kept = null; });

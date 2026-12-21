@@ -77,7 +77,7 @@ async function runWhatIf() {
     const [way, direction] = found.difference < 0 ? ["less", "down"] : ["more", "up"];
     const lead = !changes.length ? real ? "That is your real share, so nothing is changed." : "Nothing is changed yet. Pick a value above to see the difference."
       : same ? "That would have cost the same."
-      : `That would have cost ${money(Math.abs(found.difference))} ${way}, ${percent(Math.abs(found.percent) / 100)} ${direction}.`;
+      : `That would have cost ${money(Math.abs(found.difference))} ${way}${found.percent === null ? "" : `, ${percent(Math.abs(found.percent) / 100)} ${direction}`}.`;
     const figures = el("div", "cards");
     for (const [name, cost] of [["Without the change", found.baseline], ...(changes.length ? [["With the change", found.changed]] : [])]) {
       const figure = el("div", "well");

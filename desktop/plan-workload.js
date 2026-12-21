@@ -121,9 +121,10 @@ function readWorkloadStage({ id, name, model }) {
   return read;
 }
 
-function workloadFrom({ days, tool, start }) {
+function workloadFrom(found) {
+  const { days, start } = found;
   if (!start) return `No tool here has 3 sessions with 3 or more calls in the last ${days} days, so there is no usual session to start from. Fill in a stage below.`;
-  const based = `Based on your usual ${TOOL_NAMES[tool] ?? tool} session in the last ${days} days.`;
+  const based = `Based on ${plannerUsual(found)}.`;
   if (!start.left) return based;
   const { calls, cost, unpriced } = start.left;
   const others = `${based} Only its costliest parts are here. ${plural(calls, "other call", "other calls")} in it`;

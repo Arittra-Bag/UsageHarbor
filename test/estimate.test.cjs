@@ -245,6 +245,21 @@ test("usualTool picks the most used tool that has enough sessions", () => {
   const found = usualTool([...codex, ...busy, ...claude]);
   assert.deepEqual([found.tool, found.rows.length, found.start.calls], ["claude-code", 12, 4]);
   assert.equal(usualTool(busy), null);
+  // Session totals and calls without counts are no reason to pick a tool, as no session is made of them.
+  const cline = [...["x", "y", "z"].flatMap(id => session(id, 3, { source: "cline" })), ...session("t", 150, { source: "cline", granularity: "session" }),
+    ...session("n", 50, { source: "cline", output: null })];
+  assert.equal(usualTool([...cline, ...claude]).tool, "claude-code");
+});
+
+test("usualTool counts the accounts its calls came from", () => {
+  const of = (...accounts) => usualTool(accounts.flatMap((over, i) => ["a", "b", "c"].flatMap(id => session(`${id}${i}`, 3, over)))).accounts;
+  assert.equal(of({}), 1);
+  assert.equal(of({}, { account: "work" }), 2);
+  assert.equal(of({ seat: "s1" }, { seat: "s2" }), 2, "one folder that switched accounts");
+  assert.equal(of({ seat: "s1" }, { account: "work", seat: "s1" }), 1, "two folders signed in to one account");
+  assert.equal(of({}, { seat: "s1" }), 1, "older calls that name no account belong to their folder's one");
+  assert.equal(of({}, { source: "codex", account: "work" }), 1, "another tool's accounts do not count");
+  assert.equal(of({}, { account: "work", granularity: "session" }), 1, "nor do rows no session is made of");
 });
 
 test("the gap to the recorded cost is put down to what a forecast follows, or to what it does not", () => {

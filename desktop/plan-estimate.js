@@ -32,6 +32,9 @@ function plannerNumber(id) {
   return field.validity.badInput || (field.step === "1" && field.value.includes(".")) ? NaN : field.value === "" ? undefined : Number(field.value);
 }
 
+// The session is picked from every account of the tool, so with more than one it may be from another than the person has in mind.
+const plannerUsual = ({ days, tool, accounts }) => `your usual ${TOOL_NAMES[tool] ?? tool} session${accounts > 1 ? " across all your accounts" : ""} in the last ${days} days`;
+
 // Marks a result as out of date after a change. A figure stays in place but says so, as taking it away would move the
 // field under the person's hands. figure finds it, and button and what name what to press and what it updates.
 function plannerOutOfDate(result, figure, button, what) {
@@ -111,9 +114,10 @@ async function openEstimate() {
       if (result.children.length) await runEstimate();
       return;
     }
-    const { days, tool, start } = await harbor.estimateStart();
+    const found = await harbor.estimateStart();
+    const { days, start } = found;
     estimateUsual = start;
-    estimateFrom = `Filled in from your usual ${TOOL_NAMES[tool] ?? tool} session in the last ${days} days. Token counts are its averages per call.`;
+    estimateFrom = `Filled in from ${plannerUsual(found)}. Token counts are its averages per call.`;
     if (estimateEdited) return;
     fillPlannerModels(picker, start?.model);
     showEstimateScope(null);

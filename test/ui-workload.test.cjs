@@ -357,3 +357,14 @@ test("a decimal point in a stage's whole number fields is refused, and its share
   await submit();
   assert.deepEqual([sent.at(-1).stages[0].calls, sent.at(-1).stages[0].cacheShare], [null, 0.875]);
 });
+
+test("the card says when the usual session was picked across accounts", async () => {
+  const line = async accounts => {
+    const { get, open, harbor } = setup();
+    harbor.workloadStart = async () => ({ days: 30, tool: "claude-code", accounts, start: { stages: [MAIN], left: null, extras: [], session: null } });
+    await open();
+    return get("workload-from").textContent;
+  };
+  assert.equal(await line(2), "Based on your usual Claude Code session across all your accounts in the last 30 days.");
+  assert.equal(await line(1), "Based on your usual Claude Code session in the last 30 days.");
+});
