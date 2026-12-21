@@ -3,7 +3,7 @@ const test = require("node:test");
 const assert = require("node:assert/strict");
 const { execFileSync } = require("node:child_process");
 const { chmodSync, existsSync, mkdirSync, mkdtempSync, readdirSync, readFileSync, realpathSync, rmSync, symlinkSync, truncateSync, utimesSync, writeFileSync } = require("node:fs");
-const { dirname, join, resolve } = require("node:path");
+const { dirname, join } = require("node:path");
 const { tmpdir } = require("node:os");
 const { resumeCommand, crossesBoundary, copySession, latestSession, noteCopy } = require("../desktop/switch.cjs");
 
