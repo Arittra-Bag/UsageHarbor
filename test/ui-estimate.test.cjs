@@ -115,7 +115,7 @@ test("the card says it covers the main agent, what subagents added and which mod
     "This covers the main agent only. Its subagents made 3 calls in that session, which added $1.00 without the 1 that has no price. The workload forecast includes them.");
   const recorded = over => ({ recorded: { ...START.recorded, ...over } });
   assert.equal(await line({ models: ["claude-x", "gpt-x"], ...recorded({ other: 4 }) }),
-    "The main agent made 12 calls in that session. 4 ran on gpt-x. All 12 were recorded at $1.20, and this estimate uses claude-x for all 12.");
+    "The main agent made 12 calls in that session. 4 ran on gpt-x. This estimate uses claude-x for all 12.");
   assert.equal(await line({ models: ["claude-x", "gpt-x", "mine"], ...recorded({ other: 5, unpriced: 1 }) }),
     "The main agent made 12 calls in that session. 5 ran on gpt-x and mine. 1 has no known price. The rest were recorded at $1.20, and this estimate uses claude-x for all 12.");
   assert.equal(await line(recorded({ unnamed: 1, unpriced: 2 })),
@@ -209,4 +209,29 @@ test("an older estimate that ends late never draws over a newer one", async () =
   pending[0]({ ...FOUND, model: "older" });
   await settle();
   assert.match(get("estimate-result").children[0].textContent, /to newer,/);
+});
+
+test("the recorded cost shows whenever the middle figure is more than 5% off it, while the form holds the usual session", async () => {
+  const note = "Those calls were recorded at $4.32, which is more than 5% away from the middle figure. The workload forecast follows growing history and each model, so it can be closer.";
+  const recorded = over => ({ ...START, recorded: { ...START.recorded, cost: 4.3185, ...over } });
+  const at = async (middle, start = recorded()) => {
+    const card = setup({ start, run: async () => ({ ...FOUND, middle }) });
+    await card.open();
+    const agents = card.get("estimate-agents");
+    return { ...card, agents, line: agents.hidden ? null : agents.textContent };
+  };
+  // One model and a price on every call, but a history that grew across a price tier.
+  assert.equal((await at(3.1498)).line, `The main agent made 12 calls in that session. ${note}`);
+  assert.equal((await at(4.6)).line, `The main agent made 12 calls in that session. ${note}`, "too high counts as much as too low");
+  for (const middle of [4.3185, 4.11, 4.53]) assert.equal((await at(middle)).line, null, "within 5% there is nothing to say");
+  assert.equal((await at(3.1498, { ...recorded({ other: 4 }), models: ["claude-x", "gpt-x"] })).line,
+    `The main agent made 12 calls in that session. 4 ran on gpt-x. This estimate uses claude-x for all 12. ${note}`);
+  // Part of the cost is not known, so there is no whole to compare. The part is still named.
+  assert.match((await at(3.1498, recorded({ unpriced: 1 }))).line, /1 has no known price\. The rest were recorded at \$4\.32, and this estimate uses claude-x for all 12\.$/);
+  const card = await at(3.1498);
+  await card.submit();
+  assert.equal(card.agents.hidden, false, "pressing the button without a change keeps it");
+  card.get("estimate-form").listeners.input[0]();
+  await card.submit();
+  assert.equal(card.agents.hidden, true);
 });

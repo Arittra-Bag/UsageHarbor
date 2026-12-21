@@ -26,6 +26,7 @@ const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
 const { estimate, usualTool } = require("./estimate.cjs");
 const { runCheck } = require("./preflight.cjs");
+const { forecast, startingStages } = require("./workload.cjs");
 const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
@@ -1718,8 +1719,17 @@ async function initialize() {
   });
   handler("estimate-run", request => estimate(request, plannerPrices()));
   // The estimate and the subagents' share are worked out here, so the window never sends a dollar figure or a cap.
-  handler("run-check", (request, target) => runCheck(estimate(request, plannerPrices()), target, ledger,
-    { request, start: givenStart, relayOff: settings.relayPaused ? "The relay is paused, so it refuses calls. Turn it back on in Budgets." : relayError }));
+  // edited is the window's word that the person changed the form, even when the numbers came back to the same.
+  handler("run-check", (request, target, edited) => runCheck(estimate(request, plannerPrices()), target, ledger,
+    { request, start: edited ? null : givenStart, relayOff: settings.relayPaused ? "The relay is paused, so it refuses calls. Turn it back on in Budgets." : relayError }));
+  handler("workload-start", () => {
+    const usual = plannerUsual();
+    return { days: PLAN_DAYS, tool: usual?.tool ?? null, start: usual && startingStages(usual.rows, plannerPrices()) };
+  });
+  handler("workload-run", input => {
+    const { stages, times } = fields(input);
+    return forecast(stages, { ...plannerPrices(), times });
+  });
   handler("what-if", (days, change) => require("./what-if.cjs").whatIf(days, ledger, catalog, change));
   // Only the fixed documentation addresses open, whatever the window passes.
   handler("open-source", url => {

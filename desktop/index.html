@@ -15,6 +15,7 @@
   <script src="settings-polish.js" defer></script>
   <script src="plan-estimate.js" defer></script>
   <script src="plan-check.js" defer></script>
+  <script src="plan-workload.js" defer></script>
   <script src="plan-what-if.js" defer></script>
   <script src="app.js" defer></script>
 </head>
@@ -368,6 +369,34 @@
               </div>
             </div>
             <div id="check-result" class="plan-result" aria-live="polite"></div>
+          </section>
+
+          <section class="card" aria-labelledby="workload-title">
+            <div class="prose">
+              <h2 id="workload-title">Workload forecast</h2>
+              <p class="note" id="workload-from">Reading your usual session.</p>
+            </div>
+            <div id="workload-result" class="plan-result" aria-live="polite"></div>
+            <form id="workload-form" class="plan-form" autocomplete="off" novalidate>
+              <div class="row-form">
+                <label class="field">How many times?<input type="number" id="workload-times" min="1" step="1" value="1"></label>
+                <label class="field">Do calls sometimes fail?<span class="select"><select id="workload-retry"><option value="no">No</option><option value="sometimes">Sometimes</option><option value="often">Often</option></select></span></label>
+                <button type="button" class="btn small collapse-btn" id="workload-details-toggle" aria-expanded="false" aria-controls="workload-details">Change the details</button>
+              </div>
+              <div id="workload-retry-guess" class="plan-form" hidden>
+                <div class="row-form">
+                  <label class="field">Calls that fail, %<input type="number" id="workload-chance" min="0" max="100" aria-describedby="workload-retry-note"></label>
+                  <label class="field">Most retries per call<input type="number" id="workload-limit" min="0" step="1" aria-describedby="workload-retry-note"></label>
+                </div>
+                <p class="note" id="workload-retry-note">These two are your assumption, not measured from your logs. Leave the most retries empty for no limit.</p>
+              </div>
+              <div id="workload-details" class="plan-form" hidden>
+                <p class="note">A stage is one part of a run, such as the main agent. Tokens are per call. The cache percentages are parts of the input, and what is written for 1 hour is part of what is written.</p>
+                <div id="workload-stages" class="plan-form"></div>
+                <div class="actions"><button type="button" class="btn small" id="workload-add">Add a stage</button></div>
+              </div>
+              <div class="actions"><button type="submit" class="btn">Forecast cost</button></div>
+            </form>
           </section>
 
           <section class="card" aria-labelledby="what-if-title">

@@ -21,7 +21,7 @@ async function checkRun(request) {
     return result.replaceChildren(el("p", "note", "Estimate the cost above to check this run."));
   }
   try {
-    const { targets, target, gone, answer, reasons } = await harbor.runCheck(request, checkPick);
+    const { targets, target, gone, answer, reasons } = await harbor.runCheck(request, checkPick, estimateEdited);
     if (run !== checkRuns) return;
     get("check-form").hidden = !targets.length || (targets.length < 2 && !gone);
     const first = el("option", null, "Choose where it will run");

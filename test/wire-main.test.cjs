@@ -845,6 +845,8 @@ test("the main process wiring", async t => {
     const whole = await call("run-check", { ...again, subagents: null }, "relay:check-fixture");
     assert.equal(whole.answer, "may not fit");
     assert.match(whole.reasons[0], /plus \$2\.00 for the subagents in your usual session/);
+    const typedBack = await call("run-check", again, "relay:check-fixture", true);
+    assert.equal(typedBack.reasons.at(-1), "These are your own numbers, so subagents are not included.");
     const own = await call("run-check", { ...again, calls: again.calls + 1 }, "relay:check-fixture");
     assert.equal(own.answer, "fits");
     assert.match(own.reasons.at(-1), /subagents are not included/);
@@ -856,6 +858,21 @@ test("the main process wiring", async t => {
     await call("set-cap", "check-fixture", null);
     await call("save-price", "estimate-fixture", null, null, null);
     await assert.rejects(call("estimate-run", { ...start, calls: 0 }), /number of calls/);
+  });
+
+  await t.test("the workload forecast starts from the same session and prices it with typed prices", async () => {
+    const { days, tool, start: { stages, session } } = await call("workload-start");
+    assert.deepEqual([days, tool, stages.length, stages[0].model, stages[0].calls, stages[0].input, stages[1].calls], [30, "codex", 2, "estimate-fixture", 100, 1000, 1]);
+    assert.equal(session, null);
+    assert.equal((await call("workload-run", { stages, times: 1 })).status, "unavailable");
+    await call("save-price", "estimate-fixture", 1, null, 10);
+    const found = await call("workload-run", { stages, times: 3 });
+    assert.deepEqual([found.status, found.custom], ["estimated", true]);
+    // 100 main agent calls and 1 subagent call of 1,000 in at $1 and 100 out at $10 per 1M, three times.
+    assert.ok(Math.abs(found.expected - 0.606) < 1e-9);
+    await call("save-price", "estimate-fixture", null, null, null);
+    await assert.rejects(call("workload-run", { stages, times: 991 }), /can be at most 990 here/);
+    await assert.rejects(call("workload-run", null), /at least one stage/);
   });
 
   await t.test("what if starts on the most used model and prices the change with typed prices", async () => {

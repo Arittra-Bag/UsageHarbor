@@ -173,3 +173,20 @@ test("a check that fails says so in words", async () => {
   await open();
   assert.deepEqual(lines(), ["No luck."]);
 });
+
+test("the check and the estimate card agree on whether the numbers are still the usual session's", async () => {
+  const { get, open, submit, harbor } = setup({ check: async () => ({ targets: [], target: null, gone: false }) });
+  const edited = [];
+  const answer = harbor.runCheck;
+  harbor.runCheck = (request, target, own) => { edited.push(own); return answer(request, target); };
+  await open();
+  assert.equal(get("estimate-from").textContent.startsWith("Filled in from your usual"), true);
+  // Typed and put back: the card calls these the person's own numbers, so the check must too.
+  get("estimate-calls").value = "13";
+  get("estimate-form").listeners.input.forEach(listen => listen());
+  get("estimate-calls").value = "12";
+  get("estimate-form").listeners.input.forEach(listen => listen());
+  await submit();
+  assert.equal(get("estimate-from").textContent, "These are your own numbers, not your usual session's.");
+  assert.deepEqual(edited, [false, true]);
+});
