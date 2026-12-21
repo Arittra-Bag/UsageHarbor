@@ -9,6 +9,7 @@ const { forecast, startingStages } = require("../desktop/workload.cjs");
 const catalog = { fetchedAt: "2026-12-02", models: {
   plain: { input: 2, output: 10, cacheRead: 0.5 },
   tiered: { input: 1, output: 10, cacheRead: 0.1, tiers: [{ above: 1000, input: 3, output: 20, cacheRead: 0.3 }] },
+  writes: { input: 2, output: 10, cacheRead: 0.2, cacheWrite: 2.5, cacheWrite1h: 4 },
   "tiny-free": { input: 0, output: 0 },
 } };
 const price = createPricer({ catalog });
@@ -52,6 +53,15 @@ test("a cache share of 0 and of 1", () => {
   // All new: 2,000 + 1,000. All cached: 500 + 1,000.
   near(run({ cacheShare: 0 }).expected, 0.003);
   near(run({ cacheShare: 1 }).expected, 0.0015);
+});
+
+test("both kinds of cache write are priced", () => {
+  // Of 10,000 in: 5,000 cached x 0.2, 1,000 for 1 hour x 4, 2,000 for 5 minutes x 2.5, 2,000 new x 2, and 100 out x 10.
+  // 1,000 + 4,000 + 5,000 + 4,000 + 1,000 = 15,000 per 1M.
+  near(run({ model: "writes", input: 10000, cacheShare: 0.5, cacheWriteShare: 0.3, cacheWrite1hShare: 0.1 }).expected, 0.015);
+  // Everything saved for 1 hour: 40,000 + 1,000. Everything saved for 5 minutes: 25,000 + 1,000.
+  near(run({ model: "writes", input: 10000, cacheWriteShare: 1, cacheWrite1hShare: 1 }).expected, 0.041);
+  near(run({ model: "writes", input: 10000, cacheWriteShare: 1 }).expected, 0.026);
 });
 
 test("a capped retry has an expected and a worst cost", () => {
@@ -102,7 +112,12 @@ test("an unknown model leaves its stage and the totals without a cost", () => {
 
 test("a price the owner typed applies", () => {
   const typed = createPricer({ catalog, overrides: [{ model: "nobody-knows", input: 4, output: 20 }] });
-  near(forecast([stage({ model: "nobody-knows" })], { price: typed, catalog }).expected, 0.006);
+  const result = forecast([stage(), stage({ model: "nobody-knows" })], { price: typed, catalog });
+  near(result.stages[1].expected, 0.006);
+  assert.equal(result.custom, true);
+  assert.equal(forecast([stage()], { price: typed, catalog }).custom, false, "a typed price for another model was not used");
+  assert.equal(run({}).custom, false);
+  assert.equal(run({ model: "nobody-knows" }).custom, false);
 });
 
 test("names the stage that costs the most, and the order of stages does not change the total", () => {
@@ -131,6 +146,8 @@ test("bad input is refused with a clear message", () => {
     [{ name: " " }, /name/], [{ model: "" }, /choose a model/], [{ calls: 0 }, /calls/], [{ calls: 1.5 }, /calls/], [{ calls: "3" }, /calls/],
     [{ repeats: 0 }, /repeats/], [{ input: -1 }, /starting input/], [{ input: NaN }, /starting input/], [{ growth: -1 }, /growth/],
     [{ output: Infinity }, /output/], [{ cacheShare: 1.1 }, /cache/], [{ cacheShare: -0.1 }, /cache/], [{ cacheShare: null }, /cache/],
+    [{ cacheWriteShare: -0.1 }, /saved to the cache/], [{ cacheWriteShare: 1.1 }, /saved to the cache/],
+    [{ cacheShare: 0.7, cacheWriteShare: 0.4 }, /at most 100%/], [{ cacheWriteShare: 0.2, cacheWrite1hShare: 0.3 }, /1 hour/],
     [{ retry: { chance: 2, cap: 1 } }, /retry chance/], [{ retry: { cap: 1 } }, /retry chance/],
     [{ retry: { chance: 0.5, cap: -1 } }, /most retries/], [{ retry: { chance: 1, cap: null } }, /needs a cap/],
     [{ input: Number.MAX_SAFE_INTEGER, calls: 2 }, /too many input tokens/],
@@ -158,16 +175,42 @@ const others = () => ["low", "high"].flatMap((name, i) => [1, 2, 3].map(() => ca
 
 test("starting stages repeat the usual session", () => {
   const rows = [...others(),
-    call("usual", 1, { input: 1000, cached: 0, output: 100 }),
+    call("usual", 1, { input: 1000, cached: 0, cacheWrite: 750, cacheWrite1h: 750, output: 100 }),
     call("usual", 1, { agent: "subagent", model: "tiered", input: 400, cached: 100, output: 40 }),
-    call("usual", 1, { input: 2000, cached: 1000, output: 200 }),
+    call("usual", 1, { input: 2000, cached: 1000, cacheWrite: 750, output: 200 }),
     call("usual", 1, { agent: "subagent", model: "tiered", input: 600, cached: 150, output: 60 }),
     call("usual", 1, { input: 3000, cached: 2000, output: 300 })];
   assert.deepEqual(startingStages(rows), [
-    { name: "Main agent", model: "plain", calls: 3, repeats: 1, input: 1000, growth: 1000, output: 200, cacheShare: 0.5, retry: null },
-    { name: "Subagents", model: "tiered", calls: 2, repeats: 1, input: 500, growth: 0, output: 50, cacheShare: 0.25, retry: null },
+    { name: "Main agent", model: "plain", calls: 3, repeats: 1, input: 1000, growth: 1000, output: 200, cacheShare: 0.5, cacheWriteShare: 0.25, cacheWrite1hShare: 0.125, retry: null },
+    { name: "Subagents", model: "tiered", calls: 2, repeats: 1, input: 500, growth: 0, output: 50, cacheShare: 0.25, cacheWriteShare: 0, cacheWrite1hShare: 0, retry: null },
   ]);
   assert.equal(forecast(startingStages(rows), { price, catalog }).inputTokens, 7000);
+});
+
+test("a forecast of the usual session's own main stage lands close to what that session cost", () => {
+  // Each cost is worked out by hand from the prices of "writes", per 1M tokens.
+  const usual = (cost, input, cached, cacheWrite, cacheWrite1h, output) =>
+    call("usual", cost, { model: "writes", input, cached, cacheWrite, cacheWrite1h, output });
+  const rows = [...[1, 2, 3].map(() => call("low", 0.01)), ...[1, 2, 3].map(() => call("high", 9)),
+    usual(0.081, 20000, 0, 19000, 19000, 300), // 1,000 x 2 + 19,000 x 4 + 300 x 10
+    usual(0.0306, 24000, 19000, 4900, 4900, 700), // 100 x 2 + 19,000 x 0.2 + 4,900 x 4 + 700 x 10
+    usual(0.03798, 31000, 23900, 7000, 7000, 500), // 100 x 2 + 23,900 x 0.2 + 7,000 x 4 + 500 x 10
+    usual(0.02039, 33000, 30900, 2000, 0, 901)]; // 100 x 2 + 30,900 x 0.2 + 2,000 x 2.5 + 901 x 10
+  const recorded = 0.16997;
+  const { expected } = forecast(startingStages(rows), { price, catalog });
+  // They differ because the shares are rounded to a tenth of a percent, and tokens and output to whole numbers per call.
+  // A session that mixes models or crosses a price tier can differ by more, since a stage has one model and a straight
+  // line of input.
+  assert.notEqual(expected, recorded);
+  assert.ok(Math.abs(expected - recorded) / recorded < 0.01, `${expected} is not within 1% of ${recorded}`);
+});
+
+test("starting shares never add up to more than the whole input", () => {
+  // 1,999 and 1 of 2,000 are 99.95% and 0.05%, which both round up.
+  const rows = [...others(), ...[1, 2, 3].map(() => call("usual", 1, { input: 2000, cached: 1999, cacheWrite: 1, cacheWrite1h: 1 }))];
+  const [main] = startingStages(rows);
+  assert.deepEqual([main.cacheShare, main.cacheWriteShare, main.cacheWrite1hShare], [1, 0, 0]);
+  assert.equal(forecast([main], { price, catalog }).status, "estimated");
 });
 
 test("starting stages keep the session's input when its history shrinks or jumps", () => {

@@ -2,7 +2,7 @@
 
 // Forecasts what a multi-step agent run costs. Plain arithmetic over a list of stages, with every call priced by
 // estimate.cjs. No model call and no network request.
-const { callCost } = require("./estimate.cjs");
+const { callCost, typedPrice } = require("./estimate.cjs");
 const { usualSession } = require("./planner.cjs");
 
 const MAX_CALLS = 100000;
@@ -11,7 +11,7 @@ const whole = (value, least) => Number.isSafeInteger(value) && value >= least;
 const share = value => Number.isFinite(value) && value >= 0 && value <= 1;
 
 // Returns the stage's planned calls and input tokens before retries, or throws with a message fit for the window.
-function planned({ name, model, calls, repeats, input, growth, output, cacheShare, retry }) {
+function planned({ name, model, calls, repeats, input, growth, output, cacheShare, cacheWriteShare = 0, cacheWrite1hShare = 0, retry }) {
   if (typeof name !== "string" || !name.trim()) throw new Error("Give every stage a name.");
   const need = (ok, text) => { if (!ok) throw new Error(`${name}: ${text}`); };
   need(typeof model === "string" && model, "choose a model.");
@@ -22,6 +22,9 @@ function planned({ name, model, calls, repeats, input, growth, output, cacheShar
   need(whole(growth, 0), "growth per call must be a whole number of 0 or more.");
   need(whole(output, 0), "output must be a whole number of 0 or more.");
   need(share(cacheShare), "the share from the cache must be between 0% and 100%.");
+  need(share(cacheWriteShare), "the share saved to the cache must be between 0% and 100%.");
+  need(cacheShare + cacheWriteShare <= 1, "the shares from the cache and saved to it can add up to at most 100%.");
+  need(share(cacheWrite1hShare) && cacheWrite1hShare <= cacheWriteShare, "the share saved for 1 hour cannot be more than the share saved to the cache.");
   if (retry != null) {
     need(share(retry.chance), "the retry chance must be between 0% and 100%.");
     need(retry.cap == null || whole(retry.cap, 0), "the most retries must be a whole number of 0 or more.");
@@ -43,8 +46,14 @@ function attempts(retry) {
 
 // The cost of one repeat, or null when the model has no price. History grows call by call, so each call is priced at
 // its own size and can land in a different price tier.
-function repeatCost({ model, calls, input, growth, output, cacheShare }, price) {
-  const one = tokens => callCost({ model, input: tokens, cached: Math.floor(tokens * cacheShare), output }, price);
+function repeatCost({ model, calls, input, growth, output, cacheShare, cacheWriteShare = 0, cacheWrite1hShare = 0 }, price) {
+  const one = tokens => {
+    const cached = Math.floor(tokens * cacheShare);
+    // Rounding must never make the parts larger than the whole.
+    const cacheWrite = Math.min(tokens - cached, Math.floor(tokens * cacheWriteShare));
+    const cacheWrite1h = Math.min(cacheWrite, Math.floor(tokens * cacheWrite1hShare));
+    return callCost({ model, input: tokens, cached, cacheWrite, cacheWrite1h, output }, price);
+  };
   const first = one(input);
   if (first === null || growth === 0) return first === null ? null : first * calls;
   let cost = first;
@@ -74,14 +83,14 @@ function forecast(stages, { price, catalog }) {
   const assumptions = [
     "This is an estimate, not a bill.",
     "Every repeat starts again from the starting input.",
-    "Input that does not come from the cache is priced as new input. Saving to a cache can cost more.",
     "Running stages side by side does not change the total.",
   ];
   if (stages.some(stage => stage.retry)) assumptions.push("A retry sends the whole call again and costs the same.");
   return { status: expected === null ? "unavailable" : "estimated", stages: rows, calls: sum(rows, row => row.calls), inputTokens,
     expected, worst: total("worst"),
     dominant: expected ? rows.reduce((top, row) => row.expected > top.expected ? row : top).name : null,
-    source: "LiteLLM", fetchedAt: catalog.fetchedAt, assumptions };
+    source: "LiteLLM", fetchedAt: catalog.fetchedAt,
+    custom: stages.some(stage => typedPrice(stage.model, { price, catalog })), assumptions };
 }
 
 // The model most of the calls ran on.
@@ -103,10 +112,13 @@ function startingStage(name, calls, grows) {
   const slope = grows && n > 1
     ? sum(calls, (call, i) => (i - middle) * (call.input - mean)) / sum(calls, (_, i) => (i - middle) ** 2) : 0;
   const growth = Math.floor(Math.max(0, Math.min(slope, middle ? mean / middle : 0)));
+  // In tenths of a percent, which is what the page shows. Together they never pass the whole input.
+  const part = (key, most) => input ? Math.min(most, Math.round(sum(calls, call => call[key] ?? 0) / input * 1000)) : 0;
+  const cached = part("cached", 1000);
+  const write = part("cacheWrite", 1000 - cached);
   return { name, model, calls: n, repeats: 1, input: Math.round(mean - growth * middle), growth,
     output: Math.round(sum(calls, call => call.output) / n),
-    // To a tenth of a percent, which is what the page shows.
-    cacheShare: input ? Math.min(1, Math.round(sum(calls, call => call.cached ?? 0) / input * 1000) / 1000) : 0, retry: null };
+    cacheShare: cached / 1000, cacheWriteShare: write / 1000, cacheWrite1hShare: part("cacheWrite1h", write) / 1000, retry: null };
 }
 
 // Stages that repeat the usual session of one tool, or null with too few sessions. rows are what usualSession takes.
