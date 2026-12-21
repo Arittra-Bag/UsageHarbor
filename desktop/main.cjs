@@ -24,9 +24,10 @@ const { checkCodex } = require("./codex-check.cjs");
 const { codexCheckInterval, codexCheckDelay, codexLatestStart } = require("./codex-check-schedule.cjs");
 const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
-const { estimate, usualTool } = require("./estimate.cjs");
+const { estimate } = require("./estimate.cjs");
 const { runCheck } = require("./preflight.cjs");
-const { forecast, startingStages } = require("./workload.cjs");
+const { plannerStart } = require("./planner-start.cjs");
+const { forecast } = require("./workload.cjs");
 const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
@@ -1709,23 +1710,20 @@ async function initialize() {
     validCompareModels(settings.compareModels) ? settings.compareModels : []));
   // The Resource Planner's cards ask when the page opens or a button is pressed, never on the refresh path.
   const plannerPrices = () => ({ price: pricing.createPricer({ catalog, overrides: ledger.prices() }), catalog });
-  const plannerUsual = () => usualTool(ledger.plannerRows(new Date(Date.now() - PLAN_DAYS * 86400000).toISOString(), true).calls);
+  const plannerUsual = plannerStart({ days: PLAN_DAYS, ledger, prices: plannerPrices });
   // The usual session as the window has it. New calls can change it while the page stays open.
   let givenStart = null;
-  handler("estimate-start", () => {
-    const usual = plannerUsual();
-    givenStart = usual?.start ?? null;
-    return { days: PLAN_DAYS, tool: usual?.tool ?? null, start: usual?.start ?? null };
+  handler("estimate-start", async () => {
+    const usual = await plannerUsual().estimate;
+    givenStart = usual.start;
+    return usual;
   });
   handler("estimate-run", request => estimate(request, plannerPrices()));
   // The estimate and the subagents' share are worked out here, so the window never sends a dollar figure or a cap.
   // edited is the window's word that the person changed the form, even when the numbers came back to the same.
   handler("run-check", (request, target, edited) => runCheck(estimate(request, plannerPrices()), target, ledger,
     { request, start: edited ? null : givenStart, relayOff: settings.relayPaused ? "The relay is paused, so it refuses calls. Turn it back on in Budgets." : relayError }));
-  handler("workload-start", () => {
-    const usual = plannerUsual();
-    return { days: PLAN_DAYS, tool: usual?.tool ?? null, start: usual && startingStages(usual.rows, plannerPrices()) };
-  });
+  handler("workload-start", () => plannerUsual().workload);
   handler("workload-run", input => {
     const { stages, times } = fields(input);
     return forecast(stages, { ...plannerPrices(), times });

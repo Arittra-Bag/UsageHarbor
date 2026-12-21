@@ -399,6 +399,13 @@ test("suggestions hand searches to subagents only when main calls cost twice as 
     text: "After call 21 in harbor-app, a main call costs about $0.30 and a subagent call about $0.20, so handing work off would save little." });
 });
 
+test("suggestions hold up on a ledger with 200,000 calls and readings of one tool", () => {
+  const calls = Array.from({ length: 200000 }, (_, i) => call({ session: `s${i % 500}`, at: NOW - 20 * DAY + i * 8000 }));
+  const readings = Array.from({ length: 200000 }, (_, i) => reading("codex", "weekly", NOW - 6 * DAY + i * 2500, i / 4000, NOW + DAY));
+  const [codex] = suggestions({ calls, readings, prices: ROLE_PRICES, now: NOW, timeZone: "UTC", locale: "en-US" }).tools;
+  assert.equal(codex.source, "codex");
+});
+
 test("suggestions stay quiet when data is thin", () => {
   assert.deepEqual(suggestions({ calls: [], readings: [], now: NOW, timeZone: "UTC", locale: "en-US" }), {
     summary: "Usage Harbor needs a few hours of use with limit readings to compare plans.", tools: [], until: Infinity });

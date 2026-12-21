@@ -482,10 +482,9 @@ function cacheWaste({ calls, project, prices = {}, now = Date.now() }) {
 function usualSession(rows) {
   const sessions = new Map();
   for (const item of rows) if (item.row.session != null) (sessions.get(item.row.session) ?? sessions.set(item.row.session, []).get(item.row.session)).push(item);
-  const cost = list => sum(list, ({ row }) => row.cost ?? 0);
-  const found = [...sessions.values()].filter(list => list.length >= 3).sort((a, b) => cost(a) - cost(b));
+  const found = [...sessions.values()].filter(list => list.length >= 3).map(list => ({ list, cost: sum(list, ({ row }) => row.cost ?? 0) })).sort((a, b) => a.cost - b.cost);
   if (found.length < 3) return null;
-  const middle = found[Math.floor((found.length - 1) / 2)];
+  const middle = found[Math.floor((found.length - 1) / 2)].list;
   return { rows: middle.map(({ row }) => row), hours: activeHours(middle) };
 }
 
@@ -669,8 +668,9 @@ function suggestions(opts) {
     // A tie keeps main's order, which puts the default account first.
     const tier = item => item.top === null ? 1 : item.top.usedPercent < mark ? 2 : 0;
     const best = found.reduce((a, b) => tier(b) > tier(a) || (tier(b) === tier(a) && b.top !== null && b.top.usedPercent < a.top.usedPercent) ? b : a);
-    chosen.calls.push(...best.own.calls);
-    chosen.readings.push(...best.own.readings);
+    // One at a time, as a spread of a large ledger's calls overflows the stack.
+    for (const row of best.own.calls) chosen.calls.push(row);
+    for (const row of best.own.readings) chosen.readings.push(row);
     const planned = found.map(item => {
       const { seat, own, plan, recent, top } = item;
       until = Math.min(until, ...plan.windows.map(window => window.changes));

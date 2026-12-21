@@ -42,6 +42,8 @@ const PLAIN = /^(?:(?:[A-Z]?[a-z]{1,17}|[A-Z]{1,12})(?:'[a-z]{1,2})?|\d{1,7}|v?\
 const CUT = [
   // A slash would read as a path.
   [/Hostname\/IP does not match/, "Hostname does not match"],
+  // SQLite's whole message for a failing disk. Inside any longer text it could be part of a path.
+  [/^disk I\/O error$/, "disk IO error"],
   [/(Unexpected token |Received |Cannot convert |Unknown encoding: |specified: |Failed to parse URL from |Invalid regular expression: |operator to search for | on (?:string|number|bigint|boolean|symbol) |Command failed: |Iterator value |Host: |does not match certificate's altnames|is not cert's CN|The (?:sync|test) failed: |getaddrinfo E\w{1,20} (?!(?:api\.github|raw\.githubusercontent|github)\.com$))[\s\S]*/, `$1 ${LEFT_OUT}`],
   [/((?:key|token|secret|passw(?:or)?d|pwd|credential|authorization|cookie)s?)["']?\s{0,9}[:=][\s\S]*/i, `$1 ${LEFT_OUT}`],
   [/\b(bearer|basic)\s[\s\S]*/i, `$1 ${LEFT_OUT}`],
