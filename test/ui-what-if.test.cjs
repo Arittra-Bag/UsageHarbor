@@ -42,7 +42,7 @@ test("the card is the last one on the page, each field has a label and each read
   assert.deepEqual(choices, [["", "No change"], ["50", "50%"], ["75", "75%"], ["90", "90%"],
     ["", "No change"], ["200000", "200,000"], ["100000", "100,000"], ["50000", "50,000"]]);
   assert.match(card, /It does not say whether the answers would be as good, or whether the model would have written the same amount\./);
-  assert.match(html, /<script src="plan-estimate\.js" defer><\/script>\s*<script src="plan-what-if\.js" defer><\/script>\s*<script src="app\.js" defer>/);
+  assert.match(html, /<script src="plan-estimate\.js" defer><\/script>\s*(?:<script src="plan-[\w-]+\.js" defer><\/script>\s*)*<script src="plan-what-if\.js" defer><\/script>\s*(?:<script src="plan-[\w-]+\.js" defer><\/script>\s*)*<script src="app\.js" defer>/);
 });
 
 test("the card asks once when the page opens, starts on the most used model and shows the real share", async () => {

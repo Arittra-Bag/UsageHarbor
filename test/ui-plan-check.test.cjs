@@ -35,7 +35,7 @@ test("the check is its own card right after the estimate, with a labelled picker
   assert.ok(html.indexOf('id="estimate-result"') < html.indexOf('<section class="card" aria-labelledby="check-title">'));
   assert.match(html, /<label class="field">Where will it run\?<span class="select"><select id="check-target">/);
   assert.match(html, /<div id="check-result" class="plan-result" aria-live="polite">/);
-  assert.match(html, /plan-estimate\.js" defer><\/script>\s*<script src="plan-check\.js" defer><\/script>\s*<script src="app\.js"/);
+  assert.match(html, /plan-estimate\.js" defer><\/script>\s*(?:<script src="plan-[\w-]+\.js" defer><\/script>\s*)*<script src="plan-check\.js" defer><\/script>\s*(?:<script src="plan-[\w-]+\.js" defer><\/script>\s*)*<script src="app\.js"/);
 });
 
 test("one target is checked without asking, and the window sends only the counts", async () => {
