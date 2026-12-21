@@ -51,6 +51,14 @@ test("a path keeps only known app, tool and system names", () => {
   assert.equal(scrub("Could not open /srv/Acme Merger Files"), "Could not open /srv/(folder)");
 });
 
+test("SQLite's disk I/O error stays readable and is no way around the path rule", () => {
+  const scrub = createScrub(HOME);
+  assert.equal(scrub("disk I/O error"), "disk IO error");
+  for (const text of ["disk I/O error/Acme", "Acme/disk I/O error", "open '/srv/Acme disk I/O error'", "disk I/Acme error", "disk I/O error Acme/Q3", "Acme disk I/O error"]) {
+    assert.doesNotMatch(scrub(text), /IO|Q3|\/Acme|Acme\//, text);
+  }
+});
+
 test("the home folder goes in every spelling", () => {
   const cases = [
     ["/Users/ann", ["/Users/ann", "/Users/ann/x", "file:///Users/ann/x", "/users/ANN/x", "%2FUsers%2Fann%2Fx", "~/.claude/projects/-Users-ann-work/a.jsonl", "/Users/annabel/x", "//Users//ann//x"], /ann/i],

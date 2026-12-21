@@ -880,6 +880,37 @@ test("the main process wiring", async t => {
     await assert.rejects(call("workload-run", null), /at least one stage/);
   });
 
+  await t.test("the start answers are kept while nothing changes, and new usage is in the next one", async () => {
+    const first = await call("estimate-start");
+    assert.equal(await call("estimate-start"), first);
+    assert.equal(await call("workload-start"), await call("workload-start"));
+    // A refresh of the window reads through its own connection, which keeps these answers and the Suggestions.
+    const suggested = await call("suggestions");
+    for (let i = 0; i < 2; i++) await call("state", 30);
+    assert.equal(await call("estimate-start"), first);
+    assert.equal(await call("suggestions"), suggested);
+    // Numbers typed back are still the usual session's when the page opened on a kept answer.
+    const usual = async request => (await call("estimate-run", request)).usual;
+    assert.deepEqual([await usual(first.start), await usual({ ...first.start, calls: first.start.calls + 1 }), await usual({ ...first.start })], [true, false, true]);
+    // A relay call the ledger saves.
+    await fetch(`http://127.0.0.1:${port}/v1/responses`, { method: "POST", headers: { authorization: "Bearer sk-test" }, body: "no" });
+    const next = await call("estimate-start");
+    assert.notEqual(next, first);
+    assert.deepEqual(next, first);
+  });
+
+  await t.test("usage the ledger cannot save is written to the error log", async () => {
+    const db = new DatabaseSync(join(root, "v23", "usage.sqlite"));
+    try {
+      db.exec("CREATE TRIGGER no_room BEFORE INSERT ON calls BEGIN SELECT RAISE(ABORT, 'no room'); END");
+      await fetch(`http://127.0.0.1:${port}/v1/responses`, { method: "POST", headers: { authorization: "Bearer sk-test" }, body: "no" });
+      db.exec("DROP TRIGGER no_room");
+    } finally {
+      db.close();
+    }
+    assert.match(readFileSync(join(root, "v23", "error.log"), "utf8"), /saving usage\b.*no room/);
+  });
+
   await t.test("what if starts on the most used model and prices the change with typed prices", async () => {
     await call("save-price", "estimate-fixture", 1, 0.1, 10);
     const now = await call("what-if", 7, { model: null, cacheShare: null, maxInput: null });
@@ -1049,6 +1080,12 @@ test("the server wiring", async t => {
       "By default, ssh logs in with this computer's user name. If the server uses a different name, type name@bare-box.",
     ]);
     assert.deepEqual([saved("bare-box"), syncs.length], [undefined, before]);
+    // A host can be a plain word, so only its name in the call to the error log keeps it out of there.
+    probeFail = "Could not resolve hostname zebra";
+    assert.equal((await call("add-server", "ann@zebra")).error, probeFail);
+    const log = readFileSync(join(profile, "error.log"), "utf8");
+    assert.match(log, /server test\b.*Could not resolve hostname \(server\)/);
+    assert.doesNotMatch(log, /zebra/);
     // A bad key path is refused before any test runs.
     const tested = probes.length;
     for (const bad of ["relative/key", "-oProxyCommand=x", join(root, "keys")]) await assert.rejects(call("add-server", "other", bad), /Choose the key file again/);

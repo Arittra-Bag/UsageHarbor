@@ -250,6 +250,30 @@ test("calls that cost nothing have no percent", async () => {
   assert.deepEqual([result.baseline, result.changed, result.percent], [0, 0, null]);
 });
 
+test("a ledger that changes during the read is read once more, with its prices, before the person is told", async () => {
+  const typed = [];
+  const ledger = stub([call({ output: 100000 })], typed);
+  const read = ledger.comparisonRows;
+  let changes = 1;
+  ledger.comparisonRows = async () => {
+    const rows = await read();
+    if (changes-- <= 0) return rows;
+    // The change can be a price the owner just typed.
+    typed.splice(0, 1, { model: "target", input: 100, cached: 1, output: 20 });
+    throw new Error("The ledger changed during the price comparison. Please try again.");
+  };
+  const options = { model: "target", cacheShare: null, maxInput: null };
+  near((await whatIf(7, ledger, catalog, options, NOW)).baseline, 102);
+  assert.equal(ledger.reads, 2);
+  changes = 2;
+  await assert.rejects(whatIf(7, ledger, catalog, options, NOW), /The ledger changed/);
+  assert.equal(ledger.reads, 4);
+  // Any other failure is told at once.
+  ledger.comparisonRows = async () => { ledger.reads++; throw new Error("disk I/O error"); };
+  await assert.rejects(whatIf(7, ledger, catalog, options, NOW), /disk I\/O error/);
+  assert.equal(ledger.reads, 5);
+});
+
 test("bad input is refused before the ledger is read", async () => {
   const ledger = stub([call()]);
   const refuse = (options, message, days = 7) => assert.rejects(whatIf(days, ledger, catalog, options, NOW), message);

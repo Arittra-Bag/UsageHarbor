@@ -85,6 +85,11 @@ test("a price the owner typed applies and is named", () => {
   const typed = prices([{ model: "plain", input: 1, cached: null, output: 2 }]);
   assert.equal(typedPrice("plain", typed), true);
   assert.equal(typedPrice("cache", typed), false);
+  // The price applies to every spelling of the model's id, so every spelling is named as typed.
+  for (const model of ["Plain", "openai/plain", "plain-20260102"]) {
+    const { middle, custom } = estimate({ model, calls: 1, input: 1000000, output: flat(0) }, typed);
+    assert.deepEqual([middle, custom], [1, true], model);
+  }
   const found = estimate({ model: "plain", calls: 1, input: 1000000, output: flat(1000000) }, typed);
   assert.deepEqual([found.middle, found.custom], [3, true]);
   // A typed price drops the list's tiers, so no long prompt price is claimed.

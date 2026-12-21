@@ -55,7 +55,7 @@ async function changeAll(rows, cacheShare, maxInput) {
 }
 
 // With no model given, the one with the most calls in the range is used.
-async function whatIf(days, ledger, catalog, { model = null, cacheShare = null, maxInput = null } = {}, now = Date.now()) {
+async function whatIfOnce(days, ledger, catalog, { model = null, cacheShare = null, maxInput = null } = {}, now = Date.now()) {
   if (model !== null && (typeof model !== "string" || !model)) throw new Error("Choose a model.");
   if (cacheShare !== null && !(Number.isFinite(cacheShare) && cacheShare >= 0 && cacheShare <= 1)) {
     throw new Error("The share read from the cache must be from 0% to 100%.");
@@ -92,5 +92,12 @@ async function whatIf(days, ledger, catalog, { model = null, cacheShare = null, 
   return { ...result, baseline, changed: after, difference, percent: baseline ? difference / baseline * 100 : null,
     custom: Boolean(typed), noCachePrice: !Number.isFinite(cacheRead) };
 }
+
+// The ledger refuses a read that new usage changed part way. While logs grow that is common, so everything is read once more
+// before the person is told.
+const whatIf = (...args) => whatIfOnce(...args).catch(error => {
+  if (!error.message.startsWith("The ledger changed")) throw error;
+  return whatIfOnce(...args);
+});
 
 module.exports = { whatIf };
