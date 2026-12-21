@@ -9,11 +9,13 @@ const NAMES = { input: "input tokens", cached: "tokens read from the cache", cac
 const tokens = value => value.toLocaleString("en-US");
 const sum = (list, of) => list.reduce((total, item) => total + of(item), 0);
 
+function checkCount(value, name, least = 0) {
+  if (!Number.isSafeInteger(value) || value < least) throw new Error(`Type the ${name} as a whole number, ${least} or more.`);
+}
+
 function checkCounts({ calls = 1, input, cached = 0, cacheWrite = 0, cacheWrite1h = 0, output = 0 }) {
-  if (!Number.isSafeInteger(calls) || calls < 1) throw new Error("Type the number of calls as a whole number, 1 or more.");
-  for (const [name, value] of Object.entries({ input, cached, cacheWrite, cacheWrite1h, output })) {
-    if (!Number.isSafeInteger(value) || value < 0) throw new Error(`Type the ${NAMES[name]} as a whole number, 0 or more.`);
-  }
+  checkCount(calls, "number of calls", 1);
+  for (const [name, value] of Object.entries({ input, cached, cacheWrite, cacheWrite1h, output })) checkCount(value, NAMES[name]);
   if (cached + cacheWrite > input) throw new Error("Tokens read from and written to the cache cannot add up to more than the input tokens.");
   if (cacheWrite1h > cacheWrite) throw new Error("Tokens written for 1 hour cannot be more than the tokens written to the cache.");
 }
@@ -27,14 +29,18 @@ function callCost({ model, input, cached = 0, cacheWrite = 0, cacheWrite1h = 0, 
   return price({ model, input, cached, cacheWrite, cacheWrite1h, output }).cost;
 }
 
-function estimate({ model, calls, input, cached = 0, cacheWrite = 0, cacheWrite1h = 0, output }, { price, catalog }) {
+function estimate({ model, calls, input, cached = 0, cacheWrite = 0, cacheWrite1h = 0, output = {} }, { price, catalog }) {
   if (typeof model !== "string" || !model) throw new Error("Choose a model.");
   const { low, middle, high } = output;
-  for (const count of [low, middle, high]) checkCounts({ calls, input, cached, cacheWrite, cacheWrite1h, output: count });
+  // calls and each output are checked here too, as checkCounts reads a missing one as its default.
+  checkCount(calls, "number of calls", 1);
+  checkCounts({ input, cached, cacheWrite, cacheWrite1h });
+  for (const [name, count] of Object.entries({ low, middle, high })) checkCount(count, `${name} output tokens`);
   if (low > middle || middle > high) throw new Error("Output tokens must go up from low to middle to high.");
   const inputTokens = calls * input;
   if (!Number.isSafeInteger(inputTokens) || !Number.isSafeInteger(calls * high)) throw new Error("These numbers are too large to estimate.");
-  const base = { model, calls, inputTokens, source: "LiteLLM", fetchedAt: catalog.fetchedAt };
+  const listed = Boolean(lookup(catalog.models, model, {}));
+  const base = { model, calls, inputTokens, source: "LiteLLM", fetchedAt: catalog.fetchedAt, listed };
   const call = { model, input, cached, cacheWrite, cacheWrite1h };
   const costs = [low, middle, high].map(count => callCost({ ...call, output: count }, price));
   if (costs.includes(null)) {
@@ -46,11 +52,15 @@ function estimate({ model, calls, input, cached = 0, cacheWrite = 0, cacheWrite1
     `Every call is the same size: ${tokens(input)} input tokens, with ${tokens(cached)} read from the cache and ${tokens(cacheWrite)} written to it${cacheWrite1h ? `, ${tokens(cacheWrite1h)} of those for 1 hour` : ""}.`,
     `Output length is not known before a run, so low, middle and high use ${tokens(low)}, ${tokens(middle)} and ${tokens(high)} output tokens per call.`,
   ];
-  if (!custom && entry?.tiers?.some(tier => tier.above < input)) assumptions.push("Each call is long enough for this model's long prompt price.");
+  // The prices one call pays, as costOf and the pricer pick them.
+  const tier = custom ? null : entry?.tiers?.filter(item => item.above < input).at(-1);
+  const rates = { ...entry, ...tier };
+  if (tier) assumptions.push("Each call is long enough for this model's long prompt price.");
   if (cached && price({ ...call, output: 0 }).saved === 0) assumptions.push("No lower price for cached tokens is known, so they pay the full input price.");
-  if (cacheWrite1h && !entry?.cacheWrite1h) assumptions.push("No price for 1 hour cache writes is known, so they pay the standard write price.");
+  if (cacheWrite && rates.cacheWrite === undefined) assumptions.push("No cache write price is known, so tokens written to the cache pay the normal input price.");
+  else if (cacheWrite1h && rates.cacheWrite1h === undefined) assumptions.push("No price for 1 hour cache writes is known, so they pay the standard write price.");
   // The pricer also knows retired models and ids that end in free, and neither is in the list.
-  if (!custom && !lookup(catalog.models, model, {})) {
+  if (!custom && !listed) {
     assumptions.push(entry ? "This model has left the price list, so its last published price is used." : "The provider names this model as free.");
   }
   assumptions.push("Only tokens are counted. Retries, fast mode, regional prices, batch discounts and paid tools are left out.");
@@ -60,26 +70,40 @@ function estimate({ model, calls, input, cached = 0, cacheWrite = 0, cacheWrite1
 // Session totals and calls without counts say nothing about the size of one call.
 const counted = ({ row }) => row.granularity !== "session" && Number.isSafeInteger(row.input) && Number.isSafeInteger(row.output);
 
-// The usual session of one tool as average counts per call, or null with too few sessions. rows are { t, row }, as usualSession takes.
+const isMain = row => row.agent !== "subagent";
+
+// The main agent's calls in the usual session of one tool, as average counts per call, or null with too few sessions.
+// rows are { t, row }, as usualSession takes. models names every model the main agent used there, the priciest first.
+// subagents is what they added in that session: { calls, cost, unpriced }, with a null cost when none has a price.
 function starting(rows) {
-  const calls = rows.filter(counted);
-  const usual = usualSession(calls)?.rows;
-  if (!usual) return null;
+  const led = new Set(rows.filter(item => counted(item) && isMain(item.row)).map(({ row }) => row.session));
+  const calls = rows.filter(item => counted(item) && led.has(item.row.session));
+  const session = usualSession(calls)?.rows;
+  if (!session) return null;
+  const usual = session.filter(isMain);
   const average = name => Math.round(sum(usual, row => row[name] ?? 0) / usual.length);
-  const models = new Map();
-  for (const { model } of usual) if (model) models.set(model, (models.get(model) ?? 0) + 1);
-  const model = [...models].sort((a, b) => b[1] - a[1])[0]?.[0] ?? null;
+  // By cost, then by calls, so models without a price still rank.
+  const used = new Map();
+  for (const { model, cost } of usual) if (model) {
+    const item = used.get(model) ?? used.set(model, { cost: 0, calls: 0 }).get(model);
+    item.cost += cost ?? 0;
+    item.calls++;
+  }
+  const models = [...used].sort(([, a], [, b]) => b.cost - a.cost || b.calls - a.calls).map(([model]) => model);
+  const added = session.filter(row => !isMain(row));
+  const unpriced = added.filter(row => row.cost == null).length;
+  const subagents = added.length ? { calls: added.length, cost: unpriced === added.length ? null : sum(added, row => row.cost ?? 0), unpriced } : null;
   const sessions = new Map();
-  for (const { row } of calls) if (row.session != null) (sessions.get(row.session) ?? sessions.set(row.session, []).get(row.session)).push(row.output);
+  for (const { row } of calls) if (row.session != null && isMain(row)) (sessions.get(row.session) ?? sessions.set(row.session, []).get(row.session)).push(row.output);
   const outputs = [...sessions.values()].filter(list => list.length >= 3).map(list => Math.round(sum(list, n => n) / list.length)).sort((a, b) => a - b);
-  const percentile = share => outputs[Math.ceil(outputs.length * share) - 1];
   const middle = average("output");
+  const percentile = share => outputs[Math.ceil(outputs.length * share) - 1] ?? middle;
   const input = average("input");
   // Each average is rounded on its own, so the parts are held to the whole.
   const cached = Math.min(average("cached"), input);
   const cacheWrite = Math.min(average("cacheWrite"), input - cached);
-  return { model, calls: usual.length, input, cached, cacheWrite, cacheWrite1h: Math.min(average("cacheWrite1h"), cacheWrite),
-    output: { low: Math.min(percentile(0.25), middle), middle, high: Math.max(percentile(0.9), middle) } };
+  return { model: models[0] ?? null, calls: usual.length, input, cached, cacheWrite, cacheWrite1h: Math.min(average("cacheWrite1h"), cacheWrite),
+    output: { low: Math.min(percentile(0.25), middle), middle, high: Math.max(percentile(0.9), middle) }, models, subagents };
 }
 
 // The tool with the most calls that has enough sessions, with its rows and what starting makes of them, or null.
