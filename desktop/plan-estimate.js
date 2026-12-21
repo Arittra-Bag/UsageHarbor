@@ -86,6 +86,7 @@ async function openEstimate() {
       ["low", start?.output.low], ["middle", start?.output.middle], ["high", start?.output.high]]) get("estimate-" + id).value = String(value ?? "");
     if (!start) {
       estimateRuns++;
+      void checkRun(null);
       result.replaceChildren();
       text("estimate-from", `These fields start empty. No tool here has 3 sessions with 3 or more calls in the last ${days} days, so there is no usual session to fill them from.`);
       return showEstimateTokens(true);
@@ -105,9 +106,11 @@ async function runEstimate() {
   const typed = id => plannerNumber("estimate-" + id) ?? NaN;
   const request = { model: get("estimate-model").value, calls: typed("calls"), input: typed("input"), cached: typed("cached"), cacheWrite: typed("cache-write"),
     cacheWrite1h: typed("cache-write-1h"), output: { low: typed("low"), middle: typed("middle"), high: typed("high") } };
+  const edits = checkEdits;
   try {
     const found = await harbor.estimateRun(request);
     if (run !== estimateRuns) return;
+    void checkRun(edits === checkEdits ? request : null);
     if (found.status !== "estimated") {
       return result.replaceChildren(el("p", null, found.reason), el("p", "note", "You can add a price in Sources and settings."));
     }
@@ -127,6 +130,7 @@ async function runEstimate() {
       figures, ...(prices ? [el("p", "note", prices)] : []), notes);
   } catch (error) {
     if (run !== estimateRuns) return;
+    void checkRun(null);
     // The field at fault may be folded away.
     showEstimateTokens(true);
     result.replaceChildren(el("p", null, errorText(error)));
