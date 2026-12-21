@@ -54,9 +54,9 @@ function setup({ stages = [MAIN, SUB], start = stages && { stages, left: null, e
 test("the card sits under the cost estimate, and every control has a label", () => {
   const html = readFileSync(join(__dirname, "../desktop/index.html"), "utf8");
   const view = html.slice(html.indexOf('<section id="view-planner" class="view"'), html.indexOf("<!-- Budgets -->"));
-  assert.ok(view.indexOf('aria-labelledby="estimate-title"') < view.indexOf('<section class="card" aria-labelledby="workload-title">'));
+  assert.deepEqual([...view.matchAll(/<section class="card" aria-labelledby="([\w-]+)-title">/g)].map(match => match[1]), ["estimate", "check", "workload", "what-if"]);
   for (const id of ["times", "retry", "chance", "limit"]) assert.match(view, new RegExp(`<label class="field">[^<]+(<span class="select"><select|<input type="number") id="workload-${id}"`));
-  assert.match(html, /<script src="plan-estimate\.js" defer><\/script>\s*<script src="plan-workload\.js" defer><\/script>/);
+  assert.match(html, /<script src="plan-estimate\.js" defer><\/script>[\s\S]*<script src="plan-workload\.js" defer><\/script>/);
 });
 
 test("nothing is worked out until the page opens, and a redraw asks nothing", async () => {

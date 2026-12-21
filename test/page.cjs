@@ -13,7 +13,9 @@ const APP = readFileSync(join(__dirname, "..", "desktop", "limit-pace.js"), "utf
   + readFileSync(join(__dirname, "..", "desktop", "compare-catalog.js"), "utf8") + "\n"
   + readFileSync(join(__dirname, "..", "desktop", "settings-polish.js"), "utf8") + "\n"
   + readFileSync(join(__dirname, "..", "desktop", "plan-estimate.js"), "utf8") + "\n"
+  + readFileSync(join(__dirname, "..", "desktop", "plan-check.js"), "utf8") + "\n"
   + readFileSync(join(__dirname, "..", "desktop", "plan-workload.js"), "utf8") + "\n"
+  + readFileSync(join(__dirname, "..", "desktop", "plan-what-if.js"), "utf8") + "\n"
   + readFileSync(join(__dirname, "..", "desktop", "app.js"), "utf8")
   + `\n;globalThis.app = { render, renderChart, renderActivity, renderSwitch, renderSettings, set state(value) { state = { limitSources: ${JSON.stringify(LIMIT_SOURCES)}, planSources: ${JSON.stringify(SUBSCRIPTION_SOURCES)}, ...value }; }, get switchFlow() { return switchFlow; } };`;
 
