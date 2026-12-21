@@ -168,6 +168,8 @@ const COLUMNS = `id INTEGER PRIMARY KEY, source TEXT NOT NULL, ext_id TEXT, at T
   input INTEGER, cached INTEGER, cache_write INTEGER, cache_write_1h INTEGER, output INTEGER, reasoning INTEGER,
   speed TEXT, geo TEXT, key_hint TEXT, known_cost REAL, cost REAL, saved REAL, agent TEXT, account TEXT, via TEXT, seat TEXT,
   granularity TEXT`;
+const PLANNER_CALLS = `source, model, project, session, agent, input, cached, cache_write AS cacheWrite,
+  cache_write_1h AS cacheWrite1h, output, cost, speed, geo, granularity, account, seat, at`;
 // Rows with usage, summed per UTC quarter hour and attribution. Keys hold '' for NULL so the unique index sees them.
 // Quarter hours keep local buckets exact for every time zone, including +05:30 and +05:45.
 const ROLLUP = `at TEXT NOT NULL, source TEXT NOT NULL, client TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
@@ -973,7 +975,8 @@ function openLedger(filename, { database = null } = {}) {
       }
     }
 
-    const thirty = [iso(nowMs - 30 * DAY), nowISO];
+    // Plan value always covers 30 local calendar days, the same ones the Overview shows for 30 days.
+    const thirty = [iso(midnight(addDays(today, 1 - 30))), nowISO];
     const planRows = new Map(db.prepare("SELECT provider, monthly FROM plans").all().map(row => [row.provider, row.monthly]));
     const plans = Object.fromEntries(Object.entries(SUBSCRIPTION).map(([provider, source]) => [provider, {
       monthly: planRows.get(provider) ?? null,
@@ -1064,6 +1067,12 @@ function openLedger(filename, { database = null } = {}) {
           HAVING sum(unpriced) > 0 ORDER BY calls DESC`).all(),
       },
     };
+  }
+
+  // A number that goes up with every write, so a reader can tell the ledger has not changed without reading it again.
+  // total_changes counts this connection's rows, and data_version the writes of others, such as usage-harbor serve.
+  function changes() {
+    return db.prepare("SELECT total_changes() + data_version AS n FROM pragma_data_version").get().n;
   }
 
   function plannerReadings(since, every) {
@@ -1207,6 +1216,17 @@ function openLedger(filename, { database = null } = {}) {
       return Boolean(db.prepare("SELECT 1 FROM saved WHERE name = 'reprice'").get());
     },
     budget,
+    // Every app that used the relay or has a cap, for the check before a run. uncounted is the calls that may have cost
+    // money but gave no token counts, which budget leaves out: answered ones, and ones cut off before their usage came,
+    // logged as 499, 502, 504 or 524. Model lists and token counting are free.
+    relayApps(now = new Date()) {
+      const since = iso(now.getTime() - DAY);
+      const uncounted = db.prepare(`SELECT count(*) AS calls FROM calls WHERE client = ? AND at >= ? AND source = 'relay' AND ${COUNTED_ENDPOINT}
+        AND endpoint NOT LIKE '/anthropic/v1/models%' AND endpoint != '/anthropic/v1/messages/count_tokens' AND input IS NULL AND cost IS NULL AND (status < 300 OR status IN (499, 502, 504, 524))`);
+      return db.prepare(`SELECT client FROM caps UNION SELECT DISTINCT client FROM calls WHERE source = 'relay' AND client IS NOT NULL
+        ORDER BY client`).all().map(({ client }) => ({ client, cap: capFor.get(client)?.daily ?? null, ...spendFor.get(client, since),
+        uncounted: uncounted.get(client, since).calls }));
+    },
     caps() {
       return db.prepare("SELECT client, daily FROM caps ORDER BY client").all();
     },
@@ -1352,11 +1372,28 @@ function openLedger(filename, { database = null } = {}) {
     // no reset times, which the planner needs to tell one window from the next.
     plannerRows(since, every = false) {
       return {
-        calls: db.prepare(`SELECT source, model, project, session, agent, input, cached, cache_write AS cacheWrite,
-          cache_write_1h AS cacheWrite1h, output, cost, speed, geo, granularity, account, seat, at FROM calls WHERE at >= ?
+        calls: db.prepare(`SELECT ${PLANNER_CALLS} FROM calls WHERE at >= ?
           ${every ? "" : "AND account IS NULL"} ORDER BY at`).all(since),
         readings: plannerReadings(since, every),
       };
+    },
+    // plannerRows' calls of every account, read in parts so the app can answer in between. A change part way would mix two
+    // versions of the ledger, so it starts again once, then reads everything in one go.
+    async plannerCalls(since) {
+      const query = db.prepare(`SELECT ${PLANNER_CALLS}, id FROM calls WHERE (at, id) > (?, ?) ORDER BY at, id LIMIT ?`);
+      for (let tries = 0; tries < 2; tries++) {
+        const before = changes();
+        const rows = [];
+        let last = { at: since, id: 0 };
+        while (changes() === before) {
+          const part = query.all(last.at, last.id, 8192);
+          for (const row of part) rows.push(row);
+          if (part.length < 8192) return rows;
+          last = part.at(-1);
+          await new Promise(resolve => setImmediate(resolve));
+        }
+      }
+      return query.all(since, 0, -1);
     },
     branchCosts(project, since, until, all = false) {
       const rows = db.prepare(`SELECT branch, sum(cost) AS cost, sum(cost IS NULL) AS unpriced FROM calls
@@ -1436,11 +1473,7 @@ function openLedger(filename, { database = null } = {}) {
       delete next.resetsCheckedAt;
       putSeatLimit.run("codex", hash, stored.isDefault, JSON.stringify(next));
     },
-    // Rows this connection has written, deleted or changed since it opened. Every write goes through it, so a reader can
-    // tell the ledger has not changed without reading it again.
-    changes() {
-      return db.prepare("SELECT total_changes() AS n").get().n;
-    },
+    changes,
     // Stored calls per source and account (null for the default folders), for the sources list. The
     // (source, account, at) index answers it without reading rows.
     sources() {

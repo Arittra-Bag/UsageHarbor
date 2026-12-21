@@ -126,8 +126,8 @@ importer.createImporter = options => {
     try { await request(data); }
     catch (error) {
       if (error.code === "ECONNREFUSED") return true;
-      // Closing active connections can reset a request that was already in flight.
-      if (error.code !== "ECONNRESET") throw error;
+      // Closing active connections can reset or break a request that was already in flight.
+      if (error.code !== "ECONNRESET" && error.code !== "EPIPE") throw error;
     }
     return false;
   }, "The listener stayed open during shutdown.");
