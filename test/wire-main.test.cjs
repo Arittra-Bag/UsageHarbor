@@ -826,6 +826,19 @@ test("the main process wiring", async t => {
     await call("save-price", "estimate-fixture", null, null, null);
     await assert.rejects(call("estimate-run", { ...start, calls: 0 }), /number of calls/);
   });
+
+  await t.test("the workload forecast starts from the same session and prices it with typed prices", async () => {
+    const { days, tool, stages } = await call("workload-start");
+    assert.deepEqual([days, tool, stages.length, stages[0].model, stages[0].calls, stages[0].input], [30, "codex", 1, "estimate-fixture", 100, 1000]);
+    assert.equal((await call("workload-run", stages)).status, "unavailable");
+    await call("save-price", "estimate-fixture", 1, null, 10);
+    const found = await call("workload-run", stages);
+    assert.deepEqual([found.status, found.custom], ["estimated", true]);
+    // 100 calls of 1,000 in at $1 and 100 out at $10 per 1M.
+    assert.ok(Math.abs(found.expected - 0.2) < 1e-9);
+    await call("save-price", "estimate-fixture", null, null, null);
+    await assert.rejects(call("workload-run", []), /at least one stage/);
+  });
 });
 
 // main.cjs again, with the real remote.cjs except ssh: each sync waits until the test ends it, and so does each read.

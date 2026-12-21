@@ -18,8 +18,8 @@ function planned({ name, model, calls, repeats, input, growth, output, cacheShar
   need(whole(calls, 1), "calls must be a whole number of 1 or more.");
   need(whole(repeats, 1), "repeats must be a whole number of 1 or more.");
   need(calls * repeats <= MAX_CALLS, "a stage can have at most 100,000 calls. Lower the calls or the repeats.");
-  need(whole(input, 0), "starting input must be a whole number of 0 or more.");
-  need(whole(growth, 0), "growth per call must be a whole number of 0 or more.");
+  need(whole(input, 0), "input of the first call must be a whole number of 0 or more.");
+  need(whole(growth, 0), "input each call adds must be a whole number of 0 or more.");
   need(whole(output, 0), "output must be a whole number of 0 or more.");
   need(share(cacheShare), "the share from the cache must be between 0% and 100%.");
   need(share(cacheWriteShare), "the share saved to the cache must be between 0% and 100%.");
@@ -28,7 +28,7 @@ function planned({ name, model, calls, repeats, input, growth, output, cacheShar
   if (retry != null) {
     need(share(retry.chance), "the retry chance must be between 0% and 100%.");
     need(retry.cap == null || whole(retry.cap, 0), "the most retries must be a whole number of 0 or more.");
-    need(retry.cap != null || retry.chance < 1, "a retry chance of 100% needs a cap, or the calls never end.");
+    need(retry.cap != null || retry.chance < 1, "a retry chance of 100% needs a limit on retries, or the calls never end.");
   }
   const inputTokens = repeats * (calls * input + growth * (calls * (calls - 1) / 2));
   need(Number.isSafeInteger(inputTokens), "that is too many input tokens to count.");
@@ -70,7 +70,7 @@ function forecastStage(stage, price) {
     expected: known ? cost * stage.repeats * tries.expected : null,
     worst: known && tries.worst !== null ? cost * stage.repeats * tries.worst : null,
     reason: !known ? `There is no known price for ${stage.model}.`
-      : tries.worst === null ? "Retries have no cap, so there is no worst case." : null };
+      : tries.worst === null ? "Retries have no limit, so there is no worst case." : null };
 }
 
 function forecast(stages, { price, catalog }) {
@@ -123,7 +123,8 @@ function startingStage(name, calls, grows) {
 
 // Stages that repeat the usual session of one tool, or null with too few sessions. rows are what usualSession takes.
 function startingStages(rows) {
-  const calls = (usualSession(rows)?.rows ?? []).filter(call => call.granularity !== "session" && whole(call.input, 0) && whole(call.output, 0));
+  // The same calls the cost estimate counts, so both cards start from the same session.
+  const calls = usualSession(rows.filter(({ row }) => row.granularity !== "session" && whole(row.input, 0) && whole(row.output, 0)))?.rows ?? [];
   const main = startingStage("Main agent", calls.filter(call => call.agent !== "subagent"), true);
   // The ledger does not say which subagent made a call, so their separate histories cannot be told apart. They get
   // their average input and no growth.

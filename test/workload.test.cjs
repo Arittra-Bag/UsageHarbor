@@ -89,7 +89,7 @@ test("an uncapped retry has no worst case and says so", () => {
   const result = run({ name: "Loop", retry: { chance: 0.25, cap: null } }, {});
   near(result.stages[0].expected, 0.004);
   assert.equal(result.stages[0].worst, null);
-  assert.equal(result.stages[0].reason, "Retries have no cap, so there is no worst case.");
+  assert.equal(result.stages[0].reason, "Retries have no limit, so there is no worst case.");
   near(result.stages[1].worst, 0.003);
   near(result.expected, 0.007);
   assert.equal(result.worst, null);
@@ -144,12 +144,12 @@ test("expected is never above worst", () => {
 test("bad input is refused with a clear message", () => {
   for (const [over, message] of [
     [{ name: " " }, /name/], [{ model: "" }, /choose a model/], [{ calls: 0 }, /calls/], [{ calls: 1.5 }, /calls/], [{ calls: "3" }, /calls/],
-    [{ repeats: 0 }, /repeats/], [{ input: -1 }, /starting input/], [{ input: NaN }, /starting input/], [{ growth: -1 }, /growth/],
+    [{ repeats: 0 }, /repeats/], [{ input: -1 }, /input of the first call/], [{ input: NaN }, /input of the first call/], [{ growth: -1 }, /input each call adds/],
     [{ output: Infinity }, /output/], [{ cacheShare: 1.1 }, /cache/], [{ cacheShare: -0.1 }, /cache/], [{ cacheShare: null }, /cache/],
     [{ cacheWriteShare: -0.1 }, /saved to the cache/], [{ cacheWriteShare: 1.1 }, /saved to the cache/],
     [{ cacheShare: 0.7, cacheWriteShare: 0.4 }, /at most 100%/], [{ cacheWriteShare: 0.2, cacheWrite1hShare: 0.3 }, /1 hour/],
     [{ retry: { chance: 2, cap: 1 } }, /retry chance/], [{ retry: { cap: 1 } }, /retry chance/],
-    [{ retry: { chance: 0.5, cap: -1 } }, /most retries/], [{ retry: { chance: 1, cap: null } }, /needs a cap/],
+    [{ retry: { chance: 0.5, cap: -1 } }, /most retries/], [{ retry: { chance: 1, cap: null } }, /needs a limit/],
     [{ input: Number.MAX_SAFE_INTEGER, calls: 2 }, /too many input tokens/],
   ]) assert.throws(() => run(over), message, JSON.stringify(over));
   assert.throws(() => run({ input: Number.MAX_SAFE_INTEGER }, {}), /too many input tokens/);
