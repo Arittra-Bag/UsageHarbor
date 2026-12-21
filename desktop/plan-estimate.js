@@ -42,9 +42,11 @@ function plannerOutOfDate(result, figure, button, what) {
 
 // Cost estimate
 
+// Set by a change, and settled by main when it compares the numbers for an estimate.
 let estimateEdited = false;
-// What main made of the usual session, or null.
+// What main made of the usual session, or null, and the line that says so.
 let estimateUsual = null;
+let estimateFrom = "";
 let estimateRuns = 0;
 // Whether something changed since the result was worked out.
 let estimateStale = false;
@@ -110,9 +112,10 @@ async function openEstimate() {
       return;
     }
     const { days, tool, start } = await harbor.estimateStart();
+    estimateUsual = start;
+    estimateFrom = `Filled in from your usual ${TOOL_NAMES[tool] ?? tool} session in the last ${days} days. Token counts are its averages per call.`;
     if (estimateEdited) return;
     fillPlannerModels(picker, start?.model);
-    estimateUsual = start;
     showEstimateScope(null);
     for (const [id, value] of [["calls", start?.calls], ["input", start?.input], ["cached", start?.cached], ["cache-write", start?.cacheWrite], ["cache-write-1h", start?.cacheWrite1h],
       ["low", start?.output.low], ["middle", start?.output.middle], ["high", start?.output.high]]) get("estimate-" + id).value = String(value ?? "");
@@ -123,7 +126,7 @@ async function openEstimate() {
       text("estimate-from", `These fields start empty. No tool here has 3 sessions with 3 or more calls in the last ${days} days, so there is no usual session to fill them from.`);
       return showEstimateTokens(true);
     }
-    text("estimate-from", `Filled in from your usual ${TOOL_NAMES[tool] ?? tool} session in the last ${days} days. Token counts are its averages per call.`);
+    text("estimate-from", estimateFrom);
     await runEstimate();
   } catch (error) {
     text("estimate-from", errorText(error));
@@ -140,6 +143,9 @@ async function runEstimate() {
   try {
     const found = await harbor.estimateRun(request);
     if (run !== estimateRuns) return;
+    // Numbers typed back to the usual session's are the usual session again.
+    estimateEdited = !found.usual;
+    if (found.usual) text("estimate-from", estimateFrom);
     showEstimateScope(found.middle);
     void checkRun(request);
     if (found.status !== "estimated") {

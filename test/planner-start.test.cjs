@@ -4,6 +4,7 @@ const assert = require("node:assert/strict");
 const { mkdtempSync, rmSync } = require("node:fs");
 const { tmpdir } = require("node:os");
 const { join } = require("node:path");
+const { DatabaseSync } = require("node:sqlite");
 const { openLedger } = require("../desktop/ledger.cjs");
 const { usualTool } = require("../desktop/estimate.cjs");
 const { startingStages } = require("../desktop/workload.cjs");
@@ -24,7 +25,7 @@ function open(t, calls) {
   const folder = mkdtempSync(join(tmpdir(), "planner-start-"));
   const ledger = openLedger(join(folder, "ledger.sqlite"));
   t.after(() => { ledger.close(); rmSync(folder, { recursive: true, force: true }); });
-  const world = { ledger, reads: 0, now: NOW, catalog: catalogOf(2) };
+  const world = { ledger, file: join(folder, "ledger.sqlite"), reads: 0, now: NOW, catalog: catalogOf(2) };
   const read = ledger.plannerCalls;
   ledger.plannerCalls = since => { world.reads++; return read(since); };
   ledger.setPricer(row => createPricer({ catalog: world.catalog, overrides: ledger.prices() })(row));
@@ -59,6 +60,23 @@ test("new usage is never answered from the kept result", async t => {
   assert.equal((await world.check(1)).estimate.start.input, 2000);
   world.ledger.insert(sessions(["d", "e", "f", "g"], NOW - DAY, { input: 7000 }));
   assert.equal((await world.check(2)).estimate.start.input, 7000);
+});
+
+test("calls another process adds or deletes are never answered from the kept result", async t => {
+  const world = open(t, sessions(["a", "b", "c", "d", "e"], NOW));
+  assert.equal((await world.check(1)).estimate.start.input, 3000);
+  const other = new DatabaseSync(world.file);
+  try {
+    // Reading changes nothing.
+    other.prepare("SELECT count(*) FROM calls").get();
+    await world.check(1);
+    other.exec("DELETE FROM calls WHERE session IN ('d', 'e')");
+    assert.equal((await world.check(2)).estimate.start.input, 2000);
+    other.exec("UPDATE calls SET input = 7000");
+    assert.equal((await world.check(3)).estimate.start.input, 7000);
+    await world.check(3);
+  } finally { other.close(); }
+  await world.check(3);
 });
 
 test("a typed price changes the ledger, so it and a new price list are never answered from the kept result", async t => {
@@ -133,15 +151,17 @@ test("a long ledger is read in parts with the same rows, also when it changes wh
   const same = rows => assert.deepEqual(rows.map(({ id: _id, ...row }) => row), world.ledger.plannerRows(since, true).calls.map(row => ({ ...row })));
   let turns = 0;
   let done = false;
+  // Also on a failure, or the timers below would keep the test run alive.
+  t.after(() => { done = true; });
   const tick = () => { if (!done) { turns++; setImmediate(tick); } };
   setImmediate(tick);
   same(await world.ledger.plannerCalls(since));
   assert.ok(turns >= 2, `${turns} turns`);
   // One change, then a change in every turn.
-  setImmediate(() => world.ledger.insert(sessions(["new"], NOW - 3000000)));
+  setImmediate(() => world.ledger.insert(sessions(["new"], NOW)));
   same(await world.ledger.plannerCalls(since));
   let n = 0;
-  const write = () => { if (!done) { world.ledger.insert(sessions([`more-${n++}`], NOW - 3000000)); setImmediate(write); } };
+  const write = () => { if (!done) { world.ledger.insert(sessions([`more-${n++}`], NOW)); setImmediate(write); } };
   setImmediate(write);
   const rows = await world.ledger.plannerCalls(since);
   done = true;

@@ -827,9 +827,9 @@ test("the main process wiring", async t => {
     const { targets } = await call("run-check", start, null);
     assert.ok(targets.some(item => item.id === "relay:check-fixture"));
     // The estimate is worked out again in main, so a figure or a cap from the window changes nothing.
-    const checked = await call("run-check", { ...start, status: "estimated", high: 0, cap: 100 }, "relay:check-fixture", true);
+    const checked = await call("run-check", { ...start, calls: 99, status: "estimated", high: 0, cap: 100 }, "relay:check-fixture");
     assert.equal(checked.answer, "may not fit");
-    assert.match(checked.reasons[0], /\$0\.20 is more than the \$0\.10 left/);
+    assert.match(checked.reasons[0], /^The high estimate of \$0\.20 is more than the \$0\.10 left/);
     // The unedited numbers count what the session was recorded at, 100 calls of $1, as that is more than the estimate.
     const real = await call("run-check", start, "relay:check-fixture");
     assert.equal(real.answer, "may not fit");
@@ -849,8 +849,9 @@ test("the main process wiring", async t => {
     const whole = await call("run-check", { ...again, subagents: null }, "relay:check-fixture");
     assert.equal(whole.answer, "may not fit");
     assert.match(whole.reasons[0], /plus \$2\.00 for the subagents in your usual session/);
-    const typedBack = await call("run-check", again, "relay:check-fixture", true);
-    assert.equal(typedBack.reasons.at(-1), "These are your own numbers, so subagents are not included.");
+    // The card learns from main, by the same comparison, whether these are the usual session's numbers.
+    assert.equal((await call("estimate-run", again)).usual, true);
+    assert.equal((await call("estimate-run", { ...again, calls: again.calls + 1 })).usual, false);
     const own = await call("run-check", { ...again, calls: again.calls + 1 }, "relay:check-fixture");
     assert.equal(own.answer, "fits");
     assert.match(own.reasons.at(-1), /subagents are not included/);
@@ -883,6 +884,14 @@ test("the main process wiring", async t => {
     const first = await call("estimate-start");
     assert.equal(await call("estimate-start"), first);
     assert.equal(await call("workload-start"), await call("workload-start"));
+    // A refresh of the window reads through its own connection, which keeps these answers and the Suggestions.
+    const suggested = await call("suggestions");
+    for (let i = 0; i < 2; i++) await call("state", 30);
+    assert.equal(await call("estimate-start"), first);
+    assert.equal(await call("suggestions"), suggested);
+    // Numbers typed back are still the usual session's when the page opened on a kept answer.
+    const usual = async request => (await call("estimate-run", request)).usual;
+    assert.deepEqual([await usual(first.start), await usual({ ...first.start, calls: first.start.calls + 1 }), await usual({ ...first.start })], [true, false, true]);
     // A relay call the ledger saves.
     await fetch(`http://127.0.0.1:${port}/v1/responses`, { method: "POST", headers: { authorization: "Bearer sk-test" }, body: "no" });
     const next = await call("estimate-start");

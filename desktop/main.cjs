@@ -25,7 +25,7 @@ const { codexCheckInterval, codexCheckDelay, codexLatestStart } = require("./cod
 const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
 const { estimate } = require("./estimate.cjs");
-const { runCheck } = require("./preflight.cjs");
+const { runCheck, unedited } = require("./preflight.cjs");
 const { plannerStart } = require("./planner-start.cjs");
 const { forecast } = require("./workload.cjs");
 const { logAdvice } = require("./advice.cjs");
@@ -1719,11 +1719,10 @@ async function initialize() {
     givenStart = usual.start;
     return usual;
   });
-  handler("estimate-run", request => estimate(request, plannerPrices()));
+  handler("estimate-run", request => ({ ...estimate(request, plannerPrices()), usual: unedited(request, givenStart) }));
   // The estimate and the subagents' share are worked out here, so the window never sends a dollar figure or a cap.
-  // edited is the window's word that the person changed the form, even when the numbers came back to the same.
-  handler("run-check", (request, target, edited) => runCheck(estimate(request, plannerPrices()), target, ledger,
-    { request, start: edited ? null : givenStart, relayOff: settings.relayPaused ? "The relay is paused, so it refuses calls. Turn it back on in Budgets." : relayError }));
+  handler("run-check", (request, target) => runCheck(estimate(request, plannerPrices()), target, ledger,
+    { request, start: givenStart, relayOff: settings.relayPaused ? "The relay is paused, so it refuses calls. Turn it back on in Budgets." : relayError }));
   handler("workload-start", () => plannerUsual().workload);
   handler("workload-run", input => {
     const { stages, times } = fields(input);

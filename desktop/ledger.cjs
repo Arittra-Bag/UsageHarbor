@@ -168,10 +168,10 @@ const COLUMNS = `id INTEGER PRIMARY KEY, source TEXT NOT NULL, ext_id TEXT, at T
   input INTEGER, cached INTEGER, cache_write INTEGER, cache_write_1h INTEGER, output INTEGER, reasoning INTEGER,
   speed TEXT, geo TEXT, key_hint TEXT, known_cost REAL, cost REAL, saved REAL, agent TEXT, account TEXT, via TEXT, seat TEXT,
   granularity TEXT`;
-// Rows with usage, summed per UTC quarter hour and attribution. Keys hold '' for NULL so the unique index sees them.
-// Quarter hours keep local buckets exact for every time zone, including +05:30 and +05:45.
 const PLANNER_CALLS = `source, model, project, session, agent, input, cached, cache_write AS cacheWrite,
   cache_write_1h AS cacheWrite1h, output, cost, speed, geo, granularity, account, seat, at`;
+// Rows with usage, summed per UTC quarter hour and attribution. Keys hold '' for NULL so the unique index sees them.
+// Quarter hours keep local buckets exact for every time zone, including +05:30 and +05:45.
 const ROLLUP = `at TEXT NOT NULL, source TEXT NOT NULL, client TEXT NOT NULL, provider TEXT NOT NULL, model TEXT NOT NULL,
   project TEXT NOT NULL, branch TEXT NOT NULL, session TEXT NOT NULL, calls INTEGER NOT NULL, input INTEGER NOT NULL,
   cached INTEGER NOT NULL, cache_write INTEGER NOT NULL, output INTEGER NOT NULL, cost REAL NOT NULL, saved REAL NOT NULL,
@@ -1069,6 +1069,12 @@ function openLedger(filename, { database = null } = {}) {
     };
   }
 
+  // A number that goes up with every write, so a reader can tell the ledger has not changed without reading it again.
+  // total_changes counts this connection's rows, and data_version the writes of others, such as usage-harbor serve.
+  function changes() {
+    return db.prepare("SELECT total_changes() + data_version AS n FROM pragma_data_version").get().n;
+  }
+
   function plannerReadings(since, every) {
     const stored = storedLimits("codex");
     const revoked = new Set(stored.filter(row => row.value.revokedCheck).map(row => row.value.seat));
@@ -1375,12 +1381,11 @@ function openLedger(filename, { database = null } = {}) {
     // versions of the ledger, so it starts again once, then reads everything in one go.
     async plannerCalls(since) {
       const query = db.prepare(`SELECT ${PLANNER_CALLS}, id FROM calls WHERE (at, id) > (?, ?) ORDER BY at, id LIMIT ?`);
-      const state = db.prepare("SELECT total_changes() || ' ' || data_version AS now FROM pragma_data_version");
       for (let tries = 0; tries < 2; tries++) {
-        const before = state.get().now;
+        const before = changes();
         const rows = [];
         let last = { at: since, id: 0 };
-        while (state.get().now === before) {
+        while (changes() === before) {
           const part = query.all(last.at, last.id, 8192);
           for (const row of part) rows.push(row);
           if (part.length < 8192) return rows;
@@ -1468,11 +1473,7 @@ function openLedger(filename, { database = null } = {}) {
       delete next.resetsCheckedAt;
       putSeatLimit.run("codex", hash, stored.isDefault, JSON.stringify(next));
     },
-    // Rows this connection has written, deleted or changed since it opened. Every write goes through it, so a reader can
-    // tell the ledger has not changed without reading it again.
-    changes() {
-      return db.prepare("SELECT total_changes() AS n").get().n;
-    },
+    changes,
     // Stored calls per source and account (null for the default folders), for the sources list. The
     // (source, account, at) index answers it without reading rows.
     sources() {

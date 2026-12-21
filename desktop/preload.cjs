@@ -42,7 +42,7 @@ contextBridge.exposeInMainWorld("harbor", {
   estimateRun: request => ipcRenderer.invoke("harbor:estimate-run", request),
   workloadStart: () => ipcRenderer.invoke("harbor:workload-start"),
   workloadRun: request => ipcRenderer.invoke("harbor:workload-run", request),
-  runCheck: (request, target, edited) => ipcRenderer.invoke("harbor:run-check", request, target, edited),
+  runCheck: (request, target) => ipcRenderer.invoke("harbor:run-check", request, target),
   whatIf: (days, change) => ipcRenderer.invoke("harbor:what-if", days, change),
   suggestions: () => ipcRenderer.invoke("harbor:suggestions"),
   openSource: url => ipcRenderer.invoke("harbor:open-source", url),

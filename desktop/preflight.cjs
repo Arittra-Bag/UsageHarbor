@@ -90,7 +90,8 @@ function targets(ledger, now, off) {
   return [...relays, ...plans];
 }
 
-// Whether a request still holds the usual session's numbers as the window was given them.
+// Whether a request holds the usual session's numbers as the window was given them, also when they were typed back. The
+// Cost estimate card goes by this too.
 const unedited = (request, start) => Boolean(request && start)
   && ["model", "calls", "input", "cached", "cacheWrite", "cacheWrite1h"].every(name => request[name] === start[name])
   && ["low", "middle", "high"].every(name => request.output?.[name] === start.output[name]);
@@ -105,4 +106,4 @@ function runCheck(estimate, picked, ledger, { now = new Date(), relayOff = null,
   return { targets: all, target, gone: Boolean(picked && !target), ...(target && preflight(estimate, target, usual ? start.subagents : OWN, usual ? start.recorded : null)) };
 }
 
-module.exports = { preflight, runCheck };
+module.exports = { preflight, runCheck, unedited };

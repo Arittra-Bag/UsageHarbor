@@ -5,8 +5,8 @@
 let checkRequest = null;
 let checkPick = null;
 let checkRuns = 0;
-// Whether an answer for a target shows.
-let checkShown = false;
+// The id of the target whose answer shows, or null.
+let checkShown = null;
 
 const CHECK_ANSWERS = { fits: "Fits", "may not fit": "May not fit", unknown: "Unknown" };
 const checkName = target => target.kind === "relay" ? `${target.client} through the relay`
@@ -41,27 +41,30 @@ function drawCheckTargets(targets, picked) {
 function checkRun(request) {
   checkRequest = request;
   checkRuns++;
-  checkShown = false;
+  checkShown = null;
   get("check-result").replaceChildren();
   if (request) return askCheck();
   get("check-form").hidden = true;
   drawCheck(["note", "Estimate the cost above to check this run."]);
 }
 
-// app.js calls this when new data arrives, as spend, limits or a relay pause can change the answer. The estimate stays.
+// app.js calls this when new data arrives, as spend, limits or a relay pause can change the answer. The estimate stays, and
+// so does the target, as a second app may have turned up.
 function recheckRun() {
-  if (checkShown && !get("view-planner").hidden) return askCheck();
+  if (checkShown && !get("view-planner").hidden) return askCheck(checkShown);
 }
 
-async function askCheck() {
+async function askCheck(pick = checkPick) {
   const run = ++checkRuns;
   try {
-    const { targets, target, gone, answer, reasons } = await harbor.runCheck(checkRequest, checkPick, estimateEdited);
+    const { targets, target, gone, answer, reasons } = await harbor.runCheck(checkRequest, pick);
     if (run !== checkRuns) return;
     get("check-form").hidden = !targets.length || (targets.length < 2 && !gone);
     drawCheckTargets(targets, target?.id ?? "");
-    checkShown = Boolean(target);
-    const lost = gone ? [[null, "What you picked is no longer there."]] : [];
+    checkShown = target?.id ?? null;
+    // The list now shows it as chosen, so the next estimate keeps it too.
+    if (target && targets.length > 1) checkPick = target.id;
+    const lost = gone && checkPick ? [[null, "What you picked is no longer there."]] : [];
     if (!targets.length) {
       return drawCheck(...lost, ["note", "Nothing to check against yet. Send an app through the relay in Budgets and give it a daily limit, or use a tool whose plan limits show on Overview."]);
     }
