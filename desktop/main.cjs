@@ -106,7 +106,9 @@ let ledgerSnapshots;
 let secrets;
 let settings;
 // The app's own errors, kept on this computer for bug reports. See desktop/error-log.cjs.
-const errorLog = createErrorLog({ directory: () => app.getPath("userData"), version, servers: () => settings?.servers ?? [] });
+const errorLog = createErrorLog({ directory: () => app.getPath("userData"), version, servers: () => settings?.servers ?? [],
+  // The window shows its buttons for the log at once. Before the ledger is open there is no window to tell.
+  onCreate: () => { if (ledger) notify(); } });
 let catalog;
 let reportRequest;
 let importRun;
@@ -774,8 +776,8 @@ function runExtraCodexCheck(folder) {
     homeSeats.set(resolve(current.path), { id: account.id, seat });
     codexSeatStartedAt.set(seat, Math.max(codexSeatStartedAt.get(seat) ?? 0, run.startedAt));
     checkAlerts();
-  })().catch(error => { errorLog.write("Codex check (added folder)", error); run.error = "codex-error"; }).finally(() => {
-    if (run.error && run.error !== "codex-error") errorLog.write("Codex check (added folder)", run.error);
+  })().catch(error => { errorLog.write("Codex check (added folder)", error); run.error = "codex-error"; run.logged = true; }).finally(() => {
+    if (run.error && !run.logged) errorLog.write("Codex check (added folder)", run.error);
     if (extraCodexRuns.get(folder.id) === run) {
       extraCodexRuns.delete(folder.id);
       extraCodexStatus.set(folder.id, { lastAt: new Date().toISOString(), startedAt: run.startedAt, error: run.error ?? null });
