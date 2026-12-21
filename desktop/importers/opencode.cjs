@@ -248,7 +248,7 @@ async function importDatabase({ file, account }, { state, commit, onProgress, su
       }
       onProgress?.({ source: 'opencode', done: 1, total: 1, bytes: 0 });
     }
-  } catch (error) {
+  } catch {
     if (commitError) throw commitError;
     summary.error = 'Could not read the OpenCode database.';
   } finally {

@@ -17,7 +17,7 @@ const tools = [
 const object = value => value !== null && typeof value === "object" && !Array.isArray(value);
 const keys = (value, allowed) => object(value) && Object.keys(value).every(key => allowed.includes(key));
 const validDate = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}$/.test(value) && Number.isFinite(Date.parse(value)) && new Date(value).toISOString().slice(0, 10) === value;
-const safeModel = value => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:\/-]{0,255}$/.test(value) && Object.hasOwn(models, value) ? value : null;
+const safeModel = value => typeof value === "string" && /^[a-zA-Z0-9][a-zA-Z0-9._:/-]{0,255}$/.test(value) && Object.hasOwn(models, value) ? value : null;
 const safeTool = value => SOURCES.some(source => source.id === value) || value === "relay" ? value : null;
 const safeTime = value => typeof value === "string" && /^\d{4}-\d{2}-\d{2}T\d{2}:\d{2}:\d{2}(?:\.\d{3})?Z$/.test(value) && Number.isFinite(Date.parse(value)) ? value : null;
 const number = value => typeof value === "number" && Number.isFinite(value) ? value : null;

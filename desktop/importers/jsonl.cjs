@@ -393,7 +393,7 @@ async function importFiles({ source, files, state, commit, summary, onProgress, 
       summary.skipped += result.tooLong;
       await flush({ size: stat.size, mtimeMs: stat.mtimeMs, offset: zst ? 0 : result.end, tail: zst ? null : result.tail(), // NOSONAR
         ctx: zst ? null : { ...ctx }, identity });
-    } catch (error) {
+    } catch {
       // A failed commit stops the run. After a read error the rows read so far are stored and the offset stays.
       if (commitError) throw commitError;
       summary.skipped++;
@@ -416,7 +416,7 @@ async function importJsonFiles({ source, files, state, commit, summary, onProgre
     summary.keys.push(key);
     summary.files++;
     const rows = [];
-    let fileState = null;
+    let fileState;
     try {
       const stat = fs.statSync(file);
       const identity = identityOf(file, stat);
