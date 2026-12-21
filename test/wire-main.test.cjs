@@ -823,6 +823,14 @@ test("the main process wiring", async t => {
     const found = await call("estimate-run", start);
     assert.deepEqual([found.status, found.custom], ["estimated", true]);
     assert.ok(Math.abs(found.middle - 0.2) < 1e-9);
+    await call("set-cap", "check-fixture", 0.1);
+    const { targets } = await call("run-check", start, null);
+    assert.ok(targets.some(item => item.id === "relay:check-fixture"));
+    // The estimate is worked out again in main, so a figure or a cap from the window changes nothing.
+    const checked = await call("run-check", { ...start, status: "estimated", high: 0, cap: 100 }, "relay:check-fixture");
+    assert.equal(checked.answer, "may not fit");
+    assert.match(checked.reasons[0], /\$0\.20 is more than the \$0\.10 left/);
+    await call("set-cap", "check-fixture", null);
     await call("save-price", "estimate-fixture", null, null, null);
     await assert.rejects(call("estimate-run", { ...start, calls: 0 }), /number of calls/);
   });

@@ -25,6 +25,7 @@ const { codexCheckInterval, codexCheckDelay, codexLatestStart } = require("./cod
 const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
 const { estimate, usualTool } = require("./estimate.cjs");
+const { runCheck } = require("./preflight.cjs");
 const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
@@ -1688,6 +1689,8 @@ async function initialize() {
     return { days: PLAN_DAYS, tool: usual?.tool ?? null, start: usual?.start ?? null };
   });
   handler("estimate-run", request => estimate(request, plannerPrices()));
+  // The estimate is worked out again here, so the window never sends a dollar figure or a cap.
+  handler("run-check", (request, target) => runCheck(estimate(request, plannerPrices()), target, ledger));
   // Only the fixed documentation addresses open, whatever the window passes.
   handler("open-source", url => {
     if (!ROLE_PAGES.has(url) && url !== `${homepage}#editor-add-ons`) throw new Error("Unknown page.");

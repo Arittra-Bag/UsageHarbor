@@ -38,6 +38,7 @@ contextBridge.exposeInMainWorld("harbor", {
   modelComparison: days => ipcRenderer.invoke("harbor:model-comparison", days),
   estimateStart: () => ipcRenderer.invoke("harbor:estimate-start"),
   estimateRun: request => ipcRenderer.invoke("harbor:estimate-run", request),
+  runCheck: (request, target) => ipcRenderer.invoke("harbor:run-check", request, target),
   suggestions: () => ipcRenderer.invoke("harbor:suggestions"),
   openSource: url => ipcRenderer.invoke("harbor:open-source", url),
   checkUpdatesNow: () => ipcRenderer.invoke("harbor:check-updates-now"),

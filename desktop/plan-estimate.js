@@ -68,11 +68,13 @@ async function runEstimate() {
   const run = ++estimateRuns;
   const result = get("estimate-result");
   const output = { low: plannerNumber("estimate-low"), middle: plannerNumber("estimate-middle"), high: plannerNumber("estimate-high") };
+  const request = { model: get("estimate-model").value, calls: plannerNumber("estimate-calls") ?? NaN,
+    input: plannerNumber("estimate-input"), cached: plannerNumber("estimate-cached"), cacheWrite: plannerNumber("estimate-cache-write"),
+    cacheWrite1h: plannerNumber("estimate-cache-write-1h"), output };
   try {
-    const found = await harbor.estimateRun({ model: get("estimate-model").value, calls: plannerNumber("estimate-calls") ?? NaN,
-      input: plannerNumber("estimate-input"), cached: plannerNumber("estimate-cached"), cacheWrite: plannerNumber("estimate-cache-write"),
-      cacheWrite1h: plannerNumber("estimate-cache-write-1h"), output });
+    const found = await harbor.estimateRun(request);
     if (run !== estimateRuns) return;
+    void checkRun(request);
     if (found.status !== "estimated") {
       return result.replaceChildren(el("p", null, found.reason), el("p", "note", "You can add a price in Sources and settings."));
     }
@@ -90,6 +92,7 @@ async function runEstimate() {
       figures, el("p", "note", found.custom ? `Uses the price you typed for this model. The rest comes from the ${listed}.` : `API prices from the ${listed}.`), notes);
   } catch (error) {
     if (run !== estimateRuns) return;
+    void checkRun(null);
     // The field at fault may be folded away.
     showEstimateTokens(true);
     result.replaceChildren(el("p", null, errorText(error)));
