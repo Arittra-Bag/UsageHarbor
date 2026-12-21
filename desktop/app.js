@@ -242,6 +242,7 @@ async function refresh(moved = false) {
     const next = await harbor.state(range);
     if (ticket !== latest) return;
     state = next;
+    void recheckRun();
     for (const source of next.sources ?? []) if (!source.account) TOOL_NAMES[source.id] = source.name;
     TOOL_IDS = [...Object.keys(TOOL_NAMES).filter(id => id !== "relay"), "relay"];
     // The new scope's data is already here, so the transition freezes the page only for the synchronous redraw.
@@ -306,11 +307,12 @@ function render() {
 
 // Navigation
 
-const VIEWS = ["overview", "activity", "suggestions", "compare", "budgets", "settings"];
+const VIEWS = ["overview", "activity", "suggestions", "compare", "planner", "budgets", "settings"];
 function route(moveFocus) {
   const view = VIEWS.includes(location.hash.slice(1)) ? location.hash.slice(1) : "overview";
   for (const name of VIEWS) get("view-" + name).hidden = name !== view;
   void loadSuggestions();
+  if (view === "planner") for (const open of plannerCards) void open();
   for (const link of document.querySelectorAll(".links a")) {
     if (link.dataset.view === view) link.setAttribute("aria-current", "page");
     else link.removeAttribute("aria-current");
@@ -803,7 +805,9 @@ function homeUse(kind, home) {
 // One offer per tool with two or more found folders, busiest first, so switching is always within reach. Each starts
 // from its seat with the highest usage, or from the folder the person picked when the tool has three or more, and is
 // urgent once that seat is at or above the first alert mark. Targets come with their own use, the most room first:
-// below the mark from the lowest, then no reading, then at or above the mark.
+// below the mark from the lowest, then no reading, then at or above the mark. A folder signed in to the same login as
+// the one being left is no target, as its limits are the same. A tool with no other target is left out unless every
+// tool is in that case, so the card can still say why.
 function switchOffers() {
   const first = Math.min(...thresholdsOf());
   const offers = [];
@@ -819,11 +823,12 @@ function switchOffers() {
     const from = (homes.length > 2 ? homes.find(home => home.id === switchFrom) : null)
       ?? seatHome(kind, reading.seat) ?? (top ? undefined : homes[0]);
     const rank = home => home.used === null ? 1 : home.used < first ? 0 : 2;
-    const targets = homes.filter(home => home.id !== from?.id).sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
+    const targets = homes.filter(home => home.id !== from?.id && !(from?.login && home.login === from.login)).sort((a, b) => rank(a) - rank(b) || (a.used ?? 0) - (b.used ?? 0));
     offers.push({ kind, toolName, reading, used, from, homes, targets, urgent: used !== null && used >= first, full: targets.every(home => rank(home) === 2), first,
       limited: Object.hasOwn(state.limitSources ?? {}, kind) });
   }
-  return offers.sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
+  const usable = offers.filter(offer => offer.targets.length);
+  return (usable.length ? usable : offers).sort((a, b) => (b.used ?? -1) - (a.used ?? -1));
 }
 
 // The home folder is the one that holds the default Claude or Codex folder. A folder named by an environment variable
@@ -863,6 +868,13 @@ function renderSwitch() {
   const { kind, toolName, reading, used, from, targets } = offer;
   // Until the person picks one, the folder with the most room is picked.
   const to = targets.find(home => home.id === switchTo) ?? targets[0];
+  // Every other folder has the same login as the one being left, so a switch would not give more room.
+  if (!to) {
+    for (const id of ["switch-open", "switch-leave", "switch-pick", "switch-more"]) get(id).hidden = true;
+    text("switch-title", "Continue in another folder");
+    text("switch-why", `The other ${toolName} ${offer.homes.length > 2 ? "folders use" : "folder uses"} the same account, so switching will not give more room.`);
+    return;
+  }
   const urgent = offers[0].urgent;
   // The steps never fold away under the person's focus, as when a limit resets while they read the command.
   if (!urgent && [get("switch-leave"), get("switch-pick"), get("switch-more")].some(node => node.contains(document.activeElement))) switchOpen = true;
@@ -2291,6 +2303,7 @@ function renderGeneral(settings) {
   const login = get("open-at-login");
   // Where the system cannot open apps at login the switch reads off, as nothing will open.
   login.checked = !!settings.openAtLogin && settings.loginItemSupported !== false;
+  get("show-error-log").hidden = get("delete-error-log").hidden = !state.errorLog;
   login.disabled = settings.loginItemSupported === false;
   get("login-note").hidden = settings.loginItemSupported !== false;
   get("tray-title").checked = !!settings.trayTitle;
@@ -3252,6 +3265,10 @@ get("export-csv").addEventListener("click", event => void act(event.currentTarge
   say(file ? `Saved your usage to ${tilde(file)}.` : "");
 }));
 get("show-folder").addEventListener("click", event => void act(event.currentTarget, () => harbor.showDataFolder(), "Opened the data folder."));
+get("show-error-log").addEventListener("click", event => void act(event.currentTarget, () => harbor.showErrorLog(), "Showed the error log in its folder."));
+// Both buttons hide once the log is gone, so focus goes to the button before them.
+get("delete-error-log").addEventListener("click", event => void act(event.currentTarget, () => harbor.deleteErrorLog(), "Deleted the error log and its older copy.")
+  .then(() => refocus(null, "show-folder")));
 
 get("ob-login").addEventListener("change", event => void act(null, () => harbor.setSetting("openAtLogin", event.target.checked)));
 get("ob-tray").addEventListener("change", event => void act(null, () => harbor.setSetting("trayTitle", event.target.checked)));

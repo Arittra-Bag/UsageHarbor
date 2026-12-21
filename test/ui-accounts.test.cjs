@@ -91,6 +91,56 @@ test("switch targets carry their room and the one with the most room comes first
   assert.deepEqual([shared.from.label, order(shared)], ["default", [["three", 20], ["two", 70]]]);
 });
 
+// Two folders signed in to the same organization and email carry the same login, which main sends as a hash. Their
+// limits and their spend limit are shared, so one is no target for the other.
+const login = (home, hash) => ({ ...home, login: hash });
+
+test("a folder with the same login as the one being left is no switch target, and one with another login or none still is", () => {
+  const work = login(folder("claude", "work", "s-work"), "L1"), red = login(folder("claude", "red", "s-work"), "L1");
+  const blue = login(folder("claude", "blue", "s-blue"), "L2");
+  const state = accounts => ({ accounts, limits: { claude: { bySeat: [reading("s-work", 100), reading("s-blue", 20)] } } });
+  // Work at 100%, red on the same seat and login, blue in another organization: only blue is offered, and the offer stays urgent.
+  assert.deepEqual(brief(offersFor(state([work, red, blue]))), [["claude", 100, "work", ["blue"], true]]);
+  // Leaving red works the same way, with the three-folder picker.
+  assert.deepEqual(brief(offersFor(state([work, red, blue]), "claude-red")), [["claude", 100, "red", ["blue"], true]]);
+  // The same organization with another email is another login, so it is a target.
+  assert.deepEqual(brief(offersFor(state([work, login(red, "L3")]))), [["claude", 100, "work", ["red"], true]]);
+  // An unknown login on either side keeps today's offer.
+  assert.deepEqual(brief(offersFor(state([work, login(red, null)]))), [["claude", 100, "work", ["red"], true]]);
+  assert.deepEqual(brief(offersFor(state([login(work, null), login(red, null)]))), [["claude", 100, "work", ["red"], true]]);
+  assert.deepEqual(brief(offersFor(state([login(work, null), red]))), [["claude", 100, "work", ["red"], true]]);
+  assert.deepEqual(brief(offersFor(state([work, folder("claude", "red", "s-work")]))), [["claude", 100, "work", ["red"], true]]);
+  // Only same-login folders left: the offer stays with no target, so the card can say why.
+  assert.deepEqual(brief(offersFor(state([work, red]))), [["claude", 100, "work", [], true]]);
+  // Another tool that still has a target is the one offered.
+  const codex = [folder("codex", "default"), folder("codex", "work")];
+  assert.deepEqual(brief(offersFor({ ...state([work, red]), accounts: [work, red, ...codex], limits: { claude: state([]).limits.claude, codex: { bySeat: [reading(null, 40)] } } })),
+    [["codex", 40, "default", ["work"], false]]);
+});
+
+test("the card says the other folder has the same account, offers nothing to switch to, and offers blue once there is one", async () => {
+  const { app, get, harbor } = load();
+  let asked = 0;
+  harbor.switchCommand = async input => { asked++; return { session: { id: "s1", at: new Date().toISOString() }, posix: `resume in ${input.toId}`, powershell: "" }; };
+  const work = login(folder("claude", "work", "s-work"), "L1"), red = login(folder("claude", "red", "s-work"), "L1");
+  const blue = login(folder("claude", "blue", "s-blue"), "L2");
+  const shown = async (accounts, updatedAt) => { app.state = { accounts, updatedAt, limits: { claude: { bySeat: [reading("s-work", 100), reading("s-blue", 20)] } } }; app.renderSwitch(); await tick(); };
+  await shown([work, red], "t1");
+  const same = "The other Claude Code folder uses the same account, so switching will not give more room.";
+  assert.deepEqual([get("switch").hidden, get("switch-title").textContent, get("switch-why").textContent], [false, "Continue in another folder", same]);
+  assert.deepEqual(["switch-open", "switch-leave", "switch-pick", "switch-more"].map(id => get(id).hidden), [true, true, true, true]);
+  assert.equal(asked, 0);
+  // Three folders on one login: the same sentence, in the plural.
+  await shown([work, red, login(folder("claude", "pink", "s-work"), "L1")], "t2");
+  assert.equal(get("switch-why").textContent, "The other Claude Code folders use the same account, so switching will not give more room.");
+  assert.equal(asked, 0);
+  // A folder in another organization comes back as the one target, and the card is the urgent switch card again.
+  await shown([work, red, blue], "t3");
+  assert.deepEqual([get("switch-title").textContent, get("switch-to").children.map(option => option.value), get("switch-command").textContent],
+    ["Switch to blue", ["claude-blue"], "resume in claude-blue"]);
+  assert.deepEqual(["switch-leave", "switch-pick", "switch-more"].map(id => get(id).hidden), [false, false, false]);
+});
+
 test("with three or more folders the person picks the folder to leave, and the targets drop it and rank by room", async () => {
   const homes = [folder("claude", "default", "s-home"), folder("claude", "two", "s-two"), folder("claude", "three", "s-three")];
   const state = { accounts: homes, limits: { claude: { bySeat: [reading("s-home", 91), reading("s-two", 30), reading("s-three", 50)] } } };

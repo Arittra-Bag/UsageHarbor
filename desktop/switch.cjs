@@ -7,7 +7,8 @@ const { basename, dirname, join, relative, resolve, sep } = require("node:path")
 
 // listed: a session file's name. idOf: its session id. folder: the folder a session file must sit in, when the root
 // holds other files of the same name. home: the value of env for a folder, when that is not the folder itself.
-// place: where a copy goes in the target, when that is not the same place as in the source.
+// place: where a copy goes in the target, when that is not the same place as in the source. talks: a line of the
+// conversation, for a tool whose session file can hold none.
 const TOOLS = {
   claude: {
     env: "CLAUDE_CONFIG_DIR", resume: "claude --resume", root: "projects", depth: 1,
@@ -15,6 +16,9 @@ const TOOLS = {
     listed: name => name.endsWith(".jsonl") && PLAIN_ID.test(name.slice(0, -6)),
     idOf: file => basename(file).slice(0, -6),
     owns: (line, id) => line.sessionId === id,
+    // A session moved to the background starts a file that only names and titles it. The conversation stays in the file
+    // it continues, which ends with a continued-in line that names the new one (seen in Claude Code 2.1.339).
+    talks: line => line.type === "user" || line.type === "assistant",
   },
   codex: {
     env: "CODEX_HOME", resume: "codex resume", root: "sessions", depth: 3,
@@ -241,14 +245,20 @@ function placeGemini(from, to, file) {
 }
 
 // The newest session file under a folder's own session root, so the card resumes a session of the folder being left.
-// Only names and modification times are read, and for Gemini CLI the first line of a file, which holds its id.
+// Only names and modification times are read, and for Gemini CLI the first line of a file, which holds its id. For
+// Claude Code a file of 1 MiB or less is also read up to its first message, so the stub of a session moved to the
+// background is passed over for the file it continues, which holds the conversation. A larger file is no stub, so it
+// is taken unread, and the search stops at the first file that qualifies.
 function latestSession({ tool, dir }) {
   if (!Object.hasOwn(TOOLS, tool)) throw new Error(`Unknown tool ${tool}.`);
   const t = TOOLS[tool];
-  const files = sessionFiles(t, resolve(dir), t.listed).map(file => ({ file, at: statSync(file).mtimeMs })).sort((a, b) => b.at - a.at);
-  for (const { file, at } of files) {
+  const files = sessionFiles(t, resolve(dir), t.listed).map(file => {
+    const { mtimeMs, size } = statSync(file);
+    return { file, at: mtimeMs, size };
+  }).sort((a, b) => b.at - a.at);
+  for (const { file, at, size } of files) {
     const id = t.idOf(file);
-    if (id) return { id, at: new Date(at).toISOString() };
+    if (id && (!t.talks || size > 1 << 20 || holds(file, t.talks))) return { id, at: new Date(at).toISOString() };
   }
   return null;
 }

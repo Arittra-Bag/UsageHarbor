@@ -83,7 +83,7 @@ test("checks schedule from their start and recover a default seat without a live
   const context = { Date: Clock, Promise, resolve, process: { env: {} }, scanHome: "/fixture", homes: [home],
     homeSeats: new Map([[home.dir, { seat: "verified" }]]), settings: { codexCheck: true, codexCheckEvery: "auto", alertThresholds: [80] },
     codexRun: null, codexCheck: {}, codexCheckStartedAt: null, quitting: { signal: {} }, codexPath: () => "/fixture/codex",
-    checkCodex: () => new Promise(done => { finish = done; }), notify() {}, checkAlerts() {},
+    checkCodex: () => new Promise(done => { finish = done; }), notify() {}, errorLog: { write() {} }, checkAlerts() {},
     ledger: { limits: () => ({ codex: null }), codexUsedRecently: seat => seat === "verified" },
     codexCheckInterval, codexCheckDelay, codexLatestStart, codexSeatStartedAt: new Map(), powerMonitor: { isOnBatteryPower: () => false } };
   vm.runInNewContext(part("function runCodexCheck()", "\n\n// Bind consent") + "\n" +
@@ -109,7 +109,7 @@ test("extra account checks retain start time after completion", async () => {
   const context = { Date: Clock, AbortController, AbortSignal, resolve, settings: { extraFolders: [folder] },
     extraCodexRuns: new Map(), extraCodexStatus: new Map(), extraCodexStartedAt: new Map(), codexSeatStartedAt: new Map(), homeSeats: new Map(), codexCheckDelay, codexLatestStart,
     powerMonitor: { isOnBatteryPower: () => false }, quitting: { signal: new AbortController().signal },
-    sameCodexFolder: () => true, codexPath: () => "/fixture/codex", notify() {},
+    sameCodexFolder: () => true, codexPath: () => "/fixture/codex", notify() {}, errorLog: { write() {} },
     checkCodex: () => new Promise(done => { finish = done; }) };
   vm.runInNewContext(main.slice(start, end), context);
   context.runExtraCodexCheck(folder);
@@ -166,7 +166,7 @@ test("manual repeats and re-enabling remain throttled on battery", async () => {
   class Clock extends Date { constructor(...args) { super(...(args.length ? args : [now])); } static now() { return now; } }
   const context = { Date: Clock, Promise, codexCheckDelay, codexLatestStart, codexSeatStartedAt: new Map(), defaultCodexSeat: () => null, codexRun: null, codexCheck: {}, codexCheckStartedAt: null,
     settings: { codexCheck: true }, powerMonitor: { isOnBatteryPower: () => true }, quitting: { signal: {} },
-    codexPath: () => "/fixture", checkCodex: async () => { runs++; return { error: "fixture" }; }, notify() {} };
+    codexPath: () => "/fixture", checkCodex: async () => { runs++; return { error: "fixture" }; }, notify() {}, errorLog: { write() {} } };
   vm.runInNewContext(code, context);
   await context.runCodexCheck();
   now += 300000;

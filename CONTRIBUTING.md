@@ -19,7 +19,7 @@ For a security problem, please follow [SECURITY.md](SECURITY.md) instead of open
 ## Making a change
 
 1. Fork the repository and branch from `staging`. Pull requests go to `staging`, and `main` holds what has been released.
-2. Install and start the app with Node 22.13 or newer:
+2. Install and start the app with Node 22.18 or later in the 22.x series, or Node 24 or later:
 
    ```sh
    npm ci
@@ -30,7 +30,11 @@ For a security problem, please follow [SECURITY.md](SECURITY.md) instead of open
 
    ```sh
    npm test
+   npm run lint
+   npm audit --audit-level=high
    ```
+
+   CI runs these too. `npm run coverage` runs the tests and prints how much of `desktop/` and `cli/` they reach. The window script `desktop/app.js` is not in that report, because the tests load it another way. Do not read the number as covering the window code.
 
    If you changed the window, also run the desktop walk described in [Build and test](README.md#build-and-test).
 4. Keep each pull request small and focused on one thing, and say how you tested it.

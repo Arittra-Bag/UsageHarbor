@@ -13,6 +13,10 @@
   <script src="compare-focus.js" defer></script>
   <script src="compare-catalog.js" defer></script>
   <script src="settings-polish.js" defer></script>
+  <script src="plan-estimate.js" defer></script>
+  <script src="plan-check.js" defer></script>
+  <script src="plan-workload.js" defer></script>
+  <script src="plan-what-if.js" defer></script>
   <script src="app.js" defer></script>
 </head>
 <body>
@@ -24,6 +28,7 @@
         <li><a href="#activity" data-view="activity"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3 12h4l3-7 4 14 3-7h4"/></svg>Activity</a></li>
         <li><a href="#suggestions" data-view="suggestions"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3v2M12 10v2M12 17v4"/><path d="M6 5h10l3 2.5-3 2.5H6z"/><path d="M18 12H8l-3 2.5 3 2.5h10z"/></svg>Suggestions</a></li>
         <li><a href="#compare" data-view="compare"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 4v16M8 20h8M5 7h14"/><path d="M5 7l-3 6a3 3 0 0 0 6 0zM19 7l-3 6a3 3 0 0 0 6 0z"/></svg>Price comparison</a></li>
+        <li><a href="#planner" data-view="planner"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="5" y="3" width="14" height="18" rx="2"/><path d="M9 7h6M9 12h.01M12 12h.01M15 12h.01M9 16h.01M12 16h.01M15 16h.01"/></svg>Resource Planner</a></li>
         <li><a href="#budgets" data-view="budgets"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 17a8 8 0 1 1 16 0"/><path d="M12 17l4-5"/></svg>Budgets</a></li>
         <li><a href="#settings" data-view="settings"><svg width="18" height="18" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M4 7h9M17 7h3M4 17h3M11 17h9"/><circle cx="15" cy="7" r="2"/><circle cx="9" cy="17" r="2"/></svg>Sources and settings</a></li>
       </ul>
@@ -314,6 +319,118 @@
           </section>
         </section>
 
+        <!-- Resource Planner. Each card is worked out in main only when this view opens or its button is pressed. -->
+        <section id="view-planner" class="view" aria-labelledby="planner-title" hidden>
+          <header class="head">
+            <div><p class="kicker">What a run will cost, before you start it</p><h1 id="planner-title">Resource Planner</h1></div>
+            <p class="note lede">Worked out from local logs and the price list. Nothing is sent and no tokens are spent.</p>
+          </header>
+
+          <section class="card" aria-labelledby="estimate-title">
+            <div class="prose">
+              <h2 id="estimate-title">Cost estimate</h2>
+              <p class="note" id="estimate-from">Reading your usual session.</p>
+            </div>
+            <form id="estimate-form" class="plan-form" autocomplete="off" novalidate>
+              <div class="row-form">
+                <label class="field">Model<span class="select"><select id="estimate-model"></select></span></label>
+                <label class="field">Number of calls<input type="number" id="estimate-calls" min="1" step="1"></label>
+                <button type="button" class="btn small collapse-btn" id="estimate-tokens-toggle" aria-expanded="false" aria-controls="estimate-tokens">Change token counts</button>
+              </div>
+              <div id="estimate-tokens" class="plan-form" hidden>
+                <p class="note">Tokens per call. Read and written tokens are part of the input, and tokens written for 1 hour are part of those written.</p>
+                <div class="row-form">
+                  <label class="field">Input, in total<input type="number" id="estimate-input" min="0" step="1"></label>
+                  <label class="field">Read from the cache<input type="number" id="estimate-cached" min="0" step="1"></label>
+                  <label class="field">Written to the cache<input type="number" id="estimate-cache-write" min="0" step="1"></label>
+                  <label class="field">Written for 1 hour<input type="number" id="estimate-cache-write-1h" min="0" step="1"></label>
+                </div>
+                <div class="row-form">
+                  <label class="field">Output, low<input type="number" id="estimate-low" min="0" step="1"></label>
+                  <label class="field">Output, middle<input type="number" id="estimate-middle" min="0" step="1"></label>
+                  <label class="field">Output, high<input type="number" id="estimate-high" min="0" step="1"></label>
+                </div>
+              </div>
+              <div class="actions"><button type="submit" class="btn">Estimate cost</button></div>
+            </form>
+            <p class="note" id="estimate-agents" hidden></p>
+            <div id="estimate-result" class="plan-result" aria-live="polite"></div>
+            <p class="note">An estimate is never added to your spend or to a subscription fee.</p>
+          </section>
+
+          <section class="card" aria-labelledby="check-title">
+            <div class="prose">
+              <h2 id="check-title">Check before a run</h2>
+              <p class="note">Compares the high estimate above, or what your usual session really cost if that is more, with an app's daily limit. For a plan it shows the limit reading. It only advises and never stops a call. Calls that were cut off, and calls still running, may not be fully counted.</p>
+            </div>
+            <div id="check-form" class="plan-form" hidden>
+              <div class="row-form">
+                <label class="field">Where will it run?<span class="select"><select id="check-target"></select></span></label>
+              </div>
+            </div>
+            <div id="check-result" class="plan-result" aria-live="polite"></div>
+          </section>
+
+          <section class="card" aria-labelledby="workload-title">
+            <div class="prose">
+              <h2 id="workload-title">Workload forecast</h2>
+              <p class="note" id="workload-from">Reading your usual session.</p>
+            </div>
+            <div id="workload-result" class="plan-result" aria-live="polite"></div>
+            <form id="workload-form" class="plan-form" autocomplete="off" novalidate>
+              <div class="row-form">
+                <label class="field">How many times?<input type="number" id="workload-times" min="1" step="1" value="1"></label>
+                <label class="field">Do calls sometimes fail?<span class="select"><select id="workload-retry"><option value="no">No</option><option value="sometimes">Sometimes</option><option value="often">Often</option></select></span></label>
+                <button type="button" class="btn small collapse-btn" id="workload-details-toggle" aria-expanded="false" aria-controls="workload-details">Change the details</button>
+              </div>
+              <div id="workload-retry-guess" class="plan-form" hidden>
+                <div class="row-form">
+                  <label class="field">Calls that fail, %<input type="number" id="workload-chance" min="0" max="100" aria-describedby="workload-retry-note"></label>
+                  <label class="field">Most retries per call<input type="number" id="workload-limit" min="0" step="1" aria-describedby="workload-retry-note"></label>
+                </div>
+                <p class="note" id="workload-retry-note">These two are your assumption, not measured from your logs. Leave the most retries empty for no limit.</p>
+              </div>
+              <div id="workload-details" class="plan-form" hidden>
+                <p class="note">A stage is one part of a run, such as the main agent. Tokens are per call. The cache percentages are parts of the input, and what is written for 1 hour is part of what is written.</p>
+                <div id="workload-stages" class="plan-form"></div>
+                <div class="actions"><button type="button" class="btn small" id="workload-add">Add a stage</button></div>
+              </div>
+              <div class="actions"><button type="submit" class="btn">Forecast cost</button></div>
+            </form>
+          </section>
+
+          <section class="card" aria-labelledby="what-if-title">
+            <div class="prose">
+              <h2 id="what-if-title">What if</h2>
+              <p class="note">See what your past calls would have cost with more input read from the cache, or with less input per call.</p>
+            </div>
+            <form id="what-if-form" class="plan-form" autocomplete="off" novalidate>
+              <div class="row-form">
+                <label class="field">Past range<span class="select"><select id="what-if-range">
+                  <option value="1">24 hours</option><option value="7">7 days</option><option value="30" selected>30 days</option><option value="90">90 days</option>
+                </select></span></label>
+                <label class="field">Model<span class="select"><select id="what-if-model"></select></span></label>
+              </div>
+              <div class="row-form">
+                <label class="field">Share of input read from the cache, %<input type="number" id="what-if-share" min="0" max="100" step="any" placeholder="No change" aria-describedby="what-if-share-now"></label>
+                <div class="chips" id="what-if-share-choices" role="group" aria-label="Ready choices for the share read from the cache">
+                  <button type="button" data-value="">No change</button><button type="button" data-value="50">50%</button><button type="button" data-value="75">75%</button><button type="button" data-value="90">90%</button>
+                </div>
+              </div>
+              <p class="note" id="what-if-share-now">Your real share shows here once your past calls are read.</p>
+              <div class="row-form">
+                <label class="field">Most input per call, tokens<input type="number" id="what-if-input" min="1" step="1" placeholder="No change"></label>
+                <div class="chips" id="what-if-input-choices" role="group" aria-label="Ready choices for the most input per call">
+                  <button type="button" data-value="">No change</button><button type="button" data-value="200000">200,000</button><button type="button" data-value="100000">100,000</button><button type="button" data-value="50000">50,000</button>
+                </div>
+              </div>
+              <div class="actions"><button type="submit" class="btn">See the difference</button></div>
+            </form>
+            <div id="what-if-result" class="plan-result" aria-live="polite"></div>
+            <p class="note">This only changes token counts and prices. It does not say whether the answers would be as good, or whether the model would have written the same amount.</p>
+          </section>
+        </section>
+
         <!-- Budgets -->
         <section id="view-budgets" class="view" aria-labelledby="budgets-title" hidden>
           <header class="head"><div><p class="kicker">Plans and daily limits</p><h1 id="budgets-title">Budgets</h1></div></header>
@@ -545,7 +662,7 @@
               <label class="line"><span><span id="provider-status-label">Check provider status</span><span class="note block" id="provider-status-help">Checks Claude and GitHub for service incidents at most every 15 minutes. Nothing about your usage is sent.</span></span><input type="checkbox" role="switch" id="provider-status" aria-labelledby="provider-status-label" aria-describedby="provider-status-help"></label>
               <div class="line"><label for="check-updates"><span>Check for updates<span class="note block">Looks for a newer release when the app starts, every hour and when the computer wakes. Nothing about your usage is sent.</span></span></label>
                 <span class="actions"><button type="button" class="btn small" id="check-updates-now">Check for updates now</button><input type="checkbox" role="switch" aria-checked="true" id="check-updates"></span></div>
-              <div class="line"><span>Your data</span><span class="actions"><button type="button" class="btn" id="settings-export-summary">Export summary</button><button type="button" class="btn" id="settings-export-weekly">Save weekly digest</button><button type="button" class="btn" id="export-csv">Export CSV</button><button type="button" class="btn" id="show-folder">Show folder</button></span></div>
+              <div class="line"><span>Your data</span><span class="actions"><button type="button" class="btn" id="settings-export-summary">Export summary</button><button type="button" class="btn" id="settings-export-weekly">Save weekly digest</button><button type="button" class="btn" id="export-csv">Export CSV</button><button type="button" class="btn" id="show-folder">Show folder</button><button type="button" class="btn" id="show-error-log" hidden>Show error log</button><button type="button" class="btn" id="delete-error-log" hidden>Delete error log</button></span></div>
               <div class="line"><label for="digest-auto"><span><span id="digest-auto-label">Save a digest every Monday</span><span class="note block" id="digest-auto-help">Saves the last completed week on the first app start after Monday.</span><span class="note block" id="digest-folder-path">Off by default.</span></span></label><input type="checkbox" role="switch" id="digest-auto" aria-labelledby="digest-auto-label" aria-describedby="digest-auto-help digest-folder-path"></div>
               <div class="line"><span>Would you miss Usage Harbor?<span class="note block">A few quick questions on GitHub help decide what comes next.</span></span><button type="button" class="btn" id="settings-survey">Answer on GitHub</button></div>
               <p class="line note" id="trademarks">Tool names and logos belong to their owners and only name each tool. Usage Harbor is not affiliated with or endorsed by any of them.</p>

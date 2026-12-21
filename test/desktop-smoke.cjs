@@ -620,7 +620,7 @@ async function main() {
       const start = document.startViewTransition.bind(document);
       document.startViewTransition = update => (window.lastMorph = start(update));
     });
-    for (const view of ["overview", "activity", "suggestions", "compare", "budgets", "settings"]) {
+    for (const view of ["overview", "activity", "suggestions", "compare", "planner", "budgets", "settings"]) {
       await page.locator(`a[href="#${view}"]`).first().click();
       await page.locator(`#view-${view}`).waitFor();
       await page.evaluate(() => window.lastMorph?.finished.catch(() => {}));
@@ -718,7 +718,7 @@ async function main() {
       await page.setViewportSize({ width, height: 900 });
       const links = await page.getByRole("navigation", { name: "Main" }).getByRole("link").evaluateAll(nodes =>
         nodes.map(node => node.getBoundingClientRect().toJSON()));
-      assert.equal(links.length, 6, `All six navigation links must be visible at ${width} px`);
+      assert.equal(links.length, 7, `All seven navigation links must be visible at ${width} px`);
       assert.equal(new Set(links.map(link => link.top)).size, 1, `Navigation wraps at ${width} px`);
       assert.ok(links.every(link => link.left >= 0 && link.right <= width), `Navigation overflows at ${width} px`);
     }

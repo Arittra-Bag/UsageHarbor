@@ -24,6 +24,10 @@ const { checkCodex } = require("./codex-check.cjs");
 const { codexCheckInterval, codexCheckDelay, codexLatestStart } = require("./codex-check-schedule.cjs");
 const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
+const { estimate } = require("./estimate.cjs");
+const { runCheck, unedited } = require("./preflight.cjs");
+const { plannerStart } = require("./planner-start.cjs");
+const { forecast } = require("./workload.cjs");
 const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
@@ -35,6 +39,7 @@ const sync = require("./sync.cjs");
 const { saveWeeklyDigest } = require("./weekly-digest.cjs");
 const phone = require("./phone.cjs");
 const query = require("./query.cjs");
+const { createErrorLog } = require("./error-log.cjs");
 
 // Tests point these at a temporary profile, a free port and a fixture home folder.
 if (process.env.USAGE_HARBOR_HOME) app.setPath("userData", process.env.USAGE_HARBOR_HOME);
@@ -100,6 +105,10 @@ let ledger;
 let ledgerSnapshots;
 let secrets;
 let settings;
+// The app's own errors, kept on this computer for bug reports. See desktop/error-log.cjs.
+const errorLog = createErrorLog({ directory: () => app.getPath("userData"), version, servers: () => settings?.servers ?? [],
+  // The window shows its buttons for the log at once. Before the ledger is open there is no window to tell.
+  onCreate: () => { if (ledger) notify(); } });
 let catalog;
 let reportRequest;
 let importRun;
@@ -264,6 +273,7 @@ async function refreshPrices(force) {
     usePrices(changedModels(before, catalog));
     pricesError = null;
   } catch (error) {
+    errorLog.write("prices", error);
     pricesError = "Prices could not be updated: " + error.message;
     if (force) throw new Error(pricesError);
   } finally {
@@ -306,6 +316,7 @@ async function installUpdate() {
     await updater.handOver(plan, file, dir, process.pid, join(directory, updater.FAILED));
   } catch (error) {
     updating = null;
+    errorLog.write("update", error);
     updateError = error.message;
     if (dir) await rm(dir, { recursive: true, force: true }).catch(() => {});
     notify();
@@ -335,6 +346,7 @@ async function checkForUpdate(every = UPDATES_EVERY, { force = false } = {}) {
     const response = await fetch(`${RELEASES.replace("https://github.com/", "https://api.github.com/repos/")}latest`, {
       headers: { accept: "application/vnd.github+json", "user-agent": "UsageHarbor" }, signal: AbortSignal.timeout(15000),
     });
+    if (!response.ok) errorLog.write("update check", `GitHub answered ${response.status}.`);
     if (!response.ok) return { checked: false, update: null, upToDate: false, error: `GitHub answered ${response.status}.` };
     const release = await response.json();
     // Turning checks off while this waited clears the notice, which this answer must not bring back.
@@ -354,6 +366,7 @@ async function checkForUpdate(every = UPDATES_EVERY, { force = false } = {}) {
     return { checked: true, update: nextRelease, upToDate: !newer, error: null };
   } catch (error) {
     /* Offline or rate limited. The next check tries again. */
+    errorLog.write("update check", error);
     return { checked: false, update: null, upToDate: false, error: error?.message || "Could not reach GitHub." };
   }
 }
@@ -369,6 +382,7 @@ function syncFolderNow() {
     const peers = sync.readPeerSnapshots(settings.syncFolder, own.hash);
     syncStatus = { ...peers, ownUpdatedAt: own.updatedAt, error: null };
   } catch (error) {
+    errorLog.write("folder sync", error);
     syncStatus = { peers: [], peerCount: 0, combined30dCost: 0, lastSyncAt: null, error: error?.message || "Sync failed." };
   }
   notify();
@@ -438,6 +452,7 @@ function runImporter(only) {
     if (!summary.sources.some(source => source.error)) ledger.finishProjectRepair();
     // The key lists can hold thousands of paths, so they stay out of what the window is sent.
     importSummary = { ...summary, sources: summary.sources.map(({ keys, ...source }) => source) };
+    for (const source of summary.sources) if (source.error) errorLog.write(`reading logs (${source.name})`, source.error);
     importError = null;
     readAccounts();
     watchRoots(summary);
@@ -445,11 +460,13 @@ function runImporter(only) {
     if (pendingDigest && settings.digestAuto === true && settings.digestFolder === pendingDigest.folder
         && !summary.sources.some(source => source.error)) {
       // A save that wrote no digest keeps it pending, so the next clean import tries again.
-      try { if (saveWeeklyDigest(directory, settings, pendingDigest.now)) pendingDigest = null; digestError = null; } catch {
+      try { if (saveWeeklyDigest(directory, settings, pendingDigest.now)) pendingDigest = null; digestError = null; } catch (error) {
+        errorLog.write("weekly digest", error);
         digestError = "Could not save the weekly digest. Check the folder and its permissions.";
       }
     }
   }).catch(error => {
+    errorLog.write("reading logs", error);
     importError = "Reading logs failed: " + error.message;
   }).finally(() => {
     importRun = null;
@@ -498,6 +515,7 @@ async function copyServer(id) {
   }, error => ({ error: error.message }));
   // Removed while it ran: what the run wrote after the removal goes too.
   if (!serverForSync(id)) return remote.removeMirror(remoteDir(), id);
+  if (change.error) errorLog.write(`server sync (server ${settings.servers.findIndex(found => found.id === id) + 1})`, change.error);
   saveSettings({ servers: settings.servers.map(found => (found.id === id ? { ...found, ...change, lastAt: new Date().toISOString() } : found)) });
   if (change.files) void importNow();
 }
@@ -602,7 +620,9 @@ function readAccounts() {
     if (!account?.orgId) { homeSeats.delete(home.dir); continue; }
     const seat = ledger.upsertSeat({ seat: account.orgId, source: "claude", account: home.isDefault ? null : home.label, label: home.label,
       orgName: account.orgName, orgType: account.orgType, seatTier: account.seatTier, role: account.role, email: account.email });
-    homeSeats.set(home.dir, { id: account.orgId, seat });
+    // One organization and one email is one login, however many folders hold it. Only a hash of the two goes to the window.
+    const login = account.email ? createHash("sha256").update(`${account.orgId}\n${account.email.toLowerCase()}`).digest("hex").slice(0, 16) : null;
+    homeSeats.set(home.dir, { id: account.orgId, seat, login });
   }
 }
 
@@ -676,8 +696,10 @@ function runCodexCheck() {
       }
       checkAlerts();
     }
+    if (result.error) errorLog.write("Codex check", result.error);
     codexCheck = { lastAt: new Date().toISOString(), error: result.error ?? null };
-  })().catch(() => {
+  })().catch(error => {
+    errorLog.write("Codex check", error);
     codexCheck = { lastAt: new Date().toISOString(), error: "codex-error" };
   }).finally(() => {
     codexRun = null;
@@ -754,7 +776,8 @@ function runExtraCodexCheck(folder) {
     homeSeats.set(resolve(current.path), { id: account.id, seat });
     codexSeatStartedAt.set(seat, Math.max(codexSeatStartedAt.get(seat) ?? 0, run.startedAt));
     checkAlerts();
-  })().catch(() => { run.error = "codex-error"; }).finally(() => {
+  })().catch(error => { errorLog.write("Codex check (added folder)", error); run.error = "codex-error"; run.logged = true; }).finally(() => {
+    if (run.error && !run.logged) errorLog.write("Codex check (added folder)", run.error);
     if (extraCodexRuns.get(folder.id) === run) {
       extraCodexRuns.delete(folder.id);
       extraCodexStatus.set(folder.id, { lastAt: new Date().toISOString(), startedAt: run.startedAt, error: run.error ?? null });
@@ -1076,7 +1099,7 @@ function accountsView() {
     const folderSeat = kind === "codex" && !isDefault ? createHash("sha256").update(`codex-folder:${label}`).digest("hex").slice(0, 16) : null;
     const folder = kind === "codex" && !isDefault && added
       ? settings.extraFolders.find(item => item.source === "codex" && resolve(item.path) === dir) : null;
-    return { id, label, kind, dir, isDefault, added, found,
+    return { id, label, kind, dir, isDefault, added, found, login: homeSeats.get(dir)?.login ?? null,
       ...(folder ? { codexCheck: folder.codexCheck === true, codexCheckStatus: folder.codexCheckBlocked === true
         ? { error: folder.codexCheckError ?? "codex-account-changed" } : extraCodexStatus.get(folder.id) ?? null } : {}),
       seats: seats.filter(seat => seat.seat === primary || seat.seat === folderSeat)
@@ -1189,6 +1212,7 @@ async function state(range) {
     phoneInterfaces: phone.localInterfaces(networkInterfaces()),
     sync: syncStatus,
     issue: ledgerIssue || importError,
+    errorLog: Boolean(errorLog.file()),
   };
 }
 
@@ -1336,11 +1360,13 @@ async function initialize() {
         return message;
       },
     });
-    relay.on("recordError", () => {
+    relay.on("recordError", error => {
+      errorLog.write("saving usage", error);
       ledgerIssue = "The app could not save recent usage. Check free disk space and permissions.";
       notify();
     });
   } catch (error) {
+    errorLog.write("relay", error);
     relayError = error.code === "EADDRINUSE"
       ? `Another program is using port ${port}, so the relay is off. Logs are still read. Close that program and reopen Usage Harbor to use the relay.`
       : "The relay could not start. Logs are still read.";
@@ -1429,6 +1455,12 @@ async function initialize() {
     return true;
   });
   handler("show-data-folder", () => shell.openPath(directory).then(() => undefined));
+  handler("show-error-log", () => {
+    const file = errorLog.file();
+    if (!file) throw new Error("There is no error log.");
+    shell.showItemInFolder(file);
+  });
+  handler("delete-error-log", () => errorLog.remove());
   // The person asked for this in the window: it changes Claude Code's own settings, with a backup and an undo.
   handler("set-statusline", (on, id) => {
     if (typeof on !== "boolean") throw new Error("Unknown statusline choice.");
@@ -1544,6 +1576,7 @@ async function initialize() {
     try {
       await remote.probe({ host, key, signal: quitting.signal });
     } catch (error) {
+      errorLog.write("server test", error, [host]);
       return { error: error.message, steps: withLoginNameHelp(remote.steps(error.message, { host, key }), host) };
     }
     // Another test of the same host may have finished first.
@@ -1677,6 +1710,27 @@ async function initialize() {
   });
   handler("model-comparison", days => require("./model-compare.cjs").comparisonForUi(days, ledger, catalog, Date.now(),
     validCompareModels(settings.compareModels) ? settings.compareModels : []));
+  // The Resource Planner's cards ask when the page opens or a button is pressed, never on the refresh path. Only run-check
+  // is asked again there, while its answer shows, as spend and limits change under it.
+  const plannerPrices = () => ({ price: pricing.createPricer({ catalog, overrides: ledger.prices() }), catalog });
+  const plannerUsual = plannerStart({ days: PLAN_DAYS, ledger, prices: plannerPrices });
+  // The usual session as the window has it. New calls can change it while the page stays open.
+  let givenStart = null;
+  handler("estimate-start", async () => {
+    const usual = await plannerUsual().estimate;
+    givenStart = usual.start;
+    return usual;
+  });
+  handler("estimate-run", request => ({ ...estimate(request, plannerPrices()), usual: unedited(request, givenStart) }));
+  // The estimate and the subagents' share are worked out here, so the window never sends a dollar figure or a cap.
+  handler("run-check", (request, target) => runCheck(estimate(request, plannerPrices()), target, ledger,
+    { request, start: givenStart, relayOff: settings.relayPaused ? "The relay is paused, so it refuses calls. Turn it back on in Budgets." : relayError }));
+  handler("workload-start", () => plannerUsual().workload);
+  handler("workload-run", input => {
+    const { stages, times } = fields(input);
+    return forecast(stages, { ...plannerPrices(), times });
+  });
+  handler("what-if", (days, change) => require("./what-if.cjs").whatIf(days, ledger, catalog, change));
   // Only the fixed documentation addresses open, whatever the window passes.
   handler("open-source", url => {
     if (!ROLE_PAGES.has(url) && url !== `${homepage}#editor-add-ons`) throw new Error("Unknown page.");
@@ -1784,7 +1838,7 @@ async function initialize() {
   readAccounts();
   for (const home of homes.filter(home => home.kind === "claude")) {
     try { spendWarning.refresh({ claudeDir: home.dir, dataDir: directory, executable: spendWarning.executablePath(process.env, process.execPath), script: join(__dirname, "spend-guard.cjs") }); }
-    catch (error) { warningRepairErrors.set(home.dir, `Warning launcher repair failed: ${error.message}`); }
+    catch (error) { errorLog.write("session warning", error); warningRepairErrors.set(home.dir, `Warning launcher repair failed: ${error.message}`); }
   }
   // Statusline readings used to go to the default folder's seat whichever folder's session sent them. With more than
   // one Claude folder there is no telling whose the saved ones were, so they go once and the next session sends fresh ones.
@@ -1819,6 +1873,7 @@ async function initialize() {
   if (existsSync(join(directory, updater.FAILED))) {
     updateError = "The new version could not take the old one's place. If macOS said Usage Harbor was prevented from modifying apps, "
       + "allow it in System Settings under Privacy & Security, App Management";
+    errorLog.write("update", updateError);
     try { rmSync(join(directory, updater.FAILED), { force: true }); } catch {}
   }
   setInterval(refreshSummary, 60000).unref();
@@ -1832,7 +1887,17 @@ if (!app.requestSingleInstanceLock()) app.quit();
 else {
   app.on("second-instance", showWindow);
   app.on("activate", showWindow);
-  app.whenReady().then(initialize).catch(() => {
+  // The monitor only watches, so Electron still shows its own dialog. Electron prints a warning for a promise nobody
+  // caught and carries on. A listener for the rejection itself would silence that warning, so the warning is read instead.
+  // Tests load this file many times in one process, and one pair of listeners is enough.
+  if (!process.listenerCount("uncaughtExceptionMonitor")) {
+    process.on("uncaughtExceptionMonitor", error => errorLog.crash("uncaught error", error));
+    process.on("warning", warning => {
+      if (warning.name === "UnhandledPromiseRejectionWarning" && !warning.message.startsWith("Unhandled promise rejection. ")) errorLog.crash("uncaught promise", warning.message);
+    });
+  }
+  app.whenReady().then(initialize).catch(error => {
+    errorLog.write("start", error);
     dialog.showErrorBox("Usage Harbor could not start", "Check access to the app data folder and reopen Usage Harbor.");
     app.quit();
   });

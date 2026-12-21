@@ -321,6 +321,12 @@ test("the main process wiring", async t => {
     assert.deepEqual(seat, { seat: hash("org-work"), source: "claude", account: "work", label: "work", orgName: "Acme", orgType: "claude_team",
       seatTier: "max", role: "member", email: "acme@example.com" });
     assert.ok(state.folderSources.includes("claude-code") && state.folderSources.includes("codex"));
+    // The default and alt folders hold one organization and email, so they carry one login. It is a hash, never either value.
+    const logins = ["default", "alt", "work"].map(label => account(state, "claude", label).login);
+    assert.ok(logins.every(value => /^[0-9a-f]{16}$/.test(value)));
+    assert.deepEqual([logins[0] === logins[1], logins[0] === logins[2]], [true, false]);
+    assert.equal(account(state, "codex", "default").login, null);
+    for (const secret of ["personal@example.com", "acme@example.com"]) assert.ok(!JSON.stringify(state.accounts.map(({ seats, ...home }) => home)).includes(secret), secret);
     // The work folder was only offered: nothing added it to the folders that are read.
     assert.deepEqual(state.settings.extraFolders.map(folder => folder.label), ["side", "gwork"]);
   });
@@ -710,8 +716,13 @@ test("the main process wiring", async t => {
     const named = join(root, "named");
     put(join(named, ".claude.json"), { oauthAccount: login("org-named", "Beta", "claude_team"), cachedUsageUtilization: usage(40) });
     put(join(home, ".claude-beta", ".claude.json"), { oauthAccount: login("org-named", "Beta", "claude_team"), cachedUsageUtilization: usage(41, now - 30000) });
+    // A folder whose login names no email has no login to compare, so it is never taken for another folder's.
+    const { emailAddress, ...noEmail } = login("org-named", "Beta", "claude_team");
+    put(join(home, ".claude-bare", ".claude.json"), { oauthAccount: noEmail });
     process.env.CLAUDE_CONFIG_DIR = named;
     await relaunch("seats", { onboarded: true, autoPrices: false, checkUpdates: false });
+    const logins = Object.fromEntries((await call("state", 30)).accounts.filter(found => found.kind === "claude").map(found => [found.dir === named ? "named" : found.label, found.login]));
+    assert.deepEqual([logins.named === logins.beta, logins.bare, typeof logins.beta], [true, null, "string"]);
     delete process.env.CLAUDE_CONFIG_DIR;
     const db = new DatabaseSync(join(root, "seats", "usage.sqlite"), { readOnly: true });
     const rows = db.prepare("SELECT is_default AS isDefault, value FROM seat_limits WHERE source = 'claude' AND seat = ?").all(hash("org-named"));
@@ -794,6 +805,148 @@ test("the main process wiring", async t => {
     await assert.rejects(call("model-comparison", "7"), /Invalid comparison range/);
     const bad = { sender: {}, senderFrame: { url: page, parent: null } };
     await assert.rejects(handlers.get("harbor:model-comparison")(bad, 7), /Invalid desktop caller/);
+  });
+
+  await t.test("the cost estimate starts from the ledger's usual session and prices it with typed prices", async () => {
+    const db = new DatabaseSync(join(root, "v23", "usage.sqlite"));
+    try {
+      const insert = db.prepare(`INSERT INTO calls (source, ext_id, at, model, endpoint, status, input, output, cached, cache_write, cache_write_1h, session, cost)
+        VALUES ('codex', ?, ?, 'estimate-fixture', 'codex', 200, 1000, 100, 0, 0, 0, ?, 1)`);
+      for (let i = 0; i < 300; i++) insert.run(`estimate-${i}`, new Date(Date.now() - 3600000 + i * 1000).toISOString(), `estimate-session-${i % 3}`);
+    } finally {
+      db.close();
+    }
+    const { days, tool, start } = await call("estimate-start");
+    assert.deepEqual([days, tool, start.model, start.calls, start.input], [30, "codex", "estimate-fixture", 100, 1000]);
+    assert.equal((await call("estimate-run", start)).status, "unavailable");
+    await call("save-price", "estimate-fixture", 1, null, 10);
+    const found = await call("estimate-run", start);
+    assert.deepEqual([found.status, found.custom], ["estimated", true]);
+    assert.ok(Math.abs(found.middle - 0.2) < 1e-9);
+    await call("set-cap", "check-fixture", 0.1);
+    const { targets } = await call("run-check", start, null);
+    assert.ok(targets.some(item => item.id === "relay:check-fixture"));
+    // The estimate is worked out again in main, so a figure or a cap from the window changes nothing.
+    const checked = await call("run-check", { ...start, calls: 99, status: "estimated", high: 0, cap: 100 }, "relay:check-fixture");
+    assert.equal(checked.answer, "may not fit");
+    assert.match(checked.reasons[0], /^The high estimate of \$0\.20 is more than the \$0\.10 left/);
+    // The unedited numbers count what the session was recorded at, 100 calls of $1, as that is more than the estimate.
+    const real = await call("run-check", start, "relay:check-fixture");
+    assert.equal(real.answer, "may not fit");
+    assert.match(real.reasons[0], /^The \$100\.00 recorded for the main agent in your usual session is more than the \$0\.10 left/);
+    // One more session holds a subagent, so main adds what it cost to the unedited numbers and to no others.
+    const more = new DatabaseSync(join(root, "v23", "usage.sqlite"));
+    try {
+      const insert = more.prepare(`INSERT INTO calls (source, ext_id, at, model, endpoint, status, input, output, cached, cache_write, cache_write_1h, session, agent, cost)
+        VALUES ('codex', ?, ?, 'estimate-fixture', 'codex', 200, 1000, 100, 0, 0, 0, ?, 'subagent', 2)`);
+      for (let i = 0; i < 3; i++) insert.run(`estimate-agent-${i}`, new Date(Date.now() - 3600000 + i * 1000).toISOString(), `estimate-session-${i}`);
+    } finally {
+      more.close();
+    }
+    await call("set-cap", "check-fixture", 1);
+    const again = (await call("estimate-start")).start;
+    assert.equal(again.subagents.calls, 1);
+    const whole = await call("run-check", { ...again, subagents: null }, "relay:check-fixture");
+    assert.equal(whole.answer, "may not fit");
+    assert.match(whole.reasons[0], /plus \$2\.00 for the subagents in your usual session/);
+    // The card learns from main, by the same comparison, whether these are the usual session's numbers.
+    assert.equal((await call("estimate-run", again)).usual, true);
+    assert.equal((await call("estimate-run", { ...again, calls: again.calls + 1 })).usual, false);
+    const own = await call("run-check", { ...again, calls: again.calls + 1 }, "relay:check-fixture");
+    assert.equal(own.answer, "fits");
+    assert.match(own.reasons.at(-1), /subagents are not included/);
+    await call("set-setting", "relayPaused", true);
+    const paused = await call("run-check", start, "relay:check-fixture");
+    assert.equal(paused.answer, "unknown");
+    assert.match(paused.reasons[0], /relay is paused/);
+    await call("set-setting", "relayPaused", false);
+    await call("set-cap", "check-fixture", null);
+    await call("save-price", "estimate-fixture", null, null, null);
+    await assert.rejects(call("estimate-run", { ...start, calls: 0 }), /number of calls/);
+  });
+
+  await t.test("the workload forecast starts from the same session and prices it with typed prices", async () => {
+    const { days, tool, start: { stages, session } } = await call("workload-start");
+    assert.deepEqual([days, tool, stages.length, stages[0].model, stages[0].calls, stages[0].input, stages[1].calls], [30, "codex", 2, "estimate-fixture", 100, 1000, 1]);
+    assert.equal(session, null);
+    assert.equal((await call("workload-run", { stages, times: 1 })).status, "unavailable");
+    await call("save-price", "estimate-fixture", 1, null, 10);
+    const found = await call("workload-run", { stages, times: 3 });
+    assert.deepEqual([found.status, found.custom], ["estimated", true]);
+    // 100 main agent calls and 1 subagent call of 1,000 in at $1 and 100 out at $10 per 1M, three times.
+    assert.ok(Math.abs(found.expected - 0.606) < 1e-9);
+    await call("save-price", "estimate-fixture", null, null, null);
+    await assert.rejects(call("workload-run", { stages, times: 991 }), /can be at most 990 here/);
+    await assert.rejects(call("workload-run", null), /at least one stage/);
+  });
+
+  await t.test("the start answers are kept while nothing changes, and new usage is in the next one", async () => {
+    const first = await call("estimate-start");
+    assert.equal(await call("estimate-start"), first);
+    assert.equal(await call("workload-start"), await call("workload-start"));
+    // A refresh of the window reads through its own connection, which keeps these answers and the Suggestions.
+    const suggested = await call("suggestions");
+    for (let i = 0; i < 2; i++) await call("state", 30);
+    assert.equal(await call("estimate-start"), first);
+    assert.equal(await call("suggestions"), suggested);
+    // Numbers typed back are still the usual session's when the page opened on a kept answer.
+    const usual = async request => (await call("estimate-run", request)).usual;
+    assert.deepEqual([await usual(first.start), await usual({ ...first.start, calls: first.start.calls + 1 }), await usual({ ...first.start })], [true, false, true]);
+    // A relay call the ledger saves.
+    await fetch(`http://127.0.0.1:${port}/v1/responses`, { method: "POST", headers: { authorization: "Bearer sk-test" }, body: "no" });
+    const next = await call("estimate-start");
+    assert.notEqual(next, first);
+    assert.deepEqual(next, first);
+  });
+
+  await t.test("the first error in the log reaches the open window, and the next ones do not refresh it", async () => {
+    const realFetch = globalThis.fetch;
+    const send = webContents.send;
+    const sent = [];
+    const waited = async () => { sent.length = 0; await new Promise(done => setTimeout(done, 1200)); return sent.length; };
+    webContents.send = name => sent.push(name);
+    try {
+      assert.equal((await call("state", 30)).errorLog, false);
+      // What earlier steps announced goes out first.
+      await waited();
+      assert.equal(await waited(), 0);
+      // A failed update check tells the window nothing by itself.
+      globalThis.fetch = async () => { throw new Error("fetch failed"); };
+      await call("check-updates-now");
+      assert.equal(await waited(), 1);
+      assert.equal((await call("state", 30)).errorLog, true);
+      globalThis.fetch = async () => { throw new Error("socket closed"); };
+      await call("check-updates-now");
+      assert.equal(await waited(), 0);
+    } finally {
+      globalThis.fetch = realFetch;
+      webContents.send = send;
+    }
+  });
+
+  await t.test("usage the ledger cannot save is written to the error log", async () => {
+    const db = new DatabaseSync(join(root, "v23", "usage.sqlite"));
+    try {
+      db.exec("CREATE TRIGGER no_room BEFORE INSERT ON calls BEGIN SELECT RAISE(ABORT, 'no room'); END");
+      await fetch(`http://127.0.0.1:${port}/v1/responses`, { method: "POST", headers: { authorization: "Bearer sk-test" }, body: "no" });
+      db.exec("DROP TRIGGER no_room");
+    } finally {
+      db.close();
+    }
+    assert.match(readFileSync(join(root, "v23", "error.log"), "utf8"), /saving usage\b.*no room/);
+  });
+
+  await t.test("what if starts on the most used model and prices the change with typed prices", async () => {
+    await call("save-price", "estimate-fixture", 1, 0.1, 10);
+    const now = await call("what-if", 7, { model: null, cacheShare: null, maxInput: null });
+    assert.deepEqual([now.model, now.custom, now.difference], ["estimate-fixture", true, 0]);
+    const compared = (await call("model-comparison", 7)).models.find(item => item.model === "estimate-fixture");
+    assert.equal(now.baseline, compared.cost);
+    const less = await call("what-if", 7, { model: null, cacheShare: 0.5, maxInput: null });
+    assert.equal(less.baseline, now.baseline);
+    assert.ok(less.difference < 0);
+    await call("save-price", "estimate-fixture", null, null, null);
+    await assert.rejects(call("what-if", 7, { cacheShare: 2 }), /from 0% to 100%/);
   });
 });
 
@@ -952,6 +1105,12 @@ test("the server wiring", async t => {
       "By default, ssh logs in with this computer's user name. If the server uses a different name, type name@bare-box.",
     ]);
     assert.deepEqual([saved("bare-box"), syncs.length], [undefined, before]);
+    // A host can be a plain word, so only its name in the call to the error log keeps it out of there.
+    probeFail = "Could not resolve hostname zebra";
+    assert.equal((await call("add-server", "ann@zebra")).error, probeFail);
+    const log = readFileSync(join(profile, "error.log"), "utf8");
+    assert.match(log, /server test\b.*Could not resolve hostname \(server\)/);
+    assert.doesNotMatch(log, /zebra/);
     // A bad key path is refused before any test runs.
     const tested = probes.length;
     for (const bad of ["relative/key", "-oProxyCommand=x", join(root, "keys")]) await assert.rejects(call("add-server", "other", bad), /Choose the key file again/);
