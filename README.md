@@ -70,7 +70,7 @@ On the server, use Node 22.13 or later in the 22.x series, or Node 23.4 or later
 
 ```sh
 cd ~
-git clone --branch v2.4.0 --single-branch https://github.com/Arittra-Bag/UsageHarbor.git
+git clone --branch v2.5.0 --single-branch https://github.com/Arittra-Bag/UsageHarbor.git
 cd UsageHarbor
 node cli/usage-harbor.cjs serve
 ```

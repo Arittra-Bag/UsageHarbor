@@ -192,7 +192,7 @@ A source link on **Suggestions** opens that vendor's docs page in your browser, 
 
 - It never reads a login, as listed above.
 - It never sends telemetry, crash reports or analytics. There is no account. The fit survey link only opens a GitHub form in your browser, and the app sends nothing.
-- It never spends tokens. It does not call a model. The project plans and **Suggestions** are arithmetic on your own history. The Codex check asks Codex for limits only and starts no session. The relay only forwards calls your tools already make.
+- It never spends tokens. It does not call a model. The project plans and **Suggestions** are arithmetic on your own history. The **Resource Planner** is arithmetic on your own history, the numbers you type and the price list. The Codex check asks Codex for limits only and starts no session. The relay only forwards calls your tools already make.
 - It never runs a coding agent for you. **Continue in another folder** gives you a command, and you run it yourself.
 - It never downloads or installs an update by itself. **Update and restart** does both only when you click it, on Windows outside Microsoft Store and Scoop installations and on a Mac where the app sits in a folder you can write to, such as Applications. On Linux and in Microsoft Store and Scoop copies, updates stay with `apt-get`, the Store and `scoop update usage-harbor`, respectively.
 
