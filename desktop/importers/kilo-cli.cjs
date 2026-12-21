@@ -2,7 +2,7 @@
 
 const fs = require('node:fs');
 const path = require('node:path');
-const { exists, extraRoots, iso, newSummary, BATCH } = require('./jsonl.cjs');
+const { exists, extraRoots, newSummary, BATCH } = require('./jsonl.cjs');
 const { toRow } = require('./opencode.cjs');
 
 // Kilo CLI is an OpenCode fork with the same `message` table, in kilo.db or kilo-<channel>.db (splitrail kilo_cli.rs).
