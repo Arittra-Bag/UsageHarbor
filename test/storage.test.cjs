@@ -288,6 +288,40 @@ test("plans value subscription tools at API prices over 30 days", t => {
   assert.equal(ledger.report({ now, days: 30, timeZone: "UTC" }).plans.anthropic.monthly, null);
 });
 
+test("plan value covers the same 30 calendar days as the Overview", t => {
+  for (const [timeZone, now, start] of [
+    ["UTC", "2026-11-30T12:00:00.000Z", "2026-11-01T00:00:00.000Z"],
+    // Clocks go back on 1 November, so late in the evening 30 times 24 hours starts after the first midnight.
+    ["America/New_York", "2026-11-21T04:30:00.000Z", "2026-10-22T04:00:00.000Z"],
+    ["America/New_York", "2026-11-20T17:00:00.000Z", "2026-10-22T04:00:00.000Z"],
+    // Clocks go forward on 8 March.
+    ["America/New_York", "2026-03-20T16:00:00.000Z", "2026-02-19T05:00:00.000Z"],
+    ["Asia/Kolkata", "2026-11-30T12:00:00.000Z", "2026-10-31T18:30:00.000Z"],
+    ["Asia/Kathmandu", "2026-11-30T12:00:00.000Z", "2026-10-31T18:15:00.000Z"],
+  ]) {
+    const ledger = priced(t);
+    const at = ms => new Date(Date.parse(start) + ms).toISOString();
+    ledger.insert([
+      row({ extId: "before", at: at(-1), input: 7_000_000 }),
+      row({ extId: "first", at: at(0), input: 100_000 }),
+      row({ extId: "after", at: at(1), input: 200_000 }),
+      row({ extId: "last", at: now, input: 400_000 }),
+    ]);
+    const report = days => ledger.report({ now: new Date(now), days, timeZone });
+    const overview = report(30);
+    const where = `${timeZone} at ${now}`;
+    assert.equal(overview.rangeStart, start, where);
+    assert.ok(Math.abs(overview.totals.cost - 0.7) < 1e-9, where);
+    // The range picked for the Overview never moves plan value.
+    for (const days of [1, 7, 30, 90]) {
+      const { plans, planAccounts } = report(days);
+      assert.equal(plans.anthropic.value, overview.totals.cost, `${where}, ${days} days`);
+      assert.equal(planAccounts.length, 1);
+      assert.ok(Math.abs(planAccounts[0].value - overview.totals.cost) < 1e-9, `${where}, ${days} days, per account`);
+    }
+  }
+});
+
 test("the Claude 5 hour block starts at the hour of the first call after a 5 hour gap", t => {
   const ledger = priced(t);
   ledger.insert([
