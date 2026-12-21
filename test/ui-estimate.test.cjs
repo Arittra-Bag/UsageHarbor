@@ -5,6 +5,7 @@ const vm = require("node:vm");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { page, APP } = require("./page.cjs");
+const { unedited } = require("../desktop/preflight.cjs");
 
 const START = { model: "claude-x", calls: 12, input: 5000, cached: 3000, cacheWrite: 1000, cacheWrite1h: 600, output: { low: 10, middle: 200, high: 700 }, models: ["claude-x"],
   recorded: { cost: 1.2, other: 0, unnamed: 0, unpriced: 0 }, subagents: null };
@@ -21,7 +22,7 @@ function setup({ start = START, run = async () => FOUND } = {}) {
   for (const id of FIELDS) stub.get("estimate-" + id).validity = {};
   stub.get("estimate-tokens").hidden = true;
   stub.harbor.estimateStart = async () => { starts++; return { days: 30, tool: start && "claude-code", start }; };
-  stub.harbor.estimateRun = request => { sent.push(JSON.parse(JSON.stringify(request))); return run(request); };
+  stub.harbor.estimateRun = async request => { sent.push(JSON.parse(JSON.stringify(request))); return { ...await run(request), usual: unedited({ ...request, model: request.model || null }, start) }; };
   vm.runInNewContext(APP + "\n;globalThis.app.route = route;", stub.window, { filename: "app.js" });
   stub.window.app.state = { settings: { compareModelOptions: ["gpt-x", "claude-x", "mine"], compareModelProviders: { "gpt-x": "openai", "claude-x": "anthropic" } } };
   const open = async () => { stub.window.location.hash = "#planner"; stub.window.app.route(false); await settle(); await settle(); };
@@ -213,7 +214,7 @@ test("an older estimate that ends late never draws over a newer one", async () =
 
 test("the recorded cost shows whenever the middle figure is more than 5% off it, while the form holds the usual session", async () => {
   const note = "Those calls were recorded at $4.32, which is more than 5% away from the middle figure. The workload forecast follows growing history and each model, so it can be closer.";
-  const recorded = over => ({ ...START, recorded: { ...START.recorded, cost: 4.3185, ...over } });
+  const recorded = over => ({ ...START, recorded: { ...START.recorded, cost: 4.3185, ...over }, gap: { extras: [], followed: true } });
   const at = async (middle, start = recorded()) => {
     const card = setup({ start, run: async () => ({ ...FOUND, middle }) });
     await card.open();
@@ -231,7 +232,75 @@ test("the recorded cost shows whenever the middle figure is more than 5% off it,
   const card = await at(3.1498);
   await card.submit();
   assert.equal(card.agents.hidden, false, "pressing the button without a change keeps it");
+  card.get("estimate-calls").value = "13";
   card.get("estimate-form").listeners.input[0]();
   await card.submit();
   assert.equal(card.agents.hidden, true);
+});
+
+test("the forecast is called closer only when it follows the reason, and fast mode is named as one", async () => {
+  const line = async gap => {
+    const card = setup({ start: { ...START, recorded: { ...START.recorded, cost: 1.44 }, gap }, run: async () => ({ ...FOUND, middle: 0.72 }) });
+    await card.open();
+    return card.get("estimate-agents").textContent;
+  };
+  const lead = "The main agent made 12 calls in that session. Those calls were recorded at $1.44, which is more than 5% away from the middle figure.";
+  assert.equal(await line({ extras: ["fast mode"], followed: false }), `${lead} They also paid for fast mode, which neither this estimate nor the workload forecast counts.`);
+  assert.equal(await line({ extras: [], followed: false }), lead);
+  assert.equal(await line({ extras: [], followed: true }), `${lead} The workload forecast follows growing history and each model, so it can be closer.`);
+});
+
+test("a change marks the figures as out of date until the button is pressed", async () => {
+  const { get, open, submit } = setup();
+  await open();
+  const edit = () => { for (const listener of get("estimate-form").listeners.input) listener(); };
+  edit();
+  edit();
+  assert.equal(get("estimate-result").children[0].textContent, "Out of date. Press Estimate cost to update these figures.");
+  assert.equal(get("estimate-result").children.length, 4, "the figures stay in place");
+  await submit();
+  assert.match(get("estimate-result").children[0].textContent, /^Estimate for/);
+});
+
+test("a reply that lands after an edit is dropped", async () => {
+  const pending = [];
+  const { get, open } = setup({ run: () => new Promise(done => pending.push(done)) });
+  await open();
+  for (const listener of get("estimate-form").listeners.input) listener();
+  pending[0](FOUND);
+  await settle();
+  assert.deepEqual(get("estimate-result").children.map(line => line.textContent), ["Press Estimate cost to see the cost."]);
+});
+
+test("a decimal point in a whole number field is refused, and a share keeps its own", async () => {
+  const { get, open, submit, sent, window } = setup();
+  await open();
+  for (const [value, whole] of [["1.000", NaN], ["1000", 1000]]) {
+    get("estimate-calls").step = "1";
+    get("estimate-calls").value = value;
+    await submit();
+    assert.equal(sent.at(-1).calls, Number.isNaN(whole) ? null : whole);
+  }
+  vm.runInNewContext("globalThis.app.number = plannerNumber", window);
+  Object.assign(get("what-if-share"), { step: "any", value: "87.5", validity: {} });
+  assert.equal(window.app.number("what-if-share"), 87.5);
+  const html = readFileSync(join(__dirname, "../desktop/index.html"), "utf8");
+  for (const id of ["workload-times", "workload-limit", "what-if-input", ...FIELDS.map(id => "estimate-" + id)]) assert.match(html, new RegExp(`id="${id}"[^>]* step="1"`));
+});
+
+test("numbers typed back to the usual session's are the usual session's again", async () => {
+  const { get, open, submit, starts } = setup({ start: { ...START, subagents: { calls: 1, cost: 1, unpriced: 0 } } });
+  await open();
+  const filled = get("estimate-from").textContent;
+  const type = value => { get("estimate-calls").value = value; for (const listener of get("estimate-form").listeners.input) listener(); };
+  type("13");
+  await submit();
+  assert.equal(get("estimate-from").textContent, "These are your own numbers, not your usual session's.");
+  assert.equal(get("estimate-agents").hidden, true);
+  type("12");
+  await submit();
+  assert.equal(get("estimate-from").textContent, filled);
+  assert.match(get("estimate-agents").textContent, /^This covers the main agent only/);
+  await open();
+  assert.equal(starts(), 2, "so the page reads the usual session again");
 });

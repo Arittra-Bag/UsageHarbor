@@ -25,7 +25,7 @@ const { codexCheckInterval, codexCheckDelay, codexLatestStart } = require("./cod
 const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
 const { estimate, usualTool } = require("./estimate.cjs");
-const { runCheck } = require("./preflight.cjs");
+const { runCheck, unedited } = require("./preflight.cjs");
 const { forecast, startingStages } = require("./workload.cjs");
 const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
@@ -1707,9 +1707,10 @@ async function initialize() {
   });
   handler("model-comparison", days => require("./model-compare.cjs").comparisonForUi(days, ledger, catalog, Date.now(),
     validCompareModels(settings.compareModels) ? settings.compareModels : []));
-  // The Resource Planner's cards ask when the page opens or a button is pressed, never on the refresh path.
+  // The Resource Planner's cards ask when the page opens or a button is pressed, never on the refresh path. Only run-check
+  // is asked again there, while its answer shows, as spend and limits change under it.
   const plannerPrices = () => ({ price: pricing.createPricer({ catalog, overrides: ledger.prices() }), catalog });
-  const plannerUsual = () => usualTool(ledger.plannerRows(new Date(Date.now() - PLAN_DAYS * 86400000).toISOString(), true).calls);
+  const plannerUsual = () => usualTool(ledger.plannerRows(new Date(Date.now() - PLAN_DAYS * 86400000).toISOString(), true).calls, plannerPrices().price);
   // The usual session as the window has it. New calls can change it while the page stays open.
   let givenStart = null;
   handler("estimate-start", () => {
@@ -1717,11 +1718,10 @@ async function initialize() {
     givenStart = usual?.start ?? null;
     return { days: PLAN_DAYS, tool: usual?.tool ?? null, start: usual?.start ?? null };
   });
-  handler("estimate-run", request => estimate(request, plannerPrices()));
+  handler("estimate-run", request => ({ ...estimate(request, plannerPrices()), usual: unedited(request, givenStart) }));
   // The estimate and the subagents' share are worked out here, so the window never sends a dollar figure or a cap.
-  // edited is the window's word that the person changed the form, even when the numbers came back to the same.
-  handler("run-check", (request, target, edited) => runCheck(estimate(request, plannerPrices()), target, ledger,
-    { request, start: edited ? null : givenStart, relayOff: settings.relayPaused ? "The relay is paused, so it refuses calls. Turn it back on in Budgets." : relayError }));
+  handler("run-check", (request, target) => runCheck(estimate(request, plannerPrices()), target, ledger,
+    { request, start: givenStart, relayOff: settings.relayPaused ? "The relay is paused, so it refuses calls. Turn it back on in Budgets." : relayError }));
   handler("workload-start", () => {
     const usual = plannerUsual();
     return { days: PLAN_DAYS, tool: usual?.tool ?? null, start: usual && startingStages(usual.rows, plannerPrices()) };

@@ -348,3 +348,12 @@ test("what the figure misses about the usual session stands beside it until the 
   await submit();
   assert.equal(lines().some(line => caveats.includes(line)), false);
 });
+
+test("a decimal point in a stage's whole number fields is refused, and its shares keep theirs", async () => {
+  const { field, open, submit, sent } = setup();
+  await open();
+  field(0, "calls").value = "1.000";
+  field(0, "cacheShare").value = "87.5";
+  await submit();
+  assert.deepEqual([sent.at(-1).stages[0].calls, sent.at(-1).stages[0].cacheShare], [null, 0.875]);
+});

@@ -219,3 +219,51 @@ test("named parts always add up to the answer they come with", () => {
     assert.equal(a + b > room + 1e-9, answer === "may not fit", result.reasons[0]);
   }
 });
+
+// What the usual session's main agent was recorded to cost, with what its subagents added.
+const real = (recorded, subagents = null, request = {}) => {
+  const options = usual(subagents, request);
+  options.start.recorded = { other: 0, unnamed: 0, unpriced: 0, ...recorded };
+  return options;
+};
+
+test("a usual session recorded above the high estimate is compared at what it really cost", t => {
+  const ledger = openTest(t);
+  for (const [name, limit, high, cost] of [["tier", 0.22, 0.1, 0.33], ["mixed", 1.84, 1.59, 2.1], ["fast", 1.1, 0.76, 1.44]]) {
+    ledger.setCap("app", limit);
+    const result = runCheck(estimate(high), null, ledger, real({ cost }));
+    assert.equal(result.answer, "may not fit", name);
+    assert.match(result.reasons[0], new RegExp(`^The \\$${cost.toFixed(2)} recorded for the main agent in your usual session is more than the \\$${limit.toFixed(2)} left of`));
+  }
+  assert.match(runCheck(estimate(1), null, ledger, real({ cost: 0.5 })).reasons[0], /^The high estimate of \$1\.00 is within/, "the larger figure counts");
+});
+
+test("subagents are added once to the recorded main agent, and an edited form uses neither", t => {
+  const ledger = openTest(t);
+  ledger.setCap("app", 3);
+  const agents = { calls: 9, cost: 0.9, unpriced: 0 };
+  const within = runCheck(estimate(1), null, ledger, real({ cost: 2 }, agents));
+  assert.deepEqual([within.answer, within.reasons], ["fits",
+    ["The $2.00 recorded for the main agent in your usual session, plus $0.90 for its subagents, is within the $3.00 left of the $3.00 daily limit for app."]]);
+  assert.equal(runCheck(estimate(1), null, ledger, real({ cost: 2.2 }, agents)).answer, "may not fit");
+  const edited = runCheck(estimate(1), null, ledger, real({ cost: 50 }, agents, { calls: 13 }));
+  assert.equal(edited.answer, "fits");
+  assert.match(edited.reasons[0], /^The high estimate of \$1\.00 is within/);
+});
+
+test("main agent calls without a price are unknown, unless the known part is already over", t => {
+  const ledger = openTest(t);
+  ledger.setCap("app", 3);
+  const none = { status: "unavailable", low: null, middle: null, high: null, reason: "No price for this model." };
+  const partly = runCheck(estimate(1), null, ledger, real({ cost: 0.5, unpriced: 2 }));
+  assert.deepEqual([partly.answer, partly.reasons[1]], ["unknown", "2 main agent calls in your usual session have no price, so the run may cost more."]);
+  assert.equal(runCheck(estimate(1), null, ledger, real({ cost: 4, unpriced: 1 })).answer, "may not fit");
+  // The estimate itself has no price here, so only what was recorded is known.
+  assert.deepEqual(runCheck(none, null, ledger, real({ cost: 0.5, unpriced: 5 })).reasons,
+    ["No price for this model.", "5 main agent calls in your usual session have no price, so the run may cost more."]);
+  assert.equal(runCheck(none, null, ledger, real({ cost: 4, unpriced: 5 })).answer, "may not fit");
+  const agents = runCheck(none, null, ledger, real({ cost: null, unpriced: 5 }, { calls: 1, cost: 6, unpriced: 0 }));
+  assert.equal(agents.answer, "may not fit");
+  assert.match(agents.reasons[0], /^The \$6\.00 recorded for the subagents in your usual session is more than/);
+  assert.equal(runCheck(none, null, ledger, real({ cost: null, unpriced: 5 })).answer, "unknown");
+});

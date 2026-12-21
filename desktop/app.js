@@ -242,6 +242,7 @@ async function refresh(moved = false) {
     const next = await harbor.state(range);
     if (ticket !== latest) return;
     state = next;
+    void recheckRun();
     for (const source of next.sources ?? []) if (!source.account) TOOL_NAMES[source.id] = source.name;
     TOOL_IDS = [...Object.keys(TOOL_NAMES).filter(id => id !== "relay"), "relay"];
     // The new scope's data is already here, so the transition freezes the page only for the synchronous redraw.
