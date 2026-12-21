@@ -39,7 +39,7 @@ contextBridge.exposeInMainWorld("harbor", {
   estimateStart: () => ipcRenderer.invoke("harbor:estimate-start"),
   estimateRun: request => ipcRenderer.invoke("harbor:estimate-run", request),
   workloadStart: () => ipcRenderer.invoke("harbor:workload-start"),
-  workloadRun: stages => ipcRenderer.invoke("harbor:workload-run", stages),
+  workloadRun: request => ipcRenderer.invoke("harbor:workload-run", request),
   suggestions: () => ipcRenderer.invoke("harbor:suggestions"),
   openSource: url => ipcRenderer.invoke("harbor:open-source", url),
   checkUpdatesNow: () => ipcRenderer.invoke("harbor:check-updates-now"),

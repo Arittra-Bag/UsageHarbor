@@ -13,15 +13,36 @@ const WORKLOAD_SHARES = ["cacheShare", "cacheWriteShare", "cacheWrite1hShare"];
 let workloadStages = [];
 let workloadIds = 0;
 let workloadRuns = 0;
-// Whether the stages still are the usual session, and whether the person changed them.
-let workloadUsual = false;
+// What main made of the usual session, or null, and whether the person changed the stages since.
+let workloadUsual = null;
 let workloadEdited = false;
+// Whether something changed since the result was worked out.
+let workloadStale = false;
 
 function showWorkloadDetails(open) {
   const toggle = get("workload-details-toggle");
   toggle.setAttribute("aria-expanded", String(open));
   toggle.textContent = open ? "Hide the details" : "Change the details";
   get("workload-details").hidden = !open;
+}
+
+function drawWorkload(...lines) {
+  workloadStale = false;
+  const result = get("workload-result");
+  result.classList.remove("muted");
+  result.replaceChildren(...lines);
+}
+
+// Anything typed or chosen makes the result out of date, and a reply still on its way too. A figure stays in place but
+// says so, as taking it away would move the field under the person's hands.
+function workloadChanged() {
+  workloadRuns++;
+  if (workloadStale) return;
+  workloadStale = true;
+  const result = get("workload-result");
+  if (!result.querySelector(".big")) return result.replaceChildren(el("p", "note", "Press Forecast cost to see the cost."));
+  result.children[0].textContent = "Out of date. Press Forecast cost to update this figure.";
+  result.classList.add("muted");
 }
 
 function drawWorkloadStages() {
@@ -77,6 +98,7 @@ function workloadStage(values) {
     const at = workloadStages.indexOf(stage);
     workloadStages.splice(at, 1);
     workloadEdited = true;
+    workloadChanged();
     drawWorkloadStages();
     // The button is gone, so focus goes to the stage that took its place, or to the last one.
     workloadStages[Math.min(at, workloadStages.length - 1)].name.focus();
@@ -94,22 +116,40 @@ function readWorkloadStage({ id, name, model }) {
   return read;
 }
 
-// Fills the stages from the usual session each time the page opens, until the person changes one.
+function workloadFrom({ days, tool, start }) {
+  if (!start) return `No tool here has 3 sessions with 3 or more calls in the last ${days} days, so there is no usual session to start from. Fill in a stage below.`;
+  const based = `Based on your usual ${TOOL_NAMES[tool] ?? tool} session in the last ${days} days.`;
+  if (!start.left) return based;
+  const { calls, cost, unpriced } = start.left;
+  const others = `${based} Only its costliest parts are here. ${plural(calls, "other call", "other calls")} in it`;
+  if (cost === null) return `${others} ${calls === 1 ? "has" : "have"} no known price.`;
+  return `${others} cost ${money(cost)}${unpriced ? `, without the ${count(unpriced)} that ${unpriced === 1 ? "has" : "have"} no price` : ""}.`;
+}
+
+// Fills the stages from the usual session each time the page opens, until the person changes one. The model lists follow
+// the prices every time, and a result that is up to date is worked out again.
 async function openWorkload() {
   try {
     if (!state) await refresh();
-    const { days, tool, stages } = await harbor.workloadStart();
-    if (workloadEdited) return;
-    workloadUsual = Boolean(stages);
-    workloadStages = (stages ?? [{ name: "Main agent", repeats: 1 }]).map(workloadStage);
-    drawWorkloadStages();
-    if (!stages) {
-      text("workload-from", `No tool here has 3 sessions with 3 or more calls in the last ${days} days, so there is no usual session to start from. Fill in a stage below.`);
-      return showWorkloadDetails(true);
+    for (const { model } of workloadStages) fillPlannerModels(model, model.value);
+    if (workloadEdited) {
+      if (!workloadStale) await runWorkload();
+      return;
     }
-    text("workload-from", `Based on your usual ${TOOL_NAMES[tool] ?? tool} session in the last ${days} days.`);
-    await runWorkload();
+    const found = await harbor.workloadStart();
+    // Typed while main was working.
+    if (workloadEdited) return;
+    workloadUsual = found.start;
+    workloadStages = (found.start?.stages ?? [{ name: "Main agent", repeats: 1 }]).map(workloadStage);
+    drawWorkloadStages();
+    text("workload-from", workloadFrom(found));
+    if (found.start) return await runWorkload();
+    workloadRuns++;
+    drawWorkload();
+    showWorkloadDetails(true);
   } catch (error) {
+    workloadRuns++;
+    drawWorkload();
     text("workload-from", errorText(error));
   }
 }
@@ -141,25 +181,36 @@ function workloadTable(stages, retry) {
   return scroll;
 }
 
+// Next to the figure while it still is for the usual session: what that session paid for beyond it, and what it really cost
+// when the two are far apart.
+function workloadCaveats({ extras, session }) {
+  const lines = [];
+  if (extras.length) lines.push(`Your usual session also paid for ${extras.join(" and ")}, which this leaves out.`);
+  if (session) lines.push(`Your usual session really cost ${money(session.cost)}. This forecast makes it ${money(session.forecast)}, so take it as a rough guide.`);
+  return lines.map(line => el("p", null, line));
+}
+
 async function runWorkload() {
   const run = ++workloadRuns;
-  const result = get("workload-result");
   const times = plannerNumber("workload-times");
-  if (!Number.isSafeInteger(times) || times < 1) return result.replaceChildren(el("p", null, "Type how many times as a whole number, 1 or more."));
+  if (!Number.isSafeInteger(times) || times < 1) return drawWorkload(el("p", null, "Type how many times as a whole number, 1 or more."));
   const retry = get("workload-retry").value === "no" ? null
     : { chance: plannerNumber("workload-chance") / 100, cap: plannerNumber("workload-limit") ?? null };
   try {
-    const found = await harbor.workloadRun(workloadStages.map(readWorkloadStage).map(stage => ({ ...stage, repeats: stage.repeats * times, retry })));
+    const found = await harbor.workloadRun({ times, stages: workloadStages.map(stage => ({ ...readWorkloadStage(stage), retry })) });
     if (run !== workloadRuns) return;
     if (found.status !== "estimated") {
-      return result.replaceChildren(...found.stages.filter(stage => stage.expected === null).map(stage => el("p", null, `${stage.name}: ${stage.reason}`)),
+      return drawWorkload(...found.stages.filter(stage => stage.expected === null).map(stage => el("p", null, `${stage.name}: ${stage.reason}`)),
         el("p", "note", "You can add a price in Sources and settings."));
     }
-    const like = workloadUsual && !workloadEdited ? " like your usual session" : " like this";
+    const usual = workloadUsual && !workloadEdited;
+    const like = usual ? " like your usual session" : " like this";
     const lines = [el("p", null, times === 1 ? `A run${like} costs about` : `${count(times)} runs${like} cost about`), el("p", "big", money(found.expected))];
+    if (usual) lines.push(...workloadCaveats(workloadUsual));
     if (retry) lines.push(el("p", null, found.worst === null ? found.stages[0].reason : `At worst, if every call needs all its retries: ${money(found.worst)}.`));
     if (found.stages.length > 1) {
       if (found.dominant !== null) lines.push(el("p", null, `${found.dominant} costs the most.`));
+      else if (found.expected > 0) lines.push(el("p", null, "The costliest stages cost about the same."));
       lines.push(workloadTable(found.stages, retry));
     }
     const listed = `LiteLLM price list${found.fetchedAt ? ` of ${fullDay.format(localDay(found.fetchedAt))}` : ""}`;
@@ -167,12 +218,12 @@ async function runWorkload() {
     notes.append(...found.assumptions.map(line => el("li", null, line)));
     lines.push(el("p", "note", `${plural(found.calls, "call", "calls")} and ${plural(found.inputTokens, "input token", "input tokens")} in all, before retries.`),
       el("p", "note", found.custom ? `Uses a price you typed. The rest comes from the ${listed}.` : `API prices from the ${listed}.`), notes);
-    result.replaceChildren(...lines);
+    drawWorkload(...lines);
   } catch (error) {
     if (run !== workloadRuns) return;
     // The field at fault may be folded away.
     showWorkloadDetails(true);
-    result.replaceChildren(el("p", null, errorText(error)));
+    drawWorkload(el("p", null, errorText(error)));
   }
 }
 
@@ -183,6 +234,7 @@ document.getElementById("workload-form").addEventListener("submit", async event 
   get("workload-result").scrollIntoView({ block: "nearest" });
 });
 document.getElementById("workload-details").addEventListener("input", () => { workloadEdited = true; });
+document.getElementById("workload-form").addEventListener("input", workloadChanged);
 document.getElementById("workload-details-toggle").addEventListener("click", () => showWorkloadDetails(get("workload-details").hidden));
 document.getElementById("workload-retry").addEventListener("change", () => {
   const guess = WORKLOAD_RETRIES[get("workload-retry").value];
@@ -190,10 +242,12 @@ document.getElementById("workload-retry").addEventListener("change", () => {
   if (guess) [get("workload-chance").value, get("workload-limit").value] = guess.map(String);
 });
 document.getElementById("workload-add").addEventListener("click", () => {
-  // A copy of the last stage, so a new one needs no typing to give an answer.
-  const stage = workloadStage({ ...readWorkloadStage(workloadStages.at(-1)), name: `Stage ${workloadStages.length + 1}` });
+  // A copy of the last stage, so a new one needs no typing to give an answer. There is none when the usual session failed to load.
+  const last = workloadStages.at(-1);
+  const stage = workloadStage({ ...(last ? readWorkloadStage(last) : { repeats: 1 }), name: `Stage ${workloadStages.length + 1}` });
   workloadStages.push(stage);
   workloadEdited = true;
+  workloadChanged();
   drawWorkloadStages();
   stage.name.focus();
 });

@@ -1691,9 +1691,12 @@ async function initialize() {
   handler("estimate-run", request => estimate(request, plannerPrices()));
   handler("workload-start", () => {
     const usual = plannerUsual();
-    return { days: PLAN_DAYS, tool: usual?.tool ?? null, stages: usual && startingStages(usual.rows) };
+    return { days: PLAN_DAYS, tool: usual?.tool ?? null, start: usual && startingStages(usual.rows, plannerPrices()) };
   });
-  handler("workload-run", stages => forecast(stages, plannerPrices()));
+  handler("workload-run", input => {
+    const { stages, times } = fields(input);
+    return forecast(stages, { ...plannerPrices(), times });
+  });
   // Only the fixed documentation addresses open, whatever the window passes.
   handler("open-source", url => {
     if (!ROLE_PAGES.has(url) && url !== `${homepage}#editor-add-ons`) throw new Error("Unknown page.");
