@@ -43,10 +43,19 @@ function showEstimateTokens(open) {
   get("estimate-tokens").hidden = !open;
 }
 
-// What the filled in numbers leave out: the subagents of that session, and the main agent's other models.
-function estimateScope({ model, models, subagents }) {
+// What the filled in numbers do not show: main agent calls that one price does not fit, with what they were recorded to
+// cost, and the subagents of that session.
+function estimateScope({ model, calls: made, models, recorded: { cost: spent, other, unnamed, unpriced: missing }, subagents }) {
   const lines = [];
-  if (models.length > 1) lines.push(`The main agent used ${models.slice(0, -1).join(", ")} and ${models.at(-1)} in that session. All its calls are priced on ${model} here.`);
+  if (other || unnamed || missing) {
+    const others = models.slice(1);
+    lines.push(`The main agent made ${plural(made, "call", "calls")} in that session.`);
+    if (other) lines.push(`${count(other)} ran on ${others.length > 1 ? `${others.slice(0, -1).join(", ")} and ` : ""}${others.at(-1)}.`);
+    if (unnamed) lines.push(`${plural(unnamed, "names", "name")} no model.`);
+    if (missing) lines.push(`${plural(missing, "has", "have")} no known price.`);
+    if (spent !== null) lines.push(`${missing ? "The rest" : `All ${count(made)}`} were recorded at ${money(spent)}${model ? `, and this estimate uses ${model} for all ${count(made)}` : ""}.`);
+    if (!model) lines.push("Choose the model to price them on.");
+  }
   if (subagents) {
     const { calls, cost, unpriced } = subagents;
     lines.push(`This covers the main agent only. Its subagents made ${plural(calls, "call", "calls")} in that session, ${cost === null ? "with no known price"
@@ -68,11 +77,7 @@ async function openEstimate() {
       return;
     }
     const { days, tool, start } = await harbor.estimateStart();
-    if (estimateEdited) {
-      // Typed while main was working, on the first opening or a later one.
-      if (!result.children.length) text("estimate-from", "These are your own numbers, not your usual session's.");
-      return;
-    }
+    if (estimateEdited) return;
     fillPlannerModels(picker, start?.model);
     const scope = start ? estimateScope(start) : "";
     text("estimate-agents", scope);
@@ -132,7 +137,11 @@ async function runEstimate() {
   }
 }
 
-document.getElementById("estimate-form").addEventListener("input", () => { estimateEdited = true; });
+document.getElementById("estimate-form").addEventListener("input", () => {
+  estimateEdited = true;
+  text("estimate-from", "These are your own numbers, not your usual session's.");
+  get("estimate-agents").hidden = true;
+});
 document.getElementById("estimate-form").addEventListener("submit", event => {
   event.preventDefault();
   void runEstimate();
