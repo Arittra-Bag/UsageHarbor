@@ -24,6 +24,7 @@ const { checkCodex } = require("./codex-check.cjs");
 const { codexCheckInterval, codexCheckDelay, codexLatestStart } = require("./codex-check-schedule.cjs");
 const switcher = require("./switch.cjs");
 const planner = require("./planner.cjs");
+const { estimate, usualTool } = require("./estimate.cjs");
 const { logAdvice } = require("./advice.cjs");
 const { SOURCES: ROLE_PAGES } = require("./roles.cjs");
 const remote = require("./remote.cjs");
@@ -1679,6 +1680,14 @@ async function initialize() {
   });
   handler("model-comparison", days => require("./model-compare.cjs").comparisonForUi(days, ledger, catalog, Date.now(),
     validCompareModels(settings.compareModels) ? settings.compareModels : []));
+  // The Resource Planner's cards ask when the page opens or a button is pressed, never on the refresh path.
+  const plannerPrices = () => ({ price: pricing.createPricer({ catalog, overrides: ledger.prices() }), catalog });
+  const plannerUsual = () => usualTool(ledger.plannerRows(new Date(Date.now() - PLAN_DAYS * 86400000).toISOString(), true).calls);
+  handler("estimate-start", () => {
+    const usual = plannerUsual();
+    return { days: PLAN_DAYS, tool: usual?.tool ?? null, start: usual?.start ?? null };
+  });
+  handler("estimate-run", request => estimate(request, plannerPrices()));
   // Only the fixed documentation addresses open, whatever the window passes.
   handler("open-source", url => {
     if (!ROLE_PAGES.has(url) && url !== `${homepage}#editor-add-ons`) throw new Error("Unknown page.");

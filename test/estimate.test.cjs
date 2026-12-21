@@ -1,0 +1,153 @@
+"use strict";
+const test = require("node:test");
+const assert = require("node:assert/strict");
+const { createPricer } = require("../desktop/pricing.cjs");
+const { usualSession } = require("../desktop/planner.cjs");
+const { callCost, checkCounts, estimate, starting, typedPrice, usualTool } = require("../desktop/estimate.cjs");
+
+const catalog = { fetchedAt: "2026-12-02", models: {
+  plain: { provider: "openai", mode: "chat", input: 3, output: 15 },
+  cache: { provider: "anthropic", mode: "chat", input: 3, output: 15, cacheRead: 0.3, cacheWrite: 3.75, cacheWrite1h: 6 },
+  tiered: { provider: "anthropic", mode: "chat", input: 3, output: 15, tiers: [{ above: 200000, input: 6, output: 22.5 }] },
+} };
+const prices = (overrides = []) => ({ price: createPricer({ catalog, overrides }), catalog });
+const near = (actual, expected) => assert.ok(Math.abs(actual - expected) < 1e-9, `${actual} is not ${expected}`);
+const flat = count => ({ low: count, middle: count, high: count });
+
+test("4,000 input and 1,000 output tokens at $3 and $15 per million cost $0.027", () => {
+  assert.equal(callCost({ model: "plain", input: 4000, output: 1000 }, prices().price), 0.027);
+  const found = estimate({ model: "plain", calls: 10, input: 4000, output: { low: 0, middle: 1000, high: 2000 } }, prices());
+  // Input alone is $0.012 a call, and each 1,000 output tokens add $0.015.
+  near(found.low, 0.12);
+  near(found.middle, 0.27);
+  near(found.high, 0.42);
+  const { low, middle, high, assumptions, ...rest } = found;
+  assert.deepEqual(rest, { status: "estimated", model: "plain", calls: 10, inputTokens: 40000, source: "LiteLLM", fetchedAt: "2026-12-02", custom: false, reason: null });
+  assert.match(assumptions.join("\n"), /4,000 input tokens.*\n.*0, 1,000 and 2,000 output tokens per call/);
+});
+
+test("each call is priced on its own side of a price tier, never the total", () => {
+  const { price } = prices();
+  near(callCost({ model: "tiered", input: 200000, output: 1000 }, price), 0.615);
+  near(callCost({ model: "tiered", input: 200001, output: 1000 }, price), 1.222506);
+  // Ten calls hold 2 million tokens together, and each still pays the lower price.
+  const under = estimate({ model: "tiered", calls: 10, input: 200000, output: flat(1000) }, prices());
+  near(under.middle, 6.15);
+  assert.doesNotMatch(under.assumptions.join(), /long prompt/);
+  const over = estimate({ model: "tiered", calls: 10, input: 200001, output: flat(1000) }, prices());
+  near(over.middle, 12.22506);
+  assert.match(over.assumptions.join(), /long prompt price/);
+});
+
+test("cache reads, 5 minute writes and 1 hour writes each pay their own price", () => {
+  // 10,000 plain at $3, 80,000 read at $0.30, 4,000 written at $3.75, 6,000 written for 1 hour at $6 and 1,000 output at $15.
+  // $0.03 + $0.024 + $0.015 + $0.036 + $0.015 = $0.12.
+  const call = { model: "cache", input: 100000, cached: 80000, cacheWrite: 10000, cacheWrite1h: 6000 };
+  near(callCost({ ...call, output: 1000 }, prices().price), 0.12);
+  const found = estimate({ ...call, calls: 5, output: flat(1000) }, prices());
+  near(found.middle, 0.6);
+  assert.match(found.assumptions[0], /80,000 read from the cache and 10,000 written to it, 6,000 of those for 1 hour\./);
+  // Without the 1 hour share those 6,000 tokens would cost $3.75 per million, $0.0135 a call less.
+  near(callCost({ ...call, cacheWrite1h: 0, output: 1000 }, prices().price), 0.1065);
+  // A model with no cache prices charges the input price for them, and the result says so.
+  const plain = estimate({ ...call, model: "plain", calls: 1, output: flat(0) }, prices());
+  near(plain.middle, 0.3);
+  assert.match(plain.assumptions.join(), /No lower price for cached tokens.*No price for 1 hour cache writes/);
+});
+
+test("a model with no known price is unavailable, never 0", () => {
+  assert.equal(callCost({ model: "mystery", input: 1, output: 1 }, prices().price), null);
+  const found = estimate({ model: "mystery", calls: 2, input: 10, output: flat(1) }, prices());
+  assert.deepEqual([found.status, found.low, found.middle, found.high, found.reason], ["unavailable", null, null, null, "No price for this model."]);
+});
+
+test("a price the owner typed applies and is named", () => {
+  const typed = prices([{ model: "plain", input: 1, cached: null, output: 2 }]);
+  assert.equal(typedPrice("plain", typed), true);
+  assert.equal(typedPrice("cache", typed), false);
+  const found = estimate({ model: "plain", calls: 1, input: 1000000, output: flat(1000000) }, typed);
+  assert.deepEqual([found.middle, found.custom], [3, true]);
+  // A typed price drops the list's tiers, so no long prompt price is claimed.
+  const tiered = estimate({ model: "tiered", calls: 1, input: 300000, output: flat(0) }, prices([{ model: "tiered", input: 1, output: 2 }]));
+  near(tiered.middle, 0.3);
+  assert.doesNotMatch(tiered.assumptions.join(), /long prompt/);
+});
+
+test("a price from outside the list says so", () => {
+  const of = model => estimate({ model, calls: 1, input: 1000000, output: flat(0) }, prices());
+  assert.equal(of("claude-opus-4-1").middle, 15);
+  assert.match(of("claude-opus-4-1").assumptions.join(), /left the price list/);
+  assert.equal(of("vendor/thing:free").middle, 0);
+  assert.match(of("vendor/thing:free").assumptions.join(), /names this model as free/);
+});
+
+test("bad counts are refused in words fit for the window", () => {
+  const good = { model: "cache", calls: 1, input: 100, cached: 50, cacheWrite: 50, cacheWrite1h: 50, output: { low: 1, middle: 1, high: 1 } };
+  assert.equal(estimate(good, prices()).status, "estimated");
+  for (const [change, message] of [[{ calls: 0 }, /number of calls/], [{ calls: 1.5 }, /number of calls/], [{ calls: NaN }, /number of calls/],
+    [{ input: undefined }, /input tokens as a whole number/], [{ input: -1 }, /input tokens/], [{ cached: 51 }, /cannot add up to more/],
+    [{ cacheWrite1h: 51 }, /1 hour cannot be more/], [{ cached: "50" }, /read from the cache as/], [{ output: { low: 2, middle: 1, high: 3 } }, /low to middle to high/],
+    [{ output: { low: 1, middle: 3, high: 2 } }, /low to middle to high/], [{ output: { low: 1, middle: NaN, high: 2 } }, /output tokens as/], [{ model: "" }, /Choose a model/],
+    [{ calls: Number.MAX_SAFE_INTEGER }, /too large/]]) assert.throws(() => estimate({ ...good, ...change }, prices()), message);
+  assert.throws(() => callCost({ model: "mystery", input: -1 }, prices().price), /input tokens/);
+  assert.doesNotThrow(() => checkCounts({ input: 0 }));
+});
+
+// One session of count calls with the same counts, a minute apart. It returns ledger rows.
+const START = Date.parse("2026-12-01T10:00:00.000Z");
+const session = (id, count, over) => Array.from({ length: count }, (_, i) => ({ source: "claude-code", model: "cache", session: id, granularity: null, input: 1000,
+  cached: 0, cacheWrite: 0, cacheWrite1h: 0, output: 100, cost: 1, at: new Date(START + i * 60000).toISOString(), ...over }));
+const timed = calls => calls.map(row => ({ t: Date.parse(row.at), row }));
+
+test("starting takes the usual session's averages and the spread of output across sessions", () => {
+  const calls = [...session("a", 3, { output: 10, cost: 1 }), ...session("b", 4, { output: 200, cost: 2, input: 5000, cached: 3000, cacheWrite: 1000, cacheWrite1h: 600 }),
+    ...session("c", 5, { output: 700, cost: 3 }), ...session("short", 2, { output: 9000 })];
+  assert.deepEqual(starting(timed(calls)), { model: "cache", calls: 4, input: 5000, cached: 3000, cacheWrite: 1000, cacheWrite1h: 600, output: { low: 10, middle: 200, high: 700 } });
+  // The usual session can itself be the shortest or longest on output, and the range then ends at it.
+  const long = calls.map(row => row.session === "b" ? { ...row, output: 800 } : row);
+  assert.deepEqual(starting(timed(long)).output, { low: 10, middle: 800, high: 800 });
+  const brief = calls.map(row => row.session === "b" ? { ...row, output: 1 } : row);
+  assert.deepEqual(starting(timed(brief)).output, { low: 1, middle: 1, high: 700 });
+  assert.equal(starting(timed(calls.filter(row => row.session !== "c"))), null);
+  assert.equal(starting([]), null);
+});
+
+test("starting leaves out session totals and calls without counts, and names the session's main model", () => {
+  const base = [...session("a", 3), ...session("b", 3)];
+  assert.equal(starting(timed([...base, ...session("c", 3, { granularity: "session" })])), null);
+  assert.equal(starting(timed([...base, ...session("c", 3, { input: null })])), null);
+  const mixed = session("b", 3).map((row, i) => ({ ...row, cost: 2, model: i ? "cache" : "plain" }));
+  assert.equal(starting(timed([...session("a", 3), ...mixed, ...session("c", 3, { cost: 9 })])).model, "cache");
+});
+
+test("the averages still fit together after each is rounded", () => {
+  // Input averages 10.33, reads 5.67 and writes 4.67, which round to 10, 6 and 5.
+  const rows = id => session(id, 3).map((row, i) => ({ ...row, ...[{ input: 11, cached: 6, cacheWrite: 5 }, { input: 10, cached: 5, cacheWrite: 5 }, { input: 10, cached: 6, cacheWrite: 4 }][i] }));
+  const start = starting(timed([...rows("a"), ...rows("b"), ...rows("c")]));
+  assert.deepEqual([start.input, start.cached, start.cacheWrite], [10, 6, 4]);
+  assert.equal(estimate(start, prices()).status, "estimated");
+});
+
+test("an estimate from the usual session comes to what that session was recorded to cost", () => {
+  const { price } = prices();
+  const calls = ["a", "b", "c"].flatMap((id, s) => Array.from({ length: 7 }, (_, i) => {
+    const input = 20000 * (s + 1) + 3111 * i;
+    const row = { ...session(id, 1)[0], at: new Date(START + i * 60000).toISOString(), input, cached: Math.floor(input * 0.8), cacheWrite: 1500 + 37 * i, cacheWrite1h: 1200 + 31 * i, output: 400 + 53 * i };
+    return { ...row, cost: price(row).cost };
+  }));
+  const recorded = usualSession(timed(calls)).rows.reduce((total, row) => total + row.cost, 0);
+  const start = starting(timed(calls));
+  const found = estimate(start, prices());
+  // Each average is off by at most half a token per call, and no token here costs more than $15 per million.
+  assert.ok(Math.abs(found.middle - recorded) <= start.calls * 5 * 0.5 * 15 / 1e6, `${found.middle} against ${recorded}`);
+  assert.ok(recorded > 0.1);
+});
+
+test("usualTool picks the most used tool that has enough sessions", () => {
+  const busy = session(null, 40, { source: "relay" });
+  const codex = ["x", "y", "z"].flatMap(id => session(id, 3, { source: "codex" }));
+  const claude = ["a", "b", "c"].flatMap(id => session(id, 4));
+  const found = usualTool([...codex, ...busy, ...claude]);
+  assert.deepEqual([found.tool, found.rows.length, found.start.calls], ["claude-code", 12, 4]);
+  assert.equal(usualTool(busy), null);
+});
