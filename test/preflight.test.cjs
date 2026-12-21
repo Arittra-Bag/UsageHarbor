@@ -110,8 +110,8 @@ test("only relay calls that may have cost money count as missing their token cou
   ledger.insert([call({ status: 429 }), call({ status: 400 }), call({ status: 500 }), call({ endpoint: "/v1/models" }), call({ endpoint: "/anthropic/v1/models/x" }),
     call({ endpoint: "/anthropic/v1/messages/count_tokens" }), call({ at: "2026-12-20T11:00:00.000Z" }), call({ client: "other" }), call({ input: 5, output: 1 })]);
   assert.equal(missing(), 0);
-  ledger.insert([call(), call({ status: 499 }), call({ status: 502 }), call({ status: 504 }), call({ endpoint: "/v1/images/generations" })]);
-  assert.equal(missing(), 5);
+  ledger.insert([call(), call({ status: 499 }), call({ status: 502 }), call({ status: 504 }), call({ status: 524 }), call({ endpoint: "/v1/images/generations" })]);
+  assert.equal(missing(), 6);
   assert.equal(ledger.budget("app", NOW).unpriced, 1, "budget still counts only calls with token counts");
 });
 
@@ -168,4 +168,54 @@ test("each live plan window is a target, and more use after its reading makes it
   ledger.insert([call({ source: "codex", client: null, endpoint: "codex", at: new Date(read + 1800000).toISOString(), input: 5, output: 1 })]);
   const later = runCheck(estimate(1), targets[0].id, ledger, { now: NOW });
   assert.deepEqual([later.target.fresh, later.answer], [false, "unknown"]);
+});
+
+const START = { model: "m", calls: 12, input: 5000, cached: 0, cacheWrite: 0, cacheWrite1h: 0, output: { low: 10, middle: 200, high: 700 }, models: ["m"] };
+const usual = (subagents, request = {}) => ({ now: NOW, start: { ...START, subagents }, request: { ...START, ...request } });
+
+test("the usual session's subagents count towards the run, and both parts are named", t => {
+  const ledger = openTest(t);
+  ledger.setCap("app", 3);
+  const check = (high, options) => runCheck(estimate(high), null, ledger, options);
+  const over = check(1.26, usual({ calls: 9, cost: 6.3, unpriced: 0 }));
+  assert.deepEqual([over.answer, over.reasons], ["may not fit",
+    ["The high estimate of $1.26, plus $6.30 for the subagents in your usual session, is more than the $3.00 left of the $3.00 daily limit for app."]]);
+  const within = check(1.26, usual({ calls: 9, cost: 1, unpriced: 0 }));
+  assert.deepEqual([within.answer, within.reasons], ["fits",
+    ["The high estimate of $1.26, plus $1.00 for the subagents in your usual session, is within the $3.00 left of the $3.00 daily limit for app."]]);
+  assert.deepEqual(check(1.26, usual(null)).reasons, ["The high estimate of $1.26 is within the $3.00 left of the $3.00 daily limit for app."]);
+});
+
+test("subagent calls without a price are unknown, unless the rest is already over", t => {
+  const ledger = openTest(t);
+  ledger.setCap("app", 3);
+  const none = runCheck(estimate(1), null, ledger, usual({ calls: 1, cost: null, unpriced: 1 }));
+  assert.equal(none.answer, "unknown");
+  assert.deepEqual(none.reasons, ["The high estimate of $1.00 is within the $3.00 left of the $3.00 daily limit for app.",
+    "1 subagent call in your usual session has no price, so the run may cost more."]);
+  assert.equal(runCheck(estimate(1), null, ledger, usual({ calls: 5, cost: 1, unpriced: 2 })).answer, "unknown");
+  assert.equal(runCheck(estimate(1), null, ledger, usual({ calls: 5, cost: 2.5, unpriced: 2 })).answer, "may not fit");
+});
+
+test("edited numbers are compared on their own, and the check says subagents are not included", t => {
+  const ledger = openTest(t);
+  ledger.setCap("app", 3);
+  const line = "These are your own numbers, so subagents are not included.";
+  const agents = { calls: 9, cost: 6.3, unpriced: 0 };
+  for (const request of [{ calls: 13 }, { model: "other" }, { cacheWrite1h: 1 }, { output: { ...START.output, high: 701 } }]) {
+    const result = runCheck(estimate(1.26), null, ledger, usual(agents, request));
+    assert.deepEqual([result.answer, result.reasons], ["fits", ["The high estimate of $1.26 is within the $3.00 left of the $3.00 daily limit for app.", line]]);
+  }
+  assert.deepEqual(runCheck(estimate(4), null, ledger, usual(agents, { calls: 13 })).reasons.at(-1), line);
+  assert.equal(runCheck(estimate(1), null, ledger, { now: NOW, start: null, request: START }).reasons.at(-1), line);
+});
+
+test("named parts always add up to the answer they come with", () => {
+  const amounts = text => text.match(/\$[\d.,]+\d/g).slice(0, 3).map(value => Number(value.slice(1)));
+  for (const [high, cost, left, answer] of [[1.264, 6.304, 7.565, "may not fit"], [1.256, 6.296, 7.553, "fits"]]) {
+    const result = preflight(estimate(high), relay({ cap: left, spent: 0 }), { calls: 1, cost, unpriced: 0 });
+    const [a, b, room] = amounts(result.reasons[0]);
+    assert.equal(result.answer, answer);
+    assert.equal(a + b > room + 1e-9, answer === "may not fit", result.reasons[0]);
+  }
 });

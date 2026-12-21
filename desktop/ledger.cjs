@@ -1209,11 +1209,12 @@ function openLedger(filename, { database = null } = {}) {
     },
     budget,
     // Every app that used the relay or has a cap, for the check before a run. uncounted is the calls that may have cost
-    // money but gave no token counts, which budget leaves out: answered ones, and ones cut off before their usage came, which the relay logs as 499, 502 or 504. Model lists and token counting are free.
+    // money but gave no token counts, which budget leaves out: answered ones, and ones cut off before their usage came,
+    // logged as 499, 502, 504 or 524. Model lists and token counting are free.
     relayApps(now = new Date()) {
       const since = iso(now.getTime() - DAY);
       const uncounted = db.prepare(`SELECT count(*) AS calls FROM calls WHERE client = ? AND at >= ? AND source = 'relay' AND ${COUNTED_ENDPOINT}
-        AND endpoint NOT LIKE '/anthropic/v1/models%' AND endpoint != '/anthropic/v1/messages/count_tokens' AND input IS NULL AND cost IS NULL AND (status < 300 OR status IN (499, 502, 504))`);
+        AND endpoint NOT LIKE '/anthropic/v1/models%' AND endpoint != '/anthropic/v1/messages/count_tokens' AND input IS NULL AND cost IS NULL AND (status < 300 OR status IN (499, 502, 504, 524))`);
       return db.prepare(`SELECT client FROM caps UNION SELECT DISTINCT client FROM calls WHERE source = 'relay' AND client IS NOT NULL
         ORDER BY client`).all().map(({ client }) => ({ client, cap: capFor.get(client)?.daily ?? null, ...spendFor.get(client, since),
         uncounted: uncounted.get(client, since).calls }));

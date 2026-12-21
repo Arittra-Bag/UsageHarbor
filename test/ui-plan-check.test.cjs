@@ -119,6 +119,24 @@ test("an edited form clears the check until the cost is estimated again", async 
   assert.deepEqual(lines(), ["Estimate the cost above to check this run."]);
 });
 
+test("an estimate still pending when the page reopens to an empty form leaves no answer behind", async () => {
+  const waiting = [];
+  let slow = false;
+  const { harbor, open, submit, lines, get } = setup({ check: fits, run: () => slow ? new Promise(done => waiting.push(done)) : Promise.resolve(FOUND) });
+  await open();
+  slow = true;
+  await submit();
+  let answer;
+  harbor.estimateStart = () => new Promise(done => { answer = done; });
+  await open();
+  waiting[0](FOUND);
+  await settle();
+  answer({ days: 30, tool: null, start: null });
+  await settle();
+  assert.equal(get("estimate-result").children.length, 0);
+  assert.deepEqual(lines(), ["Estimate the cost above to check this run."]);
+});
+
 test("opening the page again checks only the numbers in the form", async () => {
   const { get, open, edit, sent } = setup({ check: fits });
   await open();

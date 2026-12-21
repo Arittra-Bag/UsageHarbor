@@ -830,6 +830,24 @@ test("the main process wiring", async t => {
     const checked = await call("run-check", { ...start, status: "estimated", high: 0, cap: 100 }, "relay:check-fixture");
     assert.equal(checked.answer, "may not fit");
     assert.match(checked.reasons[0], /\$0\.20 is more than the \$0\.10 left/);
+    // One more session holds a subagent, so main adds what it cost to the unedited numbers and to no others.
+    const more = new DatabaseSync(join(root, "v23", "usage.sqlite"));
+    try {
+      const insert = more.prepare(`INSERT INTO calls (source, ext_id, at, model, endpoint, status, input, output, cached, cache_write, cache_write_1h, session, agent, cost)
+        VALUES ('codex', ?, ?, 'estimate-fixture', 'codex', 200, 1000, 100, 0, 0, 0, ?, 'subagent', 2)`);
+      for (let i = 0; i < 3; i++) insert.run(`estimate-agent-${i}`, new Date(Date.now() - 3600000 + i * 1000).toISOString(), `estimate-session-${i}`);
+    } finally {
+      more.close();
+    }
+    await call("set-cap", "check-fixture", 1);
+    const again = (await call("estimate-start")).start;
+    assert.equal(again.subagents.calls, 1);
+    const whole = await call("run-check", { ...again, subagents: null }, "relay:check-fixture");
+    assert.equal(whole.answer, "may not fit");
+    assert.match(whole.reasons[0], /plus \$2\.00 for the subagents in your usual session/);
+    const own = await call("run-check", { ...again, calls: again.calls + 1 }, "relay:check-fixture");
+    assert.equal(own.answer, "fits");
+    assert.match(own.reasons.at(-1), /subagents are not included/);
     await call("set-setting", "relayPaused", true);
     const paused = await call("run-check", start, "relay:check-fixture");
     assert.equal(paused.answer, "unknown");

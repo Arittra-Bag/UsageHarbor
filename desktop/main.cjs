@@ -1684,14 +1684,17 @@ async function initialize() {
   // The Resource Planner's cards ask when the page opens or a button is pressed, never on the refresh path.
   const plannerPrices = () => ({ price: pricing.createPricer({ catalog, overrides: ledger.prices() }), catalog });
   const plannerUsual = () => usualTool(ledger.plannerRows(new Date(Date.now() - PLAN_DAYS * 86400000).toISOString(), true).calls);
+  // The usual session as the window has it. New calls can change it while the page stays open.
+  let givenStart = null;
   handler("estimate-start", () => {
     const usual = plannerUsual();
+    givenStart = usual?.start ?? null;
     return { days: PLAN_DAYS, tool: usual?.tool ?? null, start: usual?.start ?? null };
   });
   handler("estimate-run", request => estimate(request, plannerPrices()));
-  // The estimate is worked out again here, so the window never sends a dollar figure or a cap.
+  // The estimate and the subagents' share are worked out here, so the window never sends a dollar figure or a cap.
   handler("run-check", (request, target) => runCheck(estimate(request, plannerPrices()), target, ledger,
-    { relayOff: settings.relayPaused ? "The relay is paused, so it refuses calls. Turn it back on in Budgets." : relayError }));
+    { request, start: givenStart, relayOff: settings.relayPaused ? "The relay is paused, so it refuses calls. Turn it back on in Budgets." : relayError }));
   // Only the fixed documentation addresses open, whatever the window passes.
   handler("open-source", url => {
     if (!ROLE_PAGES.has(url) && url !== `${homepage}#editor-add-ons`) throw new Error("Unknown page.");
