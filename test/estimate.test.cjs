@@ -125,7 +125,7 @@ test("starting takes the usual session's averages and the spread of output acros
   const calls = [...session("a", 3, { output: 10, cost: 1 }), ...session("b", 4, { output: 200, cost: 2, input: 5000, cached: 3000, cacheWrite: 1000, cacheWrite1h: 600 }),
     ...session("c", 5, { output: 700, cost: 3 }), ...session("short", 2, { output: 9000 })];
   assert.deepEqual(starting(timed(calls)), { model: "cache", calls: 4, input: 5000, cached: 3000, cacheWrite: 1000, cacheWrite1h: 600, output: { low: 10, middle: 200, high: 700 },
-    models: ["cache"], subagents: null });
+    models: ["cache"], recorded: { cost: 8, other: 0, unnamed: 0, unpriced: 0 }, subagents: null });
   // The usual session can itself be the shortest or longest on output, and the range then ends at it.
   const long = calls.map(row => row.session === "b" ? { ...row, output: 800 } : row);
   assert.deepEqual(starting(timed(long)).output, { low: 10, middle: 800, high: 800 });
@@ -177,7 +177,9 @@ test("cheap subagents never outvote the main agent, and what they added is state
   const recorded = usualSession(timed(calls)).rows.reduce((total, row) => total + row.cost, 0);
   near(recorded, 1.70625);
   const { subagents, ...start } = starting(timed(calls));
-  assert.deepEqual(start, { model: "opus", calls: 10, input: 100000, cached: 90000, cacheWrite: 5000, cacheWrite1h: 5000, output: flat(1500), models: ["opus"] });
+  assert.deepEqual(start, { model: "opus", calls: 10, input: 100000, cached: 90000, cacheWrite: 5000, cacheWrite1h: 5000, output: flat(1500), models: ["opus"],
+    recorded: { cost: start.recorded.cost, other: 0, unnamed: 0, unpriced: 0 } });
+  near(start.recorded.cost, 1.575);
   assert.deepEqual([subagents.calls, subagents.unpriced], [15, 0]);
   near(subagents.cost, 0.13125);
   near(estimate(start, prices()).middle + subagents.cost, recorded);
@@ -188,8 +190,40 @@ test("a main agent on several models starts from the one that cost the most and 
     ...session(id, 1, { agent: "subagent", model: "mystery", cost: null })];
   const start = starting(timed([...rows("a"), ...rows("b"), ...rows("c")]));
   assert.deepEqual([start.model, start.models, start.calls], ["opus", ["opus", "haiku"], 6]);
+  assert.deepEqual(start.recorded, { cost: 10.4, other: 4, unnamed: 0, unpriced: 0 });
   // A subagent call with no price is counted as such, never as $0.
   assert.deepEqual(start.subagents, { calls: 1, cost: null, unpriced: 1 });
+});
+
+test("a main agent whose calls do not all fit one priced model says how many and what they were recorded to cost", () => {
+  const { price } = prices();
+  // One opus call is $0.1575 and one haiku call $0.00875, as above.
+  const big = { agent: "main", input: 100000, cached: 90000, cacheWrite: 5000, cacheWrite1h: 5000, output: 1500 };
+  const small = { agent: "main", model: "haiku", input: 20000, cached: 15000, cacheWrite: 3000, output: 300 };
+  const start = (...groups) => starting(timed(["a", "b", "c"].flatMap(id => groups.flatMap(([count, over]) => session(id, count, over))).map(row => ({ ...row, cost: price(row).cost }))));
+  const mixed = start([10, { ...big, model: "opus" }], [40, small]);
+  assert.deepEqual([mixed.model, mixed.calls, mixed.recorded.other, mixed.recorded.unnamed, mixed.recorded.unpriced], ["opus", 50, 40, 0, 0]);
+  near(mixed.recorded.cost, 1.925);
+  near(estimate(mixed, prices()).middle, 3.325);
+  // With a call that has no price, cost cannot rank the models, so the one with the most calls leads.
+  const unpriced = start([50, { ...big, model: "mystery" }], [1, small]);
+  assert.deepEqual([unpriced.model, unpriced.models, unpriced.recorded.other, unpriced.recorded.unpriced], ["mystery", ["mystery", "haiku"], 1, 50]);
+  near(unpriced.recorded.cost, 0.00875);
+  assert.equal(estimate(unpriced, prices()).status, "unavailable");
+  const unnamed = start([5, { ...big, model: null }], [2, { ...big, model: "opus" }]);
+  assert.deepEqual([unnamed.model, unnamed.calls, unnamed.recorded.other, unnamed.recorded.unnamed, unnamed.recorded.unpriced], ["opus", 7, 0, 5, 5]);
+  near(unnamed.recorded.cost, 0.315);
+  assert.equal(start([4, { ...big, model: "mystery" }]).recorded.cost, null);
+});
+
+test("a typed price on a model that left the list says where its cache write price is from", () => {
+  const of = (model, cacheWrite) => estimate({ model, calls: 1, input: 1000000, cacheWrite, output: flat(0) }, prices([{ model, input: 1, output: 1 }]));
+  const found = of("claude-opus-4-1", 1000000);
+  assert.deepEqual([found.middle, found.custom, found.listed], [18.75, true, false]);
+  assert.match(found.assumptions.join(), /This model has left the price list, so cache writes use its last published price\./);
+  assert.doesNotMatch(of("claude-opus-4-1", 0).assumptions.join(), /published/);
+  assert.doesNotMatch(of("cache", 1000).assumptions.join(), /published/);
+  assert.doesNotMatch(of("mine", 1000).assumptions.join(), /published/);
 });
 
 test("a session with no main agent call is never the start, and few main calls leave the range at the middle", () => {
