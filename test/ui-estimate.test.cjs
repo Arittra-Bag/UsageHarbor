@@ -6,7 +6,8 @@ const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { page, APP } = require("./page.cjs");
 
-const START = { model: "claude-x", calls: 12, input: 5000, cached: 3000, cacheWrite: 1000, cacheWrite1h: 600, output: { low: 10, middle: 200, high: 700 }, models: ["claude-x"], subagents: null };
+const START = { model: "claude-x", calls: 12, input: 5000, cached: 3000, cacheWrite: 1000, cacheWrite1h: 600, output: { low: 10, middle: 200, high: 700 }, models: ["claude-x"],
+  recorded: { cost: 1.2, other: 0, unnamed: 0, unpriced: 0 }, subagents: null };
 const FOUND = { status: "estimated", model: "claude-x", calls: 12, inputTokens: 60000, low: 0.5, middle: 1.25, high: 3, source: "LiteLLM", fetchedAt: "2026-12-02",
   custom: false, listed: true, assumptions: ["First.", "Second."], reason: null };
 const FIELDS = ["calls", "input", "cached", "cache-write", "cache-write-1h", "low", "middle", "high"];
@@ -57,7 +58,8 @@ test("the card opens filled in from the usual session, with three figures, the p
   assert.equal(get("estimate-model").value, "claude-x");
   assert.deepEqual(get("estimate-model").children.slice(1).map(group => [group.label, group.children.map(option => option.value)]),
     [["Your own prices", ["mine"]], ["Anthropic", ["claude-x"]], ["OpenAI", ["gpt-x"]]]);
-  const { models, subagents, ...request } = START;
+  const request = { ...START };
+  for (const extra of ["models", "recorded", "subagents"]) delete request[extra];
   assert.deepEqual(sent, [request]);
   assert.equal(get("estimate-agents").hidden, true);
   assert.equal(get("estimate-tokens").hidden, true, "the token counts stay folded");
@@ -111,7 +113,16 @@ test("the card says it covers the main agent, what subagents added and which mod
     "This covers the main agent only. Its subagents made 1 call in that session, with no known price. The workload forecast includes them.");
   assert.equal(await line({ subagents: { calls: 3, cost: 1, unpriced: 1 } }),
     "This covers the main agent only. Its subagents made 3 calls in that session, which added $1.00 without the 1 that has no price. The workload forecast includes them.");
-  assert.equal(await line({ models: ["claude-x", "gpt-x"] }), "The main agent used claude-x and gpt-x in that session. All its calls are priced on claude-x here.");
+  const recorded = over => ({ recorded: { ...START.recorded, ...over } });
+  assert.equal(await line({ models: ["claude-x", "gpt-x"], ...recorded({ other: 4 }) }),
+    "The main agent made 12 calls in that session. 4 ran on gpt-x. All 12 were recorded at $1.20, and this estimate uses claude-x for all 12.");
+  assert.equal(await line({ models: ["claude-x", "gpt-x", "mine"], ...recorded({ other: 5, unpriced: 1 }) }),
+    "The main agent made 12 calls in that session. 5 ran on gpt-x and mine. 1 has no known price. The rest were recorded at $1.20, and this estimate uses claude-x for all 12.");
+  assert.equal(await line(recorded({ unnamed: 1, unpriced: 2 })),
+    "The main agent made 12 calls in that session. 1 names no model. 2 have no known price. The rest were recorded at $1.20, and this estimate uses claude-x for all 12.");
+  assert.equal(await line(recorded({ cost: null, unpriced: 12 })), "The main agent made 12 calls in that session. 12 have no known price.");
+  assert.equal(await line({ model: null, models: [], ...recorded({ unnamed: 12 }) }),
+    "The main agent made 12 calls in that session. 12 name no model. All 12 were recorded at $1.20. Choose the model to price them on.");
 });
 
 test("typing before main answers still fills the model list and is kept", async () => {
@@ -129,6 +140,19 @@ test("typing before main answers still fills the model list and is kept", async 
   assert.equal(stub.get("estimate-model").children.length, 4);
   assert.equal(stub.get("estimate-from").textContent, "These are your own numbers, not your usual session's.");
   assert.equal(stub.sent.length, 0);
+});
+
+test("the first edit takes away what was said about the usual session", async () => {
+  const { get, open, submit } = setup({ start: { ...START, subagents: { calls: 1, cost: 1, unpriced: 0 } } });
+  await open();
+  assert.equal(get("estimate-agents").hidden, false);
+  get("estimate-model").value = "gpt-x";
+  get("estimate-form").listeners.input[0]();
+  for (const step of [async () => {}, submit, open]) {
+    await step();
+    assert.equal(get("estimate-from").textContent, "These are your own numbers, not your usual session's.");
+    assert.equal(get("estimate-agents").hidden, true);
+  }
 });
 
 test("opening the page again after an edit refills the list, keeps the choice and reruns the old result", async () => {

@@ -63,6 +63,7 @@ function estimate({ model, calls, input, cached = 0, cacheWrite = 0, cacheWrite1
   if (!custom && !listed) {
     assumptions.push(entry ? "This model has left the price list, so its last published price is used." : "The provider names this model as free.");
   }
+  if (custom && !listed && cacheWrite && rates.cacheWrite !== undefined) assumptions.push("This model has left the price list, so cache writes use its last published price.");
   assumptions.push("Only tokens are counted. Retries, fast mode, regional prices, batch discounts and paid tools are left out.");
   return { ...base, status: "estimated", low: calls * costs[0], middle: calls * costs[1], high: calls * costs[2], custom, assumptions, reason: null };
 }
@@ -73,7 +74,9 @@ const counted = ({ row }) => row.granularity !== "session" && Number.isSafeInteg
 const isMain = row => row.agent !== "subagent";
 
 // The main agent's calls in the usual session of one tool, as average counts per call, or null with too few sessions.
-// rows are { t, row }, as usualSession takes. models names every model the main agent used there, the priciest first.
+// rows are { t, row }, as usualSession takes. models names every model the main agent used there, the one these counts are priced on first.
+// recorded is what those calls were logged at: { cost, other, unnamed, unpriced }, with a null cost when none has a price
+// and how many ran on another model, name no model or have no price.
 // subagents is what they added in that session: { calls, cost, unpriced }, with a null cost when none has a price.
 function starting(rows) {
   const led = new Set(rows.filter(item => counted(item) && isMain(item.row)).map(({ row }) => row.session));
@@ -82,14 +85,17 @@ function starting(rows) {
   if (!session) return null;
   const usual = session.filter(isMain);
   const average = name => Math.round(sum(usual, row => row[name] ?? 0) / usual.length);
-  // By cost, then by calls, so models without a price still rank.
+  const missing = usual.filter(row => row.cost == null).length;
+  // By cost, or by calls once any call has no price, as cost would then pick a barely used model that has one.
   const used = new Map();
   for (const { model, cost } of usual) if (model) {
     const item = used.get(model) ?? used.set(model, { cost: 0, calls: 0 }).get(model);
     item.cost += cost ?? 0;
     item.calls++;
   }
-  const models = [...used].sort(([, a], [, b]) => b.cost - a.cost || b.calls - a.calls).map(([model]) => model);
+  const models = [...used].sort(([, a], [, b]) => (missing ? 0 : b.cost - a.cost) || b.calls - a.calls).map(([model]) => model);
+  const unnamed = usual.filter(row => !row.model).length;
+  const recorded = { cost: missing === usual.length ? null : sum(usual, row => row.cost ?? 0), other: usual.length - unnamed - (used.get(models[0])?.calls ?? 0), unnamed, unpriced: missing };
   const added = session.filter(row => !isMain(row));
   const unpriced = added.filter(row => row.cost == null).length;
   const subagents = added.length ? { calls: added.length, cost: unpriced === added.length ? null : sum(added, row => row.cost ?? 0), unpriced } : null;
@@ -103,7 +109,7 @@ function starting(rows) {
   const cached = Math.min(average("cached"), input);
   const cacheWrite = Math.min(average("cacheWrite"), input - cached);
   return { model: models[0] ?? null, calls: usual.length, input, cached, cacheWrite, cacheWrite1h: Math.min(average("cacheWrite1h"), cacheWrite),
-    output: { low: Math.min(percentile(0.25), middle), middle, high: Math.max(percentile(0.9), middle) }, models, subagents };
+    output: { low: Math.min(percentile(0.25), middle), middle, high: Math.max(percentile(0.9), middle) }, models, recorded, subagents };
 }
 
 // The tool with the most calls that has enough sessions, with its rows and what starting makes of them, or null.
