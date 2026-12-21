@@ -206,7 +206,7 @@ async function importStore({ file, account, stateDir }, { state, commit, summary
       summary.rows += rows.length;
       await save(rows);
     }
-  } catch (error) {
+  } catch {
     if (commitError) throw commitError;
     summary.error = 'Could not read the Copilot CLI session store.';
   } finally {
