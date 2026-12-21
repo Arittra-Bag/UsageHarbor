@@ -138,7 +138,8 @@ test("an error nobody caught writes its message only with a system code", t => {
   assert.equal(crash(`Error: getaddrinfo ENOTFOUND acme${at}`), "Error ENOTFOUND: getaddrinfo ENOTFOUND (text left out) | at run (desktop/main.cjs:5:6)");
   assert.equal(crash("just text"), "Something that is not an error was thrown.");
   assert.equal(crash(42), "Something that is not an error was thrown.");
-  assert.match(crash(thrown(() => readFileSync("/srv/acme/x.json"))), /^Error ENOENT: no such file or directory, open '\/srv\/\(folder\)\/\(file\)\.json' \| at /);
+  // Windows puts its drive in front and turns the slashes.
+  assert.match(crash(thrown(() => readFileSync("/srv/acme/x.json"))), /^Error ENOENT: no such file or directory, open '(?:[A-Z]:)?[\\/]srv[\\/]\(folder\)[\\/]\(file\)\.json' \| at /);
   // The same kind of error from another place is not a repeat.
   const before = lines(read("error.log")).length;
   log.crash("two", `TypeError: a${at}`);
