@@ -52,19 +52,21 @@ async function calculateComparison(days, ledger, catalog, now, cacheComplete, ov
 
 const comparison = (days, ledger, catalog, now = Date.now()) => calculateComparison(days, ledger, catalog, now, () => true);
 const tokenCount = value => Number.isSafeInteger(value) && value >= 0;
+// Whether a call has every token count its price needs.
+function countsComplete(row) {
+  if (!tokenCount(row.input) || !tokenCount(row.output)
+      || ![row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || tokenCount(value))) return false;
+  if (row.input === 0) return [row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || value === 0);
+  if (!tokenCount(row.cached) || !tokenCount(row.cacheWrite) || row.cached + row.cacheWrite > row.input) return false;
+  if (row.cacheWrite1h == null) return row.cacheWrite === 0;
+  return row.cacheWrite1h <= row.cacheWrite;
+}
 async function comparisonForUi(days, ledger, catalog, now = Date.now(), pinned = []) {
   try {
     const overrides = ledger.prices();
     let used = new Set();
     catalog = { ...catalog, models: { ...catalog.models } };
-    const result = await calculateComparison(days, ledger, catalog, now, row => {
-      if (!tokenCount(row.input) || !tokenCount(row.output)
-          || ![row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || tokenCount(value))) return false;
-      if (row.input === 0) return [row.cached, row.cacheWrite, row.cacheWrite1h].every(value => value == null || value === 0);
-      if (!tokenCount(row.cached) || !tokenCount(row.cacheWrite) || row.cached + row.cacheWrite > row.input) return false;
-      if (row.cacheWrite1h == null) return row.cacheWrite === 0;
-      return row.cacheWrite1h <= row.cacheWrite;
-    }, overrides, rows => {
+    const result = await calculateComparison(days, ledger, catalog, now, countsComplete, overrides, rows => {
       // Only the models in this range plus the added ones. Each joins this copy of the list under its own name, so an alias keeps its base price.
       used = new Set(rows.map(row => row.model));
       const names = [...new Set([...rows.map(row => row.model).filter(model => typeof model === "string" && model), ...pinned])];
@@ -89,4 +91,4 @@ async function comparisonForUi(days, ledger, catalog, now = Date.now(), pinned =
   }
 }
 
-module.exports = { compare, comparison, comparisonForUi };
+module.exports = { compare, comparison, comparisonForUi, countsComplete };

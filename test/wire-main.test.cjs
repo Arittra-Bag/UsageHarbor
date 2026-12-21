@@ -823,8 +823,69 @@ test("the main process wiring", async t => {
     const found = await call("estimate-run", start);
     assert.deepEqual([found.status, found.custom], ["estimated", true]);
     assert.ok(Math.abs(found.middle - 0.2) < 1e-9);
+    await call("set-cap", "check-fixture", 0.1);
+    const { targets } = await call("run-check", start, null);
+    assert.ok(targets.some(item => item.id === "relay:check-fixture"));
+    // The estimate is worked out again in main, so a figure or a cap from the window changes nothing.
+    const checked = await call("run-check", { ...start, status: "estimated", high: 0, cap: 100 }, "relay:check-fixture");
+    assert.equal(checked.answer, "may not fit");
+    assert.match(checked.reasons[0], /\$0\.20 is more than the \$0\.10 left/);
+    // One more session holds a subagent, so main adds what it cost to the unedited numbers and to no others.
+    const more = new DatabaseSync(join(root, "v23", "usage.sqlite"));
+    try {
+      const insert = more.prepare(`INSERT INTO calls (source, ext_id, at, model, endpoint, status, input, output, cached, cache_write, cache_write_1h, session, agent, cost)
+        VALUES ('codex', ?, ?, 'estimate-fixture', 'codex', 200, 1000, 100, 0, 0, 0, ?, 'subagent', 2)`);
+      for (let i = 0; i < 3; i++) insert.run(`estimate-agent-${i}`, new Date(Date.now() - 3600000 + i * 1000).toISOString(), `estimate-session-${i}`);
+    } finally {
+      more.close();
+    }
+    await call("set-cap", "check-fixture", 1);
+    const again = (await call("estimate-start")).start;
+    assert.equal(again.subagents.calls, 1);
+    const whole = await call("run-check", { ...again, subagents: null }, "relay:check-fixture");
+    assert.equal(whole.answer, "may not fit");
+    assert.match(whole.reasons[0], /plus \$2\.00 for the subagents in your usual session/);
+    const typedBack = await call("run-check", again, "relay:check-fixture", true);
+    assert.equal(typedBack.reasons.at(-1), "These are your own numbers, so subagents are not included.");
+    const own = await call("run-check", { ...again, calls: again.calls + 1 }, "relay:check-fixture");
+    assert.equal(own.answer, "fits");
+    assert.match(own.reasons.at(-1), /subagents are not included/);
+    await call("set-setting", "relayPaused", true);
+    const paused = await call("run-check", start, "relay:check-fixture");
+    assert.equal(paused.answer, "unknown");
+    assert.match(paused.reasons[0], /relay is paused/);
+    await call("set-setting", "relayPaused", false);
+    await call("set-cap", "check-fixture", null);
     await call("save-price", "estimate-fixture", null, null, null);
     await assert.rejects(call("estimate-run", { ...start, calls: 0 }), /number of calls/);
+  });
+
+  await t.test("the workload forecast starts from the same session and prices it with typed prices", async () => {
+    const { days, tool, start: { stages, session } } = await call("workload-start");
+    assert.deepEqual([days, tool, stages.length, stages[0].model, stages[0].calls, stages[0].input, stages[1].calls], [30, "codex", 2, "estimate-fixture", 100, 1000, 1]);
+    assert.equal(session, null);
+    assert.equal((await call("workload-run", { stages, times: 1 })).status, "unavailable");
+    await call("save-price", "estimate-fixture", 1, null, 10);
+    const found = await call("workload-run", { stages, times: 3 });
+    assert.deepEqual([found.status, found.custom], ["estimated", true]);
+    // 100 main agent calls and 1 subagent call of 1,000 in at $1 and 100 out at $10 per 1M, three times.
+    assert.ok(Math.abs(found.expected - 0.606) < 1e-9);
+    await call("save-price", "estimate-fixture", null, null, null);
+    await assert.rejects(call("workload-run", { stages, times: 991 }), /can be at most 990 here/);
+    await assert.rejects(call("workload-run", null), /at least one stage/);
+  });
+
+  await t.test("what if starts on the most used model and prices the change with typed prices", async () => {
+    await call("save-price", "estimate-fixture", 1, 0.1, 10);
+    const now = await call("what-if", 7, { model: null, cacheShare: null, maxInput: null });
+    assert.deepEqual([now.model, now.custom, now.difference], ["estimate-fixture", true, 0]);
+    const compared = (await call("model-comparison", 7)).models.find(item => item.model === "estimate-fixture");
+    assert.equal(now.baseline, compared.cost);
+    const less = await call("what-if", 7, { model: null, cacheShare: 0.5, maxInput: null });
+    assert.equal(less.baseline, now.baseline);
+    assert.ok(less.difference < 0);
+    await call("save-price", "estimate-fixture", null, null, null);
+    await assert.rejects(call("what-if", 7, { cacheShare: 2 }), /from 0% to 100%/);
   });
 });
 

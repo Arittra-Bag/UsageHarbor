@@ -45,7 +45,7 @@ test("extra account checks require independent consent and discard revoked answe
     homeSeats: new Map([[homes[0].dir, { seat: hash("fixture-default") }]]),
     codexPath: () => "/fixture/codex", checkCodex: input => new Promise(done => pending.push({ input, done })),
     codexLatestStart: require("../desktop/codex-check-schedule.cjs").codexLatestStart, codexCheckDelay: require("../desktop/codex-check-schedule.cjs").codexCheckDelay, codexCheckInterval: require("../desktop/codex-check-schedule.cjs").codexCheckInterval,
-    powerMonitor: { isOnBatteryPower: () => false }, notify() {}, checkAlerts() {}, readAccounts() {}, handler: (name, fn) => { handlers[name] = fn; } };
+    powerMonitor: { isOnBatteryPower: () => false }, notify() {}, errorLog: { write() {} }, checkAlerts() {}, readAccounts() {}, handler: (name, fn) => { handlers[name] = fn; } };
   Object.assign(context, { directory: dir, readFileSync, writeFileSync, renameSync,
     DEFAULTS: { sources: {}, extraFolders: [] }, remote: {} });
   const settingsCode = between(main, "function readSettings()", "\nfunction applyLoginItem()");
