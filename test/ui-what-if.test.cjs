@@ -80,6 +80,32 @@ test("a ready choice fills its field and leads with the difference, then both to
   assert.equal(get("what-if-model").value, "claude-x");
 });
 
+test("the real share shows two decimals, and typing it back is no change to the share", async () => {
+  let now = 0.98634;
+  const { get, open, submit, type, sent, lead, notes } = setup(async (_days, change) => ({ ...(change.cacheShare === null && change.maxInput === null ? NOW : LESS), cacheShareNow: now }));
+  const shown = () => get("what-if-share-now").textContent.match(/is (.*)%\.$/)[1];
+  await open();
+  assert.equal(shown(), "98.63");
+  type("what-if-share", "98.63");
+  await submit();
+  assert.equal(sent.at(-1).cacheShare, null);
+  assert.equal(lead(), "That is your real share, so nothing is changed.");
+  // With an input limit only the limit is a change.
+  type("what-if-input", "100000");
+  await submit();
+  assert.deepEqual([sent.at(-1).cacheShare, sent.at(-1).maxInput], [null, 100000]);
+  assert.equal(notes()[0], "The change: at most 100,000 input tokens per call.");
+  type("what-if-share", "98.64");
+  await submit();
+  assert.ok(Math.abs(sent.at(-1).cacheShare - 0.9864) < 1e-12);
+  // Only an exact 0 or 100 reads as one.
+  for (const [share, text] of [[0.999999, "99.99"], [1, "100"], [0.000001, "0.01"], [0, "0"], [0.5, "50"]]) {
+    now = share;
+    await submit();
+    assert.equal(shown(), text);
+  }
+});
+
 test("a changed field clears the old result, and a run in flight cannot bring one back", async () => {
   const pending = [];
   const { get, open, submit, type, choose } = setup(() => new Promise(done => pending.push(done)));
@@ -119,6 +145,10 @@ test("a dearer change, no difference, calls left out, a typed price and no cache
   assert.equal(notes()[3], "No lower price for cached tokens is known, so they pay the full input price.");
   assert.equal(notes()[4], "This share is below your real one, so the tokens no longer read from the cache pay the full input price.");
   assert.equal(notes()[5], "Left out: 1 session total and 12 calls without full token counts.");
+  type("what-if-input", "5000");
+  await submit();
+  assert.equal(notes()[4], "This share is below the share these calls have after the input limit, so the tokens no longer read from the cache pay the full input price.");
+  type("what-if-input", "");
   found = { ...found, listed: false };
   await submit();
   assert.equal(notes()[2], "Uses the price you typed for this model.");

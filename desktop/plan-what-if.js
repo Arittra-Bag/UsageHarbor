@@ -37,19 +37,31 @@ plannerCards.push(openWhatIf);
 
 const whatIfRange = days => days === 1 ? "the last 24 hours" : `the last ${days} days`;
 
+// The real share as the card shows it, in percent with two decimals. Only an exact 0 or 100 reads as one.
+const shownShare = share => share === 0 || share === 1 ? share * 100 : Math.min(99.99, Math.max(0.01, Math.round(share * 10000) / 100));
+
 async function runWhatIf() {
   const run = ++whatIfRuns;
   const result = get("what-if-result");
   const picker = get("what-if-model");
-  const share = plannerNumber("what-if-share");
+  let share = plannerNumber("what-if-share");
   const maxInput = plannerNumber("what-if-input") ?? null;
   try {
-    const found = await harbor.whatIf(Number(get("what-if-range").value), { model: picker.value || null, cacheShare: share === undefined ? null : share / 100, maxInput });
+    const days = Number(get("what-if-range").value);
+    const model = picker.value || null;
+    let found = await harbor.whatIf(days, { model, cacheShare: share === undefined ? null : share / 100, maxInput });
     if (run !== whatIfRuns) return;
+    // The shown share is rounded, so typing it back means the real one, which is no change.
+    const real = share !== undefined && found.cacheShareNow !== null && share === shownShare(found.cacheShareNow);
+    if (real) {
+      share = undefined;
+      found = await harbor.whatIf(days, { model, cacheShare: null, maxInput });
+      if (run !== whatIfRuns) return;
+    }
     // An empty choice means the most used model, which main names.
     if (!picker.value && found.model) fillPlannerModels(picker, found.model);
     const range = whatIfRange(found.days);
-    text("what-if-share-now", found.cacheShareNow == null ? `There is no share to show for ${range}.` : `Your real share in ${range} is ${percent(found.cacheShareNow)}.`);
+    text("what-if-share-now", found.cacheShareNow == null ? `There is no share to show for ${range}.` : `Your real share in ${range} is ${number.format(shownShare(found.cacheShareNow))}%.`);
     const left = [];
     if (found.snapshots) left.push(plural(found.snapshots, "session total", "session totals"));
     if (found.incomplete) left.push(plural(found.incomplete, "call without full token counts", "calls without full token counts"));
@@ -63,7 +75,7 @@ async function runWhatIf() {
     // Two sums of the same prices can differ in the last digits, and that is no difference.
     const same = Math.abs(found.difference) <= found.baseline * 1e-9;
     const [way, direction] = found.difference < 0 ? ["less", "down"] : ["more", "up"];
-    const lead = !changes.length ? "Nothing is changed yet. Pick a value above to see the difference."
+    const lead = !changes.length ? real ? "That is your real share, so nothing is changed." : "Nothing is changed yet. Pick a value above to see the difference."
       : same ? "That would have cost the same."
       : `That would have cost ${money(Math.abs(found.difference))} ${way}, ${percent(Math.abs(found.percent) / 100)} ${direction}.`;
     const figures = el("div", "cards");
@@ -80,7 +92,7 @@ async function runWhatIf() {
       found.custom ? `Uses the price you typed for this model.${found.listed ? ` The rest comes from the ${listed}.` : ""}`
         : found.listed ? `API prices from the ${listed}.` : "This model has left the price list, so its last published price is used.",
       found.noCachePrice ? "No lower price for cached tokens is known, so they pay the full input price." : null,
-      found.cacheLowered ? "This share is below your real one, so the tokens no longer read from the cache pay the full input price." : null,
+      found.cacheLowered ? `This share is below ${maxInput === null ? "your real one" : "the share these calls have after the input limit"}, so the tokens no longer read from the cache pay the full input price.` : null,
       leftOut,
       "Some tools record a missing cache count as zero, so these totals are estimates.",
     ].filter(Boolean).map(line => el("li", null, line)));
