@@ -16,7 +16,7 @@ function setup({ start = START, run = async () => FOUND, check }) {
   const stub = page();
   const sent = [];
   for (const id of ["calls", "input", "cached", "cache-write", "cache-write-1h", "low", "middle", "high"]) stub.get("estimate-" + id).validity = {};
-  stub.harbor.estimateStart = async () => ({ days: 30, tool: start && "claude-code", start: start && { ...start, models: [start.model], subagents: null } });
+  stub.harbor.estimateStart = async () => ({ days: 30, tool: start && "claude-code", start: start && { ...start, models: [start.model], recorded: { cost: 2, other: 0, unnamed: 0, unpriced: 0 }, subagents: null } });
   stub.harbor.estimateRun = request => run(request);
   stub.harbor.runCheck = (request, target) => { sent.push([JSON.parse(JSON.stringify(request)), target]); return check(request, target); };
   vm.runInNewContext(APP + "\n;globalThis.app.route = route;", stub.window, { filename: "app.js" });
