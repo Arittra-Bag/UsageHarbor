@@ -7,7 +7,7 @@ const { join } = require("node:path");
 const { page, APP } = require("./page.cjs");
 
 const NOW = { days: 30, model: "claude-x", calls: 1234, snapshots: 0, incomplete: 0, cacheShareNow: 0.62, baseline: 68.5, changed: 68.5, difference: 0, percent: 0,
-  fetchedAt: "2026-12-02", custom: false, noCachePrice: false, cacheLowered: false, reason: null };
+  fetchedAt: "2026-12-02", listed: true, custom: false, noCachePrice: false, cacheLowered: false, reason: null };
 const LESS = { ...NOW, changed: 56.2, difference: -12.3, percent: -17.956 };
 const UNKNOWN = { baseline: null, changed: null, difference: null, percent: null };
 const settle = () => new Promise(resolve => setImmediate(resolve));
@@ -119,6 +119,12 @@ test("a dearer change, no difference, calls left out, a typed price and no cache
   assert.equal(notes()[3], "No lower price for cached tokens is known, so they pay the full input price.");
   assert.equal(notes()[4], "This share is below your real one, so the tokens no longer read from the cache pay the full input price.");
   assert.equal(notes()[5], "Left out: 1 session total and 12 calls without full token counts.");
+  found = { ...found, listed: false };
+  await submit();
+  assert.equal(notes()[2], "Uses the price you typed for this model.");
+  found = { ...found, custom: false };
+  await submit();
+  assert.equal(notes()[2], "This model has left the price list, so its last published price is used.");
   // The last digits of two sums are not a difference.
   found = { ...NOW, changed: 68.5 + 1e-13, difference: 1e-13, percent: 1e-13 };
   await submit();

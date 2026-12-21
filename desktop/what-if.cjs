@@ -71,7 +71,8 @@ async function whatIf(days, ledger, catalog, { model = null, cacheShare = null, 
   const { changed, cacheLowered, share, most } = await changeAll(rows, cacheShare, maxInput);
   model ??= most;
   const result = { days, model, calls: before.calls, snapshots: before.snapshots, incomplete: before.incomplete, cacheShareNow: share,
-    baseline: null, changed: null, difference: null, percent: null, fetchedAt: catalog.fetchedAt ?? null, custom: false, noCachePrice: false, cacheLowered, reason: null };
+    baseline: null, changed: null, difference: null, percent: null, fetchedAt: catalog.fetchedAt ?? null,
+    listed: Boolean(lookup(catalog.models, model, {})), custom: false, noCachePrice: false, cacheLowered, reason: null };
   if (!before.calls) return { ...result, reason: "No calls with full token counts in this range." };
   const baseline = costIn(before);
   if (baseline === null) {

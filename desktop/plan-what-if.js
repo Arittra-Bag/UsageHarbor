@@ -77,7 +77,8 @@ async function runWhatIf() {
     notes.append(...[
       changes.length ? `The change: ${changes.join(" and ")}.` : null,
       `All ${plural(found.calls, "call", "calls")} in ${range} are priced at ${found.model}, whichever model they used.`,
-      found.custom ? `Uses the price you typed for this model. The rest comes from the ${listed}.` : `API prices from the ${listed}.`,
+      found.custom ? `Uses the price you typed for this model.${found.listed ? ` The rest comes from the ${listed}.` : ""}`
+        : found.listed ? `API prices from the ${listed}.` : "This model has left the price list, so its last published price is used.",
       found.noCachePrice ? "No lower price for cached tokens is known, so they pay the full input price." : null,
       found.cacheLowered ? "This share is below your real one, so the tokens no longer read from the cache pay the full input price." : null,
       leftOut,

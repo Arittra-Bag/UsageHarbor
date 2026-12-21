@@ -169,6 +169,14 @@ test("a model with no price is unavailable, never 0", async () => {
   }
 });
 
+test("a price that is not from the list is not said to be", async () => {
+  const listed = async (model, prices) => { const result = await run([call()], { model }, prices); return [result.listed, result.custom, result.baseline]; };
+  assert.deepEqual(await listed("target"), [true, false, 10]);
+  assert.deepEqual(await listed("mine", [{ model: "mine", input: 4, output: 4, cached: null }]), [false, true, 4]);
+  // Retired, so the pricer keeps its last published price.
+  assert.deepEqual(await listed("claude-sonnet-4"), [false, false, 3]);
+});
+
 test("a free model is called free, and only an unknown price is called unknown", async () => {
   const models = { ...catalog.models, free: { provider: "test", mode: "chat", input: 0, output: 0 }, vectors: { provider: "test", mode: "embedding", input: 1, output: 0 } };
   const typed = model => [{ model, input: 0, output: 0, cached: 0 }];
@@ -213,7 +221,7 @@ test("no calls in the range gives a reason and no figure", async () => {
   for (const rows of [[], [call({ cached: null })]]) {
     const result = await run(rows, { cacheShare: 0.5 });
     assert.deepEqual(result, { days: 7, model: "target", calls: 0, snapshots: 0, incomplete: rows.length, cacheShareNow: null, baseline: null, changed: null,
-      difference: null, percent: null, fetchedAt: "2026-01-01", custom: false, noCachePrice: false, cacheLowered: false, reason: "No calls with full token counts in this range." });
+      difference: null, percent: null, fetchedAt: "2026-01-01", listed: true, custom: false, noCachePrice: false, cacheLowered: false, reason: "No calls with full token counts in this range." });
   }
 });
 
