@@ -5,6 +5,7 @@ const vm = require("node:vm");
 const { readFileSync } = require("node:fs");
 const { join } = require("node:path");
 const { page, APP } = require("./page.cjs");
+const { unedited } = require("../desktop/preflight.cjs");
 
 const START = { model: "claude-x", calls: 12, input: 5000, cached: 0, cacheWrite: 0, cacheWrite1h: 0, output: { low: 10, middle: 200, high: 700 } };
 const FOUND = { status: "estimated", model: "claude-x", calls: 12, inputTokens: 60000, low: 1, middle: 2, high: 3, fetchedAt: "2026-12-02", custom: false, assumptions: [], reason: null };
@@ -17,19 +18,20 @@ function setup({ start = START, run = async () => FOUND, check }) {
   const sent = [];
   for (const id of ["calls", "input", "cached", "cache-write", "cache-write-1h", "low", "middle", "high"]) stub.get("estimate-" + id).validity = {};
   stub.harbor.estimateStart = async () => ({ days: 30, tool: start && "claude-code", start: start && { ...start, models: [start.model], recorded: { cost: 2, other: 0, unnamed: 0, unpriced: 0 }, subagents: null } });
-  stub.harbor.estimateRun = request => run(request);
+  stub.harbor.estimateRun = async request => ({ ...await run(request), usual: unedited(request, start) });
   stub.harbor.runCheck = (request, target) => { sent.push([JSON.parse(JSON.stringify(request)), target]); return check(request, target); };
   // refresh is what a change in main starts. render has little to draw here, and the check does not wait for it.
   let changed;
   stub.harbor.onChange = fn => { changed = fn; };
   vm.runInNewContext(APP + "\n;globalThis.app.route = route;", stub.window, { filename: "app.js" });
-  stub.window.app.state = { accounts: [], settings: { compareModelOptions: ["claude-x"], compareModelProviders: {} } };
+  const now = { accounts: [], settings: { compareModelOptions: ["claude-x"], compareModelProviders: {} } };
+  stub.window.app.state = now;
   const open = async () => { stub.window.location.hash = "#planner"; stub.window.app.route(false); await settle(); };
   const submit = async () => { stub.get("estimate-form").listeners.submit[0]({ preventDefault() {} }); await settle(); };
   const pick = async id => { stub.get("check-target").value = id; stub.get("check-target").listeners.change[0](); await settle(); };
   const edit = () => { for (const listener of stub.get("estimate-form").listeners.input) listener(); };
   const lines = () => stub.get("check-result").children.map(line => line.textContent);
-  const change = async () => { stub.harbor.state = async () => stub.window.app.state; await changed(); await settle(); };
+  const change = async () => { stub.harbor.state = async () => now; await changed(); await settle(); };
   return { ...stub, sent, open, submit, pick, edit, change, lines };
 }
 const fits = async () => ({ targets: [RELAY], target: RELAY, answer: "fits", reasons: ["Within it."] });
@@ -178,21 +180,38 @@ test("a check that fails says so in words", async () => {
   assert.deepEqual(lines(), ["No luck."]);
 });
 
-test("the check and the estimate card agree on whether the numbers are still the usual session's", async () => {
-  const { get, open, submit, harbor } = setup({ check: async () => ({ targets: [], target: null, gone: false }) });
-  const edited = [];
+test("the window sends the check no word on who typed the numbers, as main compares them", async () => {
+  const { open, submit, harbor } = setup({ check: fits });
+  const extra = [];
   const answer = harbor.runCheck;
-  harbor.runCheck = (request, target, own) => { edited.push(own); return answer(request, target); };
+  harbor.runCheck = (request, target, ...rest) => { extra.push(rest.length); return answer(request, target); };
   await open();
-  assert.equal(get("estimate-from").textContent.startsWith("Filled in from your usual"), true);
-  // Typed and put back: the card calls these the person's own numbers, so the check must too.
-  get("estimate-calls").value = "13";
-  get("estimate-form").listeners.input.forEach(listen => listen());
-  get("estimate-calls").value = "12";
-  get("estimate-form").listeners.input.forEach(listen => listen());
   await submit();
-  assert.equal(get("estimate-from").textContent, "These are your own numbers, not your usual session's.");
-  assert.deepEqual(edited, [false, true]);
+  assert.deepEqual(extra, [0, 0]);
+});
+
+test("a second app keeps the answer that shows, for new data and for the next estimate", async () => {
+  let all = [RELAY];
+  const check = async (_request, id) => {
+    const target = (id ? all.find(item => item.id === id) : all.length === 1 ? all[0] : null) ?? null;
+    return { targets: all, target, gone: Boolean(id && !target), ...(target && { answer: "fits", reasons: [] }) };
+  };
+  const { get, open, submit, change, lines } = setup({ check });
+  await open();
+  assert.equal(get("check-form").hidden, true);
+  all = [RELAY, PLAN];
+  await change();
+  assert.deepEqual(lines(), ["Fits", "script through the relay."]);
+  assert.deepEqual([get("check-form").hidden, get("check-target").value], [false, RELAY.id]);
+  await submit();
+  assert.equal(lines()[0], "Fits", "the list shows it as chosen, so it is");
+  // One that nobody picked is not called a pick when it goes.
+  all = [RELAY];
+  const lone = setup({ check });
+  await lone.open();
+  all = [PLAN];
+  await lone.change();
+  assert.deepEqual(lone.lines(), ["Choose where it will run to see if it fits."]);
 });
 
 test("new data checks the same run again, only while the page and an answer show", async () => {
