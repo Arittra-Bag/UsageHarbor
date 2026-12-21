@@ -10,7 +10,8 @@ const { startingStages } = require("../desktop/workload.cjs");
 const { createPricer } = require("../desktop/pricing.cjs");
 const { plannerStart } = require("../desktop/planner-start.cjs");
 
-const DAY = 86400000;
+const HOUR = 3600000;
+const DAY = 24 * HOUR;
 const NOW = new Date(2026, 11, 20, 12).getTime();
 const catalogOf = input => ({ fetchedAt: "2026-12-01", models: { plain: { input, output: 10 } } });
 
@@ -29,10 +30,10 @@ function open(t, calls) {
   ledger.setPricer(row => createPricer({ catalog: world.catalog, overrides: ledger.prices() })(row));
   ledger.insert(calls);
   const prices = () => ({ price: createPricer({ catalog: world.catalog, overrides: ledger.prices() }), catalog: world.catalog });
-  const start = plannerStart({ days: 30, ledger, prices, now: () => world.now });
+  const start = world.start = plannerStart({ days: 30, ledger, prices, now: () => world.now });
   // What each card got before anything was kept.
   world.fresh = () => {
-    const usual = usualTool(ledger.plannerRows(new Date(world.now - 30 * DAY).toISOString(), true).calls);
+    const usual = usualTool(ledger.plannerRows(new Date(world.now - 30 * DAY).toISOString(), true).calls, prices().price);
     return { estimate: { days: 30, tool: usual?.tool ?? null, start: usual?.start ?? null },
       workload: { days: 30, tool: usual?.tool ?? null, start: usual && startingStages(usual.rows, prices()) } };
   };
@@ -53,20 +54,62 @@ test("both cards share one read, and opening the page again reads nothing", asyn
   await world.check(1);
 });
 
-test("new usage, a new day and a changed price are never answered from the kept result", async t => {
-  // Three sessions leave the 30 days at different times on the next day.
-  const world = open(t, [...sessions(["a", "b", "c"], NOW), ...sessions(["old1", "old2"], NOW - 29 * DAY - 10 * 3600000, { input: 9000 })]);
-  assert.equal((await world.check(1)).estimate.start.input, 3000);
+test("new usage is never answered from the kept result", async t => {
+  const world = open(t, sessions(["a", "b", "c"], NOW));
+  assert.equal((await world.check(1)).estimate.start.input, 2000);
   world.ledger.insert(sessions(["d", "e", "f", "g"], NOW - DAY, { input: 7000 }));
   assert.equal((await world.check(2)).estimate.start.input, 7000);
-  world.now += DAY;
-  await world.check(3);
-  // A price the owner typed, then a newer price list.
+});
+
+test("a typed price changes the ledger, so it and a new price list are never answered from the kept result", async t => {
+  // The input grows, so the workload forecast explains what was recorded for as long as the price stays the same.
+  const calls = sessions(["a", "b", "c"], NOW).map((row, i) => ({ ...row, input: 1000 * (i % 4 + 1) }));
+  const world = open(t, calls);
+  const followed = async reads => (await world.check(reads)).estimate.start.gap.followed;
+  assert.equal(await followed(1), true);
   world.ledger.savePrice("plain", 100, null, 10);
-  assert.equal((await world.check(4)).workload.start.stages.length, 1);
-  world.catalog = catalogOf(5);
-  await world.check(5);
-  await world.check(5);
+  assert.equal(await followed(2), false);
+  world.ledger.savePrice("plain", null, null, null);
+  assert.equal(await followed(3), true);
+  world.catalog = catalogOf(50);
+  assert.equal(await followed(4), false);
+  assert.equal(await followed(4), false);
+});
+
+test("a call that leaves the 30 days is gone from the answer within 5 minutes", async t => {
+  const MINUTE = 60000;
+  // The oldest of these calls leaves the range 10 minutes from now, and the next ones an hour later.
+  const old = sessions(["old2", "old1"], NOW - 30 * DAY + 2 * HOUR + 10 * MINUTE, { input: 9000 });
+  const world = open(t, [...sessions(["a", "b", "c"], NOW), ...old]);
+  const first = await world.check(1);
+  assert.equal(first.estimate.start.input, 3000);
+  // Nothing has left yet, so the kept answer is still exact.
+  world.now = NOW + 9 * MINUTE;
+  await world.check(1);
+  world.now = NOW + 11 * MINUTE;
+  await world.check(2);
+  // Kept again until the next call leaves, however long that is.
+  world.now = NOW + 69 * MINUTE;
+  await world.check(2);
+  world.now = NOW + 71 * MINUTE;
+  assert.equal((await world.check(3)).estimate.start.input, 2000);
+  // A clock set back brings the old calls in again.
+  world.now = NOW;
+  assert.deepEqual(await world.check(4), first);
+});
+
+test("with calls leaving all the time the answer is kept for 5 minutes, and never for a day", async t => {
+  const calls = Array.from({ length: 3000 }, (_, i) => ({ source: "codex", model: "plain", session: `s${i % 9}`, extId: `steady-${i}`,
+    at: new Date(NOW - 30 * DAY + i * 60000).toISOString(), input: 1000 + i, cached: 0, output: 1 }));
+  const world = open(t, calls);
+  const { estimate } = await world.check(1);
+  world.now = NOW + 4 * 60000;
+  assert.equal(await world.start().estimate, estimate);
+  assert.equal(world.reads, 1);
+  world.now = NOW + 5 * 60000;
+  assert.notEqual((await world.check(2)).estimate, estimate);
+  world.now = NOW + DAY;
+  await world.check(3);
 });
 
 test("no usual session is kept too, and a failed read is not", async t => {

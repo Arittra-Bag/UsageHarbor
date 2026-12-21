@@ -827,9 +827,13 @@ test("the main process wiring", async t => {
     const { targets } = await call("run-check", start, null);
     assert.ok(targets.some(item => item.id === "relay:check-fixture"));
     // The estimate is worked out again in main, so a figure or a cap from the window changes nothing.
-    const checked = await call("run-check", { ...start, status: "estimated", high: 0, cap: 100 }, "relay:check-fixture");
+    const checked = await call("run-check", { ...start, status: "estimated", high: 0, cap: 100 }, "relay:check-fixture", true);
     assert.equal(checked.answer, "may not fit");
     assert.match(checked.reasons[0], /\$0\.20 is more than the \$0\.10 left/);
+    // The unedited numbers count what the session was recorded at, 100 calls of $1, as that is more than the estimate.
+    const real = await call("run-check", start, "relay:check-fixture");
+    assert.equal(real.answer, "may not fit");
+    assert.match(real.reasons[0], /^The \$100\.00 recorded for the main agent in your usual session is more than the \$0\.10 left/);
     // One more session holds a subagent, so main adds what it cost to the unedited numbers and to no others.
     const more = new DatabaseSync(join(root, "v23", "usage.sqlite"));
     try {

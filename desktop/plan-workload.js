@@ -33,16 +33,12 @@ function drawWorkload(...lines) {
   result.replaceChildren(...lines);
 }
 
-// Anything typed or chosen makes the result out of date, and a reply still on its way too. A figure stays in place but
-// says so, as taking it away would move the field under the person's hands.
+// Anything typed or chosen makes the result out of date, and a reply still on its way too.
 function workloadChanged() {
   workloadRuns++;
   if (workloadStale) return;
   workloadStale = true;
-  const result = get("workload-result");
-  if (!result.querySelector(".big")) return result.replaceChildren(el("p", "note", "Press Forecast cost to see the cost."));
-  result.children[0].textContent = "Out of date. Press Forecast cost to update this figure.";
-  result.classList.add("muted");
+  plannerOutOfDate(get("workload-result"), ".big", "Forecast cost", "this figure");
 }
 
 function drawWorkloadStages() {
@@ -96,6 +92,7 @@ function workloadStage(values) {
     const input = el("input");
     input.type = "number";
     input.min = String(min);
+    input.step = WORKLOAD_SHARES.includes(key) ? "any" : "1";
     const value = values[key];
     input.value = value == null ? "" : String(WORKLOAD_SHARES.includes(key) ? Math.round(value * 1e5) / 1e3 : value);
     numbers.append(field(label, input, key));
