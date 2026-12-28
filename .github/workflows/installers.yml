@@ -30,7 +30,7 @@ jobs:
           - { os: ubuntu, runner: ubuntu-22.04, platform: linux, target: deb, arch: x64, extension: deb }
           - { os: ubuntu, runner: ubuntu-22.04-arm, platform: linux, target: deb, arch: arm64, extension: deb }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: '22'
@@ -145,7 +145,7 @@ jobs:
     name: windows store package
     runs-on: windows-2025
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
       - uses: actions/setup-node@v4
         with:
           node-version: '22'

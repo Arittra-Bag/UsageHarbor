@@ -27,7 +27,7 @@ jobs:
           - { os: ubuntu, runner: ubuntu-22.04 }
           - { os: windows, runner: windows-2025 }
     steps:
-      - uses: actions/checkout@v4
+      - uses: actions/checkout@v7
         with:
           persist-credentials: false
       - uses: actions/setup-node@v4
