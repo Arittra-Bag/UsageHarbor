@@ -31,7 +31,7 @@ jobs:
           - { os: ubuntu, runner: ubuntu-22.04-arm, platform: linux, target: deb, arch: arm64, extension: deb }
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           architecture: ${{ matrix.arch }}
@@ -146,7 +146,7 @@ jobs:
     runs-on: windows-2025
     steps:
       - uses: actions/checkout@v4
-      - uses: actions/setup-node@v4
+      - uses: actions/setup-node@v7
         with:
           node-version: '22'
           cache: npm
